@@ -1535,6 +1535,11 @@ async function settleAfterAction(wc, timeoutMs = 8000, { since = 0, fetching = n
 // writes to use the page's own JavaScript) is the one thing that runs in the page's world.
 const CLAUDE_WORLD = 1001;
 
+// [unattended runs] loop(): the share of the context budget a turn is retried with after the model says the request is too long, in order.
+const CONTEXT_SCALES = [0.5, 0.25];
+// [unattended runs] claudeCodeTurn: Claude Code that its watchdog ended for going quiet mid-task is resumed this many times by itself.
+const STALL_RESUMES = 2;
+const STALL_RESUME_PROMPT = 'Lumen restarted you because you produced no output for a while. Continue the task where you left off: check what is already done (the page, the files) before repeating any step, and do not redo actions that already took effect.';
 const CLICK_DOWNLOAD_MS = 100; // executeGuarded: how long after a click that loaded nothing a download it made (a blob link) is looked for
 const CLICK_LAND_MS = 400; // verifiedClick: how long a click's first mouse event may take to reach the page before it counts as dropped
 
@@ -2401,6 +2406,8 @@ class Agent {
     if (!skill) this.recordTyped?.(messages, userText, emit); // [connectors] what the user typed (Gmail sending: only this can say a send is fine)
     const previous = this.runs.get(messages);
     const rec = { controller: new AbortController(), promise: null, hosts: extra.hosts || this.approvedHosts, settling: false, steers: steerLib.createBox() };
+    let awake = null; // [unattended runs] the computer does not sleep while this run works (features/keep-awake.js); taken before it starts
+    try { awake = this.browser.keepAwake?.('AI run') || null; } catch { awake = null; }
     const next = (async () => {
       if (previous) {
         // A run whose reply the screen already has whole (an engine's 'reply_complete', see claudeCodeTurn) is only waiting
@@ -2414,6 +2421,7 @@ class Agent {
     this.runs.set(messages, rec);
     this.current = next;
     const clear = () => {
+      try { awake?.(); } catch { /* released */ }
       if (this.runs.get(messages) === rec) this.runs.delete(messages);
       if (this.current === next) this.current = null;
     };
@@ -3435,7 +3443,12 @@ class Agent {
     // [background helpers] A helper Claude Code started keeps this message's tab and approvals in use until it is over (inTask holds the scope).
     const scope0 = taskScope.getStore();
     let keepOver = null;
+    // [unattended runs] Claude Code that goes quiet mid-task (its watchdog ended it) is resumed in the same session, up to STALL_RESUMES
+    // times, instead of the message ending with "Press Retry" while nobody is there to press it. Its error is held back while a resume is left.
+    let stallHeld = null;
+    let resumesLeft = STALL_RESUMES;
     emit = (event) => {
+      if (event.type === 'error' && event.summary === 'Claude Code stopped responding' && resumesLeft > 0 && !signal.aborted) { stallHeld = event; return; }
       if (event.type === 'reply_complete' && rec) rec.settling = true; // (run(): a settling run is waited for)
       if (event.type === 'helper' && scope0) {
         if (event.state === 'working' && !scope0.keep) scope0.keep = new Promise((resolve) => { keepOver = resolve; });
@@ -3478,6 +3491,16 @@ class Agent {
       const again = handoff();
       out = await engine.run({ ...spawn, sessionId: crypto.randomUUID(), resume: false, prompt: again.text, images: again.images, signal, emit, prestart: false, lateUsage: onLateUsage, scope: taskScope.getStore(), onFollowUp, steers });
     }
+    let said = ''; // what the stalled attempts had already written, kept in the reply
+    while (stallHeld && out.failed && out.sessionId && !signal.aborted && resumesLeft > 0) {
+      resumesLeft--;
+      if (out.text && !said.endsWith(out.text)) said = said ? `${said}\n\n${out.text}` : out.text;
+      sidebarEmit({ type: 'notice', text: `Claude Code went quiet (${stallHeld.text.match(/for (\d+) seconds/)?.[1] || 'a while'} s without output), so Lumen restarted it in the same session and it carries on (${STALL_RESUMES - resumesLeft} of ${STALL_RESUMES}).` });
+      stallHeld = null;
+      out = await engine.run({ ...spawn, sessionId: out.sessionId, resume: true, prompt: STALL_RESUME_PROMPT, images: [], signal, emit, prestart: false, lateUsage: onLateUsage, scope: taskScope.getStore(), onFollowUp, steers, quietExpired: true });
+    }
+    if (said && !String(out.text || '').startsWith(said)) out = { ...out, text: out.text ? `${said}\n\n${out.text}` : said };
+    if (stallHeld) sidebarEmit(stallHeld); // (no resume left, or it could not be resumed: the error as it was)
     await this.finishClaudeCodeTurn(messages, out, { routed, spawn, emit, engine, startedAt });
   }
 
@@ -4516,7 +4539,7 @@ ${prompt}` : prompt), historyImages: [] };
   async loop(messages, signal, emit, fb = { tried: new Set(), calls0: 0 }) {
     let jsonRetries = 0;
     const repeats = new RepeatDetector(); // a run of the same failing call gets a "change strategy" note
-    let budgetScale = 1; // halved once if the model still says the request is too long (see fitContext)
+    let budgetScale = 1; // cut to each CONTEXT_SCALES share in turn while the model still says the request is too long (see fitContext)
     const budget = new RunBudget({ limit: stepLimit(this.browser.maxSteps?.()) }); // the user's step limit (0: unlimited), run_script count, notes (loop-guard.js)
     const calls = new ToolCallCache(); // an identical read repeated with nothing done in between gets one line back (loop-guard.js)
     let wrap = null; // 'limit' | 'stalled': the next turn has tools off and must answer in text
@@ -4561,10 +4584,11 @@ ${prompt}` : prompt), historyImages: [] };
             continue;
           }
         }
-        if (!signal.aborted && isContextError(err) && budgetScale === 1) {
-          budgetScale = 0.5;
+        if (!signal.aborted && isContextError(err) && budgetScale > CONTEXT_SCALES.at(-1)) {
+          // [unattended runs] Half the room first; a long task that outgrows even that gets a quarter before the run gives up.
+          budgetScale = CONTEXT_SCALES.find((s) => s < budgetScale);
           emit({ type: 'retry' });
-          emit({ type: 'notice', text: 'This chat is long, so its oldest messages were left out to make room.' });
+          emit({ type: 'notice', text: budgetScale === CONTEXT_SCALES[0] ? 'This chat is long, so its oldest messages were left out to make room.' : 'This task is still too long for the model, so only its most recent steps are kept now.' });
           continue;
         }
         // Tool input that wasn't parseable JSON (eager input streaming): re-issue the turn. Anything

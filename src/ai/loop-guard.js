@@ -45,19 +45,20 @@ class RepeatDetector {
 // Per-run limits, pure so the agent loop stays small. The loop asks it three things: what note (if
 // any) goes on the results of step N, whether step N is the last one (answer in text, tools off), and
 // what to say about run_script. Nothing here blocks a tool; it only advises and picks the wrap-up turn.
-const SAFETY_CEILING = 1000; // "Unlimited" still ends, gracefully, here
+// [unattended runs] "Unlimited" means unlimited: no step ceiling. A run that loops is still ended by RepeatDetector (the stalled wrap-up).
+const UNLIMITED = Infinity;
 const STEP_CHOICES = [30, 60, 120, 250]; // Settings → AI → Max steps per task; 0 = Unlimited
 // The saved setting -> a step limit: a positive whole number, or 0 for unlimited (also for anything unreadable).
-const stepLimit = (v) => (Number.isInteger(v) && v > 0 ? Math.min(v, SAFETY_CEILING) : 0);
+const stepLimit = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
 const SCRIPT_FREE = 2; // run_script calls per run before each further one carries a "use a dedicated tool" note
 
 class RunBudget {
-  // limit: the user's Max steps setting (0/unset: unlimited, ended only by the safety ceiling).
+  // limit: the user's Max steps setting (0/unset: unlimited, never wrapped up for its length).
   constructor({ limit = 0, scriptFree = SCRIPT_FREE, warnAt = 0.75 } = {}) {
     this.finite = stepLimit(limit) > 0;
-    this.max = this.finite ? stepLimit(limit) : SAFETY_CEILING;
+    this.max = this.finite ? stepLimit(limit) : UNLIMITED;
     this.scriptFree = scriptFree;
-    this.warnStep = Math.ceil(this.max * warnAt);
+    this.warnStep = this.finite ? Math.ceil(this.max * warnAt) : UNLIMITED;
     this.scripts = 0;
     this.toolCalls = 0;
     this.warned = false;
@@ -79,7 +80,7 @@ class RunBudget {
   stepNote(step) {
     const left = this.max - (step + 1); // turns remaining after this one
     if (left <= 0) return null;
-    if (!this.finite) return left === 1 ? 'FINAL STEP NEXT: tools will be turned off, so you must answer in text. Say what is done and what remains.' : null; // no countdown without a chosen limit
+    if (!this.finite) return null; // no countdown and no last step without a chosen limit
     if (left === 1) return 'FINAL STEP NEXT: tools will be turned off, so you must answer in text. Say what is done and what remains.';
     if (step + 1 >= this.warnStep && (!this.warned || left <= 5)) {
       this.warned = true;
@@ -323,4 +324,4 @@ function isPictureQuestion(text, imageCount = 0) {
   return imageCount > 0 && t.length <= 240 && !NEEDS_BROWSER_PICTURE.test(t);
 }
 
-module.exports = { isPictureQuestion, stubOldImages, OLD_IMAGE_NOTE, RunBudget, SAFETY_CEILING, STEP_CHOICES, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, turnLimitHit, isSimpleQuestion, RepeatDetector, ToolCallCache, CACHEABLE, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS, withNote, trimToolResults, cacheLastTool, BENIGN, PARALLEL_READS, isParallelRead, LANE_TOOLS, toolLane, mayOverlap, runToolUses };
+module.exports = { isPictureQuestion, stubOldImages, OLD_IMAGE_NOTE, RunBudget, UNLIMITED, STEP_CHOICES, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, turnLimitHit, isSimpleQuestion, RepeatDetector, ToolCallCache, CACHEABLE, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS, withNote, trimToolResults, cacheLastTool, BENIGN, PARALLEL_READS, isParallelRead, LANE_TOOLS, toolLane, mayOverlap, runToolUses };
