@@ -7001,11 +7001,11 @@ const chatBadges = () => new Map([...chats().list().map((c) => c.id), ...chatRun
 // Tells the user about a run: a system notification (clicking it brings the window and that chat
 // back), and the unread mark when the reply isn't in view.
 function tellUser(run, kind) {
-  if (TEST) (global.__toldUser ||= []).push({ kind, chatId: run.chatId, at: Date.now() }); // (test/e2e/unattended-runs.js: the approval reminders)
   if (run.deleted) { unreadChats.delete(run.chatId); pushAttention(); return; } // a chat deleted while it worked leaves no unread mark or notification behind
   const views = runViews(run);
   const decided = chatRunsLib.plan(kind, { settings: readSettings().bgTasks, views });
   if (decided.unread && kind !== 'approval') unreadChats.add(run.chatId);
+  if (TEST) (global.__toldUser ||= []).push({ kind, chatId: run.chatId, at: Date.now() }); // (test/e2e/unattended-runs.js: the approval reminders)
   pushAttention();
   if (!decided.os) return;
   if (views.some((v) => v.focused)) { noteChatInApp(run, kind); return; } // Lumen is in front on another tab: macOS shows no banner for the front app, so the strip's toast says it
