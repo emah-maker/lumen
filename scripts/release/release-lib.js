@@ -437,11 +437,18 @@ const SHARED_RESOURCE_PATTERNS = [
   ['the OS clipboard', /\bclipboard\.(?:write|read)\w*\(|Set-Clipboard|Get-Clipboard/],
   ['machine-wide window or process lists', /\btasklist\b|Get-CimInstance|Get-Process\b|\bnetstat\b|EnumWindows|\bps -/],
   ['screen capture', /desktopCapturer|getDisplayMedia/],
+  // OS focus: there is one foreground window, and every app's windows compete for it. A suite that asks whether a window or a page is focused failed
+  // under load beside other apps (tabstrip four times in 0.5.111-0.5.119, aimanners in 0.5.120): docs/releasing.md, "Flaky checks under load".
+  ['OS window focus', /\bisFocused\(\)|getFocusedWindow\(|\.moveTop\(\)|setAlwaysOnTop\(/],
 ];
 
 // Why a suite must run alone (a list of reasons, [] when it may share the machine): the patterns above over its source, plus anything named in
 // `known` ({ name: reason }) that a pattern cannot see.
-const KNOWN_EXCLUSIVE = {};
+const KNOWN_EXCLUSIVE = {
+  // Chromium's accessibility mode follows a machine-wide signal (a screen reader running) and the suite times the main process: it failed the same
+  // check beside other apps in 0.5.112 and 0.5.120, and passed alone both times.
+  'a11y-mode': 'machine-wide accessibility state',
+};
 function sharedResources(name, source, known = KNOWN_EXCLUSIVE) {
   const why = SHARED_RESOURCE_PATTERNS.filter(([, re]) => re.test(source || '')).map(([r]) => r);
   if (known[name]) why.push(known[name]);
@@ -449,7 +456,9 @@ function sharedResources(name, source, known = KNOWN_EXCLUSIVE) {
 }
 
 // Stages ([{ name, kind: 'plain' | 'electron' }]) into phases of lanes: lanes of one phase run at the same time, phases one after another.
-// A lane is { stages, jobs, kind }: `jobs` stages of it run at once (the Electron lane's concurrency; always 1 for the pure-node lane).
+// A lane is { stages, jobs, kind, jobsBeside }: `jobs` stages of it run at once (the Electron lane's concurrency; always 1 for the pure-node lane);
+// an Electron lane that shares its phase with the pure-node lane runs only `jobsBeside` (one fewer, at least 1) until that lane is done: the release
+// logs showed Electron suites failing about twice as often while the unit workers, acceptance and lint ran beside three apps.
 //   Parallel: [pure-node stages | the other Electron suites, `electronJobs` at a time], then the shared-resource suites one at a time and alone,
 //   then the perf-sensitive ones alone. Serial, or electronJobs 1: one lane in the old order (no overlap, so nothing needs to run alone), perf last.
 // `exclusive` is a predicate over a suite name (see sharedResources).
@@ -465,7 +474,9 @@ function planLanes(stages, { serial = false, electronJobs = 1, exclusive = () =>
   else if (jobs === 1) phases = [[lane(pure, 1, 'pure'), lane(rest, 1, 'electron')], [lane(perf, 1, 'electron')]];
   else {
     const alone = rest.filter((s) => exclusive(s.name));
-    phases = [[lane(pure, 1, 'pure'), lane(rest.filter((s) => !exclusive(s.name)), jobs, 'electron')], [lane(alone, 1, 'electron')], [lane(perf, 1, 'electron')]];
+    const pool = lane(rest.filter((s) => !exclusive(s.name)), jobs, 'electron');
+    if (pure.length) pool.jobsBeside = Math.max(1, jobs - 1);
+    phases = [[lane(pure, 1, 'pure'), pool], [lane(alone, 1, 'electron')], [lane(perf, 1, 'electron')]];
   }
   return phases.map((lanes) => lanes.filter((l) => l.stages.length)).filter((lanes) => lanes.length);
 }
@@ -675,7 +686,7 @@ function releasePlan({ version, date, opts, counts = {} }) {
   add('prepare', `fold the notes of any burned version (tag pushed, release never published) into Unreleased; CHANGELOG "## Unreleased" -> "## ${version} (${date})"; npm version ${version} --no-git-tag-version; node --check src/main.js; commit "Release ${version}"`);
   const early = !opts.noPreflight && !opts.checksOnly;
   if (early) add('preflight', `push release-${version} and dispatch release.yml on it (workflow_dispatch: builds win + mac and runs their tests, publishes nothing)`);
-  add('checks', `${counts.stages || '?'} stages: ${opts.serialChecks ? 'one after another' : 'pure-node lane (units in parallel, acceptance, lint) alongside the Electron lane (' + (counts.electronJobs || 1) + ' suite(s) at a time; suites sharing a port, the clipboard or the machine run alone); perf-sensitive suites (' + PERF_SENSITIVE.join(', ') + ') alone at the end'}; ${opts.holdLock ? 'the Electron lock and the release reservation, taken at the preflight, are held to the end of the checks' : 'the Electron lock is taken per suite'}`, early);
+  add('checks', `${counts.stages || '?'} stages: ${opts.serialChecks ? 'one after another' : 'pure-node lane (units in parallel, acceptance, lint) alongside the Electron lane (' + (counts.electronJobs || 1) + ' suite(s) at a time, one fewer while the pure-node lane runs; suites sharing a port, the clipboard, OS focus or the machine run alone); perf-sensitive suites (' + PERF_SENSITIVE.join(', ') + ') alone at the end'}; ${opts.holdLock ? 'the Electron lock and the release reservation, taken at the preflight, are held to the end of the checks' : 'the Electron lock is taken per suite'}`, early);
   if (opts.checksOnly) { add('stop', 'stop here (--checks-only): nothing pushed; --resume ships it'); return p; }
   add('pr', `push release-${version} (retried), gh pr create "Release ${version}"`);
   add('ci', (opts.noSkipCi ? 'wait for CI on the PR head' : 'skip the wait for the PR\'s CI when the commit is verified to be only the CHANGELOG cut and the version fields and CI passed on its base commit; otherwise wait for CI') + (opts.noPreflight ? '' : '. Wait for the preflight run to pass'));

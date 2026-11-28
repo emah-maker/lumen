@@ -247,7 +247,7 @@ async function runLocked(cmd, args = [], { timeoutMs = 0, ...opts } = {}) {
   await acquire(opts);
   try {
     // Windows runs a non-.exe command (npm, a .cmd) through the shell; the tree kill reaches past the shell to what it started.
-    const shell = process.platform === 'win32' && !/.exe$/i.test(cmd) && !/^node(.exe)?$/i.test(cmd);
+    const shell = process.platform === 'win32' && !/\.exe$/i.test(cmd) && !/^node(\.exe)?$/i.test(cmd);
     const r = await tree.runTree(cmd, args, { stdio: 'inherit', env: process.env, shell, timeoutMs });
     if (r.timedOut) { console.error(`[e2e-lock] ${cmd} ${args.join(' ')} timed out after ${Math.round(timeoutMs / 1000)}s: stopped it and everything it started`); return 124; }
     if (r.error && r.code === null) { console.error(r.error.message); return 127; }

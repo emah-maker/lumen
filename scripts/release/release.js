@@ -282,11 +282,15 @@ async function runChecks(wt, st, opts) {
     else { record(stage, logFile, r2, 'fail'); }
     sweep();
   }
-  // A lane runs its stages `lane.jobs` at a time, each worker taking the next one in order.
-  async function runLane(lane, retries) {
+  // A lane runs its stages `lane.jobs` at a time, each worker taking the next one in order. With `lane.jobsBeside` (planLanes: an Electron lane
+  // beside the pure-node lane), the workers past that count start only once `besideDone` resolves (the pure-node lane has finished).
+  async function runLane(lane, retries, besideDone = null) {
     let next = 0;
-    const worker = async () => { while (next < lane.stages.length) await runOne(lane.stages[next++], retries); };
-    await Promise.all(Array.from({ length: Math.min(lane.jobs, lane.stages.length) }, worker));
+    const worker = async (i) => {
+      if (besideDone && lane.jobsBeside && i >= lane.jobsBeside) await besideDone;
+      while (next < lane.stages.length) await runOne(lane.stages[next++], retries);
+    };
+    await Promise.all(Array.from({ length: Math.min(lane.jobs, lane.stages.length) }, (_x, i) => worker(i)));
   }
 
   const t0 = Date.now();
@@ -294,7 +298,12 @@ async function runChecks(wt, st, opts) {
     for (const lanes of phases) {
       // The lanes of a phase run at once (the pure-node lane beside the Electron lane); the failed Electron suites are retried afterwards, one by one.
       const retries = [];
-      await Promise.all(lanes.map((lane) => runLane(lane, retries)));
+      const pureLane = lanes.find((l) => l.kind === 'pure');
+      const pureP = pureLane ? runLane(pureLane, retries) : null;
+      const beside = lanes.find((l) => l.kind === 'electron' && l.jobsBeside && l.jobsBeside < l.jobs);
+      if (pureP && beside) say('checks', `${beside.jobsBeside} Electron suite(s) at a time while the pure-node lane runs, then ${beside.jobs}`);
+      const besideDone = pureP ? pureP.then(() => {}, () => {}) : null;
+      await Promise.all(lanes.map((lane) => (lane === pureLane ? pureP : runLane(lane, retries, besideDone))));
       if (retries.length) sweep();
       for (const x of retries) await retryOne(x);
     }

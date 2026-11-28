@@ -75,7 +75,10 @@ const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; 
     const tabIdsAll = await T(() => global.__chatPage.tabs().map((t) => t.id));
     const SIDE = 'sidebar draft: do not lose me either';
     await inPage(`(() => { const p = document.getElementById('prompt'); p.focus(); p.value = ${JSON.stringify(FULL)}; p.dispatchEvent(new Event('input')); })()`);
-    await sleep(2500); // (the long chat finishes drawing)
+    // The long chat finishes drawing: its thread's height stays the same for 600 ms (a fixed 2.5 s was not always enough under load, and the
+    // anchor below then moved by the rest of the thread: -1424 px).
+    const threadHeight = `(() => { let e = document.getElementById('messages'); while (e && e.scrollHeight <= e.clientHeight + 5) e = e.parentElement; return (e || document.scrollingElement).scrollHeight; })()`;
+    { let last = -1; let since = Date.now(); const end = Date.now() + 15000; while (Date.now() < end) { const h = await inPage(threadHeight); if (h !== last) { last = h; since = Date.now(); } else if (Date.now() - since >= 600) break; await sleep(100); } }
     // scroll the full page's thread up so a reset would show
     await inPage(`(() => { let e = document.getElementById('messages'); while (e && e.scrollHeight <= e.clientHeight + 5) e = e.parentElement; e = e || document.scrollingElement; e.scrollTop = Math.floor(e.scrollHeight / 3); window.__scrolled = e.scrollTop; return window.__scrolled; })()`);
     const ANCHOR = `(() => { const m = document.getElementById('messages'); let e = m; while (e && e.scrollHeight <= e.clientHeight + 5) e = e.parentElement; e = e || document.scrollingElement; const pos = (k) => k.offsetTop - e.scrollTop; if (!window.__anchorEl || !window.__anchorEl.isConnected) { const r = e.getBoundingClientRect(); window.__anchorEl = [...m.children].find((k) => k.getBoundingClientRect().bottom > r.top + 40); window.__anchorOffset = pos(window.__anchorEl); return 'set'; } return String(Math.round(pos(window.__anchorEl) - window.__anchorOffset)); })()`;

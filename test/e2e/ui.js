@@ -13,22 +13,26 @@ const path = require('path');
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${detail}`}`); };
 
-  // Visit example.com so it's in history.
+  // Waits for a condition (polling), or gives up after ms and returns the last value: the checks below then report it.
+  const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = await fn(); if (v) return v; } catch { /* not yet */ } await ui.waitForTimeout(100); } return v; };
+
+  // Visit example.com so it's in history (it is recorded once the page has loaded: waited for, not slept for).
   await ui.fill('#address', 'example.com');
   await ui.press('#address', 'Enter');
-  await ui.waitForTimeout(2500);
+  await waitFor(() => app.evaluate(() => { const wc = global.__agent.browser.activeTab()?.webContents; return Boolean(wc && /example\.com/.test(wc.getURL()) && !wc.isLoading()); }), 15000);
 
-  // Inline completion + dropdown.
+  // Inline completion + dropdown (they follow the typing a moment later: a fixed 400 ms missed them under load).
   await ui.click('#address');
   await ui.keyboard.type('exa', { delay: 60 });
-  await ui.waitForTimeout(400);
-  const value = await ui.inputValue('#address');
-  check('inline completion', value === 'example.com', value);
-  const popup = await app.evaluate(({ BrowserWindow }) => {
+  const suggestView = () => app.evaluate(({ BrowserWindow }) => {
     const views = [...BrowserWindow.getAllWindows()].sort((a, b) => a.id - b.id)[0].contentView.children;
     const v = views.find((x) => x.webContents.getURL().endsWith('suggest.html'));
     return v ? { visible: v.getVisible(), bounds: v.getBounds() } : null;
   });
+  await waitFor(async () => (await ui.inputValue('#address')) === 'example.com' && (await suggestView())?.visible);
+  const value = await ui.inputValue('#address');
+  check('inline completion', value === 'example.com', value);
+  const popup = await suggestView();
   check('dropdown shown over page', popup?.visible && popup.bounds.height > 40, JSON.stringify(popup));
   const popupRows = await app.evaluate(async ({ BrowserWindow }) => {
     const v = [...BrowserWindow.getAllWindows()].sort((a, b) => a.id - b.id)[0].contentView.children.find((x) => x.webContents.getURL().endsWith('suggest.html'));
