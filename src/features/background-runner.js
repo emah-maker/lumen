@@ -691,8 +691,12 @@ function create(deps) {
         }, 2000);
         rt.timer.unref?.();
         const words = bg.taskPrompt(task, kind, { previous: task.runs.length ? rt.previous : '', resume: rt.resume, input: rt.input, trigger: rt.trigger });
-        if (isLocalEngine(task.model)) await runCli(rt, agent, words);
-        else await agent.run(words, (e) => onEvent(rt, e));
+        let awake = null; // [unattended runs] no system sleep while the task works (features/keep-awake.js)
+        try { awake = deps.keepAwake?.(`Background task: ${task.title || ''}`) || null; } catch { awake = null; }
+        try {
+          if (isLocalEngine(task.model)) await runCli(rt, agent, words);
+          else await agent.run(words, (e) => onEvent(rt, e));
+        } finally { try { awake?.(); } catch { /* released */ } }
       } catch (err) {
         task.error = String(err?.message || err).slice(0, 300);
       } finally {
