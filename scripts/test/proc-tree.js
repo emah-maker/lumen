@@ -100,16 +100,22 @@ function listProcs() {
     if (r.status !== 0 || !r.stdout) return [];
     try { const d = JSON.parse(r.stdout); return (Array.isArray(d) ? d : [d]).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name || '', exe: p.exe || '', cmd: p.cmd || '', started: p.started ?? null })); } catch { return []; }
   }
-  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,etimes=,command='], { encoding: 'utf8', timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
+  // etime ([[dd-]hh:]mm:ss), not etimes: macOS's ps has no etimes and fails on it (the listing came back empty there).
+  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,etime=,command='], { encoding: 'utf8', timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) return [];
   const now = Date.now();
-  return r.stdout.split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map((m) => {
+  return r.stdout.split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter((m) => m && elapsedSec(m[3]) != null).map((m) => {
     const cmd = m[4];
     const exe = cmd.split(' ')[0];
     const name = path.basename(exe);
     const el = /electron/i.test(name);
-    return { pid: Number(m[1]), ppid: Number(m[2]), name, exe: el ? exe : '', cmd: el ? cmd : '', started: now - Number(m[3]) * 1000 };
+    return { pid: Number(m[1]), ppid: Number(m[2]), name, exe: el ? exe : '', cmd: el ? cmd : '', started: now - elapsedSec(m[3]) * 1000 };
   });
+}
+// ps's etime, "[[dd-]hh:]mm:ss", in seconds (null: not that shape).
+function elapsedSec(s) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(s || '').trim());
+  return m ? (Number(m[1] || 0) * 86400) + (Number(m[2] || 0) * 3600) + (Number(m[3]) * 60) + Number(m[4]) : null;
 }
 
 const norm = (s) => String(s || '').replace(/\\/g, '/').toLowerCase();
@@ -156,4 +162,4 @@ function repoRoot(from = __dirname) {
   return fs.existsSync(dir) ? dir : null;
 }
 
-module.exports = { alive, killTree, track, spawnTree, runTree, killTracked, listProcs, findOrphans, sweepOrphans, repoRoot };
+module.exports = { alive, killTree, track, spawnTree, runTree, killTracked, listProcs, findOrphans, sweepOrphans, repoRoot, elapsedSec };

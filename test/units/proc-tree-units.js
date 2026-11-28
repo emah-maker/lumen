@@ -113,6 +113,7 @@ const exitOf = (child) => new Promise((r) => child.on('exit', (code, sig) => r({
     const got = tree.findOrphans(procs, { roots: [root], minAgeMs: 3 * 60000, now, selfPid: 1 }).map((p) => p.pid).sort((a, b) => a - b);
     check('findOrphans: a dead parent and a reused parent pid count; a live parent, a young one, one outside the repo and non-Electron do not', JSON.stringify(got) === JSON.stringify([12, 17]), JSON.stringify(got));
     check('findOrphans: no roots, no orphans (never sweeps the whole machine)', tree.findOrphans(procs, { roots: [], now, minAgeMs: 0 }).length === 0);
+    check('elapsedSec reads ps etime (mm:ss, hh:mm:ss, dd-hh:mm:ss); the POSIX listing uses it (macOS ps has no etimes)', tree.elapsedSec('05:07') === 307 && tree.elapsedSec('2:03:04') === 7384 && tree.elapsedSec('1-00:00:10') === 86410 && tree.elapsedSec('x') === null, [tree.elapsedSec('05:07'), tree.elapsedSec('2:03:04'), tree.elapsedSec('1-00:00:10')].join(' '));
     const killed = [];
     const said = [];
     tree.sweepOrphans({ roots: [root], minAgeMs: 0, list: () => procs, kill: (pid) => killed.push(pid), log: (m) => said.push(m) });
