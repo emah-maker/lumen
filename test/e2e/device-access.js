@@ -1,6 +1,7 @@
 // [device access] In a real window: drag (a pointer-events slider and an HTML5 drag-and-drop list) and trackpad pinch-to-zoom
 // (a synthesized pinch magnifies the page: visualViewport.scale > 1, the layout keeps its width). The file and clipboard
 // rules are test/units/device-access-units.js.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const path = require('path');

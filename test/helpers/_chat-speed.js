@@ -3,6 +3,7 @@
 // "Usable" means the page is out of its boot state, the chat list has rendered, the open chat's messages are on screen
 // (when it has any) and the composer takes focus. Every number is milliseconds from the keypress or click (or, for a
 // restore, from starting the app) to that point; -1 means it never got there.
+require('./_app-reaper'); // first: the Lumen this launches is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const os = require('os');

@@ -1,5 +1,6 @@
 // Browser behaviour: fullscreen, popups, background tabs, bookmarks, zoom, tab order, downloads,
 // isolation of Claude's page scripts, the cookie-less reader, and per-site approval.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const path = require('path');

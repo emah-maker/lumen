@@ -1,5 +1,6 @@
 // Token-efficient tools: compact read_page with refs, since_last diffs, find, batch, cheaper
 // screenshots, and token budgets on real pages (needs internet for the last part).
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const path = require('path');

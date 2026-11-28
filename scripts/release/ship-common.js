@@ -94,11 +94,8 @@ function listElectron() {
   return r.stdout.split('\n').map((l) => l.trim().match(/^(\d+)\s+(.*)$/)).filter((m) => m && /electron/i.test(m[2]) && !/\bps -axo\b/.test(m[2])).map((m) => ({ pid: Number(m[1]), exe: m[2].split(' ')[0], cmd: m[2] }));
 }
 
-// Stop one process tree by PID.
-function killTree(pid) {
-  if (process.platform === 'win32') run('taskkill', ['/PID', String(pid), '/T', '/F']);
-  else { try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } }
-}
+// Stop one process tree by PID (scripts/test/proc-tree.js: taskkill /T /F on Windows, the process group elsewhere).
+const { killTree } = require('../test/proc-tree');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 // CI for one commit: { state: 'none' | 'pending' | 'failed' | 'success', runs }. Polls gh's run list with status and conclusion

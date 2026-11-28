@@ -2,7 +2,8 @@
 // The machine-wide Electron test lock. Several agents run hidden Electron tests on one laptop; only ONE may run at a time.
 // The lock is the directory %LOCALAPPDATA%\Temp\lumen-e2e-lock (override: LUMEN_E2E_LOCK_DIR), made with mkdir (atomic: it fails when
 // the lock is held) and holding an `owner` file: "<pid> <name> <epoch-seconds>", the same format the shell recipe writes.
-//   node scripts/test/e2e-lock.js run [--owner name] [--wait-min n] -- <cmd...>   run a command under the lock; always released
+//   node scripts/test/e2e-lock.js run [--owner name] [--wait-min n] [--timeout-min n] -- <cmd...>   run a command under the lock; always
+//        released; the command's whole process tree is killed on its timeout, on Ctrl+C / SIGTERM, and when this process exits
 // As a module: acquire / acquireSync / release / withLock / withLockSync, readOwner, isStale, reserve / unreserve / readReservation.
 // A lock is stale when its directory is older than staleMs (20 min) AND the owner pid is no longer alive: it is then removed and taken.
 // An owner taken with { exact: true } (release.js: its pid IS the holder) is stale as soon as that pid is dead, however young.
@@ -11,10 +12,13 @@
 // checks. While its pid lives every other acquirer waits (saying so), also between the release's own suites; the release itself and its child
 // processes (LUMEN_E2E_RESERVED carries its pid) are exempt. A reservation whose pid is dead (or older than 12 h) is removed by the next one
 // to look. Docs: docs/releasing.md.
+// Orphans: taking the lock fresh (not nested) first stops Electron processes under the repo whose parent is gone and that started 3+ minutes
+// ago (a run killed hard leaves its hidden Lumen behind; scripts/test/proc-tree.js), saying what it stopped. Nothing legitimate runs then: the
+// lock was free. Not with LUMEN_E2E_LOCK_DIR set (a test's private lock says nothing about the machine) or LUMEN_E2E_SWEEP=0; at most every 5 min.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const tree = require('./proc-tree');
 
 const STALE_MS = 20 * 60000;
 const POLL_MS = 5000;
@@ -27,6 +31,21 @@ const RESERVED_ENV = 'LUMEN_E2E_RESERVED'; // the pid of the release that reserv
 const lockDir = () => process.env.LUMEN_E2E_LOCK_DIR || path.join(process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : os.tmpdir(), 'lumen-e2e-lock');
 const ownerFile = () => path.join(lockDir(), 'owner');
 const reservationFile = () => `${lockDir()}-release`;
+
+const SWEEP_MIN_AGE_MS = 3 * 60000;
+const SWEEP_EVERY_MS = 5 * 60000;
+let lastSweep = -Infinity;
+// The orphan sweep (see the header). opts.sweep: false skips it; a function replaces it (tests).
+function sweepOrphansNow(opts = {}) {
+  if (opts.sweep === false || process.env.LUMEN_E2E_SWEEP === '0') return;
+  if (typeof opts.sweep === 'function') { opts.sweep(); return; }
+  if (process.env.LUMEN_E2E_LOCK_DIR || Date.now() - lastSweep < SWEEP_EVERY_MS) return;
+  lastSweep = Date.now();
+  try {
+    const root = tree.repoRoot(__dirname) || path.resolve(__dirname, '..', '..');
+    tree.sweepOrphans({ roots: [root], minAgeMs: SWEEP_MIN_AGE_MS, log: (m) => console.error(`[e2e-lock] ${m}`) });
+  } catch { /* the sweep is a courtesy: never block the lock on it */ }
+}
 
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -118,7 +137,7 @@ const onTerm = () => onSignal('SIGTERM');
 function unhook() { process.removeListener('exit', cleanupOnExit); process.removeListener('SIGINT', onInt); process.removeListener('SIGTERM', onTerm); }
 
 // One attempt: true when the lock is now ours.
-function tryTake(owner, staleMs, exact = false) {
+function tryTake(owner, staleMs, exact = false, opts = {}) {
   if (held) return true;
   const hp = Number(process.env[HELD_ENV]);
   if (hp && hp !== process.pid && pidAlive(hp)) { const o = readOwner(); if (o && o.pid === hp) { held = { owner, nested: true }; return true; } }
@@ -133,6 +152,7 @@ function tryTake(owner, staleMs, exact = false) {
   fs.writeFileSync(ownerFile(), `${process.pid} ${String(owner).replace(/\s+/g, '-')} ${Math.floor(Date.now() / 1000)}${exact ? ' exact' : ''}\n`);
   held = { owner };
   process.env[HELD_ENV] = String(process.pid);
+  sweepOrphansNow(opts);
   process.once('exit', cleanupOnExit);
   process.once('SIGINT', onInt);
   process.once('SIGTERM', onTerm);
@@ -173,10 +193,10 @@ function waiter({ onWait = defaultOnWait, progressMs = PROGRESS_MS } = {}) {
 
 // acquire({ owner, waitMs, staleMs, pollMs, exact, onWait, progressMs }): resolves once the lock is ours; rejects after waitMs (default 4 h).
 // exact: this pid is the holder itself, so the lock is stale the moment it dies (release.js). onWait: see waiter (default: a line on stderr).
-async function acquire({ owner = 'lumen', waitMs = WAIT_MS, staleMs = STALE_MS, pollMs = POLL_MS, exact = false, ...rest } = {}) {
+async function acquire({ owner = 'lumen', waitMs = WAIT_MS, staleMs = STALE_MS, pollMs = POLL_MS, exact = false, sweep, ...rest } = {}) {
   const t0 = Date.now();
   const tell = waiter(rest);
-  while (!tryTake(owner, staleMs, exact)) {
+  while (!tryTake(owner, staleMs, exact, { sweep })) {
     if (Date.now() - t0 >= waitMs) throw timeoutError(waitMs);
     tell();
     await new Promise((r) => setTimeout(r, pollMs));
@@ -184,11 +204,11 @@ async function acquire({ owner = 'lumen', waitMs = WAIT_MS, staleMs = STALE_MS, 
 }
 
 // The same, blocking (for scripts built on spawnSync).
-function acquireSync({ owner = 'lumen', waitMs = WAIT_MS, staleMs = STALE_MS, pollMs = POLL_MS, exact = false, ...rest } = {}) {
+function acquireSync({ owner = 'lumen', waitMs = WAIT_MS, staleMs = STALE_MS, pollMs = POLL_MS, exact = false, sweep, ...rest } = {}) {
   const t0 = Date.now();
   const tell = waiter(rest);
   const cell = new Int32Array(new SharedArrayBuffer(4));
-  while (!tryTake(owner, staleMs, exact)) {
+  while (!tryTake(owner, staleMs, exact, { sweep })) {
     if (Date.now() - t0 >= waitMs) throw timeoutError(waitMs);
     tell();
     Atomics.wait(cell, 0, 0, pollMs);
@@ -221,31 +241,38 @@ function withLockSync(fn, opts) {
   try { return fn(); } finally { release(); }
 }
 
-// CLI: run a command under the lock; its exit code is ours; released on success, failure and SIGINT/SIGTERM.
+// Runs cmd under the lock: -> its exit code (124 on timeout, 127 when it cannot start). Its whole process tree is killed on timeout (timeoutMs,
+// 0: none) and on this process's Ctrl+C / SIGTERM / exit (scripts/test/proc-tree.js); the lock is released however it ends.
+async function runLocked(cmd, args = [], { timeoutMs = 0, ...opts } = {}) {
+  await acquire(opts);
+  try {
+    // Windows runs a non-.exe command (npm, a .cmd) through the shell; the tree kill reaches past the shell to what it started.
+    const shell = process.platform === 'win32' && !/.exe$/i.test(cmd) && !/^node(.exe)?$/i.test(cmd);
+    const r = await tree.runTree(cmd, args, { stdio: 'inherit', env: process.env, shell, timeoutMs });
+    if (r.timedOut) { console.error(`[e2e-lock] ${cmd} ${args.join(' ')} timed out after ${Math.round(timeoutMs / 1000)}s: stopped it and everything it started`); return 124; }
+    if (r.error && r.code === null) { console.error(r.error.message); return 127; }
+    return r.code === null ? 1 : r.code;
+  } finally { release(); }
+}
+
+// CLI: run a command under the lock; its exit code is ours; released on success, failure, timeout and SIGINT/SIGTERM.
 async function cli(argv) {
   const dash = argv.indexOf('--');
   const head = dash === -1 ? argv : argv.slice(0, dash);
   const cmd = dash === -1 ? [] : argv.slice(dash + 1);
-  if (head[0] !== 'run' || !cmd.length) { console.error('usage: node scripts/test/e2e-lock.js run [--owner name] [--wait-min n] -- <cmd...>'); return 2; }
+  if (head[0] !== 'run' || !cmd.length) { console.error('usage: node scripts/test/e2e-lock.js run [--owner name] [--wait-min n] [--timeout-min n] -- <cmd...>'); return 2; }
   const opts = { owner: 'lumen-run' };
   for (let i = 1; i < head.length; i++) {
     if (head[i] === '--owner') opts.owner = head[++i];
     else if (head[i] === '--wait-min') opts.waitMs = Number(head[++i]) * 60000;
+    else if (head[i] === '--timeout-min') opts.timeoutMs = Number(head[++i]) * 60000;
     else { console.error(`unknown argument: ${head[i]}`); return 2; }
   }
-  try { await acquire(opts); } catch (err) { console.error(err.message); return 1; }
-  return new Promise((resolve) => {
-    const child = spawn(cmd[0], cmd.slice(1), { stdio: 'inherit', env: process.env, shell: process.platform === 'win32' && !/\.exe$/i.test(cmd[0]) && !/^node(\.exe)?$/i.test(cmd[0]) });
-    const stop = (sig) => () => { try { child.kill(sig); } catch { /* gone */ } release(); resolve(sig === 'SIGINT' ? 130 : 143); };
-    process.removeAllListeners('SIGINT'); process.removeAllListeners('SIGTERM');
-    process.on('SIGINT', stop('SIGINT')); process.on('SIGTERM', stop('SIGTERM'));
-    child.on('error', (err) => { console.error(err.message); release(); resolve(127); });
-    child.on('close', (code, sig) => { release(); resolve(code === null ? (sig ? 1 : 1) : code); });
-  });
+  try { return await runLocked(cmd[0], cmd.slice(1), opts); } catch (err) { console.error(err.message); return 1; }
 }
 
 module.exports = {
-  acquire, acquireSync, release, holds, withLock, withLockSync, readOwner, isStale, pidAlive, lockDir,
+  acquire, acquireSync, release, holds, withLock, withLockSync, runLocked, readOwner, isStale, pidAlive, lockDir,
   reserve, unreserve, readReservation, reservationFile, blocker, waitLine, STALE_MS, WAIT_MS, HELD_ENV, RESERVED_ENV,
 };
 

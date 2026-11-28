@@ -1,6 +1,7 @@
 // Display math in a real chat window: the Fe–Fe3C lever-rule reply (formulas with "\text{ wt% C}" inside numbered list
 // items, 3- and 4-space indents, and one in a block quote) is typeset as MathML once Temml loads, never left as source.
 // Run hidden: LUMEN_TEST_BACKGROUND=1 node test/e2e/math-render.js
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const os = require('os');

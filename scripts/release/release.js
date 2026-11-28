@@ -26,7 +26,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
+const { spawnTree } = require('../test/proc-tree');
 const e2eLock = require('../test/e2e-lock');
 const {
   cutChangelog, changelogSection, readSuites, suiteFile, bumpVersion, deriveChecks, procsUnder,
@@ -172,7 +173,9 @@ function runStage(wt, stage, logFile, timeoutMs) {
     const fd = fs.openSync(logFile, 'a');
     fs.writeSync(fd, `\n=== ${new Date().toISOString()} ${stage.name}: ${stage.cmd} ${stage.args.join(' ')}\n`);
     const t0 = Date.now();
-    const child = spawn(stage.cmd, stage.args, { cwd: wt, env, stdio: ['ignore', fd, fd], detached: process.platform !== 'win32', windowsHide: true });
+    // Tracked (scripts/test/proc-tree.js): its whole tree is killed on the timeout below and when release.js exits, gets Ctrl+C or SIGTERM,
+    // so a stopped release leaves no suite's hidden Lumen running. Off Windows it leads its own process group.
+    const child = spawnTree(stage.cmd, stage.args, { cwd: wt, env, stdio: ['ignore', fd, fd] });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
     const finish = (code) => {

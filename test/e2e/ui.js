@@ -1,4 +1,5 @@
 // Address bar suggestions, inline completion, find-as-you-type, and address bar focus under stress.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

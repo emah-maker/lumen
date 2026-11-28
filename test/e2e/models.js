@@ -1,4 +1,5 @@
 // Model picker: each model gets a request shape it accepts, and a chat stays on one model.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

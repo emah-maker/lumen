@@ -1,5 +1,6 @@
 // Page alert()/confirm()/prompt(), the permission prompt and message boxes all draw Lumen's own
 // dialog overlay (features/dialogs.js) instead of a native OS box.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const assert = require('assert');
 const fs = require('fs');

@@ -4,6 +4,7 @@
 // iframe and a shadow-DOM component; plus a 1x1 tracking pixel, a hidden iframe and an iframe on a site
 // with AI off, none of which may be read. Checks the message's page context, read_page (full and
 // compact), find, read_tabs, wait_for, and clicking and typing inside the frames.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const path = require('path');

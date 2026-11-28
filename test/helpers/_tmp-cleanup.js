@@ -3,6 +3,9 @@
 // failed (process.exit) or threw. Without it a failing or interrupted run left them behind, and each profile's grok-home held
 // another hard link to the user's real ~/.grok/auth.json until NTFS's 1023-link limit broke Lumen's sign-in linking.
 // A killed suite (timeout) can't run this: scripts/test/test-tmp.js gives every suite its own TEMP folder and removes it afterwards.
+// It also installs the app reaper (_app-reaper.js): every Lumen this process launches is stopped when the process ends, even when it is
+// killed hard. That needs it required before playwright-core, which copies child_process's functions when it loads.
+require('./_app-reaper');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

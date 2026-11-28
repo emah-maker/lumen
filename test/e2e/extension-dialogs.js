@@ -1,6 +1,7 @@
 // An extension's content script calling alert()/confirm()/prompt() (1Password's "isn't linked to a login ... Click OK to
 // paste" confirm) draws Lumen's own dialog, named after the extension, instead of a grey native box (browser/extension-dialogs.js).
 // A page cannot ask in an extension's name: its own request without the extension's key is refused and shows nothing.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const assert = require('assert');
 const fs = require('fs');

@@ -7,6 +7,7 @@
 // plus the longest main-process stall (setImmediate gap) and the renderer's long tasks and long animation frames during the open.
 // The clock is the epoch (Date.now() in main; performance.timeOrigin + performance.now() in the page), the same on both sides.
 // Every Electron launch goes through playwright-core (hidden: LUMEN_TEST_BACKGROUND=1) on a throwaway profile.
+require('./_app-reaper'); // first: the Lumen this launches is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 const fs = require('fs');

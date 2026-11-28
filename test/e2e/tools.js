@@ -1,4 +1,5 @@
 // Exercises every agent tool against a local fixture page served over HTTP (no API calls).
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const fs = require('fs');

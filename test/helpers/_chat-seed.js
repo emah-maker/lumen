@@ -1,6 +1,7 @@
 // Shared by test/e2e/chat-tab-speed.js and scripts/measure/measure-chat-tabs.js: fills a throwaway profile with a realistic chat history
 // (long messages, Markdown, code blocks, a mermaid diagram), written through the app's own chat store and OS-keychain encryption.
 // Call seed(profile, opts) with no app running; it starts a hidden Electron on that profile, saves the chats and quits.
+require('./_app-reaper'); // first: the Lumen this launches is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

@@ -1,4 +1,5 @@
 // ADHD mode: the setting toggles the answer-style rules in the system prompt Claude receives.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const { openSettingsTab } = require('../helpers/settings-tab');
 const path = require('path');
