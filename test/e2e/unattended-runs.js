@@ -41,7 +41,6 @@ const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; 
     await ui.evaluate(() => document.getElementById('toggle-sidebar').click());
     await ui.waitForSelector('#prompt', { state: 'visible' });
     const awakeState = () => app.evaluate(() => global.__keepAwakeState?.() || null);
-    await app.evaluate(() => { global.__keepAwakeState = () => { const p = Object.keys(require.cache).find((k) => /features[\\/]keep-awake\.js$/.test(k)); return p ? require.cache[p].exports.state() : { held: 0, blocking: false, loaded: false }; }; });
     const running = () => ui.evaluate(() => document.getElementById('send').classList.contains('stop'));
     const send = async (text) => { await ui.fill('#prompt', text); await ui.press('#prompt', 'Enter'); };
 

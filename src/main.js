@@ -10408,6 +10408,7 @@ ipcMain.handle('usage:get', (_e, options) => usage.summary({ refresh: Boolean(op
 // Background tasks: jobs the AI does on its own in hidden tabs, on a schedule or watching a page
 // (features/background-runner.js). Kept out of the sidebar chat and the user's tabs.
 let routinesSoon = () => {}; // [widgets] the home page's Routines card looks again when a routine changes; set once the widgets exist
+if (TEST) global.__keepAwakeState = () => require('./features/keep-awake').state(); // (test/e2e/unattended-runs.js; loads it only when a test asks)
 const bgTasks = require('./features/background-runner').create({
   file: path.join(app.getPath('userData'), 'background-tasks.json'),
   keepAwake: (reason) => require('./features/keep-awake').hold(reason), // [unattended runs] no system sleep while a task works
