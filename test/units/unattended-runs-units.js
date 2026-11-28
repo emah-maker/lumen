@@ -4,7 +4,7 @@
 //  - agent.js claudeCodeTurn: Claude Code that its watchdog ended for going quiet is resumed in the same session (twice at most), instead of
 //    the message ending with "Press Retry";
 //  - agent.js loop(): a request that is still too long at half the room gets a quarter before the run gives up;
-//  - grok-build.js: "unlimited" Max steps is the API loop's safety ceiling, not 100 turns.
+//  - unlimited Max steps is unlimited: no 1000-step ceiling on the API loop, no 100-turn cap on Grok Build, no 60-step cap on background tasks.
 // No Electron, no network, no model.
 const keepAwake = require('../../src/features/keep-awake');
 
@@ -131,19 +131,24 @@ async function contextScales() {
   check('context: still too long at a quarter: the run ends with the error (no endless retry)', error2 && budgets.length === 3, `${J(budgets)} ${error2?.message}`);
 }
 
-function grokCap() {
+function noCeilings() {
   const gb = require('../../src/ai/grok-build');
-  const { SAFETY_CEILING } = require('../../src/ai/loop-guard');
+  const { RunBudget } = require('../../src/ai/loop-guard');
+  const bg = require('../../src/features/background-agents');
   const argv = gb.buildArgs({ promptFile: 'f', sessionId: 's', resume: false, systemPrompt: 'p', cwd: 'c', maxTurns: 0 });
-  check('grok: unlimited Max steps caps Grok Build at the API loop\'s safety ceiling, not 100 turns', argv[argv.indexOf('--max-turns') + 1] === String(SAFETY_CEILING) && gb.DEFAULT_MAX_TURNS === SAFETY_CEILING, argv.join(' '));
+  check('no ceiling: unlimited Max steps gives Grok Build a cap it never reaches (was 100 turns)', argv[argv.indexOf('--max-turns') + 1] === '1000000', argv.join(' '));
+  const free = new RunBudget();
+  check('no ceiling: an unlimited API run has no last step, at 1000 steps or 100000 (it used to wrap up at 1000)', !free.isFinal(999) && !free.isFinal(100000) && free.stepNote(998) === null, String(free.max));
+  check('no ceiling: an unlimited background task has no step cap (was 60), a chosen one is kept as chosen', bg.backgroundStepLimit(0) === 0 && bg.cliMaxTurns(0) === 0 && bg.backgroundStepLimit(500) === 500, '');
 }
+
 
 (async () => {
   keepAwakeUnits();
   await runHolds();
   await stallResume();
   await contextScales();
-  grokCap();
+  noCeilings();
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

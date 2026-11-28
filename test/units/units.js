@@ -983,7 +983,7 @@ check('model names that could read as a flag are refused', !validModel('--tools'
   check('trim: does not mutate its input, and small histories pass through', history[1].content[0].content === big && trimToolResults(history.slice(0, 3), { keep: 4 }) === history.slice(0, 3) || trimToolResults(history.slice(0, 3), { keep: 4 }).length === 3, '');
 
   {
-    const { RunBudget, stepLimit, turnLimitHit, WRAP_UP, LIMIT_NOTICE, SAFETY_CEILING } = require('../../src/ai/loop-guard');
+    const { RunBudget, stepLimit, turnLimitHit, WRAP_UP, LIMIT_NOTICE, UNLIMITED } = require('../../src/ai/loop-guard');
     const fin = new RunBudget({ limit: 60 });
     const notes = Array.from({ length: 60 }, (_, s) => fin.stepNote(s));
     check('budget: no note before 75% of a chosen limit', notes.slice(0, 44).every((n) => n === null), '');
@@ -991,8 +991,8 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     check('budget: quiet between the first warning and the last five', notes[45] === null && /5 steps left/.test(notes[54] || '') && /1 steps? left|FINAL STEP/.test(notes[58] || ''), JSON.stringify(notes.slice(44, 60)));
     check('budget: the step before the last says tools go off; the last step is final', /FINAL STEP NEXT/.test(notes[58] || '') && notes[59] === null && fin.isFinal(59) && !fin.isFinal(58), '');
     const free = new RunBudget();
-    check('budget: unlimited has no countdown, only the safety ceiling wrap-up', free.max === SAFETY_CEILING && Array.from({ length: 900 }, (_, s) => free.stepNote(s)).every((n) => n === null) && /FINAL STEP/.test(free.stepNote(SAFETY_CEILING - 2)) && free.isFinal(SAFETY_CEILING - 1), '');
-    check('budget: stepLimit accepts positive ints, everything else is unlimited', stepLimit(30) === 30 && stepLimit(0) === 0 && stepLimit(undefined) === 0 && stepLimit('60') === 0 && stepLimit(-4) === 0 && stepLimit(1.5) === 0 && stepLimit(99999) === SAFETY_CEILING, '');
+    check('budget: unlimited is unlimited: no countdown, no last step, no wrap-up for its length (a run that loops is still ended by the stall check)', free.max === UNLIMITED && !free.finite && Array.from({ length: 5000 }, (_, s) => free.stepNote(s)).every((n) => n === null) && !free.isFinal(999) && !free.isFinal(100000), '');
+    check('budget: stepLimit accepts positive ints as chosen, everything else is unlimited', stepLimit(30) === 30 && stepLimit(0) === 0 && stepLimit(undefined) === 0 && stepLimit('60') === 0 && stepLimit(-4) === 0 && stepLimit(1.5) === 0 && stepLimit(99999) === 99999, '');
     const sc = new RunBudget();
     const scriptNotes = [1, 2, 3, 4].map(() => { sc.countCall('run_script'); return sc.scriptNote(); });
     sc.countCall('click');
@@ -1014,7 +1014,7 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     const gbArgs = (maxTurns) => gb.buildArgs({ promptFile: 'f', sessionId: 's', resume: false, systemPrompt: 'p', cwd: 'c', maxTurns });
     const flag = (a) => a[a.indexOf('--max-turns') + 1];
     check('cli args: Claude Code has no cap when unlimited, the chosen cap otherwise', !ccArgs(0).includes('--max-turns') && flag(ccArgs(60)) === '60', '');
-    check('cli args: Grok always has a cap: the chosen one, else the API loop safety ceiling (1000: unlimited Max steps no longer stops a long task at 100 turns)', flag(gbArgs(120)) === '120' && flag(gbArgs(0)) === String(require('../../src/ai/loop-guard').SAFETY_CEILING) && flag(gbArgs(0)) === '1000' && !gb.ARGS_BASE.includes('--max-turns'), '');
+    check('cli args: Grok has the chosen cap, and with unlimited Max steps a cap it never reaches (it needs a number; 100 used to stop long tasks)', flag(gbArgs(120)) === '120' && flag(gbArgs(0)) === '1000000' && !gb.ARGS_BASE.includes('--max-turns'), '');
     const { DEFAULTS } = require('../../src/settings/settings-backend');
     check('setting: maxSteps defaults to unlimited', DEFAULTS.maxSteps === 0, '');
     check('setting: chats working at once has no limit by default (one per tab, features/tab-chats.js)', DEFAULTS.maxChatRuns === 0 && require('../../src/features/tab-chats').DEFAULT_MAX_RUNS === 0, '');
@@ -3138,7 +3138,7 @@ async function bgTaskRuns() {
   check('bg queue: running and waiting tasks hold slots', bg.planStarts([q('r', 'running', 0), q('w', 'waiting-approval', 0), q('a', 'queued', 1)], 2, NOW).length === 0 && bg.planStarts([q('r', 'running', 0), q('a', 'queued', 1), q('b', 'queued', 2)], 2, NOW).join() === 'a', '');
   check('bg queue: a task queued for later waits', bg.planStarts([q('a', 'queued', NOW + 5000)], 2, NOW).length === 0 && bg.planStarts([q('a', 'queued', NOW + 5000)], 2, NOW + 6000).length === 1, '');
   check('bg queue: settings clamp concurrency to 1-3', bg.normalizeSettings({ maxConcurrent: 9 }).maxConcurrent === 3 && bg.normalizeSettings({ maxConcurrent: 0 }).maxConcurrent === 1 && bg.normalizeSettings({}).maxConcurrent === 2 && bg.normalizeSettings({ timeoutMin: 45 }).timeoutMin === 30 && bg.normalizeSettings({ enabled: false }).enabled === false, '');
-  check('bg steps: the Max steps setting, or 60 when it is unlimited', bg.backgroundStepLimit(0) === 60 && bg.backgroundStepLimit(undefined) === 60 && bg.backgroundStepLimit(120) === 120, '');
+  check('bg steps: the Max steps setting as chosen, none (0) when it is unlimited', bg.backgroundStepLimit(0) === 0 && bg.backgroundStepLimit(undefined) === 0 && bg.backgroundStepLimit(120) === 120 && bg.backgroundStepLimit(5000) === 5000, '');
 
   // watching a page
   const page1 = 'Widget  \n Price: $10\nOut of stock';
@@ -3475,16 +3475,17 @@ async function bgCliRuns() {
   check('bg queue: two CLI runs (one waiting for an answer) fill the default two slots', bg.planStarts(mixed, 2, NOW + 10).length === 0 && bg.planStarts(mixed, 3, NOW + 10).join() === 'c' && bg.planStarts(mixed, 1, NOW + 10).length === 0, bg.planStarts(mixed, 3, NOW + 10).join());
   check('bg queue: a CLI task queues behind API tasks by age like any other', bg.planStarts([mk('x', 'claudecode:default', 'queued', 5), mk('y', 'claude-opus-5', 'queued', 4)], 1, NOW + 10).join() === 'y', '');
 
-  // --max-turns: the Max steps setting, or 60 when it is unlimited; a watch check's judge is short.
-  check('bg cli: --max-turns is the Max steps setting, 60 when unlimited, 8 for a watch check', bg.cliMaxTurns(0) === 60 && bg.cliMaxTurns(undefined) === 60 && bg.cliMaxTurns(25) === 25 && bg.cliMaxTurns(0, 'judge') === 8 && bg.cliMaxTurns(25, 'judge') === 8, '');
+  // --max-turns: the Max steps setting, none when it is unlimited; a watch check's judge is short.
+  check('bg cli: --max-turns is the Max steps setting, none (0) when unlimited, 8 for a watch check', bg.cliMaxTurns(0) === 0 && bg.cliMaxTurns(undefined) === 0 && bg.cliMaxTurns(25) === 25 && bg.cliMaxTurns(0, 'judge') === 8 && bg.cliMaxTurns(25, 'judge') === 8, '');
 
   // Claude Code's argv for a background run: the sidebar's lock-down, plus the turn cap and the picked model.
-  const cargv = cc.buildArgs({ mcpConfig: '/tmp/m.json', sessionId: 'sess-1', resume: false, systemPrompt: 'S', model: 'sonnet', maxTurns: bg.cliMaxTurns(0) });
+  const cargv = cc.buildArgs({ mcpConfig: '/tmp/m.json', sessionId: 'sess-1', resume: false, systemPrompt: 'S', model: 'sonnet', maxTurns: bg.cliMaxTurns(60) });
+  check('bg cli argv (claude): an unlimited task gets no --max-turns', !cc.buildArgs({ mcpConfig: '/tmp/m.json', sessionId: 'sess-1', resume: false, systemPrompt: 'S', model: 'sonnet', maxTurns: bg.cliMaxTurns(0) }).includes('--max-turns'), '');
   check('bg cli argv (claude): no built-in tools, only mcp__lumen, strict MCP config, dontAsk, its own session, no resume', cargv[cargv.indexOf('--tools') + 1] === '' && argAfter(cargv, '--allowedTools') === 'mcp__lumen' && cargv.includes('--strict-mcp-config') && argAfter(cargv, '--permission-mode') === 'dontAsk' && argAfter(cargv, '--session-id') === 'sess-1' && !cargv.includes('--resume'), cargv.join(' '));
   check('bg cli argv (claude): --max-turns 60 and --model from the pick', argAfter(cargv, '--max-turns') === '60' && argAfter(cargv, '--model') === 'sonnet' && !cc.buildArgs({ mcpConfig: 'x', sessionId: 's', systemPrompt: 'S', model: 'default', maxTurns: 60 }).includes('--model'), cargv.join(' '));
 
   // Grok Build's argv for a background run: the sidebar's, but a terminal command is denied, not allowed.
-  const gargs = { promptFile: '/tmp/p.json', sessionId: 'g-1', resume: false, systemPrompt: 'S', cwd: '/tmp/d', model: 'grok-4.7', maxTurns: bg.cliMaxTurns(0) };
+  const gargs = { promptFile: '/tmp/p.json', sessionId: 'g-1', resume: false, systemPrompt: 'S', cwd: '/tmp/d', model: 'grok-4.7', maxTurns: bg.cliMaxTurns(60) };
   const side = gb.buildArgs(gargs);
   const back = gb.buildArgs({ ...gargs, background: true });
   const allowed = (a) => a.flatMap((x, i) => (x === '--allow' ? [a[i + 1]] : []));
