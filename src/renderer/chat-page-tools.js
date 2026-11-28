@@ -211,7 +211,7 @@
     const users = messages.querySelectorAll('.msg.user');
     const last = users[users.length - 1];
     if (!last || !lastAsk) return;
-    for (let n = last.nextElementSibling; n; n = n.nextElementSibling) if (n.classList.contains('assistant') && n.classList.contains('msg') && n.textContent.trim()) return; // it answered: Continue is the way on
+    for (let n = last.nextElementSibling; n; n = n.nextElementSibling) if (n.classList.contains('assistant') && n.classList.contains('msg') && !n.classList.contains('reply-actions-only') && n.textContent.trim()) return; // it answered: Continue is the way on (the Regenerate row a reply-less turn ends with is not an answer: when the run's end beat this check, its "Regenerate" text hid Edit)
     const button = el('button', { type: 'button', className: 'btn notice-edit', textContent: tr('chatpage.editStopped', 'Edit message') });
     button.onclick = async () => {
       if (running || !lastAsk) return;

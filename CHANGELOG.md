@@ -11,6 +11,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
   - Checks that need the window focus, and the accessibility-mode check, now run on their own.
   - One fewer copy of Lumen runs while the unit tests are still going, which is when failures happened about twice as often.
   - A full run of every check turned up six more that raced under load (closing the only tab of a second window, the AI closing a torn-off tab, the first message in a new tab while another chat runs, a slide glide in a hidden window, a torn-off tab landing in its new window, and an overlay timing that counted the test's own setup); they now wait for what they check. The whole-task timing check now runs alone with the other timed ones, and the background-task check expects unlimited steps to mean no cap.
+- After Stop with no answer, Edit message now always shows; when the run ended a moment early it could be missing.
 
 ## 0.5.121 (2026-11-28)
 

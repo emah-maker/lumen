@@ -102,7 +102,8 @@ function create(deps) {
   const settingChanged = () => { probed = null; return sync({ enabled: enabledNow() || lightened || state.last !== null }); };
 
   deps.app.on('accessibility-support-changed', onChanged);
-  return { sync, onFocus, settingChanged, state, isLightened: () => lightened };
+  // forgetProbe: the next change probes again (tests: a screen reader that starts now, without waiting out RECHECK_MS).
+  return { sync, onFocus, settingChanged, state, isLightened: () => lightened, forgetProbe: () => { probed = null; } };
 }
 
 module.exports = { MODES, LIGHT, RECHECK_MS, decide, probeScreenReader, create, WIN_PROBE };
