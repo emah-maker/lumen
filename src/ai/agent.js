@@ -90,6 +90,7 @@ const idle = require('./idle-tracker'); // wait_for url / gone / network_idle
 const tabMarker = new Proxy({}, { get: (_t, k) => require('../renderer/tab-marker')[k] }); // [tab chips] [[tab:ID]] (tiny; loaded on first use, not at start-up: the module budget)
 const contentGuard = require('./content-guard'); // [content guard] what typing / Delete / scripts take out of an editor: card, undo, journal, verify_changes
 const { captureTab, captureJpeg } = require('../features/tab-capture');
+const yieldTurn = () => new Promise((resolve) => setImmediate(resolve)); // a turn of the event loop (input, frames, IPC) between two pieces of work
 const videoCapture = require('../features/video-capture'); // video_overview, video_frames
 const videoBudget = require('./video-budget');
 const tabChats = require('../features/tab-chats'); // [chat per tab] which tab a chat's tools act on
@@ -4523,6 +4524,10 @@ ${prompt}` : prompt), historyImages: [] };
     let wrap = null; // 'limit' | 'stalled': the next turn has tools off and must answer in text
 
     for (let step = 0; step < budget.max; step++) {
+      // A turn of the event loop before the request is built, and another before its tools run (below): the message's own preparation, the request
+      // and the first tool are each some 10-30 ms of the main process, and an answer that comes back at once (a local engine, a test's) chained them
+      // into one stall of 50 ms and more, typing and tab switches held up meanwhile (test/e2e/step-labels.js). Each turn costs well under 1 ms.
+      await yieldTurn();
       const finalTurn = Boolean(wrap) || budget.isFinal(step);
       const toolsOff = finalTurn || this.skillRun?.mode === 'no-tools'; // a skill in no-tools mode answers in text only
       const wrapReason = wrap || 'limit';
@@ -4649,6 +4654,7 @@ ${prompt}` : prompt), historyImages: [] };
       }
 
       const who = onClaude ? 'Claude' : providers.PROVIDERS[providers.splitModel(model).provider]?.label || 'The AI';
+      await yieldTurn(); // (see the top of the loop)
       // Gates run one at a time in order; consecutive read-only calls then run together (loop-guard.js).
       const outcomes = await runToolUses(toolUses, {
         gate: async (use) => {
