@@ -824,7 +824,7 @@ const errors = (log) => log.events.filter((e) => e.type === 'error');
     check('isContextError copes with nothing', isContextError(undefined) === false && isContextError(null) === false && isContextError('') === false, '');
     // agent.js needs Electron (not loadable here): it must use the shared matcher for fitContext's halving and its message.
     const agentSrc = require('fs').readFileSync(require('path').join(__dirname, '../../src/ai/agent.js'), 'utf8');
-    check('agent.js uses fallback.isContextError (no private regex)', /const isContextError = fallback\.isContextError;/.test(agentSrc) && /isContextError\(err\) && budgetScale === 1/.test(agentSrc) && /if \(isContextError\(err\)\) return \{ text: 'This chat has grown too long/.test(agentSrc), '');
+    check('agent.js uses fallback.isContextError (no private regex)', /const isContextError = fallback\.isContextError;/.test(agentSrc) && /isContextError\(err\) && budgetScale > CONTEXT_SCALES\.at\(-1\)/.test(agentSrc) && /if \(isContextError\(err\)\) return \{ text: 'This chat has grown too long/.test(agentSrc), '');
   }
   // ---- a model this key may not use: the turn moves to another model of the same provider; the provider stays usable
   {

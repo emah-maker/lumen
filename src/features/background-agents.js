@@ -33,7 +33,6 @@ const canTransition = (from, to) => (TRANSITIONS[from] || []).includes(to);
 const DEFAULT_SETTINGS = { enabled: true, maxConcurrent: 2, notifications: true, notifyDone: true, timeoutMin: 30, approvalWaitMin: 60 };
 const TIMEOUT_CHOICES = [10, 30, 60, 120];
 const APPROVAL_WAIT_CHOICES = [15, 60, 240]; // minutes an unanswered card waits before the step is denied
-const BACKGROUND_STEPS = 60; // Max steps per task when the setting is Unlimited: an unattended run always ends
 
 function normalizeSettings(raw) {
   const s = raw && typeof raw === 'object' ? raw : {};
@@ -50,8 +49,9 @@ function normalizeSettings(raw) {
   };
 }
 
-// The step limit a background run gets: the user's Max steps setting, or 60 when it is Unlimited.
-const backgroundStepLimit = (setting) => (Number.isInteger(setting) && setting > 0 ? Math.min(setting, 1000) : BACKGROUND_STEPS);
+// The step limit a background run gets: the user's Max steps setting, 0 (none) when it is Unlimited. [unattended runs] An unlimited task
+// runs until it is done (it used to stop at 60 steps); its working time is still bounded by Background tasks → time limit.
+const backgroundStepLimit = (setting) => (Number.isInteger(setting) && setting > 0 ? setting : 0);
 
 // ---- models and engines. A task runs on an API model, or on the user's own Claude Code / Grok Build CLI.
 
