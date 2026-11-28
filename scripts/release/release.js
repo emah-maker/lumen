@@ -749,8 +749,13 @@ async function main() {
   say('done', `Lumen ${version} released`);
 }
 
-main().catch((err) => {
-  if (err instanceof Stop) { console.error(`\nSTOP: ${err.message}\n(--resume continues from the last finished stage)`); process.exit(1); }
-  console.error(err.stack || err.message);
-  process.exit(1);
-});
+// Required as a module (a driver running the release's checks against a worktree of its own): runChecks and planChecks, nothing started.
+module.exports = { runChecks, planChecks };
+
+if (require.main === module) {
+  main().catch((err) => {
+    if (err instanceof Stop) { console.error(`\nSTOP: ${err.message}\n(--resume continues from the last finished stage)`); process.exit(1); }
+    console.error(err.stack || err.message);
+    process.exit(1);
+  });
+}
