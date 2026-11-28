@@ -134,7 +134,7 @@ process.stdin.on('data', async (d) => {
     global.__agent.getClient = () => ({ beta: { messages: { stream: (params) => {
       const users = params.messages.filter((m) => m.role === 'user');
       const lastAsk = [...users].reverse().find((m) => !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result')));
-      const asked = JSON.stringify(lastAsk?.content || '');
+      const asked = JSON.stringify(Array.isArray(lastAsk?.content) ? lastAsk.content.filter((b) => b.type === 'text') : lastAsk?.content || ''); // (the words only: a screenshot's base64 can hold "two" and pick the wrong script)
       const key = /final frame/.test(asked) ? 'endnav' : /four things/.test(asked) ? 'four' : /between tabs/.test(asked) ? 'tabs' : /mix the surfaces/.test(asked) ? 'mixed' : /the viewers/.test(asked) ? 'viewers' : /close the other tab/.test(asked) ? 'closing' : /read the site/.test(asked) ? 'reading' : /moving page in this tab/.test(asked) ? 'movingA' : /moving page/.test(asked) ? 'moving' : /still page/.test(asked) ? 'still' : /two/.test(asked) ? 'two' : /from the page/.test(asked) ? 'page' : /that other site/.test(asked) ? 'findNew' : 'find';
       const idx = users.length - 1 - users.indexOf(lastAsk);
       const step = scripts[key][Math.min(idx, scripts[key].length - 1)];
