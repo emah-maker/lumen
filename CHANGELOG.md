@@ -10,7 +10,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
   - Five checks slept a fixed time and looked once. They now wait for what they check: the address bar suggestions, the saved key switches, the usage popover, the restored tab strip, and the full-page chat finishing drawing.
   - Checks that need the window focus, and the accessibility-mode check, now run on their own.
   - One fewer copy of Lumen runs while the unit tests are still going, which is when failures happened about twice as often.
-  - A full run of every check turned up five more that raced under load (closing the only tab of a second window, the AI closing a torn-off tab, the first message in a new tab while another chat runs, a slide glide in a hidden window, and an overlay timing that counted the test's own setup); they now wait for what they check.
+  - A full run of every check turned up six more that raced under load (closing the only tab of a second window, the AI closing a torn-off tab, the first message in a new tab while another chat runs, a slide glide in a hidden window, a torn-off tab landing in its new window, and an overlay timing that counted the test's own setup); they now wait for what they check. The whole-task timing check now runs alone with the other timed ones, and the background-task check expects unlimited steps to mean no cap.
 
 ## 0.5.121 (2026-11-28)
 
