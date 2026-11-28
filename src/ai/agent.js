@@ -89,7 +89,7 @@ const pageDebug = require('./page-debug'); // get_console, get_network, handle_d
 const idle = require('./idle-tracker'); // wait_for url / gone / network_idle
 const tabMarker = new Proxy({}, { get: (_t, k) => require('../renderer/tab-marker')[k] }); // [tab chips] [[tab:ID]] (tiny; loaded on first use, not at start-up: the module budget)
 const contentGuard = require('./content-guard'); // [content guard] what typing / Delete / scripts take out of an editor: card, undo, journal, verify_changes
-const { captureTab } = require('../features/tab-capture');
+const { captureTab, captureJpeg } = require('../features/tab-capture');
 const videoCapture = require('../features/video-capture'); // video_overview, video_frames
 const videoBudget = require('./video-budget');
 const tabChats = require('../features/tab-chats'); // [chat per tab] which tab a chat's tools act on
@@ -3040,10 +3040,11 @@ class Agent {
     if (answer === 'always') { try { this.browser.shareFile?.(url); } catch { /* the chat still has it */ } }
     return { ...plan, ask: false };
   }
-  // The visible part of the tab, shrunk to a JPEG (the same capture the screenshot tool takes: it also works for a tab behind another).
+  // The visible part of the tab as a JPEG, drawn, scaled and encoded by the browser's own processes (captureJpeg, as the screenshot tool takes it: it also
+  // works for a tab behind another); captureTab and a resize here when that gives nothing.
   async screenCapture(tab) {
     const wc = tab.webContents;
-    return screenContext.capture(wc, { title: wc.getTitle(), url: this.shownUrl(wc.getURL()), capture: captureTab });
+    return screenContext.capture(wc, { title: wc.getTitle(), url: this.shownUrl(wc.getURL()), capture: captureTab, jpeg: captureJpeg });
   }
 
   // What the message carries for the plan: { blocks, image } (nothing when it did not fire); the chip event tells the sidebar.

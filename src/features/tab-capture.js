@@ -468,7 +468,9 @@ function jpegSize(base64) {
 }
 // Answers null when the protocol can't be used (the caller falls back to captureTab); throws NOT_DRAWN for a page that is not drawn (no fallback
 // would answer either).
-async function captureJpegNow(wc, { maxWidth, quality }) {
+// `maxEdge` (in place of maxWidth): the picture is the view's own device pixels, shrunk so its longer side is at most maxEdge (never enlarged), as
+// a capturePage() and a resize gave it (ai/screen-context.js); the answer's width and height are read from the JPEG itself.
+async function captureJpegNow(wc, { maxWidth, maxEdge = 0, quality }) {
   if (windowHidden(wc)) throw new NotDrawn();
   const dbg = wc.debugger;
   let attachedHere = false;
@@ -477,6 +479,7 @@ async function captureJpegNow(wc, { maxWidth, quality }) {
     const m = await inTime(wc, dbg.sendCommand('Page.getLayoutMetrics'));
     const v = m.cssVisualViewport;
     if (!(v?.clientWidth > 0 && v?.clientHeight > 0)) return null;
+    if (maxEdge > 0) return await edgeJpeg(wc, dbg, m, { maxEdge, quality });
     const scale = Math.min(maxWidth / v.clientWidth, 2); // (never magnified past 2x: a narrow view is not blown up to the full width)
     const width = Math.max(1, Math.round(v.clientWidth * scale));
     const height = Math.max(1, Math.round(v.clientHeight * scale));
@@ -496,6 +499,23 @@ async function captureJpegNow(wc, { maxWidth, quality }) {
   } finally {
     if (attachedHere) { try { dbg.detach(); } catch {} }
   }
+}
+// The maxEdge picture. Page.getLayoutMetrics gives the viewport in CSS px (cssVisualViewport) and in device px (visualViewport): their ratio is
+// the screen's scale times the zoom, what capturePage() would hand over. A page on screen: one screencast frame at the target size (the compositor
+// scales it, nothing on the main process). A view that is not drawn sends none in time: then the clip, whose relayout nobody sees (as above). A clip's
+// scale multiplies the device pixels (1440 CSS px at 150% with scale 0.726 is 1568 px), so it is k, not the CSS-to-picture ratio.
+async function edgeJpeg(wc, dbg, m, { maxEdge, quality }) {
+  const v = m.cssVisualViewport;
+  const dev = m.visualViewport?.clientWidth > 0 ? m.visualViewport.clientWidth / v.clientWidth : 1;
+  const k = Math.min(1, maxEdge / (Math.max(v.clientWidth, v.clientHeight) * dev));
+  const width = Math.max(1, Math.round(v.clientWidth * dev * k));
+  const height = Math.max(1, Math.round(v.clientHeight * dev * k));
+  const frame = await screencastFrame(wc, { quality, maxWidth: width, maxHeight: height, timeoutMs: 250 });
+  const size = frame ? jpegSize(frame) : null;
+  if (size && Math.max(size.width, size.height) <= maxEdge) return { data: frame, ...size };
+  const shot = await inTime(wc, shoot(wc, dbg, { format: 'jpeg', quality, fromSurface: true, optimizeForSpeed: true, clip: { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: k } }));
+  const got = shot?.data ? jpegSize(shot.data) : null;
+  return got && Math.max(got.width, got.height) <= maxEdge + 2 ? { data: shot.data, ...got } : null; // (bigger than asked: the caller's own resize instead)
 }
 
 module.exports = { viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };
