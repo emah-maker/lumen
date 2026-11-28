@@ -238,7 +238,7 @@ const fakeModel = (app, base) => app.evaluate((_e, b) => {
   const lone = await waitFor(() => app.evaluate((_e, w) => global.__windows.list().find((x) => x.windowId !== w && x.tabs.length === 1 && x.tabs[0].url.endsWith('/K-1'))?.windowId, mainWin));
   const loneTab = await app.evaluate((_e, w) => global.__windows.list().find((x) => x.windowId === w)?.tabs[0].id, lone);
   check('(set up) the AI\'s tab is alone in a window of its own', Boolean(lone), JSON.stringify(await app.evaluate(() => global.__windows.list().map((w) => w.tabs.length))));
-  await app.evaluate((_e, id) => { const tab = global.__aiTabs.tab(id); tab.userMoved = false; tab.openedBy = { runId: 4242, chatId: null, at: Date.now() }; }, loneTab);
+  await app.evaluate((_e, id) => { const tab = global.__aiTabs.tab(id); tab.userMoved = false; tab.openedBy = { runId: 4242, chatId: 'lone-window-run', at: Date.now() }; }, loneTab); // (a chat of the run's own: a sidebar read in the new window during the close's page round trip binds its front tab to the open chat, and with no chat of the run's own any non-empty chat counts as holding the tab)
   const lastClose = await app.evaluate((_e, id) => { global.__tabChats.bindings.unbindTab(id); return global.__aiTabs.close({ runId: 4242 }); }, loneTab); // (the chat it came with lets go of it: a window with no chat of its own)
   check('(set up) its tab closed', lastClose.closed === 1, JSON.stringify(lastClose));
   const loneAfter = await waitFor(() => app.evaluate((_e, w) => { const win = global.__windows.list().find((x) => x.windowId === w); return win && win.tabs.length === 1 && win.tabs[0].id !== undefined && win; }, lone), 6000);

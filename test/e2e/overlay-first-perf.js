@@ -26,28 +26,30 @@ const check = (name, ok, detail = '') => { if (!ok) failures++; console.log(`${o
     const ui = await app.firstWindow();
     await ui.waitForSelector('.tab');
     await sleep(6000); // the window's start-up work is over
+    // Timed from the UI's call (the clock starts in the page that asks, not before the test's own setup round trip) to two frames after the
+    // overlay drew the items. Date.now() is the same clock in every process.
     const suggest = async () => {
-      const t0 = Date.now();
       await app.evaluate(({ BrowserWindow }) => {
         const w = BrowserWindow.fromId(global.__windows.list()[0].windowId);
         const v = w.contentView.children.find((c) => c.webContents && /suggest\.html/.test(c.webContents.getURL()));
         global.__ovlP = v.webContents.executeJavaScript(`new Promise((res) => { window.__ovlRes = res; if (!window.__ovlInst) { window.__ovlInst = 1; window.suggest.onItems(() => requestAnimationFrame(() => requestAnimationFrame(() => window.__ovlRes(Date.now())))); } })`);
       });
-      await ui.evaluate(() => window.browser.showSuggestions({ x: 100, y: 60, width: 600, height: 200 }, { items: [{ kind: 'search', title: 'abc', detail: 'x' }, { kind: 'history', title: 'def', detail: 'y' }], selected: 0, listId: 1 }));
+      const t0 = await ui.evaluate(() => { const t = Date.now(); window.browser.showSuggestions({ x: 100, y: 60, width: 600, height: 200 }, { items: [{ kind: 'search', title: 'abc', detail: 'x' }, { kind: 'history', title: 'def', detail: 'y' }], selected: 0, listId: 1 }); return t; });
       const t1 = await app.evaluate(() => global.__ovlP);
       await ui.evaluate(() => window.browser.hideSuggestions());
       await sleep(600);
       return t1 - t0;
     };
     const panel = async () => {
-      const t0 = Date.now();
-      const t1 = await app.evaluate(() => {
+      const ms = await app.evaluate(async () => {
+        const t0 = Date.now(); // (main's call: the same start as the dropdown's, without the test's round trip)
         global.__downloads.show({ right: 900, bottom: 80 });
-        return global.__downloads.panel().executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Date.now()))))');
+        const t1 = await global.__downloads.panel().executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Date.now()))))');
+        return t1 - t0;
       });
       await app.evaluate(() => global.__downloads.hide());
       await sleep(600);
-      return t1 - t0;
+      return ms;
     };
 
     const s1 = await suggest();

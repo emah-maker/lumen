@@ -51,7 +51,8 @@ const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 
     const after = (await wins()).find((w) => w.id === w2.id);
     check('the AI closing a window\'s only tab (close_tab) keeps the window, with a fresh tab', (await wins()).length === total && after && after.tabs.length === 1 && after.tabs[0] !== lone, JSON.stringify(await wins()));
     const lone2 = after.tabs[0];
-    await app.evaluate((_e, id) => { global.__agent.browser.closeTab(id); }, lone2);
+    await app.evaluate((_e, [wid, id]) => { global.__windows.inWindow(wid, () => global.__agent.browser.closeTab(id)); }, [w2.id, lone2]); // (closeTab acts on the current window's tabs, as a run's call does in the run's window: called bare it hit window 1 whenever that was current, and closed nothing)
+    await waitFor(async () => !(await wins()).find((w) => w.id === w2.id)?.tabs.includes(lone2));
     await sleep(800);
     const after2 = (await wins()).find((w) => w.id === w2.id);
     check('code closing a window\'s only tab keeps the window too', (await wins()).length === total && after2 && after2.tabs.length === 1 && after2.tabs[0] !== lone2, JSON.stringify(await wins()));
