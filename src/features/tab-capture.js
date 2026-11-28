@@ -9,6 +9,15 @@
 let nativeImage_ = null;
 const nativeImage = () => (nativeImage_ ||= require('electron').nativeImage);
 
+// Every capturePage() here is taken as a hidden capturer (stayHidden). Electron's default counts as a visible capture of the page, and a page that
+// asks for full screen while one is in flight (a video's fullscreen button pressed while the page-size check below reads its corner, or a thumbnail
+// is taken) goes "full screen within the tab" at the capture's size: Chromium's FullscreenController does that for a tab being shared. The
+// 2x2 corner read left a video drawn at 2x2 px in a full-screen window until the capture let go (test/e2e/fullscreen-speed.js). A hidden capturer
+// still has the page painted for the capture (Chromium's own DevTools screenshot takes one for that), and the page is not told it is shown.
+// main.js (snapshotFor, view:freeze, view:warm) and features/screenshot.js take theirs the same way.
+const WHOLE_VIEW = { x: 0, y: 0, width: 0, height: 0 }; // (an empty rect: the whole view)
+const capturePage = (wc, rect = null) => wc.capturePage(rect || WHOLE_VIEW, { stayHidden: true });
+
 // Page.captureScreenshot's clip is in CSS pixels; a crop in view pixels maps back through the zoom.
 function cssClip(rect, zoom) {
   const z = zoom > 0 ? zoom : 1;
@@ -108,7 +117,7 @@ async function viaDevToolsNow(wc, rect) {
 async function captureTab(wc, rect = null) {
   if (windowHidden(wc)) throw new NotDrawn();
   let image = null;
-  try { image = await inTime(wc, rect ? wc.capturePage(rect) : wc.capturePage()); } catch (err) { if (err?.notDrawn) throw err; } // (the other way would wait just as long)
+  try { image = await inTime(wc, capturePage(wc, rect)); } catch (err) { if (err?.notDrawn) throw err; } // (the other way would wait just as long)
   if (image && !image.isEmpty()) return image;
   let fallback = null;
   try { fallback = await viaDevTools(wc, rect); } catch (err) { if (err?.notDrawn) throw err; }
@@ -363,7 +372,7 @@ function layoutMismatch(inner, bounds, zoom = 1) {
 async function surfaceSmaller(view) {
   const b = view.getBounds();
   try {
-    const image = await view.webContents.capturePage({ x: Math.max(0, b.width - 2), y: Math.max(0, b.height - 2), width: 2, height: 2 });
+    const image = await capturePage(view.webContents, { x: Math.max(0, b.width - 2), y: Math.max(0, b.height - 2), width: 2, height: 2 });
     return image.isEmpty();
   } catch { return true; } // (a rect outside the drawn surface: refused)
 }
@@ -513,4 +522,4 @@ function edgeSize(m, maxEdge) {
   return { k, width: Math.max(1, Math.round(v.clientWidth * dev * k)), height: Math.max(1, Math.round(v.clientHeight * dev * k)) };
 }
 
-module.exports = { viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };
+module.exports = { capturePage, viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };

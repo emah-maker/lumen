@@ -8584,10 +8584,13 @@ const cardCall = (fn, ...args) => {
 // The page snapshot for the card, taken when a tab is first pulled towards the edge ('tab:dragprep'), so
 // the card shows the page from its first frame instead of an empty panel that fills in a moment later.
 let prepShot = null; // { tabId, src, at }
+// A capture of a tab's page is taken as a hidden capturer (stayHidden): a visible one makes a page that asks for full screen meanwhile go full screen
+// within its tab at the capture's size (features/tab-capture.js capturePage says more; test/e2e/fullscreen-speed.js).
+const capturePageQuiet = (wc) => wc.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true });
 function snapshotFor(tab) {
   if (!alive(tab) || gpuHealth?.calmActive() || graphicsMode.software()) return Promise.resolve(null); // ([gpu health] no capture while the GPU recovers; [software mode] a capture is a CPU readback)
   const scale = Math.max(1, ...screen.getAllDisplays().map((x) => x.scaleFactor || 1)); // sharp on any display it is dragged to
-  return tab.view.webContents.capturePage().then((image) => {
+  return capturePageQuiet(tab.view.webContents).then((image) => {
     if (image.isEmpty()) return null;
     return `data:image/jpeg;base64,${image.resize({ width: Math.round(CARD_WIDTH * scale), quality: 'good' }).toJPEG(82).toString('base64')}`;
   }).catch(() => null);
@@ -11621,7 +11624,7 @@ ipcMain.handle('view:freeze', async (_e, cssSize) => {
   const seq = ++freezeCounter;
   freezeSeq.set(rec, seq);
   try {
-    const image = await wc.capturePage();
+    const image = await capturePageQuiet(wc);
     await new Promise((r) => setImmediate(r)); // (the capture's own hand-over to main is a task of its own; the work on it starts in the next one)
     if (image.isEmpty() || freezeSeq.get(rec) !== seq || !rcAlive(rec)) return null; // thawed meanwhile
     // The live view stays where it is until the UI has the snapshot on screen (view:frozen below). Hiding it here, before the image
@@ -11647,7 +11650,7 @@ ipcMain.handle('view:warm', async (e) => {
   const wc = activeTab()?.webContents;
   if (!wc) return false;
   try {
-    const image = await wc.capturePage(); // full size: the first full readback is the slow one
+    const image = await capturePageQuiet(wc); // full size: the first full readback is the slow one
     // The first resize, bitmap copy and JPEG encode of a capture this size are cold (about twice a warm one): done now, a task each, so the first
     // freeze a user sees (the Ctrl+Shift+F picker, the sidebar) is as short as the rest.
     const { width, height } = image.getSize();
