@@ -346,6 +346,7 @@ async function search(agent, wc, id, want, { scroll = true, waitMs = 3000 } = {}
     let s = await run('top', target, exactOnly);
     for (let i = 0; s && i < 400; i++) {
       seen.push(...s.options);
+      if (process.env.LUMEN_DEBUG_SELECT) require('fs').appendFileSync(process.env.LUMEN_DEBUG_SELECT, JSON.stringify({ i, target, exactOnly, first: s.options[0], last: s.options.at(-1), n: s.options.length, atEnd: s.atEnd, match: s.match }) + String.fromCharCode(10)); // DEBUG-REMOVE
       if (s.match || s.atEnd) break;
       agent.stopCheck?.();
       s = await run('next', target, exactOnly);
@@ -434,7 +435,7 @@ async function clickOption(agent, wc, text, runScript) {
   if (!box) return null;
   const found = await search(agent, wc, box, text, { scroll: true, waitMs: 1000 });
   if (!found.match) return null;
-  await agent.execute('click', { element_id: found.match.id });
+  try { await agent.execute('click', { element_id: found.match.id }); } catch (err) { if (process.env.LUMEN_DEBUG_SELECT) require('fs').appendFileSync(process.env.LUMEN_DEBUG_SELECT, `CLICK FAILED ${err.message}` + String.fromCharCode(10)); throw err; } // DEBUG-REMOVE
   return `Clicked the option "${found.match.text}" in the open list.`;
 }
 

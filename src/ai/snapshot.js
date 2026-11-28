@@ -313,7 +313,11 @@ function findMatches(opts) {
     const from = Math.max(0, at - 100);
     const snippet = `${from > 0 ? '…' : ''}${text.slice(from, from + 260)}${from + 260 < text.length ? '…' : ''}`;
     const refs = [...block.querySelectorAll('*')].map((el) => idOf.get(el)).filter(Boolean).slice(0, 4);
-    texts.push(`"${snippet}"${refs.length ? ` refs: ${refs.map((r) => `[${r}]`).join(' ')}` : ''}`);
+    // [browser control] text with no control in it (a list item, a card, a column heading) gets an id of its own, so drag, hover and click
+    // can name it: it joins the registry as any element does.
+    let own = '';
+    if (!refs.length && window.__claudeEls && !block.closest('[data-lumen-ui]')) { reg.push({ el: block, chain: [], label: text.slice(0, 80), pinned: true }); idOf.set(block, reg.length + base); own = `[${reg.length + base}] `; }
+    texts.push(`${own}"${snippet}"${refs.length ? ` refs: ${refs.map((r) => `[${r}]`).join(' ')}` : ''}`);
   }
   // Mix both kinds so neither crowds out the other.
   const half = Math.ceil(opts.max / 2);
@@ -657,7 +661,7 @@ function registryScript(scripts, { reuse = false, ...opts } = {}) {
     registry.forEach((entry) => { entry.label = accessibleName(entry.el).slice(0, 80); });
     return { totalElements: registry.length };
   })()`;
-    registryCache.set(key, { src, script, built: `(() => { const out = ${script}; ${REGISTRY_ARM}; return out; })()`, reused: `(() => { ${REGISTRY_FRESH} const out = ${script}; ${REGISTRY_ARM}; return out; })()` });
+    registryCache.set(key, { src, script, built: `(() => { const out = ${script}; ${REGISTRY_ARM}; ${scripts.CHANGE_WATCH_ARM || ''} return out; })()`, reused: `(() => { ${scripts.CHANGE_WATCH_ARM || ''} ${REGISTRY_FRESH} const out = ${script}; ${REGISTRY_ARM}; return out; })()` }); // ([browser control] the change watch is armed with every build: agent.js pageChanging)
   }
   return registryCache.get(key)[reuse ? 'reused' : 'built'];
 }

@@ -3286,6 +3286,10 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
   if (openedBy && !curRec?.agent) manners.markOpened(tab, openedBy); // [ai manners] a tab the AI opened (an agent's own window is not marked: nothing there is the user's, so nothing is hidden or closed for them)
   if (curRec?.agent) tab.muted = true; // [agent window] no sound from the agent's window unless the user unmutes a tab
   tabs.push(tab);
+  // [browser control] A view made here (no spare, warm or adopted one) is laid out at a tab's size, as those are: a tab opened behind the
+  // front one (the AI's own tabs) is sized by layout() only when it is shown, and at 0×0 its page could not scroll, be captured, or take a
+  // click at a point, and lazy content never loaded.
+  if (!adopted && !spare && !chatSpare && !warm) { try { view.setBounds({ x: 0, y: 0, ...(withWindow(curRec, () => ({ width: contentBounds.width, height: contentBounds.height })) || { width: 1200, height: 800 }) }); } catch { /* sized by layout() */ } }
   win.contentView.addChildView(view);
   view.setVisible(false);
   const wc = wireView(tab, url, history, { loaded: Boolean(adopted || spare || chatSpare) }); // `history`: Duplicate's copy of back/forward
@@ -3346,7 +3350,11 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   wc.setWindowOpenHandler(({ url: target, disposition }) => {
     if (!popupLimit.allow()) return { action: 'deny' };
     if (tab.aiLock) return { action: 'deny' }; // [signed-in sites] no popups while the AI reads it as the user
-    if (agentContents.has(wc) && disposition === 'new-window') return { action: 'deny' }; // [agent window] a popup window would come up in front of the user
+    // [browser control] A popup window a page opens while the AI works in it (a picker, a payment or sign-in step) becomes a background tab of the
+    // same window, keeping window.opener so it can report back: a window would come up in front of the user (and an agent window's was
+    // refused, so the page's window.open got nothing), and the AI could not reach it. The click's result names the tab (agent.js openedTabs).
+    const aiSide = agentContents.has(wc) || manners.isAiTab(tab) || Boolean(tab.aiActing); // (aiActing: the AI's click in the user's own tab)
+    if (aiSide && disposition === 'new-window') disposition = 'background-tab';
     const ownBlob = target.startsWith('blob:') && require('./features/pdf-repaint').isSameOriginBlob(target, wc.getURL()); // a blob the page itself made (a PDF it builds and opens), never another site's or blob:null
     if (!(isWebUrl(target) || ownBlob || target === 'about:blank' || target.startsWith('chrome-extension://'))) return { action: 'deny' };
     // An extension's pages open only from that same extension: a web page could otherwise open any

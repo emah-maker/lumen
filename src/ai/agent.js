@@ -357,7 +357,7 @@ const TOOLS = [
   },
   {
     name: 'type_text',
-    description: 'Set an input or <select> (by option label); dates as 2026-03-14. press_enter submits.',
+    description: 'Type into [id] or the focused field; <select>: option label; date 2026-03-14; press_enter submits.',
     input_schema: {
       type: 'object',
       properties: {
@@ -365,7 +365,7 @@ const TOOLS = [
         text: { type: 'string' },
         press_enter: { type: 'boolean' },
       },
-      required: ['element_id', 'text'],
+      required: ['text'],
     },
   },
   {
@@ -1541,6 +1541,19 @@ const CONTEXT_SCALES = [0.5, 0.25];
 // [unattended runs] claudeCodeTurn: Claude Code that its watchdog ended for going quiet mid-task is resumed this many times by itself.
 const STALL_RESUMES = 2;
 const STALL_RESUME_PROMPT = 'Lumen restarted you because you produced no output for a while. Continue the task where you left off: check what is already done (the page, the files) before repeating any step, and do not redo actions that already took effect.';
+// [browser control] A click or field target not on the page yet is looked for again while the page is still changing (resolveTarget):
+// for at most TARGET_WAIT_MS, and not at all once the page has been still for TARGET_QUIET_MS. A covered or disabled target gets
+// COVER_WAIT_MS for the cover to go (a "Saving…" veil, a toast) or the control to turn on (a check still running).
+const disabledText = (label, mode = 'click') => `${quote(label)} is on the page but disabled, so it can't be ${mode === 'field' ? 'filled' : 'clicked'} yet. Do what enables it first (a checkbox, a required field, a choice), then try again; don't work around it.`;
+const captchaText = (kind) => `NOTE: this page shows a CAPTCHA (${kind}). Don't try to solve or get around it: stop and tell the user (they can solve it in the tab), or use another source.`;
+// fill_form: a label that names several fields equally well (billing and shipping "Street"): which one was filled, and how to pick another.
+const twinNote = (found, label) => (!found?.twins ? '' : ` (${found.twins + 1} fields are named ${quote(label)}; this one${found.group ? ` is in ${quote(found.group)}` : ' is the first'}. To pick another, name its group${found.otherGroup ? `, e.g. "${found.otherGroup} ${label}"` : ''}.)`);
+// What one run is, across its calls: a sidebar or engine run's chat, an outside agent's session (each of its calls has a scope of its own).
+const runKey = (scope, agent) => scope?.chat || scope?.heldOwner || scope || agent;
+const actEnded = new WeakMap(); // run (runKey) -> when its last acting call ended: resolveTarget waits for a late target only right after one
+const TARGET_WAIT_MS = 3000;
+const TARGET_QUIET_MS = 600;
+const COVER_WAIT_MS = 1500;
 const CLICK_DOWNLOAD_MS = 100; // executeGuarded: how long after a click that loaded nothing a download it made (a blob link) is looked for
 const CLICK_LAND_MS = 400; // verifiedClick: how long a click's first mouse event may take to reach the page before it counts as dropped
 
@@ -5608,6 +5621,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (name === 'list_files') return `Looking in ${deviceAccess.shown(deviceAccess.resolvePath(input.folder || 'desktop', this.deviceOpts()), this.deviceOpts())}`;
       if (name === 'clipboard') return input.action === 'write' ? 'Copying text to the clipboard' : 'Reading the clipboard';
       if (name !== 'click' && name !== 'type_text') return null;
+      if (name === 'type_text' && input.element_id == null) return `Typing ${quote(input.text, 30)} into the focused field`;
       const wc = this.taskTab()?.webContents;
       const info = wc ? await this.elementRun(wc, input.element_id, scripts.labelOf, { timeoutMs: 1000 }) : null;
       const target = info?.label ? quote(info.label) : `element ${input.element_id}`;
@@ -5621,6 +5635,7 @@ ${prompt}` : prompt), historyImages: [] };
 
   // Maps visible text or a label to an element id, reading the page first if needed.
   async resolveTarget(wc, text, mode, refresh = true) {
+    (taskScope.getStore() || this).lastResolve = null; // (what matched: fill_form's twin note, per run)
     let found = await this.findTargetAll(wc, text, mode);
     if (found.error && refresh) {
       await this.refreshRegistry(wc);
@@ -5636,8 +5651,188 @@ ${prompt}` : prompt), historyImages: [] };
         found = await this.findTargetAll(wc, text, mode);
       }
     }
-    if (found.error) throw new Error(`Nothing on the page matches ${quote(text)}. Call read_page to see what is there.`);
+    if (found.error) found = (await this.waitForTarget(wc, text, mode)) || found; // [browser control] the page is still drawing it
+    if (found.error) { // a control that matches but is disabled (left out of the registry): a moment to turn on, else say so
+      const disabled = await runScript(wc, scripts.disabledMatch(text), 3000).catch(() => null);
+      if (disabled) {
+        for (const until = Date.now() + COVER_WAIT_MS; found.error && Date.now() < until && (await this.pageChanging(wc));) { this.stopCheck(); await sleep(150); await this.refreshRegistry(wc); found = await this.findTargetAll(wc, text, mode); }
+        if (found.error) throw new Error(disabledText(disabled, mode));
+      }
+    }
+    if (found.error && mode === 'click') { // a link in a closed hover menu: hover its trigger, then look again
+      const at = await runScript(wc, scripts.menuTrigger(text), 3000).catch(() => null);
+      if (at) {
+        const zoom = wc.getZoomFactor();
+        if (this.taskTabInFront()) manners.agentInput(wc, () => wc.sendInputEvent({ type: 'mouseMove', x: Math.round(at.x * zoom), y: Math.round(at.y * zoom) }));
+        else await this.backgroundHover(wc, at.x, at.y);
+        await quietWait(wc, 80, 300, 50);
+        await this.refreshRegistry(wc);
+        found = await this.findTargetAll(wc, text, mode);
+      }
+    }
+    if (found.error && mode === 'click') { // text on something that is not a button or link (a hint, a card): it still takes a click
+      const plain = await runScript(wc, scripts.plainTextTarget(text), 4000).catch(() => null);
+      if (plain) return plain.id;
+    }
+    if (found.error) throw new Error(await this.missMessage(wc, text, mode));
+    (taskScope.getStore() || this).lastResolve = found;
     return found.id;
+  }
+
+  // [browser control] A target that is not there yet, on a page that is still loading or drawing (a spinner, results fetched after
+  // typing, a route's view drawn late): looked for again as the page changes, for up to TARGET_WAIT_MS. A page that has been still for
+  // TARGET_QUIET_MS (and shows no loading marker), well after the last action, is taken at its word at once.
+  async waitForTarget(wc, text, mode) {
+    const began = Date.now();
+    for (let round = 0; Date.now() - began < TARGET_WAIT_MS; round++) {
+      this.stopCheck();
+      if (!(await this.pageChanging(wc))) return null;
+      await sleep(round ? 150 : 60);
+      if (wc.isDestroyed()) return null;
+      await this.refreshRegistry(wc);
+      const found = await this.findTargetAll(wc, text, mode);
+      if (!found.error) return found;
+    }
+    return null;
+  }
+
+  // [browser control] Before a click on an element: one that is disabled gets COVER_WAIT_MS to turn on (a check still running), else the
+  // click is refused as disabled. One under something else gets the same time for that to go (a "Saving…" veil, a toast); if it stays and
+  // is a dialog, or a layer over most of the window (a consent wall), the click is refused, naming it and its buttons: a user could not
+  // click there either, and a click through it would claim a success the page never gave. Anything else on top (a small badge, a label
+  // drawn over the control) gets the direct DOM click as before, and the result says so. { target, note }
+  async clickReady(wc, id, target) {
+    if (frames.decodeId(id)) return { target, note: '' }; // (a frame's element: its covered flag also means "outside its frame's box")
+    // (a dialog or a consent banner does not go away by itself: no wait for it; a veil, a toast or a control still turning on gets one)
+    const first = target.covered ? await runScript(wc, scripts.coverOf(id), 3000).catch(() => null) : null;
+    const lasting = Boolean(first && (first.dialog || first.modal));
+    for (const until = Date.now() + COVER_WAIT_MS; (target.disabled || (target.covered && !lasting)) && Date.now() < until;) {
+      this.stopCheck();
+      if (target.disabled && !target.covered && !(await this.pageChanging(wc))) break; // a still page will not turn it on (a veil gets its time: it goes by a timer)
+      await sleep(150);
+      target = (await this.locateElement(wc, id)) || target;
+    }
+    if (target.disabled) throw new Error(disabledText(target.label || `element ${id}`));
+    if (!target.covered) return { target, note: '' };
+    const cover = lasting ? first : await runScript(wc, scripts.coverOf(id), 3000).catch(() => null);
+    if (!cover) return { target: { ...target, covered: false }, note: '' };
+    const what = `${cover.dialog || cover.modal ? 'the dialog' : 'a layer over the page'} ${quote(cover.label || cover.tag)}`;
+    if (cover.modal || cover.dialog || cover.big) {
+      const consent = /cookie|consent|privacy|gdpr/i.test(`${cover.label} ${cover.buttons.join(' ')}`);
+      throw new Error(`Element ${id} (${target.tag} ${quote(target.label || '')}) is covered by ${what}${cover.buttons.length ? `, with buttons ${cover.buttons.map((b) => quote(b)).join(', ')}` : ''}: a user could not click it now, so it was not clicked. Close or answer that first${consent ? ' (a cookie or consent banner: pick the choice that rejects non-essential cookies unless the user said otherwise)' : ''}, then click again.`);
+    }
+    return { target, note: ` (It was under ${what}, so it got a direct click.)` };
+  }
+
+  // [browser control] What an action left that the model must know, in one line each: fields the page now marks invalid (with its messages),
+  // a CAPTCHA, a new tab the page opened. '' when none.
+  async afterAct(wc, urlBefore, { tabsBefore = null } = {}) {
+    if (wc.isDestroyed()) return '';
+    const bits = [];
+    const [problems, captcha] = await Promise.all([
+      landedElsewhere(urlBefore, wc.getURL()) ? [] : runScript(wc, scripts.formProblems, 2000).catch(() => []),
+      runScript(wc, scripts.captchaProbe, 2000).catch(() => ''),
+    ]);
+    if (Array.isArray(problems) && problems.length) bits.push(`The page shows problems: ${problems.map((p) => (p.label ? `${quote(p.label)}: ${quote(p.message || 'invalid')}` : quote(p.message))).join('; ')}. Fix them and submit again.`);
+    if (captcha) bits.push(captchaText(captcha));
+    const opened = this.openedTabs(tabsBefore);
+    if (opened) bits.push(opened);
+    return bits.length ? `\n${bits.join('\n')}` : '';
+  }
+
+  // [browser control] type_text with no element_id: types into whatever has the keyboard focus (an editor that takes keys in an off-screen
+  // field, like Google Docs; a command palette a key opened; a field a click just focused). Refused, saying why, when nothing that takes
+  // text has the focus.
+  async typeFocused(wc, input, urlBefore) {
+    this.stopCheck();
+    await this.waitForUserTyping(wc);
+    const inFrame = await this.focusInFrame(wc);
+    const field = inFrame ? { frame: true } : await runScript(wc, scripts.focusedField, 3000).catch(() => null);
+    if (!field || field.none) throw new Error('Nothing on the page has the keyboard focus, so nothing was typed. Click the field first (or pass its element_id).');
+    if (!field.frame && !field.text) throw new Error(`The focus is on ${field.tag} ${quote(field.label || '')}, which takes no text, so nothing was typed. Click the field first (or pass its element_id).`);
+    if (field.disabled || field.readOnly) throw new Error(`The focused ${field.tag} ${quote(field.label || '')} is ${field.disabled ? 'disabled' : 'read-only'}, so nothing was typed.`);
+    if (inFrame) await manners.agentInputAsync(wc, () => frames.insertText(wc, input.text)); // (as type_text with an id does)
+    else await wc.insertText(input.text);
+    if (input.press_enter) {
+      if (inFrame) await manners.agentInputAsync(wc, () => frames.pressKey(wc, 'Enter'));
+      else this.pressKey(wc, 'Enter');
+      await settleAfterAction(wc);
+      return `Typed into the focused ${field.frame ? 'field in an embedded frame' : `${field.tag} ${quote(field.label || '')}`} and pressed Enter. Page is ${wc.getURL()}.${await this.afterAct(wc, urlBefore)}${await this.landedHead(wc, urlBefore, input)}`;
+    }
+    await settleAfterAction(wc, 2000);
+    return `Typed into the focused ${field.frame ? 'field in an embedded frame' : `${field.tag} ${quote(field.label || '')}`}.`;
+  }
+
+  // [browser control] fill_form on an ARIA slider (role="slider", no input to set): its own keys move it, Home/End for the ends, arrows
+  // for the rest, checked against aria-valuenow after each batch; the value it ends on is reported, never the one asked for.
+  async setSlider(wc, id, value) {
+    if (frames.decodeId(id)) throw new Error('That slider is in an embedded frame: drag it (drag from_id to_x), or use its arrow keys with press_key.');
+    const want = parseFloat(String(value).replace(/[^0-9.+-]/g, ''));
+    if (!Number.isFinite(want)) throw new Error(`A slider takes a number; ${quote(value)} is not one.`);
+    let s = await runScript(wc, scripts.sliderState(id, true));
+    if (!s || !Number.isFinite(s.now)) throw new Error('This slider does not say its value (no aria-valuenow): drag it, then check it with read_page.');
+    if (!s.focused) throw new Error('This slider does not take the keyboard focus: drag it (drag from_id to_x) instead.');
+    const target = Math.max(s.min, Math.min(s.max, want));
+    const press = (key, n = 1) => { for (let i = 0; i < n; i++) this.pressKey(wc, key); };
+    if (target === s.min) press('Home'); else if (target === s.max) press('End');
+    else {
+      let step = 0;
+      for (let round = 0; round < 6 && s.now !== target; round++) {
+        this.stopCheck();
+        const up = target > s.now;
+        const before = s.now;
+        const n = step ? Math.max(1, Math.min(200, Math.round(Math.abs(target - s.now) / step))) : 1;
+        press(up ? 'ArrowRight' : 'ArrowLeft', n);
+        await sleep(30);
+        s = await runScript(wc, scripts.sliderState(id));
+        if (!s || s.now === before) break; // the keys do nothing here
+        step = Math.abs(s.now - before) / n;
+        if ((up && s.now > target) || (!up && s.now < target)) { if (Math.abs(s.now - target) < step) break; } // the nearest step it has
+      }
+    }
+    await sleep(30);
+    s = await runScript(wc, scripts.sliderState(id));
+    const shown = s?.text ? `${s.now} (${s.text})` : String(s?.now);
+    if (!s || !Number.isFinite(s.now)) throw new Error('The slider stopped reporting its value.');
+    if (Math.abs(s.now - target) > Math.max(1e-9, Math.abs(s.max - s.min) / 100) && s.now !== target) return `set to ${shown}, the nearest it would go to ${target}`;
+    return `set to ${shown}`;
+  }
+
+  // [browser control] The page closed its own tab on the AI's click (a popup that finished: a colour picker, a sign-in or payment window
+  // that reports back and closes): that is the click working, not the task's tab lost. The task goes back to the tab it switched from, if
+  // it is still open, else on in the tab in front.
+  closedItself(id, target) {
+    const sc = taskScope.getStore();
+    let back = null;
+    try { back = sc?.prevTabId != null && this.browser.listTabs().some((t) => t.id === sc.prevTabId) ? sc.prevTabId : null; } catch { back = null; }
+    this.pinTab(back);
+    return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}). The page then closed its own tab (a popup that finished)${back != null ? `; the task is back in tab ${back}` : '; the task carries on in the tab in front'}. Read it to see the result.`;
+  }
+
+  // [browser control] Tabs the page opened during an action (a target=_blank link, window.open): '' or a line naming them.
+  tabIds() { try { return new Set(this.browser.listTabs().map((t) => t.id)); } catch { return null; } }
+  openedTabs(before) {
+    if (!before) return '';
+    let fresh;
+    try { fresh = this.browser.listTabs().filter((t) => !before.has(t.id)); } catch { return ''; }
+    if (!fresh.length) return '';
+    return fresh.map((t) => `The page opened a new tab ${t.id}: ${agentUrl(t.url) || t.url || 'loading'}. To work in it: switch_tab ${t.id}.`).join('\n');
+  }
+
+  // [browser control] Is the page still changing: a loading marker shown, a DOM change in the last TARGET_QUIET_MS, or (the watch only just
+  // armed, so it can't tell) an action that ended under TARGET_QUIET_MS + 300 ms ago? (page-scripts.js changeWatch; armed with every registry build)
+  async pageChanging(wc) {
+    const state = await runScript(wc, scripts.changeWatch, 1500).catch(() => null);
+    if (!state) return false;
+    if (state.busy || state.quietMs < TARGET_QUIET_MS) return true;
+    return Boolean(state.fresh) && Date.now() - (actEnded.get(runKey(taskScope.getStore(), this)) || 0) < TARGET_QUIET_MS + 300;
+  }
+
+  // [browser control] What to tell the model when nothing matches: a matching control that is disabled, else the closest names there are.
+  async missMessage(wc, text, mode) {
+    const near = await runScript(wc, scripts.nearTargets(text, mode), 3000).catch(() => []);
+    const list = Array.isArray(near) && near.length ? ` Closest ${mode === 'field' ? 'fields' : 'controls'}: ${near.map((n) => `[${n.id}] ${quote(n.label)}`).join(', ')}.` : '';
+    return `Nothing on the page matches ${quote(text)}.${list} Use one of those (by text or id), or read_page mode:"compact" / find to see what is there.`;
   }
 
   // First click/type/script on a site in this chat asks the user with a card in the sidebar.
@@ -8087,7 +8282,7 @@ ${CLI_DESKTOP_RULE}`;
     const list = this.browser.downloadList?.();
     if (!Array.isArray(list)) return this.executeGuardedCore(name, input);
     const scope = taskScope.getStore();
-    const key = scope?.chat || scope || this;
+    const key = runKey(scope, this); // (an outside agent: its session, so a download is told once, not on every call)
     const t0 = Date.now();
     const acts = ACTING_TOOL_NAMES.has(name) || name === 'batch';
     if (scope && acts) scope.lastActAt = t0;
@@ -8105,7 +8300,7 @@ ${CLI_DESKTOP_RULE}`;
     const onCommit = () => { if (loaded) committed = true; }; // (did-navigate: the main frame only, never a same-document one)
     if (clicks) { try { wc = this.taskTab()?.webContents || null; if (wc && !wc.isDestroyed?.() && typeof wc.on === 'function') { wc.on('did-start-navigation', onLoad); wc.on('did-navigate', onCommit); } else wc = null; } catch { wc = null; } }
     let result;
-    try { result = await this.executeGuardedCore(name, input); } finally { if (wc && !wc.isDestroyed?.() && typeof wc.removeListener === 'function') { wc.removeListener('did-start-navigation', onLoad); wc.removeListener('did-navigate', onCommit); } }
+    try { result = await this.executeGuardedCore(name, input); } finally { if (acts) actEnded.set(key, Date.now()); if (wc && !wc.isDestroyed?.() && typeof wc.removeListener === 'function') { wc.removeListener('did-start-navigation', onLoad); wc.removeListener('did-navigate', onCommit); } }
     const lines = [];
     try {
       const stillLoading = Boolean(wc) && !wc.isDestroyed?.() && Boolean(wc.isLoading?.());
@@ -8124,7 +8319,7 @@ ${CLI_DESKTOP_RULE}`;
     const list = this.browser.downloadList?.();
     if (!Array.isArray(list)) throw new Error('Downloads are not available here.');
     const scope = taskScope.getStore();
-    const key = scope?.chat || scope || this;
+    const key = runKey(scope, this); // (an outside agent: its session, so a download is told once, not on every call)
     const seconds = Math.min(Math.max(input.seconds || 15, 1), 30);
     const began = Date.now();
     const deadline = began + seconds * 1000;
@@ -8242,7 +8437,7 @@ ${CLI_DESKTOP_RULE}`;
     }
     if (!entry) throw new Error(`"${String(input.read).slice(0, 120)}" is not in Lumen's download list. list_files folder:"downloads" shows what is.`);
     const scope = taskScope.getStore();
-    const key = scope?.chat || scope || this;
+    const key = runKey(scope, this); // (an outside agent: its session, so a download is told once, not on every call)
     const url = require('url').pathToFileURL(entry.path).href;
     if (this.browser.aiOff?.(url)) throw new Error('The user turned off AI for local files, so this file cannot be read.');
     if (!aiDownloads.isOwn(key, entry) && !this.fileShared(url, scope?.chat || undefined)) {
@@ -8392,6 +8587,8 @@ ${same}
         let loaded = `${kind === 'hash' ? 'Jumped to the #fragment on the same page (no reload needed)' : kind === 'reload' ? 'Same URL, reloaded' : 'Loaded'} ${wc.getURL()} — "${wc.getTitle()}"${captchaNote(wc.getURL())}`;
         const wall = await pageReading.landedWall(url, wc.getURL(), (code) => runScript(wc, code, 5000)).catch(() => ''); // sent to a sign-in page or a front page asking to sign in
         if (wall) loaded += `\n${wall}`;
+        const captcha = !captchaNote(wc.getURL()) && await runScript(wc, scripts.captchaProbe, 2000).catch(() => '');
+        if (captcha) loaded += `\n${captchaText(captcha)}`;
         if (input.wait_for) {
           try { await this.runTool('wait_for', { text: String(input.wait_for), seconds: 10 }); } catch (err) { if (this.signalAborted()) throw err; loaded += ` (${err.message})`; }
         }
@@ -8411,14 +8608,17 @@ ${same}
             throw err;
           }
         }
-        const target = await this.locateElement(wc, id);
+        let target = await this.locateElement(wc, id);
         if (!target) throw new Error(`No element with id ${id}: the page changed since ids were read. Call read_page mode:"compact" (or find) for fresh ids, or click by visible text.`);
+        const ready = await this.clickReady(wc, id, target); // [browser control] disabled, or under a veil, a dialog or a consent wall
+        target = ready.target;
         if (target.tag === 'select') { // [select boxes] a <select>'s list is a system popup the AI can't see: its options instead
           const note = await selectBoxes.nativeClickNote(this, wc, id).catch(() => null);
           if (note) { this.pointAt(wc, id, 'click'); return note; }
         }
         this.pointAt(wc, id, 'click'); // [agent cursors]
         const urlBefore = wc.getURL();
+        const tabsBefore = this.tabIds();
         const zoom = wc.getZoomFactor(); // page coordinates are CSS pixels; input events are view pixels
         const x = Math.round(target.x * zoom), y = Math.round(target.y * zoom);
         const since = Date.now(); // [fewer waits] what the click may have changed is counted from here (settleAfterAction)
@@ -8431,10 +8631,11 @@ ${same}
             if (!(await this.backgroundClick(wc, target.x, target.y))) await this.elementRun(wc, id, scripts.domClick);
           } else if (target.frame) await manners.agentInputAsync(wc, () => frames.mouseClick(wc, target.x, target.y)).catch(() => this.elementRun(wc, id, scripts.domClick));
           else if (!(await this.verifiedClick(wc, () => this.mouseClick(wc, x, y)))) await this.elementRun(wc, id, scripts.domClick); // never reached the page: page events
-        });
-        await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
+        }).catch((err) => { if (!wc.isDestroyed()) throw err; }); // (a page that closed its own tab on this click: below)
+        if (!wc.isDestroyed()) await settleAfterAction(wc, 8000, this.settleCheck(wc, since)).catch((err) => { if (!wc.isDestroyed()) throw err; });
+        if (wc.isDestroyed()) return this.closedItself(id, target);
         const moved = wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : '';
-        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${moved}${await this.landedHead(wc, urlBefore, input)}`;
+        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
@@ -8446,10 +8647,12 @@ ${same}
           this.stopCheck();
           try {
             const id = await this.resolveTarget(wc, label, 'field', reused); // (a kept registry is rebuilt on a miss)
+            const twin = twinNote((taskScope.getStore() || this).lastResolve, label);
             lastId = id;
             const picked = await selectBoxes.choose(this, wc, id, value, quote(label)); // [select boxes] a dropdown: its option by text
-            if (picked) { report.push(`${label}: ${picked}`); continue; }
+            if (picked) { report.push(`${label}: ${picked}${twin}`); continue; }
             const state = await this.elementRun(wc, id, scripts.toggleState);
+            if (state && state.type === 'slider') { report.push(`${label}: ${await this.setSlider(wc, id, value)}${twin}`); continue; } // [browser control] an ARIA slider: by its keys
             if (state && ['checkbox', 'switch'].includes(state.type)) {
               const want = /^(true|yes|on|checked|1)$/i.test(value.trim());
               if (want !== state.checked) await this.execute('click', { element_id: id });
@@ -8461,7 +8664,7 @@ ${same}
               report.push(`${label}: chose ${quote(value)}`);
             } else {
               const result = await this.execute('type_text', { element_id: id, text: value });
-              report.push(`${label}: ${result}`);
+              report.push(`${label}: ${result}${twin}`);
             }
           } catch (err) {
             if (this.signalAborted()) throw err; // Stop is not a failed field
@@ -8478,10 +8681,13 @@ ${same}
         if (input.submit && lastId !== null) {
           this.stopCheck(); // Stop never submits the form
           const urlBefore = wc.getURL();
+          const tabsBefore = this.tabIds();
+          await this.elementRun(wc, lastId, scripts.markTried, { missing: false }).catch(() => {}); // [browser control] the browser's own checks count too
           const submitted = await this.elementRun(wc, lastId, scripts.submitForm, { missing: false });
           if (!submitted) this.pressKey(wc, 'Enter');
           await settleAfterAction(wc);
-          report.push(`Submitted.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.` : ''}${await this.landedHead(wc, urlBefore, input)}`);
+          const after = await this.afterAct(wc, urlBefore, { tabsBefore }); // fields the page refused, a CAPTCHA, a tab it opened
+          report.push(`${/The page shows problems/.test(after) ? 'Tried to submit, but the page did not take it.' : 'Submitted.'}${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.` : ''}${after}${await this.landedHead(wc, urlBefore, input)}`);
         }
         return report.join('\n');
       }
@@ -8572,6 +8778,7 @@ ${same}
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
         const wc = this.requireTab();
         const urlBefore = wc.getURL();
+        if (input.element_id == null) return this.typeFocused(wc, input, urlBefore); // [browser control] the field that has the focus
         await this.waitForUserTyping(wc, input.element_id); // [ai manners] the user is typing in this field: wait for a pause
         this.pointAt(wc, input.element_id, 'type'); // [agent cursors]
         const inFrame = Boolean(frames.decodeId(input.element_id));
@@ -8580,6 +8787,9 @@ ${same}
           if (st === 'missing') throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
           if (st === 'toggle') throw new Error(`Element ${input.element_id} is a checkbox or radio button. Use click instead.`);
           if (st === 'unfocusable') throw new Error(`Element ${input.element_id} cannot take text input.`);
+          if (st === 'notext') throw new Error(`Element ${input.element_id} takes no typing (it is not a text field), so nothing was typed. Click it if it is a control, or type into a field.`);
+          if (st === 'disabled') throw new Error(`Element ${input.element_id} is disabled, so nothing was typed. Do what enables it first (a checkbox, an earlier field), then try again.`);
+          if (st === 'readonly') throw new Error(`Element ${input.element_id} is read-only, so nothing was typed. If clicking it opens a picker (a date, a list), click it and pick there; else it is not for editing.`);
           if (st === 'setvalue') {
             const set = await this.elementRun(wc, input.element_id, (id) => scripts.setValue(id, input.text));
             if (set === null) {
@@ -8605,6 +8815,12 @@ ${same}
           await settleAfterAction(wc);
           return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${captchaNote(wc.getURL())}${await this.landedHead(wc, urlBefore, input)}`;
         }
+        // [browser control] Did it stick? The field read back: one the page emptied again is a failure, one it reformatted (a phone mask, a
+        // date picker's own format) says what it shows now.
+        const now = await this.elementRun(wc, input.element_id, scripts.fieldValue, { timeoutMs: 2000 }).catch(() => null);
+        const typed = String(input.text).replace(/\s+/g, ' ').trim();
+        if (now && !now.secret && typed && now.value === '') throw new Error(`Typed into element ${input.element_id}, but it is empty again: the page cleared or refused the text. Check what the field accepts (read_page), or pick from its list if it offers one.`);
+        if (now && !now.secret && typed && !now.value.includes(typed)) return `Typed into element ${input.element_id}; it now shows ${quote(now.value, 80)}.`;
         return `Typed into element ${input.element_id}.`;
       }
       case 'press_key': {
@@ -8664,7 +8880,7 @@ ${same}
         this.pointAt(wc, input.element_id, 'hover'); // [agent cursors]
         const zoom = wc.getZoomFactor();
         // A tab behind another one gets no real mouse: its hover events are sent to the element instead.
-        if (!this.taskTabInFront()) await this.elementRun(wc, input.element_id, scripts.domHover);
+        if (!this.taskTabInFront()) { if (target.frame || !(await this.backgroundHover(wc, target.x, target.y))) await this.elementRun(wc, input.element_id, scripts.domHover); } // [browser control] a real pointer move first: CSS :hover menus open only for one
         else if (target.frame) await manners.agentInputAsync(wc, () => frames.mouseMove(wc, target.x, target.y)).catch(() => this.elementRun(wc, input.element_id, scripts.domHover));
         else wc.sendInputEvent({ type: 'mouseMove', x: Math.round(target.x * zoom), y: Math.round(target.y * zoom) });
         await quietWait(wc, 80, 250, 50); // a menu opening on hover
@@ -8719,7 +8935,15 @@ ${same}
         this.pointAt(wc, null, 'scroll'); // [agent cursors]
         const list = await runScript(wc, selectBoxes.scrollOpenList(input.direction === 'up' ? -screens : screens)).catch(() => null); // [select boxes] an open dropdown list scrolls, not the page
         if (list) return JSON.stringify(list);
-        const result = await runScript(wc, scripts.scroll(input.direction === 'up' ? -screens : screens)); // (resolves once the scroll position is stable)
+        let result = await runScript(wc, scripts.scroll(input.direction === 'up' ? -screens : screens)); // (resolves once the scroll position is stable)
+        // [browser control] At the bottom with nothing more, in a tab that is not on screen: such a tab draws no frames, so a feed that loads
+        // more when its end comes into view (an IntersectionObserver) never hears of it. One frame is drawn for it (a 1 px capture), and the
+        // scroll looks again.
+        if (result?.atBottom && !result.loadedMore && !this.taskTabInFront()) {
+          await this.paintFrames(wc);
+          const again = await runScript(wc, scripts.scroll(screens)).catch(() => null);
+          if (again) result = again;
+        }
         return JSON.stringify(result);
       }
       case 'go_back': {
@@ -8769,6 +8993,7 @@ ${same}
         if (!listed || !this.browser.switchTab(input.tab_id, { show: input.show === true })) throw new Error(`No tab with id ${input.tab_id}.`);
         if (input.keep === true) this.browser.keepAiTab?.(input.tab_id); // [ai manners] a tab of its own the user needs after the run
         this.browser.handToUserIfAsked?.(input.tab_id); // [ai tabs] the user asked to open or see it: theirs now, out of the AI tabs group
+        { const sc = taskScope.getStore(); if (sc && sc.tabId != null && sc.tabId !== input.tab_id) sc.prevTabId = sc.tabId; } // [browser control] where to go back to if this tab closes itself (closedItself)
         this.pinTab(input.tab_id);
         const wc = this.requireTab();
         return `Switched to tab ${input.tab_id}: "${wc.getTitle()}" ${agentUrl(wc.getURL()) ?? listed.url}`.trimEnd();
@@ -8915,6 +9140,38 @@ ${same}
         await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
         await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
       }));
+    } catch { return false; } finally {
+      if (attached) { try { dbg.detach(); } catch {} }
+    }
+  }
+
+  // [browser control] Draws a few frames of a tab that is not on screen (the DevTools protocol's capture paints the page; capturePage may
+  // hand back the last frame without drawing), so what runs in a frame does: an IntersectionObserver (a feed's "load more" at its end,
+  // lazy images), requestAnimationFrame callbacks.
+  async paintFrames(wc, n = 3) {
+    const dbg = wc.debugger;
+    let attached = false;
+    try {
+      if (!dbg.isAttached()) { dbg.attach('1.3'); attached = true; }
+      for (let i = 0; i < n; i++) {
+        const clip = await require('../features/tab-capture').viewClip(dbg, { x: 0, y: 0, width: 1, height: 1 }); // (on the visual viewport: a clip off it lays a hidden page out shifted, tab-capture.js)
+        await dbg.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 10, captureBeyondViewport: false, clip }).catch(() => null);
+        await sleep(120);
+      }
+    } catch { /* not drawn: the page decides */ } finally {
+      if (attached) { try { dbg.detach(); } catch {} }
+    }
+  }
+
+  // [browser control] hover on the AI's tab behind another one: the pointer moved there through the tab's own protocol session (no focus,
+  // no OS cursor), so CSS :hover rules apply as they do for a real mouse; page events alone never trigger :hover. false: not sent.
+  async backgroundHover(wc, x, y) {
+    const dbg = wc.debugger;
+    let attached = false;
+    try {
+      if (!dbg.isAttached()) { dbg.attach('1.3'); attached = true; }
+      await manners.agentInputAsync(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(x), y: Math.round(y) }));
+      return true;
     } catch { return false; } finally {
       if (attached) { try { dbg.detach(); } catch {} }
     }
