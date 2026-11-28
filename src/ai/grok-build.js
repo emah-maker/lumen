@@ -371,7 +371,7 @@ const BUILTIN_TOOLS = [
 // name). The other three stay hard-denied: no approval flow exists for them.
 const DENIED = ['spawn_subagent', 'kill_command_or_subagent', 'get_command_or_subagent_output'];
 // Grok always gets a cap (a headless run must end); this is it when Max steps per task is Unlimited.
-const DEFAULT_MAX_TURNS = 100;
+const DEFAULT_MAX_TURNS = require('./loop-guard').SAFETY_CEILING; // [unattended runs] "unlimited" Max steps: the same safety ceiling the API loop ends at (was 100, which stopped long unattended tasks)
 // A Grok process silent on stdout this long, with no Lumen tool call running, is hung (claude-code.js WATCHDOG_MS).
 const WATCHDOG_MS = 90 * 1000;
 // Before a chat's first message's first stdout line, Grok may legitimately wait for Lumen's MCP tools (its own wait,

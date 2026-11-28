@@ -7001,6 +7001,7 @@ const chatBadges = () => new Map([...chats().list().map((c) => c.id), ...chatRun
 // Tells the user about a run: a system notification (clicking it brings the window and that chat
 // back), and the unread mark when the reply isn't in view.
 function tellUser(run, kind) {
+  if (TEST) (global.__toldUser ||= []).push({ kind, chatId: run.chatId, at: Date.now() }); // (test/e2e/unattended-runs.js: the approval reminders)
   if (run.deleted) { unreadChats.delete(run.chatId); pushAttention(); return; } // a chat deleted while it worked leaves no unread mark or notification behind
   const views = runViews(run);
   const decided = chatRunsLib.plan(kind, { settings: readSettings().bgTasks, views });
@@ -7010,6 +7011,19 @@ function tellUser(run, kind) {
   if (views.some((v) => v.focused)) { noteChatInApp(run, kind); return; } // Lumen is in front on another tab: macOS shows no banner for the front app, so the strip's toast says it
   if (TEST || !Notification.isSupported()) return;
   showNotification(run, kind);
+}
+// [unattended runs] A run that waits for an OK waits as long as it takes (nothing is ever allowed for the user), so one missed notification
+// left a long task stalled for good. While the card is still open, the notification comes again after 10, 30 and 60 minutes.
+const APPROVAL_REMIND_MS = [10 * 60000, 30 * 60000, 60 * 60000];
+function remindApproval(run, approvalId, at = 0) {
+  if (at >= APPROVAL_REMIND_MS.length) return;
+  const wait = APPROVAL_REMIND_MS[at] - (at ? APPROVAL_REMIND_MS[at - 1] : 0);
+  const timer = setTimeout(() => {
+    if (run.deleted || !run.pending.has(approvalId) || !agent.runningFor(run.messages)) return;
+    tellUser(run, 'approval');
+    remindApproval(run, approvalId, at + 1);
+  }, TEST && global.__approvalRemindMs ? global.__approvalRemindMs : wait);
+  timer.unref?.();
 }
 // The tab strip's toast for a chat that finished or needs an OK while the user is in Lumen on another tab. "Open chat" goes where a
 // click on the system notification would (openNotified). The newest few are kept for that button.
@@ -10248,6 +10262,7 @@ const agent = new Agent({
   takeNotice: (key) => { const s = readSettings(); if (s[key] !== true) return false; writeSettings({ ...s, [key]: false }); return true; }, // one-time notices
   autoModel: () => readSettings().autoModel !== false, // [model route] features/model-route.js
   autoCompact: () => readSettings().autoCompact !== false, // [context] Settings → AI: compact long API chats (agent.js autoCompact)
+  keepAwake: (reason) => require('./features/keep-awake').hold(reason), // [unattended runs] no system sleep while a run works (loaded on the first run)
   effort: (key) => readSettings().aiEffort?.[key] || '', // Settings → AI → AI providers: reasoning effort per AI (ai/effort.js)
   claudeCodeFullAccess: () => readSettings().claudeCodeFullAccess === true, // [full access] ai/claude-code.js ARGS_FULL
   word: () => wordLazy(), desktopAccess: () => readSettings().aiDesktopControl === true, filesInApps: () => readSettings().aiFilesInApps, desktop: () => desktopLazy().controller, // [desktop apps] src/desktop/: the AI operating other programs on this computer (loaded on first use)
@@ -10395,6 +10410,7 @@ ipcMain.handle('usage:get', (_e, options) => usage.summary({ refresh: Boolean(op
 let routinesSoon = () => {}; // [widgets] the home page's Routines card looks again when a routine changes; set once the widgets exist
 const bgTasks = require('./features/background-runner').create({
   file: path.join(app.getPath('userData'), 'background-tasks.json'),
+  keepAwake: (reason) => require('./features/keep-awake').hold(reason), // [unattended runs] no system sleep while a task works
   projectOf: (id) => { try { return chats().projects().find((p) => p.id === id) || null; } catch { return null; } }, // [project permissions] a task of a project runs at its level
   now: TEST ? () => Date.now() + (global.__clockOffset || 0) : undefined, // (tests move the clock forward: global.__clockOffset, ms)
   connectors: connectorsFacade, connectedIds: () => (anyConnected() ? connectorsSvc().connectedIds() : []), // routines read the connected services (Gmail, Canvas…)
@@ -12540,7 +12556,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
     else if (msg.type === 'tool' || msg.type === 'retry') run.reply = ''; // the reply is what comes after the last step
     else if (msg.type === 'error') { run.error = msg.text || 'error'; run.errorSummary = msg.summary || ''; }
     else if (msg.type === 'notice' && msg.text === 'Stopped.') run.stopped = true;
-    if (msg.type === 'approval') { run.pending.set(msg.approvalId, msg); tellUser(run, 'approval'); }
+    if (msg.type === 'approval') { run.pending.set(msg.approvalId, msg); tellUser(run, 'approval'); remindApproval(run, msg.approvalId); }
     else if (msg.type === 'approval_done' && run.pending.delete(msg.approvalId)) pushAttention();
     if (msg.type === 'done') {
       run.doneMsg = msg;

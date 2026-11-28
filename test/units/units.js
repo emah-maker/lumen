@@ -1014,7 +1014,7 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     const gbArgs = (maxTurns) => gb.buildArgs({ promptFile: 'f', sessionId: 's', resume: false, systemPrompt: 'p', cwd: 'c', maxTurns });
     const flag = (a) => a[a.indexOf('--max-turns') + 1];
     check('cli args: Claude Code has no cap when unlimited, the chosen cap otherwise', !ccArgs(0).includes('--max-turns') && flag(ccArgs(60)) === '60', '');
-    check('cli args: Grok always has a cap: the chosen one, else 100', flag(gbArgs(120)) === '120' && flag(gbArgs(0)) === '100' && !gb.ARGS_BASE.includes('--max-turns'), '');
+    check('cli args: Grok always has a cap: the chosen one, else the API loop safety ceiling (1000: unlimited Max steps no longer stops a long task at 100 turns)', flag(gbArgs(120)) === '120' && flag(gbArgs(0)) === String(require('../../src/ai/loop-guard').SAFETY_CEILING) && flag(gbArgs(0)) === '1000' && !gb.ARGS_BASE.includes('--max-turns'), '');
     const { DEFAULTS } = require('../../src/settings/settings-backend');
     check('setting: maxSteps defaults to unlimited', DEFAULTS.maxSteps === 0, '');
     check('setting: chats working at once has no limit by default (one per tab, features/tab-chats.js)', DEFAULTS.maxChatRuns === 0 && require('../../src/features/tab-chats').DEFAULT_MAX_RUNS === 0, '');
