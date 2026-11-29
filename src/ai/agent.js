@@ -7197,7 +7197,13 @@ ${rendered.text}
         state.gone = sel === -1 ? !(await present(goneText)) : sel === 0; // -1: it is text (or a selector the page refused); null: the page did not answer, not gone yet
       }
       if (c.idle) state.idle = !wc.isLoading() && (cap ? cap.tracker.idle(Date.now()) : true);
-      if (Object.values(state).every(Boolean)) return only ? `Found ${quote(c.text)} ${where}.` : idle.successText(c, { url: wc.getURL() });
+      if (Object.values(state).every(Boolean)) {
+        if (only) return `Found ${quote(c.text)} ${where}.`;
+        // [browser control] The network is quiet, but the page may still be drawing what it fetched (a "Loading…" panel, a spinner): said, so
+        // "idle" is not read as "ready".
+        const busy = c.idle ? (await runScript(wc, scripts.changeWatch, 1500).catch(() => null))?.busy : false;
+        return `${idle.successText(c, { url: wc.getURL() })}${busy ? ' The page still shows a loading indicator, though: wait_for the text you expect to see (it may still be filling in).' : ''}`;
+      }
       if (Date.now() >= deadline || this.signalAborted()) break;
       await sleep(300);
     }
@@ -7669,7 +7675,12 @@ ${out.text}${note}
   uploadResult(files, facts, host, report, how = '') {
     const names = files.map((f) => `${f.name} (${uploadFiles.sizeText(f.size)})`).join(', ');
     const into = facts.label ? `the field ${quote(facts.label)}` : 'the file field';
-    const lines = how
+    // ([browser control] A form's field that now holds the file is done: nothing is uploading, and saying "progress" made a real model wait
+    // minutes for an upload that was not happening. Only a page that took the files some other way may still be uploading.)
+    const held = Boolean(report?.files?.length);
+    const lines = how && held
+      ? [`Gave ${files.length} file${files.length === 1 ? '' : 's'} to ${host} ${how}: ${names}. Nothing was submitted: ${into} holds ${files.length === 1 ? 'it' : 'them'} now, so there is nothing to wait for unless the page shows its own upload progress; a form still needs its own submit.`]
+      : how
       ? [`Gave ${files.length} file${files.length === 1 ? '' : 's'} to ${host} ${how}: ${names}. Nothing was submitted. A page that uploads on its own (a drive, a gallery) starts now: read_page or screenshot to see its progress and confirm each file arrived.`]
       : [`Put ${names} into ${into} on ${host}. Nothing was submitted: the page now has the file selected, and the form still needs its own submit.`];
     if (report?.files) {
@@ -8791,6 +8802,7 @@ ${same}
           const want = String(input.text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
           if (v && !v.secret && want && v.value.toLowerCase() === want) return `Element ${id} (${target.tag} ${quote(target.label || '')}) already shows ${quote(v.value)}, so nothing was clicked. To change it, type into it or pick again from its list.`;
         }
+        if (target.hidden) throw new Error(`Element ${id} (${target.tag} ${quote(target.label || '')}) is hidden now: it is in a closed tab, section or menu. Open that first (its tab or button), then use the same id.`); // [browser control] (its id is kept while it is hidden)
         const ready = await this.clickReady(wc, id, target); // [browser control] disabled, or under a veil, a dialog or a consent wall
         target = ready.target;
         if (this.gatedAct(input)) await this.moneyGate(wc, input, (await this.moneyContextOf(wc, { id })) || target.label || ''); // [browser control] buys or pays: the user's OK
@@ -8821,12 +8833,15 @@ ${same}
         // [browser control] No effect at all (the page, the scroll, the focus and the control's own state as they were, no new tab): said, so
         // "Clicked" is not read as "done".
         let still = '';
+        let after = null;
         if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
-          const after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
+          after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
           if (after && after.changed && after.sent && !after.visible) still = ' The page sent a request, but nothing on it visibly changed (no message or new content). Tell the user that much (it may have gone through), not that nothing happened or that it surely worked.';
           if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
         }
-        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
+        const view = after?.view && after.view !== effect?.view ? ` Now: ${after.view}` : ''; // [browser control] the tab and page it moved to
+        const nowIs = after?.word && after.changed ? ` It is now ${after.word}.` : ''; // [browser control] a checkbox, switch, toggle or select: its state after the click, so the reply can say it without another read
+        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${nowIs}${still}${view}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
