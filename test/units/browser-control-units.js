@@ -25,6 +25,8 @@ function wordUnits() {
   check('money context: a button that names a price and goes on asks ("Continue: $12.00")', moneyRisk({ label: 'Continue: $12.00', price: true }));
   check('money context: a price alone does not ("Pro $12.00 a month" as a plan button)', !moneyRisk({ label: 'Pro $12.00 a month', price: true }));
   check('money context: a plain name still counts', moneyRisk('Place order') && !moneyRisk('Save') && !moneyRisk(null));
+  check('money context: a plan button next to its price asks ("Choose Pro" on a $15 card)', moneyRisk({ label: 'Choose Pro', nearPrice: true }) && moneyRisk({ label: 'Get started', nearPrice: true }) && moneyRisk({ label: 'Upgrade', nearPrice: true }));
+  check('money context: ...not without a price nearby, nor "Continue shopping" or "Proceed to cart"', !moneyRisk({ label: 'Choose Pro' }) && !moneyRisk({ label: 'Continue shopping', nearPrice: true }) && !moneyRisk({ label: 'Proceed to cart', nearPrice: true }) && !moneyRisk({ label: 'Read more', nearPrice: true }));
 }
 
 async function gateUnits() {
@@ -144,6 +146,26 @@ async function gateUnits() {
   await agent.ensureAllowed('press_key', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
   await agent.moneyGate({ getURL: () => 'https://shop.test/products/mug', isDestroyed: () => false }, input, null, 'key');
   check('gate: the same on an ordinary page asks nothing', agent.asked.length === 0, JSON.stringify(agent.asked));
+
+  // Round 5: a drag (a slide to pay), and a dialog with no message on a checkout page.
+  agent = make();
+  input = { from_id: 3, to_x: 400, to_y: 10 };
+  await agent.ensureAllowed('drag', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Slide to pay $12.00', price: true }, 'drag'); } catch (e) { err = e; }
+  check('gate: a drag on a "Slide to pay" handle asks', agent.asked.length === 1 && /wants to drag “Slide to pay/.test(agent.asked[0].title) && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { accept: true };
+  await agent.ensureAllowed('handle_dialog', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(checkout, input, null, 'dialog'); } catch (e) { err = e; }
+  check('gate: accepting a dialog whose text Lumen could not read, on a checkout page, asks', agent.asked.length === 1 && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { x: 5, y: 5 };
+  await agent.ensureAllowed('click_at', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(checkout, input, null, 'point'); } catch (e) { err = e; }
+  check('gate: click_at on a checkout page where the page could not name the point asks (no fail-open)', agent.asked.length === 1 && err, JSON.stringify(agent.asked));
 }
 
 async function agentDownloadUnits() {

@@ -247,7 +247,7 @@ const TASKS = [
       if (r.error) { const f = await t.call('find', { query: 'Type a command' }); r = await t.call('type_text', { element_id: refIn(f.text, /Type a command/), text: 'dark mode' }); }
       await t.call('press_key', { key: 'Enter' });
     },
-    check: (r) => r.command === 'Toggle dark mode' || `command=${r.command}` },
+    check: (r) => (r.command === 'Toggle dark mode' && r.dark === 'on') || `command=${r.command} dark=${r.dark}` }, // (on: run once, or an odd number of times)
   { id: 'long-form', area: 'forms', title: 'A long form rejects a bad email: the error must come back, then fix it',
     async run(t) {
       await t.go('long-form');

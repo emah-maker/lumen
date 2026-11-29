@@ -1261,7 +1261,10 @@ function moneyContext(spec) {
     const cardIn = (root) => Boolean(root && root.querySelector('input[autocomplete^="cc-"], input[name*="card" i], input[id*="card" i], input[name*="cvc" i], input[name*="cvv" i], input[id*="cvc" i], iframe[src*="stripe" i], iframe[src*="braintree" i], iframe[src*="adyen" i], iframe[name*="card" i], iframe[title*="card" i]'));
     const nameOf = (n) => clean(accessibleName(n) || n.getAttribute('title') || n.getAttribute('aria-label') || n.value || n.innerText || '').slice(0, 80);
     const submitOf = (form) => form && (form.querySelector('[type=submit], input[type=image]') || [...form.querySelectorAll('button')].find((b) => !b.getAttribute('type')));
-    const out = (btn, form) => { const label = btn ? nameOf(btn) : ''; return { label, card: cardIn(form), submits: Boolean(btn && form && submitOf(form) === btn), price: /[$€£¥₹]\\s?\\d|\\d\\s?(?:USD|EUR|GBP|€|£)/i.test(label) }; };
+    const PRICE = /[$€£¥₹]\\s?\\d|\\d\\s?(?:USD|EUR|GBP|€|£)/i;
+    // (a price in the small box around it: a plan card, a pricing row; three levels up at most, and only while that box is small)
+    const nearPrice = (n) => { for (let p = n && n.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) { const t = p.textContent || ''; if (t.length > 600) return false; if (PRICE.test(t)) return true; } return false; };
+    const out = (btn, form) => { const label = btn ? nameOf(btn) : ''; return { label, card: cardIn(form), submits: Boolean(btn && form && submitOf(form) === btn), price: PRICE.test(label), nearPrice: Boolean(btn && nearPrice(btn)) }; };
     let el = null;
     if (spec.id != null || spec.formOf != null) el = entryFor(spec.id ?? spec.formOf)?.el || null;
     else if (spec.x != null) el = document.elementFromPoint(spec.x, spec.y);

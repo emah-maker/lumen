@@ -154,7 +154,7 @@ function createSession({ tools, callTool, enabled, onEvent, send, engine = null,
         case 'tools/call': {
           if (!enabled(session)) return reply(id, { content: [{ type: 'text', text: 'AI agent connections are turned off in Lumen settings.' }], isError: true });
           const name = String(params.name || '');
-          if (!listFor().some((t) => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}`);
+          if (!listFor().some((t) => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}. Lumen's tools: ${listFor().map((t) => t.name).join(', ')}.`); // [browser control] the names there are, so the retry is right
           const blocked = await onCall?.(session); // [external apps] the user's Allow is waited for here, not at initialize
           if (blocked) return reply(id, { content: [{ type: 'text', text: blocked }], isError: true });
           if (session.controller.signal.aborted) return; // the bridge went while the call waited
