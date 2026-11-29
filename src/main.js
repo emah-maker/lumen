@@ -3288,8 +3288,8 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
   tabs.push(tab);
   // [browser control] A view made here (no spare, warm or adopted one) is laid out at a tab's size, as those are: a tab opened behind the
   // front one (the AI's own tabs) is sized by layout() only when it is shown, and at 0×0 its page could not scroll, be captured, or take a
-  // click at a point, and lazy content never loaded.
-  if (!adopted && !spare && !chatSpare && !warm) { try { view.setBounds({ x: 0, y: 0, ...(withWindow(curRec, () => ({ width: contentBounds.width, height: contentBounds.height })) || { width: 1200, height: 800 }) }); } catch { /* sized by layout() */ } }
+  // click at a point, and lazy content never loaded. (An adopted view still at 0×0, a page's window.open popup, too.)
+  if ((!adopted && !spare && !chatSpare && !warm) || (() => { try { const b = view.getBounds(); return !b.width || !b.height; } catch { return false; } })()) { try { view.setBounds({ x: 0, y: 0, ...(withWindow(curRec, () => ({ width: contentBounds.width, height: contentBounds.height })) || { width: 1200, height: 800 }) }); } catch { /* sized by layout() */ } }
   win.contentView.addChildView(view);
   view.setVisible(false);
   const wc = wireView(tab, url, history, { loaded: Boolean(adopted || spare || chatSpare) }); // `history`: Duplicate's copy of back/forward

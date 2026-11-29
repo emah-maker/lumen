@@ -45,7 +45,8 @@ const checkEngine = (model) => isLocalEngine(model) || Boolean(bg.sidebarOnly(mo
 class TaskAgent extends Agent {
   constructor(browser, getClient, getOptions, getKey, hooks) {
     super(browser, getClient, getOptions, getKey);
-    this.hooks = hooks;
+    this.hooks = hooks; // (riskOf asks for buy / send / submit steps)
+    this.riskyStepsAsk = true; // [browser control] so the money check every run has (agent.js moneyGate) does not ask a second time
     this.onceKeys = new Set(); // hosts approved "once": dropped again when the tool that needed them ends
     this.baseHosts = new Set(); // the task's allowed sites, and the ones approved for the whole task
     this.depth = 0;

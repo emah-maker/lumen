@@ -91,7 +91,7 @@ Load a URL in the active tab. The reply is the `Loaded <url> — "<title>"` line
 
 Click by [id] from read_page/find, or by visible text. observe:true (also on click_at, type_text, press_key) returns what changed: no follow-up read.
 
-A target that is not there yet is looked for again while the page is still loading or drawing (up to 3 s, never on a page that has been still). Text in a closed hover menu hovers its trigger first; text on something that is not a control (a hint, a card) is clicked too. A control that is disabled gets a moment to turn on, then the click is refused as disabled. One under a dialog or a layer over the page (a cookie banner, a "Saving…" veil) gets the same moment for it to go; if it stays, the click is refused, naming the dialog and its buttons, because a user could not click there either. A miss lists the closest controls with their ids. The result also says when the page now marks fields invalid (with their messages), shows a CAPTCHA, or opened a new tab (with its id).
+A target that is not there yet is looked for again while the page is still loading or drawing (up to 3 s, never on a page that has been still). Text in a closed hover menu hovers its trigger first; text on something that is not a control (a hint, a card) is clicked too. A control that is disabled gets a moment to turn on, then the click is refused as disabled. One under a dialog or a layer over the page (a cookie banner, a "Saving…" veil) gets the same moment for it to go; if it stays, the click is refused, naming the dialog and its buttons, because a user could not click there either. A miss lists the closest controls with their ids (with nothing like it: the controls the page has). A click on a control that buys, pays, places an order or donates asks the user first, every time. The result also says when the click changed nothing on the page, when the page now marks fields invalid (with their messages), shows a CAPTCHA, or opened a new tab (one new tab: the work goes on in it, and the result names the tab to go back to).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -255,7 +255,7 @@ Click a point in the last screenshot's pixel coordinates (canvas, maps, custom w
 
 ### `hover`
 
-Move the mouse over an element by its id from read_page, e.g. to open a hover menu.
+Move the mouse over an element by its id from read_page, e.g. to open a hover menu. The result lists what came into view (menu items with ids, a tooltip's text) or says nothing new appeared.
 
 | Parameter | Type | Required |
 |---|---|---|

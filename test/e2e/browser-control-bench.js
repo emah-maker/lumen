@@ -17,7 +17,7 @@ const bench = require('../helpers/_browser-bench');
 const PATHS = (process.env.BENCH_PATHS || 'api,engine,mcp').split(',');
 // Steps (tool calls) per path for the whole benchmark: the policy's direct route takes ~3 per task; a fallback after an error costs more.
 // Measured with scripts/measure/measure-browser-control.js; a regression that sends tasks down their fallbacks fails this.
-const STEP_BUDGET = 125;
+const STEP_BUDGET = 142; // (measured 138-140 per path on 44 tasks, 2026-11-28)
 
 (async () => {
   let failures = 0;

@@ -1551,6 +1551,9 @@ const twinNote = (found, label) => (!found?.twins ? '' : ` (${found.twins + 1} f
 // What one run is, across its calls: a sidebar or engine run's chat, an outside agent's session (each of its calls has a scope of its own).
 const runKey = (scope, agent) => scope?.chat || scope?.heldOwner || scope || agent;
 const actEnded = new WeakMap(); // run (runKey) -> when its last acting call ended: resolveTarget waits for a late target only right after one
+const clickGates = new WeakMap(); // a click call's input -> the approval context ensureAllowed had for it (moneyGate)
+const MONEY_CLICK =/\b(buy|purchase|pay|place (?:your |my |the )?order|order now|complete (?:my |your |the )?(?:order|purchase|payment)|confirm (?:my |your |the )?(?:order|purchase|payment)|donate)\b/i; // (moneyGate)
+const NO_EFFECT_RE =/ Nothing on the page changed after it \([^)]*\)\. If something should have happened, it may need another step first \(read_page\), a different control, or wait_for if the page is slow\./; // (click)
 const TARGET_WAIT_MS = 3000;
 const TARGET_QUIET_MS = 600;
 const COVER_WAIT_MS = 1500;
@@ -5816,6 +5819,19 @@ ${prompt}` : prompt), historyImages: [] };
     let fresh;
     try { fresh = this.browser.listTabs().filter((t) => !before.has(t.id)); } catch { return ''; }
     if (!fresh.length) return '';
+    // One new tab (a link with target=_blank, a popup): the task goes on in it, as a person's would; the tab it came from is where it goes
+    // back to (switch_tab, or by itself when the popup closes: closedItself). Several: named, for the model to pick.
+    const sc = taskScope.getStore();
+    const from = sc?.tabId ?? null;
+    if (fresh.length === 1 && agentTabList([fresh[0]]).length && !this.tabBusyElsewhere(fresh[0].id)) {
+      try {
+        // As switch_tab does (not shown to the user): an outside agent's next call starts in its window's front tab, so that is moved too.
+        if (!this.browser.switchTab?.(fresh[0].id, { show: false })) throw new Error('not switched');
+        this.pinTab(fresh[0].id);
+        if (sc && from != null && from !== fresh[0].id) sc.prevTabId = from;
+        return `The page opened a new tab ${fresh[0].id}: ${agentUrl(fresh[0].url) || fresh[0].url || 'loading'}. Now working in it${from != null ? ` (switch_tab ${from} goes back)` : ''}.`;
+      } catch { /* not pinned: named instead */ }
+    }
     return fresh.map((t) => `The page opened a new tab ${t.id}: ${agentUrl(t.url) || t.url || 'loading'}. To work in it: switch_tab ${t.id}.`).join('\n');
   }
 
@@ -5831,8 +5847,14 @@ ${prompt}` : prompt), historyImages: [] };
   // [browser control] What to tell the model when nothing matches: a matching control that is disabled, else the closest names there are.
   async missMessage(wc, text, mode) {
     const near = await runScript(wc, scripts.nearTargets(text, mode), 3000).catch(() => []);
-    const list = Array.isArray(near) && near.length ? ` Closest ${mode === 'field' ? 'fields' : 'controls'}: ${near.map((n) => `[${n.id}] ${quote(n.label)}`).join(', ')}.` : '';
-    return `Nothing on the page matches ${quote(text)}.${list} Use one of those (by text or id), or read_page mode:"compact" / find to see what is there.`;
+    const kind = mode === 'field' ? 'fields' : 'controls';
+    const named = (n) => `[${n.id}] ${quote(n.label)}`;
+    if (Array.isArray(near) && near.length && near[0].score) return `Nothing on the page matches ${quote(text)}. Closest ${kind}: ${near.map(named).join(', ')}. Use one of those (by text or id), or read_page mode:"compact" / find to see what is there.`;
+    // (No name like it: what the page does have, and where else it may be: a tab the page opened, or after another step.)
+    const there = Array.isArray(near) && near.length ? ` The ${kind} on it: ${near.map(named).join(', ')}.` : ` It has no ${kind} in view.`;
+    let tabs = '';
+    try { if (agentTabList(this.browser.listTabs()).length > 1) tabs = ' If it is in another tab, list_tabs shows them.'; } catch { /* no tab list */ }
+    return `Nothing on the page (${agentUrl(wc.getURL()) || 'this tab'}) is named like ${quote(text)}.${there}${tabs} Otherwise it may appear after another step (open a menu, scroll), or read_page shows what is there.`;
   }
 
   // First click/type/script on a site in this chat asks the user with a card in the sidebar.
@@ -5903,6 +5925,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (READING_TOOLS.has(name) || (name === 'reading_list' && input?.action === 'list') || ((name === 'navigate' || name === 'open_tab') && input?.read !== false)) this.markTainted(run); // navigate/open_tab return the page's head (read:false: nothing)
     if (!ACTING_TOOLS.has(name)) return;
     if (name === 'close_tab') return; // closing a tab never asks (hands-off mode refused it above; unsaved text is left open in execute), and is not "interacting with" the site
+    if (name === 'click' && input && typeof input === 'object' && !this.riskyStepsAsk) clickGates.set(input, gate); // [browser control] for moneyGate, once the click knows its target
     const siteOf = () => {
       const tab = name === 'close_tab' || (name === 'handle_dialog' && input.tab_id !== undefined) ? this.browser.tabById?.(input.tab_id) : this.taskTab();
       const raw = tab?.webContents.getURL() || '';
@@ -5932,6 +5955,22 @@ ${prompt}` : prompt), historyImages: [] };
       hosts.add(keyOf(host));
     }
     if (!hosts.has(keyOf(siteOf())) && !planned(siteOf())) throw new Error('The page kept changing to other sites while waiting for approval. Check the page and try again.');
+  }
+
+  // [browser control] "Never buy or pay without the user's OK" kept in code, not only in the prompt: a click on a control whose name buys,
+  // pays, places an order or donates asks the user every time (no "Always"), for every engine and outside agent, on approved sites too and
+  // with outside agents' no-ask setting on. Bypass permissions answers it (askApproval) like every card. Asked in the click itself, once the
+  // target is found (its own name, not the words the model used; a control that appears late too), with the context ensureAllowed left for
+  // that call (clickGates). A click another tool makes (fill_form's toggles, a list option) is not one the model asked for and has none. A
+  // background task asks for these and more already (background-runner.js riskOf: riskyStepsAsk). The card names the control and the site.
+  async moneyGate(wc, input, label) {
+    const gate = clickGates.get(input);
+    if (!gate || !MONEY_CLICK.test(String(label || ''))) return;
+    let host = 'this page';
+    try { host = new URL(wc.getURL()).host || host; } catch { /* no page */ }
+    const who = gate.who || 'The AI';
+    const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to click ${quote(label, 60)} on ${host}`, args: 'This looks like it buys or pays for something. Allow it only if you asked for this purchase.' });
+    if (!ok) throw new Error(`The user did not allow ${who} to click ${quote(label, 60)} (it looks like it buys or pays). Do not try again: stop here and tell the user this step needs them.`);
   }
 
   // ensureAllowed for a tool another tool runs (each batch step), with the outer call's context.
@@ -8309,6 +8348,7 @@ ${CLI_DESKTOP_RULE}`;
       for (const line of aiDownloads.news(list, key)) if (!lines.includes(line)) lines.push(line);
     } catch { /* the result stands without it */ }
     if (!lines.length) return result;
+    if (typeof result === 'string') result = result.replace(NO_EFFECT_RE, ''); // [browser control] a click that started a download did something
     if (typeof result === 'string') return `${result}\n${lines.join('\n')}`;
     if (Array.isArray(result)) return [...result, { type: 'text', text: lines.join('\n') }];
     return result;
@@ -8463,10 +8503,11 @@ ${CLI_DESKTOP_RULE}`;
     if (scope) scope.toolCalls = (scope.toolCalls || 0) + 1; // [model fallback] a turn that ran a tool is never started over on another model
     // After switch_tab / open_tab the ids the model holds came from another tab; applied here they would
     // hit whatever element has that number in this page. A read (read_page, find) of this tab brings them back.
-    if (scope && scope.idsFresh === false && ID_TOOLS.has(name) && input && input.element_id !== undefined) {
+    // ([browser control] not for a call another tool makes with an id it just found in this tab: a dropdown's option, fill_form's click)
+    if (scope && scope.idsFresh === false && ID_TOOLS.has(name) && input && input.element_id !== undefined && !innerCall.getStore()) {
       throw new Error('The task moved to another tab, so element ids from before belong to the previous tab. Call read_page mode:"compact" (or find) in this tab first, or use visible text.');
     }
-    if (scope && (name === 'read_page' || name === 'find' || name === 'batch' || name === 'fill_form')) scope.idsFresh = true;
+    if (scope && (name === 'read_page' || name === 'find' || name === 'batch' || name === 'fill_form' || (ID_TOOLS.has(name) && input && input.element_id == null && input.text != null))) scope.idsFresh = true; // (a click by text reads this tab's ids itself)
     // navigate loads in a tab of the chat's own ([agents out of sight]): move there first, so the redirect guard watches the tab that
     // actually loads the page, not the user's tab it is about to leave.
     if (name === 'navigate') { try { await this.ownNavigationTab(navUrl(input.url)); } catch {} }
@@ -8595,6 +8636,7 @@ ${same}
         if (input.read) loaded += await snapshot.outline(this, wc, { runScript, scripts }, { noTitle: true });
         else if (input.read !== false) loaded += await snapshot.head(this, wc, { runScript, scripts }, { noTitle: true });
         lap('read', true);
+        { const sc = taskScope.getStore(); if (sc && input.read !== false) sc.idsFresh = true; } // [browser control] the outline above holds this tab's ids
         return loaded;
       }
       case 'click': {
@@ -8610,8 +8652,14 @@ ${same}
         }
         let target = await this.locateElement(wc, id);
         if (!target) throw new Error(`No element with id ${id}: the page changed since ids were read. Call read_page mode:"compact" (or find) for fresh ids, or click by visible text.`);
+        if (input.element_id == null && /^(input|textarea)$/.test(target.tag)) { // [browser control] the text named is a field's value: it is chosen already
+          const v = await this.elementRun(wc, id, scripts.fieldValue, { timeoutMs: 1500 }).catch(() => null);
+          const want = String(input.text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (v && !v.secret && want && v.value.toLowerCase() === want) return `Element ${id} (${target.tag} ${quote(target.label || '')}) already shows ${quote(v.value)}, so nothing was clicked. To change it, type into it or pick again from its list.`;
+        }
         const ready = await this.clickReady(wc, id, target); // [browser control] disabled, or under a veil, a dialog or a consent wall
         target = ready.target;
+        await this.moneyGate(wc, input, target.label || (await this.elementRun(wc, id, scripts.labelOf, { timeoutMs: 1500 }).catch(() => null))?.label); // [browser control] buys or pays: the user's OK
         if (target.tag === 'select') { // [select boxes] a <select>'s list is a system popup the AI can't see: its options instead
           const note = await selectBoxes.nativeClickNote(this, wc, id).catch(() => null);
           if (note) { this.pointAt(wc, id, 'click'); return note; }
@@ -8621,6 +8669,7 @@ ${same}
         const tabsBefore = this.tabIds();
         const zoom = wc.getZoomFactor(); // page coordinates are CSS pixels; input events are view pixels
         const x = Math.round(target.x * zoom), y = Math.round(target.y * zoom);
+        const effect = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'before'), { timeoutMs: 1500 }).catch(() => null); // [browser control] did it do anything
         const since = Date.now(); // [fewer waits] what the click may have changed is counted from here (settleAfterAction)
         // The task's tab is behind another one (the user switched away): mouse events need a tab on
         // screen, so it gets a click through the tab's own protocol session, else a DOM click. In an embedded frame the mouse goes
@@ -8635,7 +8684,14 @@ ${same}
         if (!wc.isDestroyed()) await settleAfterAction(wc, 8000, this.settleCheck(wc, since)).catch((err) => { if (!wc.isDestroyed()) throw err; });
         if (wc.isDestroyed()) return this.closedItself(id, target);
         const moved = wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : '';
-        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
+        // [browser control] No effect at all (the page, the scroll, the focus and the control's own state as they were, no new tab): said, so
+        // "Clicked" is not read as "done".
+        let still = '';
+        if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
+          const after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
+          if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change in ${((Date.now() - since) / 1000).toFixed(1)} s). If something should have happened, it may need another step first (read_page), a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
+        }
+        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
@@ -8656,11 +8712,16 @@ ${same}
             if (state && ['checkbox', 'switch'].includes(state.type)) {
               const want = /^(true|yes|on|checked|1)$/i.test(value.trim());
               if (want !== state.checked) await this.execute('click', { element_id: id });
+              // [browser control] Read back: a custom toggle that swallows the click still reads as it was.
+              const now = want !== state.checked ? await this.elementRun(wc, id, scripts.toggleState).catch(() => null) : state;
+              if (now && now.checked !== want) throw new Error(`Clicked it, but it still reads ${now.checked ? 'checked' : 'unchecked'}: the page did not take the click. Read the page (it may need another step first, or a different control).`);
               report.push(`${label}: ${want ? 'checked' : 'unchecked'}`);
             } else if (state && state.type === 'radio') {
               // Radio groups: the value names the option to pick.
               const option = await this.resolveTarget(wc, value, 'field', false);
               await this.execute('click', { element_id: option });
+              const now = await this.elementRun(wc, option, scripts.toggleState).catch(() => null);
+              if (now && now.checked === false) throw new Error(`Clicked ${quote(value)}, but it is still not selected: the page did not take the click.`);
               report.push(`${label}: chose ${quote(value)}`);
             } else {
               const result = await this.execute('type_text', { element_id: id, text: value });
@@ -8805,6 +8866,10 @@ ${same}
           if (inFrame) await manners.agentInputAsync(wc, () => frames.insertText(wc, input.text));
           else await wc.insertText(input.text);
           if (input.press_enter) { // (while the typed-in field still has the page's focus)
+            // [browser control] Read back first: a field that refused the text is not submitted empty.
+            const typed = String(input.text).replace(/\s+/g, ' ').trim();
+            const now = typed ? await this.elementRun(wc, input.element_id, scripts.fieldValue, { timeoutMs: 2000 }).catch(() => null) : null;
+            if (now && !now.secret && now.value === '') throw new Error(`Typed into element ${input.element_id}, but it is empty again (the page cleared or refused the text), so Enter was not pressed. Check what the field accepts (read_page).`);
             if (inFrame) await manners.agentInputAsync(wc, () => frames.pressKey(wc, 'Enter'));
             else this.pressKey(wc, 'Enter');
           }
@@ -8878,13 +8943,17 @@ ${same}
         const target = await this.locateElement(wc, input.element_id);
         if (!target) throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
         this.pointAt(wc, input.element_id, 'hover'); // [agent cursors]
+        const watched = !target.frame && await runScript(wc, scripts.hoverWatch('before'), 1500).catch(() => null); // [browser control] what the hover shows
         const zoom = wc.getZoomFactor();
         // A tab behind another one gets no real mouse: its hover events are sent to the element instead.
         if (!this.taskTabInFront()) { if (target.frame || !(await this.backgroundHover(wc, target.x, target.y))) await this.elementRun(wc, input.element_id, scripts.domHover); } // [browser control] a real pointer move first: CSS :hover menus open only for one
         else if (target.frame) await manners.agentInputAsync(wc, () => frames.mouseMove(wc, target.x, target.y)).catch(() => this.elementRun(wc, input.element_id, scripts.domHover));
         else wc.sendInputEvent({ type: 'mouseMove', x: Math.round(target.x * zoom), y: Math.round(target.y * zoom) });
         await quietWait(wc, 80, 250, 50); // a menu opening on hover
-        return `Hovering over element ${input.element_id}.`;
+        const shown = watched ? await runScript(wc, scripts.hoverWatch('after'), 1500).catch(() => null) : null;
+        if (!shown) return `Hovering over element ${input.element_id}.`;
+        const items = shown.items.map((x) => (x.id ? `[${x.id}] ${quote(x.label)}` : quote(x.label))).join(', ');
+        return `Hovering over element ${input.element_id}.${items ? ` It showed: ${items}${shown.more ? ', and more' : ''}.` : ''}${shown.tip ? ` Tooltip: ${quote(shown.tip)}.` : ''}${!items && !shown.tip ? ' Nothing new came into view.' : ''}`;
       }
       case 'go_forward': {
         const wc = this.requireTab();
@@ -8937,10 +9006,14 @@ ${same}
         if (list) return JSON.stringify(list);
         let result = await runScript(wc, scripts.scroll(input.direction === 'up' ? -screens : screens)); // (resolves once the scroll position is stable)
         // [browser control] At the bottom with nothing more, in a tab that is not on screen: such a tab draws no frames, so a feed that loads
-        // more when its end comes into view (an IntersectionObserver) never hears of it. One frame is drawn for it (a 1 px capture), and the
-        // scroll looks again.
+        // more when its end comes into view (an IntersectionObserver) never hears of it. The observer only reports a change, and it last saw
+        // the end in view (before the previous batch pushed it down), so the end is drawn out of view once and then in view again (1 px
+        // captures draw a frame), and the scroll looks again.
         if (result?.atBottom && !result.loadedMore && !this.taskTabInFront()) {
-          await this.paintFrames(wc);
+          await runScript(wc, 'window.scrollBy(0, -innerHeight); true').catch(() => null);
+          await this.paintFrames(wc, 1);
+          await runScript(wc, 'window.scrollTo(0, (document.scrollingElement || document.documentElement).scrollHeight); true').catch(() => null);
+          await this.paintFrames(wc, 2);
           const again = await runScript(wc, scripts.scroll(screens)).catch(() => null);
           if (again) result = again;
         }
@@ -8983,6 +9056,7 @@ ${same}
         const asked = this.ownFileUrl(input.url) || navUrl(input.url);
         noteAsked(tab.webContents, asked);
         const wall = await pageReading.landedWall(asked, tab.webContents.getURL(), (code) => runScript(tab.webContents, code, 5000)).catch(() => ''); // (as navigate)
+        { const sc = taskScope.getStore(); if (sc && input.read !== false) sc.idsFresh = true; } // [browser control] its outline holds the new tab's ids
         return `Opened tab ${tab.id}: ${tab.webContents.getURL()}${wall ? `\n${wall}` : ''}${input.read ? await snapshot.outline(this, tab.webContents, { runScript, scripts }) : input.read === false ? '' : await snapshot.head(this, tab.webContents, { runScript, scripts })}`;
       }
       case 'switch_tab': {
@@ -9304,4 +9378,4 @@ const EXTERNAL_TOOLS = OTHER_TOOLS;
 // What prewarm() routes when the composer is empty: a typical short first browser prompt (light tier).
 const PREWARM_GUESS = 'open a page';
 
-module.exports = { historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
+module.exports = { MONEY_CLICK, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };

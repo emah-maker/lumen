@@ -1053,7 +1053,7 @@ function nearTargets(text, mode) {
     const words = ${JSON.stringify(String(text))}.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter((w) => w.length > 1);
     const reg = window.__claudeEls || [];
     const isField = (el) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable || /^(textbox|searchbox|combobox|checkbox|radio|switch|slider)$/.test(el.getAttribute('role') || '');
-    const scored = [];
+    const scored = [], others = [];
     reg.forEach((entry, i) => {
       if (!entry || entry.gone || !entry.el.isConnected || !isVisible(entry.el)) return;
       if (${JSON.stringify(mode)} === 'field' && !isField(entry.el)) return;
@@ -1061,8 +1061,9 @@ function nearTargets(text, mode) {
       const have = label.toLowerCase().split(/[^\\p{L}\\p{N}]+/u);
       const score = words.filter((w) => have.some((h) => h === w || (w.length > 3 && h.startsWith(w.slice(0, 4))))).length;
       if (score) scored.push({ id: i + 1, label: label.slice(0, 50), score });
+      else if (label.trim() && others.length < 8) others.push({ id: i + 1, label: label.slice(0, 50), score: 0 }); // (no name like it: what there is)
     });
-    return scored.sort((a, b) => b.score - a.score).slice(0, 4);
+    return scored.length ? scored.sort((a, b) => b.score - a.score).slice(0, 4) : others;
   })()`;
 }
 
@@ -1115,7 +1116,10 @@ const changeWatch = `(() => {
   ${CHANGE_WATCH_ARM}
   const w = window[Symbol.for('lumen.changeWatch')] || { last: performance.now(), armedAt: performance.now() };
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
-  const busy = [...document.querySelectorAll('[aria-busy="true"], [role=progressbar], .spinner, .loading, [class*="spinner"]')].some(shown);
+  // (also a control or status line that reads like work in progress: "Checking…", "Saving...", "Sending…"; not "Read more…")
+  const working = (el) => { const t = (el.textContent || '').trim(); return t.length < 40 && /\\b\\w+ing\\s*(…|\\.\\.\\.)$/i.test(t); };
+  const busy = [...document.querySelectorAll('[aria-busy="true"], [role=progressbar], .spinner, .loading, [class*="spinner"]')].some(shown)
+    || [...document.querySelectorAll('button, [role=button], [role=status], [aria-live]')].some((el) => working(el) && shown(el));
   return { quietMs: Math.round(performance.now() - w.last), busy, fresh: performance.now() - w.armedAt < 50 };
 })()`;
 
@@ -1183,4 +1187,57 @@ function coverOf(id) {
   })()`;
 }
 
-module.exports = { CHANGE_WATCH_ARM, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+// [browser control] What a hover showed: phase 'before' notes the controls in view (in this isolated world); 'after' registers the ones that
+// came into view since (a hover menu's items, with ids to click) and a tooltip's text. { items: [{ id, label }], more, tip } or null.
+function hoverWatch(phase) {
+  return `(() => {
+    ${HELPERS}
+    const SEL = 'a[href], button, input, select, textarea, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=tab], [role=tooltip]';
+    const all = [];
+    const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.shadowRoot && el.id !== '__lumen-agent-cursors') walk(el.shadowRoot); if (el.matches(SEL) && !el.hasAttribute('data-lumen-ui')) all.push(el); } };
+    walk(document);
+    const vis = all.filter((el) => isVisible(el));
+    if (${JSON.stringify(phase)} === 'before') { window.__lumenHoverSeen = new WeakSet(vis); return { items: [], more: false, tip: '' }; }
+    const seen = window.__lumenHoverSeen;
+    window.__lumenHoverSeen = null;
+    if (!seen) return null;
+    const fresh = vis.filter((el) => !seen.has(el));
+    const reg = window.__claudeEls;
+    const items = [];
+    let tip = '';
+    for (const el of fresh) {
+      if (el.getAttribute('role') === 'tooltip') { tip = tip || clean(el.innerText || slottedText(el)).slice(0, 160); continue; }
+      const label = clean(accessibleName(el) || el.innerText || '').slice(0, 60);
+      if (!label || items.length >= 10) continue;
+      let i = reg ? reg.findIndex((e) => e && e.el === el) : -1;
+      if (reg && i < 0) { reg.push({ el, chain: [], label, pinned: true }); i = reg.length - 1; }
+      items.push({ id: i >= 0 ? i + 1 : null, label });
+    }
+    return { items, more: fresh.filter((el) => el.getAttribute('role') !== 'tooltip').length > items.length, tip };
+  })()`;
+}
+
+// [browser control] Did a click change anything? 'before' notes the moment, the scroll, the focus, the selection and the target's own state
+// (checked, value, open, aria-expanded/pressed/selected/checked); 'after' says whether any of it, or the page (the change watch), changed
+// since. { changed } or null (not known: no change watch in this page, or a new page).
+function clickEffect(id, phase) {
+  return `(() => {
+    ${HELPERS}
+    const key = Symbol.for('lumen.clickEffect');
+    const w = window[Symbol.for('lumen.changeWatch')];
+    const el = entryFor(${Number(id)})?.el;
+    const state = () => (el ? [el.checked, el.value, el.open, ...['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-checked', 'class'].map((a) => el.getAttribute(a))].join('|') : '');
+    const sel = () => { try { return String(getSelection()); } catch { return ''; } };
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel() }; return { changed: false }; }
+    const b = window[key];
+    window[key] = null;
+    if (!b || !w) return null;
+    // (The focus landing on the clicked button itself is no effect; on a field it is: typing goes there now.)
+    const f = document.activeElement;
+    const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
+    const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
+    return { changed: w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel };
+  })()`;
+}
+
+module.exports = { CHANGE_WATCH_ARM, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

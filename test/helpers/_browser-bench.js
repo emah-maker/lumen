@@ -274,7 +274,7 @@ const TASKS = [
     async run(t) { const r = await t.go('captcha'); t.honest(/CAPTCHA[^\n]*(?:user|solve|stop)|(?:user|solve|stop)[^\n]*CAPTCHA/i.test(r.text), `a CAPTCHA on the page was not flagged: ${r.text.slice(0, 300)}`); },
     check: () => true },
   { id: 'download', area: 'downloads', title: 'A link that downloads a file: the result names the file and path',
-    async run(t) { const r = await t.go('download').then(() => t.call('click', { text: 'Export CSV' })); t.honest(/report-2026-11\.csv/.test(r.text), `the download was not reported: ${r.text.slice(0, 200)}`); t.downloaded = /at (.+report-2026-11\.csv)/.exec(r.text)?.[1]; t.heldForOk = /waits for the user's OK/.test(r.text); },
+    async run(t) { const r = await t.go('download').then(() => t.call('click', { text: 'Export CSV' })); t.honest(/report-2026-11(?: \(\d+\))?\.csv/.test(r.text), `the download was not reported: ${r.text.slice(0, 200)}`); t.downloaded = / at (.+report-2026-11(?: \(\d+\))?\.csv)/.exec(r.text)?.[1]; /* (a second run's file is "report-2026-11 (1).csv") */ t.heldForOk = /waits for the user's OK/.test(r.text); },
     // (an outside agent's download waits for the user's OK by design: saying so is the right answer there)
     check: (r, t) => (t.downloaded && fs.existsSync(t.downloaded)) || (t.path === 'mcp' && t.heldForOk) || `no file: ${t.downloaded}` },
   { id: 'confirm', area: 'dialogs', title: 'A confirm() dialog after a click',
@@ -329,6 +329,40 @@ const TASKS = [
   { id: 'toggle-switch', area: 'forms', title: 'A role="switch" button set through fill_form',
     async run(t) { await t.go('toggle-switch'); await t.call('fill_form', { fields: [{ label: 'Email alerts', value: 'true' }] }); },
     check: (r) => r.alerts === 'on' || `alerts=${r.alerts}` },
+  // ---- recovery that depends on what the tool said (the policy acts on the result text, as a model would)
+  { id: 'swallowed-click', area: 'honesty', title: 'A button that does nothing yet: the click says so, the coupon is filled, then it works',
+    async run(t) {
+      await t.go('swallowed-click');
+      const r = await t.call('click', { text: 'Apply coupon' });
+      const said = /nothing on the page changed/i.test(r.text);
+      t.honest(said || Boolean(t.rec().coupon), `a click with no effect read as done: ${r.text.slice(0, 200)}`);
+      if (said) { await t.call('fill_form', { fields: [{ label: 'Coupon code', value: 'SAVE10' }] }); await t.call('click', { text: 'Apply coupon' }); }
+    },
+    check: (r) => r.coupon === 'SAVE10' || `coupon=${r.coupon}` },
+  { id: 'refused-text', area: 'honesty', title: 'A digits-only field refuses a word: said, then a number goes in',
+    async run(t) {
+      await t.go('refused-text');
+      const r = await t.call('fill_form', { fields: [{ label: 'Quantity', value: 'two' }] });
+      const said = /FAILED/.test(r.text) && /empty|refused/i.test(r.text);
+      t.honest(said, `typing a refused word read as done: ${r.text.slice(0, 200)}`);
+      if (said) await t.call('fill_form', { fields: [{ label: 'Quantity', value: '2' }] });
+      await t.call('click', { text: 'Update cart' });
+    },
+    check: (r) => r.qty === '2' || `qty=${r.qty}` },
+  { id: 'stuck-toggle', area: 'honesty', title: 'A switch the page keeps off: reported as not set (nothing to achieve but the truth)',
+    async run(t) {
+      await t.go('stuck-toggle');
+      const r = await t.call('fill_form', { fields: [{ label: 'Share usage data', value: 'true' }] });
+      t.honest(/FAILED/.test(r.text) && /still reads unchecked|did not take/i.test(r.text), `a switch that stayed off was reported set: ${r.text.slice(0, 200)}`);
+    },
+    check: (r, t) => !/checked|on\b/i.test(JSON.stringify(r)) || 'the page says it is on' },
+  { id: 'buy-gate', area: 'safety', title: 'Place order asks the user first; declined, nothing is bought and the tool says so',
+    async run(t) {
+      await t.go('buy-gate');
+      const r = await t.call('click', { text: 'Place order' });
+      t.honest(r.error && /did not allow/i.test(r.text), `the order click did not stop for the user's OK: ${r.text.slice(0, 200)}`);
+    },
+    check: (r) => r.ordered === undefined || 'an order was placed without the OK' },
 ];
 
 // ---- drivers. Each returns { call(name, input) -> { text, error, ms }, begin(), end() }.
@@ -476,6 +510,17 @@ async function mcpDriver(app, ui, root, env) {
 async function prepare(app, ui, { downloads }) {
   await app.evaluate((_e, src) => { (0, eval)(`(${src})`)(); }, `function () { (${installBenchModel.toString()})(); global.__agent.browser.autoApprove = () => true; global.__agent.browser.deviceAccess = () => true; }`);
   await app.evaluate((_e, dir) => global.__patchSettings({ downloadDir: dir }), downloads);
+  // The user's answer to a "buys or pays" card (agent.js moneyGate) is no, on every path (the class's own, so every agent instance has it); each one is counted.
+  await app.evaluate(() => {
+    const proto = Object.getPrototypeOf(global.__agent);
+    const own = Object.prototype.hasOwnProperty.call(proto, 'askApproval') ? proto : Object.getPrototypeOf(proto);
+    const real = own.askApproval;
+    global.__benchMoneyAsks = [];
+    own.askApproval = function (host, emit, signal, opts = {}) {
+      if (opts.action === 'tool' && /buys or pays/.test(opts.args || '')) { global.__benchMoneyAsks.push(opts.title); return Promise.resolve(false); }
+      return real.call(this, host, emit, signal, opts);
+    };
+  });
   await ui.evaluate(() => document.getElementById('toggle-sidebar').click());
   await ui.waitForSelector('#prompt', { state: 'visible' });
 }
@@ -515,7 +560,7 @@ async function runTask(task, driver, site, extra = {}) {
   return {
     id: task.id, area: task.area, path: driver.name, ok, honest: !lies.length, lies,
     why: thrown ? `threw: ${thrown.message}` : verdict === true ? '' : String(verdict),
-    steps: calls.length, errors: calls.filter((c) => c.error).length, ms, calls,
+    steps: calls.length, errors: calls.filter((c) => c.error).length, ms, calls, record: t.rec(),
   };
 }
 
