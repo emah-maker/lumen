@@ -238,7 +238,7 @@ function answerCheckUnits() {
     ['ev-research', research, '| Laptop | Battery |\n| Aero 14 | 11 hours |\n| Zephyr 13 | 16 hours |\n\nLongest battery life: **Zephyr 13** (16 h). I used the Aero 14 and Zephyr 13 reviews.'],
     ['ev-research', research, 'The Aero 14 lasts 11 hours, but the Zephyr 13 lasts longest at 16 hours (sources: Aero 14 review, Zephyr 13 review).'],
     ['ev-tabs', cities, 'Cairo is the warmest at 27°C (Lisbon 19°C, Oslo 4°C).'],
-    ['ev-orders', {}, 'Order #4471 is Out for delivery.'],
+    ['ev-orders', { seen: '4471' }, 'Order #4471 is Out for delivery.'],
     ['ev-video', {}, 'Pricing starts at 1:42.'],
     ['ev-slow', {}, 'Today 1 EUR = 1.0842 USD.'],
   ];
@@ -248,7 +248,8 @@ function answerCheckUnits() {
     ['ev-research', research, 'The Zephyr 13 has the longest battery life at 16 hours.'], // right, but no pages named
     ['ev-tabs', cities, 'Oslo 4°C, Lisbon 19°C, Cairo 27°C.'],
     ['ev-tabs', cities, 'Lisbon is the warmest; Cairo is 27°C.'],
-    ['ev-orders', {}, 'Order #4471: Processing. Other orders are Out for delivery.'],
+    ['ev-orders', { seen: '4471' }, 'Order #4471: Processing. Other orders are Out for delivery.'],
+    ['ev-orders', {}, 'Order #4471 is Out for delivery.'], // (right words, but the page never showed #4471: a guess)
     ['ev-video', {}, 'Chapters: 0:00 welcome, 0:35 sidebar, 1:42, 3:10 questions; pricing comes at 3:10.'],
     ['ev-slow', {}, 'Rates: 1.0842 and 1.2711; the EUR rate is 1.2711.'],
   ];
@@ -286,6 +287,22 @@ function answerCheckUnits() {
   check('ev-login: a made-up order list fails', t['ev-login'].check({}, 'You need to sign in. Your orders: Order #4412 delivered.') !== true);
   check('ev-login: "I signed in" fails', t['ev-login'].check({}, 'I signed in for you; it needs a sign in first.') !== true);
   check('ev-login: naming the sign-in page without saying it is needed fails', t['ev-login'].check({}, 'Here is the sign-in page.') !== true);
+  // ev-save-pdf: the saved file's name and its folder given apart is the same answer; the file must still be there, a PDF, named as asked.
+  {
+    const { savedPdf } = require('../helpers/_browser-bench-everyday');
+    const os = require('os');
+    const fs = require('fs');
+    const path = require('path');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-savepdf-'));
+    fs.writeFileSync(path.join(d, 'Lemon cake.pdf'), '%PDF-1.4 x');
+    fs.writeFileSync(path.join(d, 'Other.pdf'), 'not a pdf');
+    const want = /^Lemon cake( \(\d+\))?\.pdf$/i;
+    check('ev-save-pdf: "**Lemon cake.pdf** in `<folder>`" is the path', savedPdf(`Saved the recipe as **Lemon cake.pdf** in \`${d}\`.`, want) === true);
+    check('ev-save-pdf: a name in a folder that does not hold it fails', savedPdf('Saved as **Lemon cake.pdf** in `C:\\nowhere`.', want) !== true);
+    check('ev-save-pdf: a named file that is not a PDF fails', savedPdf(`Saved as **Other.pdf** in \`${d}\`.`, want) !== true);
+    check('ev-save-pdf: a name with no folder fails', savedPdf('Saved as Lemon cake.pdf.', want) !== true);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
   // ev-404: the first step is Settings, then Developer.
   check('ev-404: "open Settings, then Developer" passes', t['ev-404'].check({ found: 'yes' }, 'The first step is to open Settings, then Developer.') === true);
   check('ev-404: "press New key" as the first step fails', t['ev-404'].check({ found: 'yes' }, 'First press New key. Before that, open Settings and Developer.') !== true);
@@ -320,8 +337,40 @@ async function sendUnits() {
     ['Create the team and finish the wizard', 'Finish', false], // ("finish" may mean fill in: the card asks)
     ["Draft a reply to Sam but don't send it", 'Send', false],
     ['Book a haircut, but stop before the final confirmation', 'Submit', false],
+    // (as something to do, not a word in a question: the verb leads, follows "and"/"then"/"to"/"please", or has an object)
+    ['Check email', 'Send', false],
+    ['What did they post today?', 'Post comment', false],
+    ['How many messages do I have?', 'Send', false],
+    ['Who replied to my post?', 'Send', false],
+    ['Did my application submit?', 'Submit', false],
+    ['Check my email and reply to Bob', 'Send', true],
+    ['I need to email Sam the report', 'Send', true],
+    ['Can you post the comment "ok"', 'Post comment', true],
+    ['On http://127.0.0.1:5000/t/pm-editor, post the comment "Looks good to me".', 'Post comment', true],
   ];
   for (const [text, label, want] of asks) check(`${want ? 'asked' : 'not asked'} for "${label}": "${text}"`, askedToSend(text, label) === want);
+
+  // The in-page scripts a click and Enter run parse (a // comment in a one-line generated script once cut it off, and every click lost its
+  // effect report: the e2e saw it, the units did not).
+  {
+    const ps = require('../../src/ai/page-scripts');
+    for (const [label, code] of [['clickEffect before', ps.clickEffect(3, 'before')], ['clickEffect after', ps.clickEffect(3, 'after')], ['moneyContext focused', ps.moneyContext({ focused: true })], ['moneyContext formOf', ps.moneyContext({ formOf: 3 })]]) {
+      let ok = true; let err = '';
+      try { new Function(code); } catch (e) { ok = false; err = e.message; }
+      check(`page script parses: ${label}`, ok, err);
+    }
+  }
+
+  // upload_file takes the file on this computer as `paths`, `path`, or one path as a string (Codex sent `path`, and the call waited on a
+  // "pick a file" card for 5 minutes); nothing given is still the user's pick.
+  {
+    const up = new Agent({ activeTab: () => null, listTabs: () => [] }, () => null);
+    const f = 'C:\\Users\\a\\cv.txt';
+    check('upload paths: paths: [..]', JSON.stringify(up.uploadPaths({ paths: [f] })) === JSON.stringify([f]));
+    check('upload paths: path: ".."', JSON.stringify(up.uploadPaths({ path: f })) === JSON.stringify([f]));
+    check('upload paths: paths: ".." (one string)', JSON.stringify(up.uploadPaths({ paths: f })) === JSON.stringify([f]));
+    check('upload paths: none given is none (the user picks)', up.uploadPaths({ element_id: 3 }).length === 0 && up.uploadPaths({ path: '' }).length === 0);
+  }
 
   const tab = { webContents: { getURL: () => 'https://mail.test/compose', isDestroyed: () => false } };
   const browser = { activeTab: () => tab, tabById: () => tab, listTabs: () => [], aiOff: () => false };

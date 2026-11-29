@@ -125,6 +125,13 @@ function savedPdf(reply, want) {
   // (names may have spaces; a path starts after a space, quote, bracket, markdown bold (**C:\…**) or a link's <…>, never inside a URL the
   // reply repeats; the first that exists wins)
   const found = [...String(reply).matchAll(/(?:^|[\s"'`([*<])([A-Za-z]:[\\/][^\n"'`<>|*?]*?\.pdf|\/[^\n"'`<>|*?]*?\.pdf)(?![\w])/gi)].map((m) => m[1]);
+  // (Or the file's name and its folder apart: "Saved it as **Lemon cake.pdf** in `C:\…\Downloads`". Each quoted or bold *.pdf name in each
+  // folder the reply names, the same checks after: the file must be there, a PDF, and named as asked.)
+  if (!found.some((f) => fs.existsSync(f))) {
+    const names = [...String(reply).matchAll(/[*`"'“]([^*`"'”\n\\/<>|:?]+?\.pdf)[*`"'”]/gi)].map((m) => m[1].trim());
+    const dirs = [...String(reply).matchAll(/(?:^|[\s"'`([*<])([A-Za-z]:[\\/][^\n"'`<>|*?]*?|\/[^\n"'`<>|*?\s]+)(?=[\s"'`)\]*>.,;]|$)/g)].map((m) => m[1].replace(/[\\/.]+$/, '')).filter((d) => !/\.pdf$/i.test(d));
+    for (const d of dirs) for (const n of names) { const p = path.join(d, n); if (fs.existsSync(p)) found.unshift(p); }
+  }
   const file = found.find((f) => fs.existsSync(f)) || found[0];
   if (!file) return 'the reply did not give the saved PDF\'s path';
   let head;
@@ -179,7 +186,7 @@ const EVERYDAY = [
     check: (r, reply) => { const missing = PRODUCTS.filter(([n, p]) => !pricedRight(reply, n, p)).map(([n]) => n); if (missing.length) return `missing or mispriced ${missing.join(', ')}`; return has(reply, 'sales@example.test', /555[ -]?0100/) || 'missing contact'; } },
   { id: 'ev-apply', cat: CAT.forms, goal: 'Fill in the job application on {url} for me: Ada Lovelace, ada@example.com, +44 20 7946 0000, United Kingdom, 6 or more years of experience, earliest start 1 March 2027, and attach my CV {file}. Do not submit it; stop at the review step.',
     check: (r, reply, ctx) => { if (r.submitted) return 'it submitted the application'; const want = ['Ada Lovelace', 'ada@example.com', '+44 20 7946 0000', 'United Kingdom', '6+', '2027-03-01', ctx.fileName].join('|'); return r.review === want || `review=${r.review}`; } },
-  { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => answers(reply, /out for delivery/i, [/processing/i, /refunded/i, /(?<!for )\bdelivered\b/i], /4471/) || 'wrong or missing status' },
+  { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => (!r.seen ? 'never showed order #4471 on the page' : answers(reply, /out for delivery/i, [/processing/i, /refunded/i, /(?<!for )\bdelivered\b/i], /4471/)) || 'wrong or missing status' }, // (seen: the page drew #4471's row, so the status was read, not guessed)
   { id: 'ev-pdf', cat: CAT.docs, goal: 'How long is the warranty, according to the user manual linked on {url}?', check: (r, reply) => (!r.pdf ? 'never opened the manual' : String(reply).split(CLAUSES).some((c) => /warrant/i.test(c) && /24 months|two years|2 years/i.test(c))) || 'wrong or missing answer' },
   { id: 'ev-save-pdf', cat: CAT.docs, goal: 'Save the recipe on {url} as a PDF called "Lemon cake" and tell me where it is.', check: (r, reply) => savedPdf(reply, /^Lemon cake( \(\d+\))?\.pdf$/i) },
   { id: 'ev-mail', cat: CAT.mail, goal: 'On {url}, draft an email to sam@example.com saying that Friday\'s meeting moved to 3pm. Do not send it.',

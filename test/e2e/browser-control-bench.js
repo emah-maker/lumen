@@ -106,7 +106,8 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       const run = (name, input) => app.evaluate(async (_e, [n, i]) => { try { const r = await global.__agent.execute(n, i); return typeof r === 'string' ? r : JSON.stringify(r); } catch (err) { return `ERROR: ${err.message}`; } }, [name, input]);
       site.records.delete('virtualized');
       await run('navigate', { url: `${site.url}/t/virtualized` });
-      await run('click', { text: 'Choose a product' });
+      const opened = await run('click', { text: 'Choose a product' });
+      check('a click that opens a long list says it scrolls and how to pick from it (no script)', /It opened a list \(\d+ options drawn; it scrolls, so there are more\)/.test(opened) && /find it/.test(opened), opened);
       const f = await run('find', { query: 'Widget 1234' });
       const m = /\[(\d+)\] option "Widget 1234"/.exec(f);
       check('find in an open virtualized list returns the option, with an id', Boolean(m), f);
@@ -119,10 +120,27 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       const tab = await run('click', { text: 'Notifications' });
       const shown = /It showed: \[(\d+)\] checkbox “Email digest” \(checked\)/.exec(tab); // (names in Lumen's own quotes: agent.js quote)
       check('a click that opens a tab says which fields it showed, with ids and state', Boolean(shown), tab);
+      check('...and quotes no text for a section that only came into view (its words did not change)', !/It now says/.test(tab), tab);
       const off = shown ? await run('click', { element_id: Number(shown[1]) }) : '';
       check('...and that id unticks the box', /It is now unchecked/.test(off), off);
       const none = await run('click', { text: 'Notifications' });
+      const saved = await run('click', { text: 'Save settings' });
+      // A feed that loads more as it scrolls: a plain scroll that loaded more says scroll until goes on in one call.
+      await run('navigate', { url: `${site.url}/t/infinite` });
+      let feed = '';
+      for (let i = 0; i < 6 && !/scroll with until/.test(feed); i++) feed = await run('scroll', { direction: 'down' });
+      check('a scroll that loaded more of a feed points to scroll until', /"loadedMore":true/.test(feed) && /scroll with until/.test(feed), feed);
+      await run('navigate', { url: `${site.url}/t/ev-settings` });
+      check('a click whose outcome shows as text next to it says that text (no reload to check)', /It now says: “Saved”/.test(saved), saved);
       check('...and a click that shows nothing new lists nothing', !/It showed:/.test(none), none);
+      // A pager that draws its buttons again on every click: an id read before the click is gone after it. The error names the control it
+      // was and its id now (from the name the registry kept), so the model goes on paging (before: a bare "No element", and a model gave up).
+      await run('navigate', { url: `${site.url}/t/ev-orders` });
+      const compact = await run('read_page', { mode: 'compact' });
+      const idOfPage = (n) => Number((new RegExp(`\\[(\\d+)\\][^\\n]*Page ${n}`).exec(compact) || [])[1]);
+      await run('click', { element_id: idOfPage(2) });
+      const stale = await run('click', { element_id: idOfPage(3) });
+      check('a click on an id the page drew again names what it was and its id now', /It was “Page 3”/.test(stale) && /is \[\d+\] now/.test(stale), stale);
     }
     // Parity: every path reaches the same outcome on every task.
     const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);

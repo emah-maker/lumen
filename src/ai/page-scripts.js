@@ -165,7 +165,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
         if (now) { fresh.delete(e.el); return now; }
         if (e && e.pinned && !e.gone && e.el.isConnected) return e; // [browser control] an element find or a text click gave an id to (no control): kept while it is on the page
         if (e && !e.gone && e.el !== goneEl && e.el.isConnected) return { ...e, hidden: true }; // [browser control] still in the page, only hidden now (a closed tab, section or menu): its id stays, for when it shows again
-        return { el: goneEl, chain: [], label: '', gone: true };
+        return { el: goneEl, chain: [], label: '', gone: true, was: e && typeof (e.was || e.label) === 'string' ? (e.was || e.label) : '' }; // (was: its name, so an action on it says what it was and its id now: agent.js staleIdText)
       });
       for (const e of fresh.values()) merged.push(e);
       registry.length = 0;
@@ -1263,10 +1263,28 @@ function clickEffect(id, phase) {
     // (the fields in view: a click that opens a tab, section or step lists the ones it showed, with ids, so the next act needs no read)
     const FIELDS = 'input:not([type=hidden]), select, textarea, [role=checkbox], [role=switch], [role=radio], [role=combobox], [role=textbox], [role=slider]';
     const fields = () => [...document.querySelectorAll(FIELDS)].filter((f) => f !== el && !f.hasAttribute('data-lumen-ui') && isVisible(f));
-    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent(), fields: new WeakSet(fields()) }; return { changed: false, view }; }
+    // (the lists in view: a click that opens one says how many options it drew, and whether more are below, so the pick needs no script)
+    const lists = () => [...document.querySelectorAll('[role=listbox], [role=menu]')].filter((l) => isVisible(l));
+    // (short texts around the control and in the page's status areas: a click that makes one appear or change ("Saved", "Added to cart",
+    // "2 items") says it, so the model need not read the page again or reload to check)
+    const area = el && (el.parentElement?.parentElement || el.parentElement);
+    // (before: every such element's words, shown or not; after: the shown ones whose words are new or changed. So a hidden section's
+    // heading that only came into view is not news ("It showed" covers it), and an empty "Saved" note that filled in is)
+    const texts = (all) => {
+      const out = new Map();
+      const add = (n) => { if (n.closest('[role=listbox], [role=menu], [role=option], [role=menuitem], [role=grid], table')) return; if (!all && !isVisible(n)) return; /* (a list's options are its own line: It opened a list) */ const t = clean(n.textContent || ''); if (all || (t && t.length <= 120)) out.set(n, t); };
+      if (area) for (const n of [...area.querySelectorAll('*')].slice(0, 400)) if (!n.children.length && n !== el && !(el && el.contains(n)) && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.tagName)) add(n);
+      for (const n of document.querySelectorAll('[role=status], [role=alert], [aria-live]')) add(n);
+      return out;
+    };
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent(), fields: new WeakSet(fields()), lists: new WeakSet(lists()), texts: texts(true) }; return { changed: false, view }; }
     const b = window[key];
     window[key] = null;
     if (!b) return null;
+    const says = [];
+    if (b.texts) for (const [n, t] of texts()) if (b.texts.get(n) !== t && !says.includes(t) && says.length < 3) says.push(t);
+    const opened = lists().find((l) => !b.lists?.has(l));
+    const list = opened ? { options: opened.querySelectorAll('[role=option], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]').length, more: [opened, ...opened.querySelectorAll('*')].some((n) => n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY)) } : null;
     // (the fields it showed: read whether or not this page has a change watch)
     const shown = [];
     let shownMore = false;
@@ -1285,7 +1303,7 @@ function clickEffect(id, phase) {
         shown.push({ id: i + 1, kind, label, state: st });
       }
     }
-    if (!w) return { changed: null, shown, shownMore }; // (no change watch here: whether anything else changed is not known)
+    if (!w) return { changed: null, shown, shownMore, says, list }; // (no change watch here: whether anything else changed is not known)
     // (The focus landing on the clicked button itself is no effect; on a field it is: typing goes there now.)
     const f = document.activeElement;
     const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
@@ -1295,7 +1313,7 @@ function clickEffect(id, phase) {
     const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
     // (a toggle's state in words: checked, on, pressed, expanded, the option shown)
     const word = (() => { if (!el) return ''; const role = el.getAttribute('role'); if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? (el.type === 'radio' ? 'selected' : 'checked') : (el.type === 'radio' ? 'not selected' : 'unchecked'); if (role === 'switch' || role === 'checkbox' || role === 'menuitemcheckbox') return el.getAttribute('aria-checked') === 'true' ? (role === 'switch' ? 'on' : 'checked') : (role === 'switch' ? 'off' : 'unchecked'); if (role === 'radio' || role === 'tab' || role === 'option') return el.getAttribute(role === 'radio' ? 'aria-checked' : 'aria-selected') === 'true' ? 'selected' : 'not selected'; if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true' ? 'pressed' : 'not pressed'; if (el.hasAttribute('aria-expanded')) return el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed'; if (el.tagName === 'SELECT') return 'showing "' + clean(el.selectedOptions?.[0]?.text || '') + '"'; return ''; })();
-    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state, shown, shownMore }; // (sent only: a request went out and nothing on screen changed)
+    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state, shown, shownMore, says, list }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }
 
@@ -1322,7 +1340,23 @@ function moneyContext(spec) {
     if (!el || el === document.body || el === document.documentElement) return null;
     if (/^I?FRAME$/.test(el.tagName)) return { label: clean(el.getAttribute('title') || el.getAttribute('name') || ''), frame: true, paymentFrame: /stripe|braintree|adyen|paypal|klarna|checkout|payment|card/i.test([el.src, el.title, el.name, el.id].join(' ')) }; // (the point or the focus is in an embedded frame: a card or pay frame counts)
     const btn = el.closest ? el.closest(CONTROL) : null;
-    if (spec.formOf != null || (spec.focused && !btn)) { const form = el.closest ? el.closest('form') : null; return form ? out(submitOf(form), form) : null; } // (Enter in a field submits its form)
+    if (spec.formOf != null || (spec.focused && !btn)) {
+      const form = el.closest ? el.closest('form') : null;
+      if (form) return out(submitOf(form), form); // (Enter in a field submits its form)
+      // [browser control] A message box with no form (a chat, a comment box): Enter there is its Send button, the nearest one in the boxes
+      // around the field, so the send check (agent.js sendGate) asks about it as it would about a click on it.
+      if ((spec.focused || spec.formOf != null) && (el.isContentEditable || el.matches('textarea, input:not([type]), input[type=text], input[type=search], [role=textbox]'))) {
+        const SENDS = /^\\s*(?:send|post|reply|comment|submit|tweet|publish)\\b/i;
+        // (only in the boxes that hold this field and no other one: a search box elsewhere on a chat page is not the chat's Send)
+        const FIELDS = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=email], [contenteditable=""], [contenteditable="true"], [role=textbox]';
+        for (let p = el.parentElement, i = 0; p && i < 6; p = p.parentElement, i++) {
+          if ([...p.querySelectorAll(FIELDS)].some((f) => f !== el && !el.contains(f) && !f.contains(el) && isVisible(f))) break;
+          const b = [...p.querySelectorAll(CONTROL)].find((n) => isVisible(n) && SENDS.test(nameOf(n)));
+          if (b) return { ...out(b, null), enterSends: true };
+        }
+      }
+      return null;
+    }
     return btn ? out(btn, btn.closest('form')) : null;
   })()`;
 }

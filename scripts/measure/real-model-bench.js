@@ -179,7 +179,7 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
         const lastTool = events.map((e) => e.type).lastIndexOf('tool_done');
         const said = (from) => events.slice(from).filter((e) => e.type === 'text' || e.type === 'text_block').map((e) => (e.type === 'text_block' ? '\n\n' : e.text)).join('').trim(); // (a new text block is a new paragraph, as on screen)
         reply = said(lastTool + 1) || said(0); // (the final answer: what came after the last tool call)
-        tools = events.filter((e) => e.type === 'tool').map((e) => { const end = events.find((d) => d.type === 'tool_done' && d.id === e.id); return { name: e.name, label: e.label || '', ms: end ? end.t - e.t : null }; }); // (each step's own time: where a slow task's time went)
+        tools = events.filter((e) => e.type === 'tool').map((e) => { const end = events.find((d) => d.type === 'tool_done' && d.id === e.id); return { name: e.name, label: e.label || '', input: JSON.stringify(e.input || {}).slice(0, 300), ms: end ? end.t - e.t : null }; }); // (each step's own time: where a slow task's time went)
         toolErrors = events.filter((e) => e.type === 'tool_done' && e.ok === false).map((e) => String(e.error || '').slice(0, 200));
       }
       const ms = Date.now() - t0;
