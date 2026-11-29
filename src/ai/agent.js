@@ -7288,6 +7288,21 @@ ${rendered.text}
     return { wc, url };
   }
 
+  // [browser control] Lumen's PDF viewer shows a PDF's text in its own page, so reading that page (read_page, find, and the outline a click or
+  // navigate returns when it lands there: snapshot.js head) is reading the PDF: it asks the card read_pdf asks ("Allow the AI to read
+  // <name>?", once per PDF per chat, local and web PDFs alike, even with Auto-allow on), with the context the call's approval step left.
+  // A click on a "manual (PDF)" link once returned the manual's text with no card. No approval step (a tool's own read, a direct call): no
+  // card, as for read_pdf. -> true when allowed (or not a PDF viewer tab).
+  async viewerPdfAllowed(wc) {
+    let pdf = null;
+    try { pdf = pdfViewer.pdfUrlOf(wc.getURL()); } catch { return true; }
+    const gate = pdf ? taskScope.getStore()?.gate : null;
+    if (!gate) return true;
+    const holder = taintHolder(gate.run);
+    if (holder && /^file:/i.test(pdf) && this.browser.fileShared?.(pdf)) (holder.pdfAllowed ||= new Set()).add(pdfText.pdfKey(pdf)); // [screen context] "Allow always for this file"
+    return pdfText.requirePdfPermission(holder, pdf, (name) => (gate.noAsk ? true : this.askApproval(name, gate.emit, gate.signal, { action: 'pdf', who: gate.who, title: `Allow the AI to read ${name}?` })));
+  }
+
   async allowPdf(input, { emit, signal, who, run, noAsk = false }) {
     const { url } = await this.pdfTarget(input);
     const holder = taintHolder(run);
@@ -8838,6 +8853,7 @@ ${CLI_DESKTOP_RULE}`;
       let there = null;
       try { there = this.taskTab()?.webContents || null; } catch { /* no tab: the tool says so */ }
       if (there && emlViewer.isViewerUrl(there.getURL())) { const mail = await this.readEmail(there, input, name === 'read_page'); if (mail !== null) return mail; }
+      if (there && !(await this.viewerPdfAllowed(there))) throw new Error(`This tab shows ${pdfText.pdfName(pdfViewer.pdfUrlOf(there.getURL()))} in Lumen's PDF viewer, and the user did not allow the AI to read it. Ask them what to do instead.`);
     }
     await this.docRawGuard(name, input); // [document tool] select-all then typing in a Google Doc is the retype that loses pictures and tables
     // --- efficiency hook (snapshot.js) ---

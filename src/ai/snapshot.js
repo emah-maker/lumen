@@ -787,6 +787,7 @@ async function frameOutlines(agent, wc, input, h) {
 // noTitle: navigate's own line already says the title and address, so the outline's first line (the same two) is left out.
 async function outline(agent, wc, h, { noTitle = false } = {}) {
   if (wc.isDestroyed() || agent.browser.aiOff?.(wc.getURL())) return '';
+  if (agent.viewerPdfAllowed && !(await agent.viewerPdfAllowed(wc).catch(() => false))) return '\nThe page is a PDF in Lumen\'s viewer, and the user did not allow the AI to read it.'; // (as head)
   try { return `
 ${await compact(agent, wc, { mode: 'compact', max_chars: 4000, noTitle }, h)}`; } catch { return ''; }
 }
@@ -795,6 +796,8 @@ ${await compact(agent, wc, { mode: 'compact', max_chars: 4000, noTitle }, h)}`; 
 // default (read:false opts out), so the model often needs no read_page step to see where it landed.
 async function head(agent, wc, h, { noTitle = false } = {}) {
   if (wc.isDestroyed() || agent.browser.aiOff?.(wc.getURL())) return '';
+  // [browser control] landed in Lumen's PDF viewer: its text is the PDF's, read only once the user allows that PDF (agent.js viewerPdfAllowed)
+  if (agent.viewerPdfAllowed && !(await agent.viewerPdfAllowed(wc).catch(() => false))) return '\nThe page is a PDF in Lumen\'s viewer, and the user did not allow the AI to read it.';
   try { return `
 ${await compact(agent, wc, { mode: 'compact', max_chars: 1500, head: true, noTitle }, h)}`; } catch { return ''; }
 }
