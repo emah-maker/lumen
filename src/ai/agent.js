@@ -481,14 +481,14 @@ const TOOLS = [
   },
   {
     name: 'scroll',
-    description: 'Scroll the active tab.', // (until_text: find's miss says when to use it, so the definitions stay inside their budget)
+    description: 'Scroll the active tab.', // (until: find's miss says when to use it, so the definitions stay inside their budget)
     input_schema: {
       type: 'object',
       properties: {
         direction: { type: 'string', enum: ['up', 'down'] },
         screens: { type: 'number' },
         page: { type: 'integer' },
-        until_text: { type: 'string' },
+        until: { type: 'string' },
       },
       required: ['direction'],
     },
@@ -1613,7 +1613,7 @@ const riskAsked = new WeakSet(); // acting calls a background task's own card as
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
 // [browser control] A control that sends or submits for the user (agent.js sendGate): its name starts so. Not a sign-in step ("Send code",
 // "Send a login link"), "Apply" (a coupon), "Reply" or "Share" (they open an editor or a menu).
-const UNTIL_SCREENS = 15; // scroll until_text: at most this many screens
+const UNTIL_SCREENS = 15; // scroll until: at most this many screens
 const SEND_CLICK = /^\s*(?:send\b(?!\s+(?:(?:me|a|an|the|new|another|my|your)\s+){0,2}(?:verification\s+|login\s+|log-?in\s+|sign-?in\s+|one-time\s+|security\s+|magic\s+)?(?:code|link|otp|pin)\b)|submit\b|post\b|publish\b|tweet\b|apply now\b|send application\b|confirm and send\b|senden\b|absenden\b|enviar\b|envoyer\b|invia\b)/iu;
 // The user's own message asks for the send or submit, and does not say not to ("draft it, don't send it", "stop before submitting").
 const SEND_WORDS = /\b(?:send|submit|post|publish|tweet|apply|e-?mail (?:it|them|him|her|this))\b/i;
@@ -9360,17 +9360,17 @@ ${same}
           }
           return result;
         };
-        // [browser control] until_text: scroll down (a feed loading more as it goes) until that text is on the page, then bring it to the
+        // [browser control] until: scroll down (a feed loading more as it goes) until that text is on the page, then bring it to the
         // middle of the view; at most UNTIL_SCREENS screens, and it stops at the end when nothing more loads. One call instead of a
         // scroll-then-find round per batch.
-        const want = typeof input.until_text === 'string' ? input.until_text.trim().slice(0, 200) : '';
+        const want = typeof input.until === 'string' ? input.until.trim().slice(0, 200) : '';
         if (want && input.direction !== 'up') {
           const show = `(() => { const w = ${JSON.stringify(want.toLowerCase())}; const walk = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT); for (let n = walk.nextNode(); n; n = walk.nextNode()) { if (String(n.nodeValue).toLowerCase().includes(w) && n.parentElement && n.parentElement.getClientRects().length) { n.parentElement.scrollIntoView({ block: 'center' }); return true; } } return false; })()`;
           let result = null;
           let went = 0;
           let still = 0; // (at the end with nothing new, in a row: a feed in a tab that is not on screen can load its next batch late)
           for (let i = 0; i <= UNTIL_SCREENS; i++) {
-            if (await runScript(wc, show, 2000).catch(() => false)) return JSON.stringify({ ...(result || {}), until_text: { found: true, screens: went }, note: `"${want}" is in view now: find it (or read_page) for its id.` });
+            if (await runScript(wc, show, 2000).catch(() => false)) return JSON.stringify({ ...(result || {}), until: { found: true, screens: went }, note: `"${want}" is in view now: find it (or read_page) for its id.` });
             still = result?.atBottom && !result.loadedMore ? still + 1 : 0;
             if (i === UNTIL_SCREENS || still >= 3) break;
             if (still) await new Promise((r) => setTimeout(r, 400));
@@ -9378,7 +9378,7 @@ ${same}
             result = await once(Math.max(screens, 2));
             went += Math.max(screens, 2);
           }
-          return JSON.stringify({ ...(result || {}), until_text: { found: false, screens: went }, note: result?.atBottom ? `"${want}" is not on the page: it reached the end and nothing more loaded.` : `"${want}" did not show within ${went} screens.` });
+          return JSON.stringify({ ...(result || {}), until: { found: false, screens: went }, note: result?.atBottom ? `"${want}" is not on the page: it reached the end and nothing more loaded.` : `"${want}" did not show within ${went} screens.` });
         }
         return JSON.stringify(await once(input.direction === 'up' ? -screens : screens));
       }

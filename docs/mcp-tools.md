@@ -356,14 +356,14 @@ Take tabs out of their groups. Empty groups disappear.
 
 ### `scroll`
 
-Scroll the active tab up or down by a number of screens. `until_text` keeps scrolling down (a feed loading more as it goes) until that text is on the page, at most 15 screens, then brings it to the middle of the view and says whether it was found (`until_text: { found, screens }`). When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page. At the bottom of a page that loads more as it is reached (a feed), it waits up to 1.2 s for more and says `loadedMore` (or `atBottom` with nothing more).
+Scroll the active tab up or down by a number of screens. `until` keeps scrolling down (a feed loading more as it goes) until that text is on the page, at most 15 screens, then brings it to the middle of the view and says whether it was found (`until: { found, screens }`). When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page. At the bottom of a page that loads more as it is reached (a feed), it waits up to 1.2 s for more and says `loadedMore` (or `atBottom` with nothing more).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `direction` | `up`, `down` | yes |  |
 | `screens` | number |  | Default 1. |
 | `page` | integer |  | PDF viewer only: go to this page. |
-| `until_text` | string |  | Scroll down until this text is on the page (at most 15 screens). |
+| `until` | string |  | Scroll down until this text is on the page (at most 15 screens). |
 
 ### `go_back`
 
@@ -404,7 +404,7 @@ Wait for a page to finish updating.
 
 ### `find`
 
-Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. A snippet with no control in it (a list item, a card, a column heading) gets an [id] of its own, so `drag`, `hover` and `click` can name it. Much cheaper than reading the whole page; use it to locate a field, button, or fact. With a dropdown list open that draws only the options in view (a virtualized list of thousands), the list is searched as `click` does and the option comes back, scrolled into view, with its id. A miss says which tab and page of a split list this is, and, when more of the page is below, to scroll with `until_text`.
+Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. A snippet with no control in it (a list item, a card, a column heading) gets an [id] of its own, so `drag`, `hover` and `click` can name it. Much cheaper than reading the whole page; use it to locate a field, button, or fact. With a dropdown list open that draws only the options in view (a virtualized list of thousands), the list is searched as `click` does and the option comes back, scrolled into view, with its id. A miss says which tab and page of a split list this is, and, when more of the page is below, to scroll with `until`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

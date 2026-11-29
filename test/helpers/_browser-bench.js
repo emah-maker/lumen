@@ -182,13 +182,13 @@ const TASKS = [
   { id: 'infinite', area: 'infinite scroll', title: 'Find and like post 37 in a feed that loads 10 posts per scroll',
     async run(t) {
       await t.go('infinite');
-      for (let i = 0; i < 3; i++) { // (a miss says to scroll with until_text: one call loads the feed down to the post)
+      for (let i = 0; i < 3; i++) { // (a miss says to scroll with until: one call loads the feed down to the post)
         const f = await t.call('find', { query: 'Like post 37' });
         const id = refIn(f.text, /Like post 37\b/);
         if (id != null) { await t.call('click', { element_id: id }); return; }
-        if (!/until_text/.test(f.text)) throw new Error(`the miss did not say to scroll with until_text: ${f.text}`);
-        const s = await t.call('scroll', { direction: 'down', until_text: 'Like post 37' });
-        if (!/"found":true/.test(s.text)) throw new Error(`scroll until_text did not find it: ${s.text}`);
+        if (!/until/.test(f.text)) throw new Error(`the miss did not say to scroll with until: ${f.text}`);
+        const s = await t.call('scroll', { direction: 'down', until: 'Like post 37' });
+        if (!/"found":true/.test(s.text)) throw new Error(`scroll until did not find it: ${s.text}`);
       }
     },
     check: (r) => r.liked === '37' || `liked=${r.liked}` },
