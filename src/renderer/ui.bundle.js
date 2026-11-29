@@ -5623,7 +5623,8 @@ step.append(button);
 const unknownLabel = (event) => { try { return window.stepLabels?.defaults?.generic(event.name, event.input || {}) || t('step.tool'); } catch { return t('step.tool'); } };
 const TOOL_LABELS = {
 read_page: () => t('tool.read_page'),
-screenshot: (i) => t(i.pdf === true ? 'tool.savePdf' : 'tool.screenshot'),
+screenshot: () => t('tool.screenshot'),
+save_pdf: () => t('tool.savePdf'),
 navigate: (i) => t('tool.navigate', { url: window.stepLabels?.hostOf(i.url || '') ?? i.url }),
 click: () => t('tool.click'),
 type_text: (i) => t('tool.type_text', { text: i.text }),
@@ -15634,7 +15635,6 @@ const LIMITS = { title: 120, steps: 20, step: 400, sites: 10 };
 
 function planToolError(name, input = {}) {
 if (name === 'word') return ['list', 'read'].includes(String(input?.action || '')) ? null : PLAN_REFUSAL;
-if (name === 'screenshot' && input?.pdf === true) return PLAN_REFUSAL;
 if (name === 'desktop') return PLAN_DESKTOP_READS.has(String(input?.action || '')) ? null : PLAN_REFUSAL;
 return PLAN_TOOLS.has(name) ? null : PLAN_REFUSAL;
 }

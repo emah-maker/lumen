@@ -46,7 +46,6 @@ Screenshot the visible part of the active tab (for visual layout, images, charts
 | `max_width` | integer |  | Output width in px (default 720, max 1600). Smaller is cheaper, and a default-size capture keeps Lumen's main process responsive (a 1024 px capture stalled it for about 30 ms); ask for a larger `max_width` or a `region` when you need the detail. |
 | `quality` | integer |  | JPEG quality 30–90 (default 60). |
 | `region` | object |  | Crop to this rectangle in page CSS pixels (not usable with click_at). |
-| `pdf` | boolean |  | Save the tab as a PDF instead (what Ctrl+P → Save as PDF makes, with backgrounds), in the Downloads folder (Settings → Downloads and files) under the page's title, never over another file (`Name (2).pdf`). Returns the path and page count. In a sidebar chat the PDF is also attached to that chat, so `upload_file` takes it by its ref (see [Uploading files](uploading-files.md)). Refused in plan mode and to helpers (`ai/page-pdf.js`). |
 | `region.x` | number | yes |  |
 | `region.y` | number | yes |  |
 | `region.width` | number | yes |  |
@@ -151,6 +150,21 @@ Read the text of a PDF open in a tab (the active tab, or `tab_id`). Lumen asks y
 | `pages` | string ("1-5", "3", "4-", "1-3,7") | no |
 | `from` | integer | no (first page to read, to the end; same as `pages` "N-") |
 | `query` | string | no |
+
+### `save_pdf`
+
+Save a tab as a PDF file (what Ctrl+P → Save as PDF makes): the active tab, or `tab_id` (a tab of the agent's own window). Use it for "save this page as a PDF", "make a PDF of this article" or "print this to PDF". The file goes in the Downloads folder (Lumen's download location from Settings → Downloads and files when one is set), shows in Lumen's downloads list, and is never written over another file (`Name (2).pdf`). Returns the saved path and the page count. In a sidebar chat the PDF is also attached to that chat, so `upload_file` takes it by its ref (see [Uploading files](uploading-files.md)).
+
+Listed once a chat asks for a PDF or a print ("save as PDF", "make a PDF of", "print this") and kept for that chat: in the sidebar's API chats and in the `tools/list` of Lumen's own CLI engines' runs (Claude Code, Codex, Grok Build, Antigravity). It is not in the shared `tools/list` an outside agent gets (that list is at its size budget); an outside agent that calls it anyway is asked about, every time, as a file its page downloads is. Refused in plan mode, to helpers, in hands-off mode on the user's own tabs, on a tab the user keeps the AI off and on a site with AI turned off (`ai/page-pdf.js`). The listing shows `tab_id` and `filename`; the other options are named in the description and all are accepted.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `tab_id` | integer |  | The tab to save (default: the active tab). |
+| `filename` | string |  | A file name only (".pdf" is added). A path, a folder, `..` or a drive is refused: the file always goes in the Downloads folder. Default: the page title. |
+| `landscape` | boolean |  | Landscape pages (default portrait). |
+| `paper` | string |  | `Letter`, `Legal`, `Tabloid`, `A3`, `A4` or `A5` (default: the page's own size, else Letter). |
+| `pages` | string |  | Page ranges such as `"1-3, 5"` (default: all). |
+| `background` | boolean |  | `false` leaves out background colors and images (default: kept). |
 
 ### `read_tabs`
 
