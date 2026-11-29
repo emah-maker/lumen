@@ -468,7 +468,9 @@ function jpegSize(base64) {
 }
 // Answers null when the protocol can't be used (the caller falls back to captureTab); throws NOT_DRAWN for a page that is not drawn (no fallback
 // would answer either).
-async function captureJpegNow(wc, { maxWidth, quality }) {
+// `maxEdge` (in place of maxWidth): the picture is the view's own device pixels, shrunk so its longer side is at most maxEdge (never enlarged), as
+// a capturePage() and a resize gave it (ai/screen-context.js); the answer's width and height are read from the JPEG itself.
+async function captureJpegNow(wc, { maxWidth, maxEdge = 0, quality }) {
   if (windowHidden(wc)) throw new NotDrawn();
   const dbg = wc.debugger;
   let attachedHere = false;
@@ -477,25 +479,38 @@ async function captureJpegNow(wc, { maxWidth, quality }) {
     const m = await inTime(wc, dbg.sendCommand('Page.getLayoutMetrics'));
     const v = m.cssVisualViewport;
     if (!(v?.clientWidth > 0 && v?.clientHeight > 0)) return null;
-    const scale = Math.min(maxWidth / v.clientWidth, 2); // (never magnified past 2x: a narrow view is not blown up to the full width)
-    const width = Math.max(1, Math.round(v.clientWidth * scale));
-    const height = Math.max(1, Math.round(v.clientHeight * scale));
+    const edge = maxEdge > 0 ? edgeSize(m, maxEdge) : null;
+    const scale = edge ? edge.k : Math.min(maxWidth / v.clientWidth, 2); // (never magnified past 2x: a narrow view is not blown up to the full width)
+    const width = edge ? edge.width : Math.max(1, Math.round(v.clientWidth * scale));
+    const height = edge ? edge.height : Math.max(1, Math.round(v.clientHeight * scale));
     // A page on screen: one frame of the screencast, scaled by the compositor. A clip with a scale below 1 lays the live page out at the picture's size
     // for the moment of the capture (see viaProtocolNow), and on the tab the user looks at that showed as a flash of the page at every AI screenshot.
     // A view that is not drawn sends no frame in time: then the clip, whose relayout nobody sees.
-    if (scale < 1) {
+    if (edge || scale < 1) {
       const frame = await screencastFrame(wc, { quality, maxWidth: width, maxHeight: height, timeoutMs: 250 });
       const size = frame ? jpegSize(frame) : null;
-      if (size) return { data: frame, ...size };
+      if (size && (!edge || Math.max(size.width, size.height) <= maxEdge)) return { data: frame, ...size };
     }
     const shot = await inTime(wc, shoot(wc, dbg, { format: 'jpeg', quality, fromSurface: true, optimizeForSpeed: true, clip: { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale } }));
-    return shot?.data ? { data: shot.data, width, height } : null;
+    if (!shot?.data) return null;
+    if (!edge) return { data: shot.data, width, height };
+    const got = jpegSize(shot.data);
+    return got && Math.max(got.width, got.height) <= maxEdge + 2 ? { data: shot.data, ...got } : null; // (bigger than asked: the caller's own resize instead)
   } catch (err) {
     if (err?.notDrawn) throw err;
     return null;
   } finally {
     if (attachedHere) { try { dbg.detach(); } catch {} }
   }
+}
+// The maxEdge size. Page.getLayoutMetrics gives the viewport in CSS px (cssVisualViewport) and in device px (visualViewport): their ratio is the
+// screen's scale times the zoom, what capturePage() would hand over. A clip's scale multiplies the device pixels (1440 CSS px at 150% with scale
+// 0.726 is 1568 px), so the clip's scale is k, the share of the device pixels kept.
+function edgeSize(m, maxEdge) {
+  const v = m.cssVisualViewport;
+  const dev = m.visualViewport?.clientWidth > 0 ? m.visualViewport.clientWidth / v.clientWidth : 1;
+  const k = Math.min(1, maxEdge / (Math.max(v.clientWidth, v.clientHeight) * dev));
+  return { k, width: Math.max(1, Math.round(v.clientWidth * dev * k)), height: Math.max(1, Math.round(v.clientHeight * dev * k)) };
 }
 
 module.exports = { viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };

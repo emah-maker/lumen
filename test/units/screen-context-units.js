@@ -111,6 +111,20 @@ const base = { text: 'what is this', url: WEB, vision: true };
     check('capture: the chip has a small thumbnail data URL', /^data:image\/jpeg;base64,/.test(made.chip.thumb) && Buffer.from(made.chip.thumb.split(',')[1], 'base64').toString().includes('240x135'), made.chip.thumb.slice(0, 80));
     check('capture: the image is small enough to be sane (well under 1 MB)', made.image.data.length < 1_000_000);
     check('capture: a failing capture rejects (the agent then sends the text only)', await sc.capture({}, { capture: async () => { throw new Error('no'); } }).then(() => false, () => true));
+    // the browser's own JPEG (features/tab-capture.js captureJpeg): asked for at the 1568 px edge and quality 70, used as it is, never decoded,
+    // resized or encoded here (that was 40-60 ms of the main process when a message was sent), and the chip shows that same picture
+    {
+      const asked = [];
+      let grabbed = 0;
+      const jpegData = Buffer.from('jpeg-1568x882').toString('base64');
+      const fast = await sc.capture({}, { title: 'T', url: WEB, capture: async () => { grabbed++; return fakeImage(2560, 1440); }, jpeg: async (_wc, o) => { asked.push(o); return { data: jpegData, width: 1568, height: 882 }; } });
+      check('capture with jpeg: asks for the 1568 px long edge at quality 70', asked.length === 1 && asked[0].maxEdge === 1568 && asked[0].quality === 70, J(asked));
+      check('capture with jpeg: the image block is that JPEG as it came, and no bitmap was captured', fast.image.data === jpegData && fast.blocks[1].source.data === jpegData && fast.image.media_type === 'image/jpeg' && grabbed === 0, J([fast.image.data, grabbed]));
+      check('capture with jpeg: the chip shows the same picture (a data URL of it, as a chat opened again does)', fast.chip.thumb === `data:image/jpeg;base64,${jpegData}`, fast.chip.thumb.slice(0, 60));
+      const slow = await sc.capture({}, { title: 'T', url: WEB, capture: async () => { grabbed++; return fakeImage(2560, 1440); }, jpeg: async () => null });
+      check('capture with jpeg: when it gives nothing, the bitmap capture and its resize are the way', grabbed === 1 && Buffer.from(slow.chip.thumb.split(',')[1], 'base64').toString().includes('240x135') && slow.blocks[1].type === 'image', J([grabbed, slow.chip.thumb.slice(0, 60)]));
+      check('capture with jpeg: a page that is not drawn (jpeg throws) rejects, as captureTab does', await sc.capture({}, { capture: async () => fakeImage(10, 10), jpeg: async () => { throw new Error('not drawn'); } }).then(() => false, () => true));
+    }
     check('markers are unique', sc.textMarker({ title: 'a', url: 'b' }).chip.id !== sc.textMarker({ title: 'a', url: 'b' }).chip.id);
   }
 

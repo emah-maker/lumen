@@ -138,19 +138,32 @@ async function thumbnailYielding(image) {
   return `data:image/jpeg;base64,${small.toJPEG(THUMB_QUALITY).toString('base64')}`;
 }
 
-// Capture the tab and build what the message carries. deps: { capture(wc) -> NativeImage }.
+// Capture the tab and build what the message carries. deps: { capture(wc) -> NativeImage, jpeg?(wc, { maxEdge, quality }) -> { data, width, height } | null }.
 // -> { blocks: [marker text block, image block], image: { media_type, data }, chip: { id, title, kind: 'image', thumb } }
-async function capture(wc, { title = '', url = '', capture: grab } = {}) {
-  const shot = await shrinkYielding(await grab(wc));
+// `jpeg` (features/tab-capture.js captureJpeg) is the browser's own processes drawing, scaling and encoding the picture: the main process gets the
+// finished JPEG, and the chip shows that same picture (as a chat opened again does). The capturePage() path handed the main process the full-size
+// bitmap to resize and encode, and to resize again for the chip: 40-60 ms of the main thread at the moment the message was sent, on a busy computer
+// (test/e2e/step-labels.js, "never stalled more than 50 ms"). It is still the way when the protocol gives nothing (no debugger).
+async function capture(wc, { title = '', url = '', capture: grab, jpeg = null } = {}) {
+  const fast = jpeg ? await jpeg(wc, { maxEdge: MAX_EDGE, quality: JPEG_QUALITY }) : null;
+  let image;
+  let thumb;
+  if (fast && typeof fast.data === 'string' && fast.data) {
+    image = { media_type: 'image/jpeg', data: fast.data };
+    thumb = `data:image/jpeg;base64,${fast.data}`;
+  } else {
+    const shot = await shrinkYielding(await grab(wc));
+    image = { media_type: shot.media_type, data: shot.data };
+    thumb = await thumbnailYielding(shot._image);
+  }
   const id = newId();
-  const image = { media_type: shot.media_type, data: shot.data };
   return {
     image,
     blocks: [
       { type: 'text', text: markerText({ id, title, url, kind: 'image' }) },
       { type: 'image', source: { type: 'base64', media_type: image.media_type, data: image.data } },
     ],
-    chip: { id, kind: 'image', title, thumb: await thumbnailYielding(shot._image) },
+    chip: { id, kind: 'image', title, thumb },
   };
 }
 // The chip for a model that can't see images: the text goes in as page text (agent.js pageContextFor); only the marker is added.
