@@ -1236,7 +1236,8 @@ function clickEffect(id, phase) {
     // (a request the page sent counts too: a click that only posts something, a subscribe, a like, changes nothing on screen. The
     // resource timing buffer is the page's own: a full one is not read as "nothing sent".)
     const sent = () => { try { const n = performance.getEntriesByType('resource').length; return n >= 250 ? -1 : n; } catch { return -1; } };
-    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent() }; return { changed: false }; }
+    const view = (() => { try { return ${viewState}; } catch { return ''; } })(); // (the page's tabs and pages: the click says if it moved them)
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent() }; return { changed: false, view }; }
     const b = window[key];
     window[key] = null;
     if (!b || !w) return null;
@@ -1247,7 +1248,7 @@ function clickEffect(id, phase) {
     const now = sent();
     const visible = w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel;
     const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
-    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne }; // (sent only: a request went out and nothing on screen changed)
+    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }
 
@@ -1294,4 +1295,31 @@ const moneyControls = `(() => {
   return { labels, card };
 })()`;
 
-module.exports = { CHANGE_WATCH_ARM, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+
+// [browser control] Where the page's own tabs and pages stand: "Tabs: Open, Shipped (selected), Returned. Pages: 1, 2, 3 (on 3 of 3)."
+// A list split over tabs and pages hides most of itself; the model is told which part it sees, so "not found here" is not read as "not
+// there". '' when the page has neither.
+const viewState = `(() => {
+  ${HELPERS}
+  const shown = (el) => isVisible(el);
+  const name = (el) => clean(accessibleName(el) || el.textContent || '').slice(0, 30);
+  const parts = [];
+  for (const list of [...document.querySelectorAll('[role=tablist]')].filter(shown).slice(0, 2)) {
+    const tabs = [...list.querySelectorAll('[role=tab]')].filter(shown).slice(0, 12);
+    if (tabs.length > 1) parts.push('Tabs: ' + tabs.map((t) => name(t) + (t.getAttribute('aria-selected') === 'true' ? ' (selected)' : '')).join(', ') + '.');
+  }
+  const pagers = [...document.querySelectorAll('nav, [role=navigation], .pagination, [class*="pager" i], [aria-label*="pagination" i]')].filter(shown);
+  for (const nav of pagers.slice(0, 2)) {
+    const items = [...nav.querySelectorAll('a, button, [aria-current]')].filter(shown).filter((el) => /^(page ?)?\\d{1,4}$/i.test(name(el)));
+    if (items.length < 2) continue;
+    const num = (el) => Number(name(el).replace(/\\D/g, ''));
+    const cur = items.find((el) => el.getAttribute('aria-current') === 'page' || el.getAttribute('aria-current') === 'true' || el.classList.contains('active') || el.classList.contains('current'));
+    const last = Math.max(...items.map(num));
+    const more = [...nav.querySelectorAll('a, button')].filter(shown).some((el) => /^(next|›|»|more)/i.test(name(el)));
+    parts.push('Pages: ' + items.map(num).join(', ') + (cur ? ' (on ' + num(cur) + ' of ' + last + (more ? '+' : '') + ')' : '') + '.');
+    break;
+  }
+  return parts.join(' ');
+})()`;
+
+module.exports = { CHANGE_WATCH_ARM, viewState, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

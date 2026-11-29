@@ -693,12 +693,14 @@ const withRegistry = (scripts, opts, then) => `(() => { ${registryScript(scripts
 async function compact(agent, wc, input, h, { dedupe = false } = {}) {
   const inFrames = frames.available(wc); // embedded frames are outlined each in its own frame (below)
   // The element registry the refs point into, built in the same round trip as the outline.
-  const result = await h.runScript(wc, withRegistry(h.scripts, { frames: !inFrames }, serialize(compactOutline, {
+  // ([browser control] the page's tabs and pages, viewState, read in the same round trip)
+  const outlineCode = serialize(compactOutline, {
     maxChars: Math.min(Math.max(Number(input.max_chars) || DEFAULT_OUTLINE_CHARS, 1000), 20000),
     blockChars: 280,
     startLine: input.start_line || 0,
     hrefs: Boolean(input.hrefs),
-  })), 15000);
+  });
+  const result = await h.runScript(wc, withRegistry(h.scripts, { frames: !inFrames }, h.scripts.viewState ? `(() => { const r = ${outlineCode}; try { r.view = ${h.scripts.viewState}; } catch { r.view = ''; } return r; })()` : outlineCode), 15000);
   if (inFrames && !input.start_line) result.lines.push(...await frameOutlines(agent, wc, input, h));
   const url = wc.getURL();
   const snaps = reads.snaps();
@@ -726,6 +728,9 @@ async function compact(agent, wc, input, h, { dedupe = false } = {}) {
     const same = dedupe && !input.since_last && h.dedupe?.() ? reads.check(wc.id, url, `c|${input.start_line || 0}|${Boolean(input.hrefs)}`, body) : null;
     if (same) body = same;
   }
+  // [browser control] Which tab and page of the page's own tabs and pager this is (a list split over them is mostly hidden).
+  const view = !input.since_last || body !== 'No changes since your last read.' ? result.view || '' : '';
+  if (view) body += `\nView: ${view} (other tabs and pages are not in this read)`;
   return `<untrusted_page_content>\n${body}\n</untrusted_page_content>`;
 }
 
@@ -932,7 +937,10 @@ ${json.length > 20000 ? `${json.slice(0, 20000)}
         for (const m of value?.matches || []) if (r.matches.length < max) r.matches.push(`${frames.defang(m)} (in ${frames.labelOf(frame, value.title)})`);
       }
     }
-    if (!r.matches.length) return `No matches for "${input.query}" on ${r.url}.`;
+    if (!r.matches.length) { // [browser control] a list split over tabs and pages: what this view is, so "not here" is not "not there"
+      const view = await h.runScript(wc, h.scripts.viewState, 1500).catch(() => '');
+      return `No matches for "${input.query}" on ${r.url}.${view ? ` This view only: ${view} Look on the other tabs and pages before saying it is not there.` : ''}`;
+    }
     return `<untrusted_page_content>\n${r.matches.join('\n')}\n</untrusted_page_content>`;
   }
   if (name === 'batch') return batch(agent, agent.requireTab(), input, h);

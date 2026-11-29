@@ -8826,12 +8826,14 @@ ${same}
         // [browser control] No effect at all (the page, the scroll, the focus and the control's own state as they were, no new tab): said, so
         // "Clicked" is not read as "done".
         let still = '';
+        let after = null;
         if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
-          const after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
+          after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
           if (after && after.changed && after.sent && !after.visible) still = ' The page sent a request, but nothing on it visibly changed (no message or new content). Tell the user that much (it may have gone through), not that nothing happened or that it surely worked.';
           if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
         }
-        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
+        const view = after?.view && after.view !== effect?.view ? ` Now: ${after.view}` : ''; // [browser control] the tab and page it moved to
+        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${view}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
