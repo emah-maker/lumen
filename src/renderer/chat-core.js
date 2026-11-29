@@ -578,14 +578,27 @@ window.addEventListener('beforeunload', () => saveDraft());
 const viewStash = new Map(); // chat id ('new': not named yet) -> { attachments, chips, fromBottom, open }
 const STASH_MAX = 60;
 let pendingView = null; // { fromBottom, atTop, open } of the chat just shown, applied as soon as it is drawn
+// [sidebar keeps its chat] Where the chat on screen is scrolled, noted on each scroll while the sidebar shows it: a chat put away while the
+// sidebar is closed (another tab's chat taking the view, a new chat started as it opens) can't be measured then (the closed sidebar has
+// no width, so the text wraps a word a line), and keeps the place it was last read at instead.
+let placeNow = null; // { id, fromBottom, atTop }
+// A place given back (applyView) is held the same distance from the bottom for a moment (HOLD_VIEW_MS) or until the reader scrolls: the
+// messages at the top of the view are often still stand-ins (content-visibility, 160px) when it is set, and older slices are drawn above it
+// (drawEarlier). Left to the browser's anchoring as those take their real size, it landed a few paragraphs off (test/e2e/sidebar-reopen-chat.js).
+// Everything from the view down is laid out by then, so the distance from the bottom is exact.
+const HOLD_VIEW_MS = 1500;
+let heldView = null; // { fromBottom, until }
+const holdingView = () => Boolean(heldView) && performance.now() < heldView.until;
 const stashKey = (id) => (id ? String(id) : 'new');
 const foldables = () => [...messages.querySelectorAll('details, .step[data-more]')].reverse(); // (counted from the end: older parts drawn later don't shift them)
 function stashView(id) {
   const kept = { attachments: attachments.slice(), chips: window.tabsAsk?.snapshot?.() || null };
-  if (!lazyItems && !pendingView && messages.clientHeight > 0 && messages.querySelector('.msg')) { // (a chat not drawn yet, or the view hidden, has no position to keep)
-    const fromBottom = Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
+  const hidden = viewHidden();
+  if (!lazyItems && !pendingView && (hidden || messages.clientHeight > 0) && messages.querySelector('.msg')) { // (a chat not drawn yet has no position to keep)
+    const last = hidden && placeNow && stashKey(placeNow.id) === stashKey(id) ? placeNow : null; // (the sidebar closed: where it was last read)
+    const fromBottom = hidden ? (last?.fromBottom ?? 0) : Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
     if (fromBottom > 48) kept.fromBottom = fromBottom;
-    if (fromBottom > 48 && messages.scrollTop <= 4) kept.atTop = true; // (the top is kept as the top: cards drawn after it is shown would otherwise move it down)
+    if (fromBottom > 48 && (hidden ? last?.atTop : messages.scrollTop <= 4)) kept.atTop = true; // (the top is kept as the top: cards drawn after it is shown would otherwise move it down)
     const open = [];
     foldables().forEach((el, i) => { if (el.tagName === 'DETAILS' ? el.open : el.getAttribute('aria-expanded') === 'true') open.push(i); });
     if (open.length) kept.open = open;
@@ -641,6 +654,7 @@ function applyView() {
     stuck = false;
     messages.scrollTop = want;
     jump.hidden = false;
+    if (!p.atTop) heldView = { fromBottom: p.fromBottom, until: performance.now() + HOLD_VIEW_MS };
   }
   pendingView = null;
   return true;
@@ -765,7 +779,7 @@ const runPill = (() => {
   stop.onclick = () => stopReply();
   return { sync() { watch(running && turn?.cards?.length ? turn.cards[turn.cards.length - 1] : null); } };
 })();
-for (const type of ['wheel', 'touchstart', 'pointerdown']) messages.addEventListener(type, () => { pendingView = null; pendingOpen = null; }, { passive: true }); // (the reader took over: the position kept is no longer wanted)
+for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) messages.addEventListener(type, () => { pendingView = null; pendingOpen = null; heldView = null; }, { passive: true }); // (the reader took over: the position kept is no longer wanted)
 // [reading position] Scrolled up to read, the message at the top of the view stays exactly where it is, whatever happens around it: a
 // message far off screen trading its stand-in height (content-visibility) for its real one, the page hidden and shown again (a tab switch,
 // unload, memory pressure), the sidebar or the window resized. The browser's own scroll anchoring does most of this, but it can pick
@@ -796,6 +810,11 @@ const noteReading = () => {
   if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
 const keepReading = () => {
+  if (holdingView() && !restoring && !document.hidden) { // (a place just given back: the stand-ins around it took their size)
+    const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
+    if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
+    return;
+  }
   const el = reading.el;
   if (!el || stuck || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
   const drift = el.getBoundingClientRect().top - viewTop() - reading.offset;
@@ -810,6 +829,7 @@ messages.addEventListener('scroll', () => {
   stuck = atBottom();
   jump.hidden = stuck || !messages.querySelector('.msg');
   noteReading();
+  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 }; // [sidebar keeps its chat]
 }, { passive: true });
 let lazyItems = null; // a chat handed over while the sidebar was hidden, drawn when it is shown (applySync)
 let historyTarget = null; // while an older slice is built: where append() puts what it makes (a fragment, put above the chat in one go)
@@ -3413,7 +3433,7 @@ function drawEarlier(older, newest) {
     const top = messages.scrollTop;
     messages.insertBefore(fragment, first || null);
     const atTop = top <= 1; // (held at the very top, as with Home: it stays there and the next slice follows at once, down to the first message)
-    messages.scrollTop = atTop ? 0 : top + (messages.scrollHeight - before);
+    messages.scrollTop = atTop ? 0 : holdingView() ? Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom) : top + (messages.scrollHeight - before);
     const waiting = pendingView ? !applyView() : false; // (a position further up than was drawn: the older parts come at once)
     if (replyEntries.length) below = replyEntries[0];
     end = start;
@@ -3598,7 +3618,7 @@ window.assistant.onRunStart?.(({ text, runId: id, images, files, chatId: chat } 
 const viewHidden = () => document.body.classList.contains('sidebar-hidden') && !document.body.classList.contains('chat-full');
 new MutationObserver(() => { if (!viewHidden()) flushLazyHistory(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] }); // (the sidebar opens, or the chat goes full-page: the chat held back is drawn)
 function flushLazyHistory() {
-  if (!lazyItems) { if (pendingView) applyView(); return; }
+  if (!lazyItems) { if (pendingView && !restoring) applyView(); return; } // (not while a chat is being drawn: each message added calls this, and the place was taken from a half-drawn chat; showHistory applies it at the end)
   const items = lazyItems;
   lazyItems = null;
   showHistory(items);
@@ -3868,6 +3888,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
   // Messages still waiting for the other chat's reply aren't lost: they come back to the box, to send here or not.
   entriesToBox(unsent);
   lazyItems = null;
+  heldView = null;
   historyDrawing++;
   messages.querySelectorAll(':scope > :not(#empty)').forEach((el) => el.remove());
   window.tabsAsk?.reset(); // "@" chips and the once-per-chat "all tabs" confirm start over

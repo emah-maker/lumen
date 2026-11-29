@@ -7180,7 +7180,19 @@ function openForApproval(tab) {
   const cid = tab && chatBind.chatOf(tab.id);
   if (cid && chatRuns.get(cid)?.pending.size && !tabSidebarOpen(tab)) sidebarTabs.set(tab.id, true, sidebarSharers(tab.id));
 }
-ipcMain.handle('sidebar:set', (_event, tabId, open) => setTabSidebar(tabId ?? activeId, Boolean(open))); // (no tab named: the one in front in the asking window)
+// [sidebar keeps its chat] Closing the sidebar on a tab notes the chat it showed there: opening it again on that tab brings that chat back
+// (chat:sidebar-target), with its scroll and unsent text (the sidebar keeps both per chat), instead of starting a new one. The chat shown is
+// the asking window's (a run's chat that works in this tab may show while the tab is bound to another); a tab not in front: its own chat.
+function rememberSidebarChat(tabId, wc) {
+  const rec = wc && !wc.isDestroyed() ? recOfSender(wc) : null;
+  const shown = rec && activeIdOf(rec) === tabId ? shownChat.get(wc) : null;
+  sidebarTabs.rememberChat(tabId, shown || chatBind.chatOf(tabId));
+}
+ipcMain.handle('sidebar:set', (event, tabId, open) => {
+  const id = tabId ?? activeId; // (no tab named: the one in front in the asking window)
+  if (!open && tabAnywhere(id)) rememberSidebarChat(id, event?.sender);
+  return setTabSidebar(id, Boolean(open));
+});
 const runIsLive = (r) => Boolean(r && !r.deleted && (r.queued || agent.runningFor(r.messages)));
 const chatBusy = (id) => runIsLive(chatRuns.get(id));
 const waitingText = () => t('agent.waiting', { n: runSlots.size() }); // (only the "Chats working at once" cap makes a chat wait)
@@ -7345,7 +7357,7 @@ ipcMain.handle('chat:sidebar-target', (event, opts) => {
   const ownsFront = [...chatRuns.values()].filter((r) => runIsLive(r) && !r.queued && agent.runTabIdFor(r.messages) === front).map((r) => r.chatId);
   const hits = [...new Set([chatBind.chatOf(front), ...ownsFront].filter(Boolean))].map((id) => ({ id, reason: reasonOf(id), startedAt: chatRuns.get(id)?.startedAt || 0 })).filter((h) => h.reason);
   const hit = chatRunsLib.sidebarPick(hits); // (several runs touch this tab: the one waiting for an OK, else the latest started)
-  if (!hit) return null;
+  if (!hit) return opts?.remembered === true ? rememberedTarget(wc, front) : null;
   if (hit.id !== chatId && !switchChat(hit.id, { ensure: true, quiet: true })) return null;
   if (chatBind.chatOf(front) == null) chatBind.bind(front, hit.id);
   shownChat.set(wc, chatId);
@@ -7353,6 +7365,23 @@ ipcMain.handle('chat:sidebar-target', (event, opts) => {
   if (runIsLive(run)) run.sender = wc;
   return { id: chatId, reason: hit.reason, view: chatView() };
 });
+// [sidebar keeps its chat] Nothing is working in the tab: the chat its sidebar showed when it was closed there comes back ('kept'). One deleted
+// since (or unreadable) is let go and the sidebar starts a new chat ('gone'); a tab whose sidebar was never closed has none (null).
+function rememberedTarget(wc, front) {
+  const kept = sidebarTabs.chatOf(front);
+  if (!kept) return null;
+  const alive = kept === chatId || (!chatRuns.get(kept)?.deleted && !pendingDeletes.has(kept) && chats().list().some((c) => c.id === kept));
+  if (!alive || (kept !== chatId && !switchChat(kept, { ensure: true, quiet: true }))) {
+    sidebarTabs.rememberChat(front, null);
+    return { id: null, reason: 'gone' };
+  }
+  if (chatBind.chatOf(front) !== chatId) chatBind.bind(front, chatId, { share: true }); // (the tab shows it again; a chat no other tab shows makes this tab its home)
+  shownChat.set(wc, chatId);
+  const run = chatRuns.get(chatId);
+  if (runIsLive(run)) run.sender = wc;
+  refreshTabMarks();
+  return { id: chatId, reason: 'kept', view: chatView() };
+}
 // Every other window's sidebar follows its own tab again (a chat moved away from a tab it was showing in).
 function refreshSidebars() {
   if (winRecs.size < 2) return;
@@ -7818,6 +7847,7 @@ function sessionEntry() {
     chats: chatBind.snapshot(saved.map((t) => t.id)), // [chat per tab] which chat each tab shows (not re-run after a restart); a chat shown in several tabs is in each
     chatHomes: chatBind.snapshotHomes(saved.map((t) => t.id)), // which of those tabs is the chat's home
     sidebars: sidebarTabs.snapshot(saved.map((t) => t.id), sidebarSharers), // [sidebar per tab] where the sidebar is open
+    sidebarChats: sidebarTabs.snapshotChats(saved.map((t) => t.id), (id) => { const t = saved.find((x) => x.id === id); return t && tabSidebarOpen(t) ? chatBind.chatOf(id) : null; }), // [sidebar keeps its chat] the chat each tab's sidebar comes back on
     groups: tabGroups.snapshot(),
     ...(saved.some((t) => t.split) ? { splits: splitLayout.snapshotPairs(saved) } : {}), // [split view] each pair by position in `urls`, with its divider ratio (none: the field is left out, and the module unloaded)
   };
@@ -7893,8 +7923,10 @@ function restoreTabsFrom(saved) {
     if (saved.pinned?.[i] && !tab.groupId) tab.pinned = true;
     if (saved.aiKeepOff?.[i] === true) manners.keepOff(tab); // [ai off-tab]
     if (saved.aiOpened?.[i]) manners.restoreMark(tab, saved.aiOpened[i]); // [ai manners] (after pinned: a pinned tab is the user's)
-    chatBind.restore([tab.id], [saved.chats?.[i]], (cid) => chats().list().some((c) => c.id === cid), [saved.chatHomes?.[i] === true]); // [chat per tab] (a chat saved in several tabs comes back in each)
+    const chatSaved = (cid) => chats().list().some((c) => c.id === cid);
+    chatBind.restore([tab.id], [saved.chats?.[i]], chatSaved, [saved.chatHomes?.[i] === true]); // [chat per tab] (a chat saved in several tabs comes back in each)
     sidebarTabs.restore([tab.id], [saved.sidebars?.[i]]); // [sidebar per tab]
+    sidebarTabs.restoreChats([tab.id], [Array.isArray(saved.sidebarChats) ? saved.sidebarChats[i] : saved.chatHomes?.[i] === true ? saved.chats?.[i] : null], chatSaved); // [sidebar keeps its chat] (a session saved before this: the tab's own chat, where it was the chat's home)
     byIndex[i] = tab;
   });
   if (Array.isArray(saved.splits) && saved.splits.length) splitLayout.restorePairs(tabs, byIndex, saved.splits); // [split view] (an older session has none; switchTab below wakes the front pair's other side)

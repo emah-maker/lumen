@@ -4380,14 +4380,27 @@ window.addEventListener('beforeunload', () => saveDraft());
 const viewStash = new Map();
 const STASH_MAX = 60;
 let pendingView = null;
+
+
+
+let placeNow = null;
+
+
+
+
+const HOLD_VIEW_MS = 1500;
+let heldView = null;
+const holdingView = () => Boolean(heldView) && performance.now() < heldView.until;
 const stashKey = (id) => (id ? String(id) : 'new');
 const foldables = () => [...messages.querySelectorAll('details, .step[data-more]')].reverse();
 function stashView(id) {
 const kept = { attachments: attachments.slice(), chips: window.tabsAsk?.snapshot?.() || null };
-if (!lazyItems && !pendingView && messages.clientHeight > 0 && messages.querySelector('.msg')) {
-const fromBottom = Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
+const hidden = viewHidden();
+if (!lazyItems && !pendingView && (hidden || messages.clientHeight > 0) && messages.querySelector('.msg')) {
+const last = hidden && placeNow && stashKey(placeNow.id) === stashKey(id) ? placeNow : null;
+const fromBottom = hidden ? (last?.fromBottom ?? 0) : Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
 if (fromBottom > 48) kept.fromBottom = fromBottom;
-if (fromBottom > 48 && messages.scrollTop <= 4) kept.atTop = true;
+if (fromBottom > 48 && (hidden ? last?.atTop : messages.scrollTop <= 4)) kept.atTop = true;
 const open = [];
 foldables().forEach((el, i) => { if (el.tagName === 'DETAILS' ? el.open : el.getAttribute('aria-expanded') === 'true') open.push(i); });
 if (open.length) kept.open = open;
@@ -4443,6 +4456,7 @@ if (want < 0 || (p.atTop && messages.scrollHeight <= messages.clientHeight)) { m
 stuck = false;
 messages.scrollTop = want;
 jump.hidden = false;
+if (!p.atTop) heldView = { fromBottom: p.fromBottom, until: performance.now() + HOLD_VIEW_MS };
 }
 pendingView = null;
 return true;
@@ -4567,7 +4581,7 @@ main.onclick = () => { if (!card) return; stuck = false; jump.hidden = false; ho
 stop.onclick = () => stopReply();
 return { sync() { watch(running && turn?.cards?.length ? turn.cards[turn.cards.length - 1] : null); } };
 })();
-for (const type of ['wheel', 'touchstart', 'pointerdown']) messages.addEventListener(type, () => { pendingView = null; pendingOpen = null; }, { passive: true });
+for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) messages.addEventListener(type, () => { pendingView = null; pendingOpen = null; heldView = null; }, { passive: true });
 
 
 
@@ -4598,6 +4612,11 @@ reading.el = el && el.id !== 'empty' ? el : null;
 if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
 const keepReading = () => {
+if (holdingView() && !restoring && !document.hidden) {
+const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
+if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
+return;
+}
 const el = reading.el;
 if (!el || stuck || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
 const drift = el.getBoundingClientRect().top - viewTop() - reading.offset;
@@ -4612,6 +4631,7 @@ if (Date.now() - jumping < 700) { stuck = true; return; }
 stuck = atBottom();
 jump.hidden = stuck || !messages.querySelector('.msg');
 noteReading();
+if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
 }, { passive: true });
 let lazyItems = null;
 let historyTarget = null;
@@ -7215,7 +7235,7 @@ const before = messages.scrollHeight;
 const top = messages.scrollTop;
 messages.insertBefore(fragment, first || null);
 const atTop = top <= 1;
-messages.scrollTop = atTop ? 0 : top + (messages.scrollHeight - before);
+messages.scrollTop = atTop ? 0 : holdingView() ? Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom) : top + (messages.scrollHeight - before);
 const waiting = pendingView ? !applyView() : false;
 if (replyEntries.length) below = replyEntries[0];
 end = start;
@@ -7400,7 +7420,7 @@ runId = id;
 const viewHidden = () => document.body.classList.contains('sidebar-hidden') && !document.body.classList.contains('chat-full');
 new MutationObserver(() => { if (!viewHidden()) flushLazyHistory(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 function flushLazyHistory() {
-if (!lazyItems) { if (pendingView) applyView(); return; }
+if (!lazyItems) { if (pendingView && !restoring) applyView(); return; }
 const items = lazyItems;
 lazyItems = null;
 showHistory(items);
@@ -7670,6 +7690,7 @@ queueBar = null;
 
 entriesToBox(unsent);
 lazyItems = null;
+heldView = null;
 historyDrawing++;
 messages.querySelectorAll(':scope > :not(#empty)').forEach((el) => el.remove());
 window.tabsAsk?.reset();
@@ -9162,9 +9183,14 @@ else root.snapshotArrival = snapshotArrival;
 
 
 
+
+
+
 (function (root) {
-function sidebarOpenPlan({ setting = true, empty = false, intent = false, busy = false } = {}) {
-if (intent || busy || setting === false) return 'keep';
+function sidebarOpenPlan({ setting = true, empty = false, intent = false, busy = false, kept = false, gone = false } = {}) {
+if (intent || busy || kept) return 'keep';
+if (gone) return empty ? 'reuse' : 'new';
+if (setting === false) return 'keep';
 return empty ? 'reuse' : 'new';
 }
 const api = { sidebarOpenPlan };
@@ -12208,6 +12234,9 @@ widened.then(() => afterPaint(settle));
 
 
 
+
+
+
 let toggleSeq = 0;
 async function toggleSidebarByHand() {
 
@@ -12217,12 +12246,14 @@ sidebarWanted = opening;
 const mine = ++toggleSeq;
 if (opening) {
 let target = null;
-try { target = await window.assistant.sidebarTarget?.({ liveOnly: true }); } catch {  }
+try { target = await window.assistant.sidebarTarget?.({ liveOnly: true, remembered: true }); } catch {  }
 if (mine !== toggleSeq || sidebarWanted !== opening) return;
 if (target?.view) window.chatTakeView?.(target.view);
 const plan = window.sidebarOpenPlan({
 setting: window.lumenSidebarNewChat !== false,
-busy: Boolean(target),
+busy: Boolean(target?.view) && target.reason !== 'kept',
+kept: target?.reason === 'kept',
+gone: target?.reason === 'gone',
 empty: !$('empty').hidden,
 intent: $('toggle-sidebar').dataset.attention === 'approval' || $('toggle-sidebar').classList.contains('approval-pending'),
 });

@@ -1,5 +1,6 @@
 // "Sidebar button starts a new chat" (Settings → AI, renderer/sidebar-open.js, app.js toggleSidebarByHand), with a fake model and
-// invisible windows (LUMEN_TEST_BACKGROUND=1): the AI button opens the sidebar on an empty chat and the old chat is in History;
+// invisible windows (LUMEN_TEST_BACKGROUND=1): the AI button first opens the sidebar on an empty chat; closing and opening it again
+// on the same tab brings that chat back ([sidebar keeps its chat], test/e2e/sidebar-reopen-chat.js); New chat puts it in History;
 // an empty chat is reused; a reply still being written is not lost when the sidebar closes; with the setting off the old chat
 // comes back; History opens a chat from another tab in this tab's sidebar without switching tabs.
 require('../helpers/_tmp-cleanup');
@@ -77,11 +78,13 @@ const fakeModel = (app) => app.evaluate(() => {
     await sleep(600);
     check('the chat is saved', (await stored()) === 1, await stored());
 
-    // 2. close and open with the button: new empty chat, old one in History
+    // 2. close and open with the button on the same tab: the same chat; New chat starts an empty one and the old one is in History
     await toggle();
     check('the button closes the sidebar', await waitState(false), 'still open');
     await toggle();
-    check('the button opens it again on a new, empty chat', await waitState(true) && await emptyShown() && (await userMsgs()).length === 0, JSON.stringify(await userMsgs()));
+    check('the button opens it again on the same chat (same tab)', await waitState(true) && !(await emptyShown()) && JSON.stringify(await userMsgs()) === JSON.stringify(['say one']), JSON.stringify(await userMsgs()));
+    await ui.click('#new-chat');
+    check('New chat shows a new, empty chat', await waitFor(async () => (await emptyShown()) && (await userMsgs()).length === 0), JSON.stringify(await userMsgs()));
     let titles = await historyTitles();
     check('the earlier chat is in History', titles.some((t) => /say one/.test(t)), JSON.stringify(titles));
     await closeHistory();

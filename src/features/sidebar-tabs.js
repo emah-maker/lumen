@@ -12,9 +12,17 @@
 //   forget(tab)                the tab closed.
 //   snapshot(tabs, sharersOf) / restore(tabs, values)   the saved session: one boolean per tab, in tab order.
 // A tab nobody has opened the sidebar in starts closed, or open when `defaultOpen` says so.
+//
+// And the chat each tab's sidebar showed when it was last closed there, so opening it again on that tab brings the same chat
+// back (main.js chat:sidebar-target) instead of a new one:
+//   rememberChat(tab, chat)    the sidebar closed on the tab while it showed this chat (null: forget it).
+//   chatOf(tab)                that chat, or null (the sidebar was never closed there: the tab has no chat of its own yet).
+//   snapshotChats(tabs, openChatOf) / restoreChats(tabs, values, exists)   the saved session: one chat id (or null) per tab;
+//                              a tab whose sidebar is open saves the chat it shows now (openChatOf).
 
 function create({ defaultOpen = false } = {}) {
   const records = new Map(); // tab id -> { open, rev }
+  const chats = new Map(); // tab id -> the chat its sidebar showed when it was last closed there
   let rev = 0;
   const write = (id, open) => { records.set(id, { open: Boolean(open), rev: ++rev }); };
   const api = {
@@ -33,7 +41,17 @@ function create({ defaultOpen = false } = {}) {
       return ids;
     },
     has: (tabId) => records.has(tabId),
-    forget: (tabId) => records.delete(tabId),
+    forget: (tabId) => { chats.delete(tabId); return records.delete(tabId); },
+    rememberChat(tabId, chatId) {
+      if (tabId == null) return;
+      if (typeof chatId === 'string' && chatId) chats.set(tabId, chatId);
+      else chats.delete(tabId);
+    },
+    chatOf: (tabId) => chats.get(tabId) ?? null,
+    snapshotChats: (tabIds, openChatOf = () => null) => (tabIds || []).map((id) => openChatOf(id) || chats.get(id) || null),
+    restoreChats(tabIds, values, exists = () => true) {
+      (tabIds || []).forEach((id, i) => { const c = values?.[i]; if (typeof c === 'string' && c && exists(c)) chats.set(id, c); });
+    },
     size: () => records.size,
     snapshot: (tabIds, sharersOf = () => []) => (tabIds || []).map((id) => api.isOpen(id, sharersOf(id))),
     // Only open tabs are written back: a closed one is just the default again.

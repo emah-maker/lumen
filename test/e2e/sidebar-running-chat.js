@@ -4,7 +4,7 @@
 //   "Sidebar button starts a new chat" on (the default) or off: the running chat wins either way;
 //   the sidebar already showing that chat: the button closes it as before; Ctrl+J opens it on the same chat again;
 //   tab B with no run: today's behaviour (a new empty chat); the run in tab A is not touched;
-//   the run has finished unread while the sidebar was closed: a new chat (the reply is in History), as before.
+//   the run has finished unread while the sidebar was closed: chat A again, the chat tab A's sidebar was closed on ([sidebar keeps its chat]).
 require('../helpers/_tmp-cleanup');
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
@@ -130,11 +130,11 @@ const fakeModel = (app) => app.evaluate(() => {
     await app.evaluate(() => global.__settings.backend.set('sidebarNewChat', true));
     await sleep(300);
 
-    // 6. the run finishes while the sidebar is closed: unread, not "running": a new chat opens (the reply is in History)
+    // 6. the run finishes while the sidebar is closed: unread, not "running": chat A still comes back, the chat tab A's sidebar was closed on
     await app.evaluate(() => { global.__release(); global.__gate = null; });
     await idle();
     await button();
-    check('a finished, unread reply does not hold the button: a new empty chat', await waitState(true) && (await chatId()) !== chatA && await emptyShown(), `${await chatId()}`);
+    check('a finished, unread reply: the button shows chat A again (the chat this tab was closed on), not a new chat', await waitState(true) && (await chatId()) === chatA && !(await emptyShown()) && (await userMsgs()).some((t) => /slow/.test(t)), `${await chatId()}`);
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

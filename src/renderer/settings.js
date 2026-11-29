@@ -670,7 +670,7 @@ async function buildAi(card) {
   );
   slots.get('ai-chat').group(tr('settings.ai.groupBrowser', 'Chat box')).append(
     toggle('planModeDefault', tr('settings.ai.planModeDefault', 'Start new chats in plan mode'), tr('settings.ai.planModeDefaultDesc', '')), // [plan mode]
-    toggle('sidebarNewChat', tr('settings.ai.sidebarNewChat', 'Sidebar button starts a new chat'), tr('settings.ai.sidebarNewChatDesc', 'Opening the sidebar starts an empty chat. Earlier chats, including other tabs’ chats, are in History.'), undefined, { fallback: true }),
+    toggle('sidebarNewChat', tr('settings.ai.sidebarNewChat', 'Sidebar button starts a new chat'), tr('settings.ai.sidebarNewChatDesc', 'Opening the sidebar on a tab with no chat yet starts an empty chat. Reopening it brings that tab’s chat back.'), undefined, { fallback: true }),
     toggle('autoNewChat', tr('settings.ai.autoNewChat', 'Start a new chat for a new topic'), tr('settings.ai.autoNewChatDesc', ''), undefined, { fallback: true }), // [new topic] chat-core.js askOnNewTopic
     toggle('replySuggestions', tr('settings.ai.replySuggestions', 'Suggest replies'), tr('settings.ai.replySuggestionsDesc', ''), undefined, { fallback: true }), // [reply suggestions]
     toggle('chatAutocomplete', tr('settings.ai.autocomplete', 'Tab to finish what I’m typing'), tr('settings.ai.autocompleteDesc', ''), undefined, { fallback: true }), // [autocomplete]

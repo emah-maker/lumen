@@ -2802,6 +2802,9 @@ function applyStill(visible, { fade = false } = {}) {
 // [sidebar keeps the run] ...except when a chat is working in this tab (its own, or the one whose run drives the tab; the latest if
 // several) or waiting for an OK: main (chat:sidebar-target) says so, and that chat shows with its live state, whatever the setting
 // says. A chat that only finished unread does not hold the button. Ctrl+J and the menu take the same path.
+// [sidebar keeps its chat] ...and before any of that: a tab whose sidebar was closed while it showed a chat opens again on that chat
+// (main remembers it per tab, also across a restart), scrolled where it was and with its unsent text. A new chat is for a tab that
+// has none of its own yet, or whose chat was deleted since.
 let toggleSeq = 0;
 async function toggleSidebarByHand() {
   // What the toggle does is decided at the press, from what was last asked for (not from what the button shows yet): five quick
@@ -2811,12 +2814,14 @@ async function toggleSidebarByHand() {
   const mine = ++toggleSeq;
   if (opening) {
     let target = null;
-    try { target = await window.assistant.sidebarTarget?.({ liveOnly: true }); } catch { /* an older main: no such question */ } // [sidebar shows the running chat] a run working in this tab, or waiting for an OK, keeps its chat (live); a chat that finished unread stays in History
+    try { target = await window.assistant.sidebarTarget?.({ liveOnly: true, remembered: true }); } catch { /* an older main: no such question */ } // [sidebar shows the running chat] a run working in this tab, or waiting for an OK, keeps its chat (live); a chat that finished unread stays in History
     if (mine !== toggleSeq || sidebarWanted !== opening) return; // pressed again (or changed by something else) while main answered: that decides
     if (target?.view) window.chatTakeView?.(target.view);
     const plan = window.sidebarOpenPlan({
       setting: window.lumenSidebarNewChat !== false,
-      busy: Boolean(target),
+      busy: Boolean(target?.view) && target.reason !== 'kept',
+      kept: target?.reason === 'kept',
+      gone: target?.reason === 'gone',
       empty: !$('empty').hidden,
       intent: $('toggle-sidebar').dataset.attention === 'approval' || $('toggle-sidebar').classList.contains('approval-pending'), // a run is waiting for an OK in its chat
     });

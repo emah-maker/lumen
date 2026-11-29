@@ -3419,7 +3419,7 @@
   "settings.ai.autoNewChat": "Start a new chat for a new topic",
   "settings.ai.autoNewChatDesc": "A message about something else moves to a new chat by itself, with Keep in last chat to undo. Off: every message stays in the open chat.",
   "settings.ai.sidebarNewChat": "Sidebar button starts a new chat",
-  "settings.ai.sidebarNewChatDesc": "Opening the sidebar starts an empty chat, unless a chat is running in this tab. Earlier chats are in History.",
+  "settings.ai.sidebarNewChatDesc": "Opening the sidebar on a tab with no chat yet starts an empty chat. Reopening it brings that tab's chat back.",
   "settings.ai.autocomplete": "Tab to finish what I’m typing",
   "settings.ai.replySuggestions": "Suggest replies",
   "settings.ai.replySuggestionsDesc": "Under a reply that ended on its own, chips you can click to send as your next message. When the reply ends on a yes/no question (“Want me to do the other six?”), Yes and No come at once, on every AI, with nothing sent anywhere. A faster, cheaper model also suggests a few follow-ups: the last few messages of the chat go to the AI company of this chat, and only to it, once per reply (needs an API key from that company; Claude Code and the other command-line AIs are never started for it). Typing, sending or switching chats removes them. Its tokens show under Usage.",

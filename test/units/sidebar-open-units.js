@@ -19,6 +19,10 @@ check('an intent (a chat to show, Ask AI, an approval, an agent event) always ke
 check('an intent keeps it with the setting off too', plan({ setting: false, intent: true }) === 'keep');
 check('busy (the chat of this tab is working, waits for an OK or finished unread): keep it, whatever the setting says and whether or not the chat looks empty', plan({ setting: true, empty: false, busy: true }) === 'keep' && plan({ setting: true, empty: true, busy: true }) === 'keep' && plan({ setting: false, busy: true }) === 'keep');
 check('no arguments: the setting counts as on (the default), the chat as not empty... unless told', plan() === 'new' && plan({ empty: true }) === 'reuse');
+// [sidebar keeps its chat]
+check('kept (the sidebar was closed on this tab with a chat, main put it back): keep it, setting on or off, empty or not', plan({ setting: true, empty: false, kept: true }) === 'keep' && plan({ setting: true, empty: true, kept: true }) === 'keep' && plan({ setting: false, kept: true }) === 'keep');
+check('gone (that chat was deleted since): a new chat, or the open one reused when empty, also with the setting off', plan({ setting: true, gone: true }) === 'new' && plan({ setting: false, gone: true }) === 'new' && plan({ setting: false, empty: true, gone: true }) === 'reuse');
+check('gone does not beat an intent or a run waiting for an OK', plan({ gone: true, intent: true }) === 'keep' && plan({ gone: true, busy: true }) === 'keep');
 
 // the setting
 check('setting: on by default, a real on/off value', DEFAULTS.sidebarNewChat === true && validate('sidebarNewChat', false) === false && validate('sidebarNewChat', 'no') === null, JSON.stringify([DEFAULTS.sidebarNewChat, validate('sidebarNewChat', false), validate('sidebarNewChat', 'no')]));
@@ -36,12 +40,21 @@ check('app.js: a new chat is only started when the sidebar is closed (opening), 
 check('app.js: a run waiting for an OK counts as an intent', /dataset\.attention === 'approval'/.test(app) && /approval-pending/.test(app));
 check('app.js: a notification, a chat to show and the "Ask AI" routes open the sidebar with showSidebar(true), never the toggle', /onOpenChat\?\.\(async[\s\S]*?showSidebar\(true\)/.test(app) && /needSidebar = \(\) => \{[^}]*showSidebar\(true\)/.test(app));
 check('tasks and research panels open the sidebar without a new chat', /showSidebarFor/.test(read('src/renderer/tasks.js')) && /showSidebarFor/.test(read('src/renderer/research.js')) && /window\.showSidebarFor = /.test(app));
-check('app.js: before a new chat is considered, main is asked which chat of this tab works / waits / is unread, and that chat is taken', app.indexOf('sidebarTarget') > 0 && app.indexOf('sidebarTarget') < app.indexOf('chatTakeView') && app.indexOf('chatTakeView') < app.indexOf('busy: Boolean(target)'));
+check('app.js: before a new chat is considered, main is asked which chat of this tab works / waits / is unread, and that chat is taken', app.indexOf('sidebarTarget') > 0 && app.indexOf('sidebarTarget') < app.indexOf('chatTakeView') && app.indexOf('chatTakeView') < app.indexOf('busy: Boolean(target?.view)'));
 check('main.js answers chat:sidebar-target for the front tab of a window (its chat, or the run working in it), preload asks it', read('src/main.js').includes("ipcMain.handle('chat:sidebar-target'") && read('src/preload/preload.js').includes("ipcRenderer.invoke('chat:sidebar-target'"));
 check('index.src.html loads sidebar-open.js before app.js', (() => { const h = read('src/renderer/index.src.html'); return h.indexOf('sidebar-open.js') > 0 && h.indexOf('sidebar-open.js') < h.indexOf('src="app.js"'); })());
 
 // Ask AI starts a new chat even over a working or unread one: main only keeps a run that waits for an OK, and the other entry points start new chats
-check('app.js asks main only about live runs (liveOnly): a chat working in the tab or waiting for an OK holds the button, one that finished unread does not', /sidebarTarget\?\.\(\{ liveOnly: true \}\)/.test(app) && /liveOnly === true\) return null/.test(read('src/main.js')) && /liveOnly === true/.test(read('src/preload/preload.js')));
+check('app.js asks main only about live runs (liveOnly): a chat working in the tab or waiting for an OK holds the button, one that finished unread does not', /sidebarTarget\?\.\(\{ liveOnly: true, remembered: true \}\)/.test(app) && /liveOnly === true\) return null/.test(read('src/main.js')) && /liveOnly: o\.liveOnly === true/.test(read('src/preload/preload.js')));
+check('[sidebar keeps its chat] the open asks for the chat this tab was closed on: preload passes "remembered", main answers it when no run holds the tab, closing remembers it', /remembered: o\.remembered === true/.test(read('src/preload/preload.js')) && /if \(!hit\) return opts\?\.remembered === true \? rememberedTarget\(wc, front\) : null;/.test(read('src/main.js')) && /if \(!open && tabAnywhere\(id\)\) rememberSidebarChat\(id, event\?\.sender\);/.test(read('src/main.js')));
+check('[sidebar keeps its chat] app.js: a kept chat keeps the button, a chat deleted since starts over', /kept: target\?\.reason === 'kept'/.test(app) && /gone: target\?\.reason === 'gone'/.test(app));
+{
+  const core = read('src/renderer/chat-core.js');
+  check('[sidebar keeps its chat] chat-core: a chat put away while the sidebar is closed keeps the place it was last read at (placeNow, noted on scroll while shown)', /const last = hidden && placeNow && stashKey\(placeNow\.id\) === stashKey\(id\) \? placeNow : null;/.test(core) && /!viewHidden\(\)\) placeNow = \{ id: shownChatId/.test(core));
+  check('[sidebar keeps its chat] chat-core: the kept place is not applied to a half-drawn chat (flushLazyHistory while restoring)', /if \(!lazyItems\) \{ if \(pendingView && !restoring\) applyView\(\); return; \}/.test(core));
+  check('[sidebar keeps its chat] chat-core: a place given back is held from the bottom for a moment (stand-ins taking their size, older slices drawn above), until the reader scrolls', /if \(!p\.atTop\) heldView = \{ fromBottom: p\.fromBottom, until: performance\.now\(\) \+ HOLD_VIEW_MS \};/.test(core) && /holdingView\(\) \? Math\.max\(0, messages\.scrollHeight - messages\.clientHeight - heldView\.fromBottom\)/.test(core) && /const keepReading = \(\) => \{\r?\n {2}if \(holdingView\(\) && !restoring/.test(core) && /pendingOpen = null; heldView = null; \}/.test(core));
+}
+check('[sidebar keeps its chat] the saved session carries each tab\'s sidebar chat', /sidebarChats: sidebarTabs\.snapshotChats\(/.test(read('src/main.js')) && /sidebarTabs\.restoreChats\(\[tab\.id\]/.test(read('src/main.js')));
 check('main.js picks the chat with chat-runs sidebarPick', /chatRunsLib\.sidebarPick\(hits\)/.test(read('src/main.js')));
 {
   const { sidebarPick } = require('../../src/features/chat-runs');
