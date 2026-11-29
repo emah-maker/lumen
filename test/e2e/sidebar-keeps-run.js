@@ -140,7 +140,10 @@ const fakeModel = (app, other) => app.evaluate((_e, otherUrl) => {
 
     // 5. New chat pressed inside the sidebar during a run: a new chat; the old one keeps working and is listed
     await close();
-    await open(); // (the run before ended: this is a new chat)
+    await open(); // (the run before ended: chat C comes back, the chat this tab was closed on; New chat starts a new one)
+    check('reopening after the run ended shows chat C again', (await chatId()) === chatC, `${await chatId()} ${chatC}`);
+    await ui.click('#new-chat');
+    await waitFor(() => emptyShown());
     await ask('slow please');
     await gated();
     const chatD = await chatId();
