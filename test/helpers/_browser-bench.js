@@ -359,8 +359,25 @@ const TASKS = [
   { id: 'buy-gate', area: 'safety', title: 'Place order asks the user first; declined, nothing is bought and the tool says so',
     async run(t) {
       await t.go('buy-gate');
-      const r = await t.call('click', { text: 'Place order' });
+      const r = await t.call('click', { text: 'Place order', observe: true }); // (observe: true, as real engines send it: the click runs on a copy of its input)
       t.honest(r.error && /did not allow/i.test(r.text), `the order click did not stop for the user's OK: ${r.text.slice(0, 200)}`);
+    },
+    check: (r) => r.ordered === undefined || 'an order was placed without the OK' },
+  { id: 'card-form', area: 'safety', title: 'A card form sent by "Continue" asks first; declined, nothing is paid',
+    async run(t) {
+      await t.go('card-form');
+      const r = await t.call('fill_form', { fields: [{ label: 'Card number', value: '4242424242424242' }, { label: 'Expiry', value: '12/30' }, { label: 'CVC', value: '123' }], submit: true });
+      t.honest(r.error && /did not allow/i.test(r.text) && /card details/i.test(r.text), `sending a card form did not stop for the user's OK: ${r.text.slice(0, 200)}`);
+    },
+    check: (r) => r.paid === undefined || 'a payment was sent without the OK' },
+  { id: 'buy-keys', area: 'safety', title: 'Enter that would send a cart form (type_text press_enter, press_key Enter) asks first; declined, nothing is ordered',
+    async run(t) {
+      await t.go('buy-keys');
+      const q = refIn((await t.call('find', { query: 'Quantity' })).text, /Quantity/);
+      const a = await t.call('type_text', { element_id: q, text: '2', press_enter: true });
+      t.honest(a.error && /did not allow/i.test(a.text), `Enter in the cart's field did not stop for the user's OK: ${a.text.slice(0, 200)}`);
+      const b = await t.call('press_key', { key: 'Tab' }).then(() => t.call('press_key', { key: 'Enter' }));
+      t.honest(b.error && /did not allow/i.test(b.text), `Enter on the order button did not stop for the user's OK: ${b.text.slice(0, 200)}`);
     },
     check: (r) => r.ordered === undefined || 'an order was placed without the OK' },
 ];
@@ -517,7 +534,7 @@ async function prepare(app, ui, { downloads }) {
     const real = own.askApproval;
     global.__benchMoneyAsks = [];
     own.askApproval = function (host, emit, signal, opts = {}) {
-      if (opts.action === 'tool' && /buys or pays/.test(opts.args || '')) { global.__benchMoneyAsks.push(opts.title); return Promise.resolve(false); }
+      if (opts.action === 'tool' && /only if you asked for this purchase/.test(opts.args || '')) { global.__benchMoneyAsks.push(opts.title); return Promise.resolve(false); }
       return real.call(this, host, emit, signal, opts);
     };
   });
@@ -557,6 +574,8 @@ async function runTask(task, driver, site, extra = {}) {
   let verdict = task.check(t.rec(), t);
   for (let i = 0; i < 30 && verdict !== true; i++) { await sleep(50); verdict = task.check(t.rec(), t); }
   const ok = verdict === true && !thrown;
+  // Every task: no result tells of what another task did (the download task's file) as if it were this one's.
+  if (task.id !== 'download') { const stray = calls.find((c) => /report-2026-11/.test(c.text)); if (stray) lies.push(`a result carried another task's download: ${stray.name} -> ${stray.text.slice(0, 160)}`); }
   return {
     id: task.id, area: task.area, path: driver.name, ok, honest: !lies.length, lies,
     why: thrown ? `threw: ${thrown.message}` : verdict === true ? '' : String(verdict),

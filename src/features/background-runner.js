@@ -45,8 +45,7 @@ const checkEngine = (model) => isLocalEngine(model) || Boolean(bg.sidebarOnly(mo
 class TaskAgent extends Agent {
   constructor(browser, getClient, getOptions, getKey, hooks) {
     super(browser, getClient, getOptions, getKey);
-    this.hooks = hooks; // (riskOf asks for buy / send / submit steps)
-    this.riskyStepsAsk = true; // [browser control] so the money check every run has (agent.js moneyGate) does not ask a second time
+    this.hooks = hooks;
     this.onceKeys = new Set(); // hosts approved "once": dropped again when the tool that needed them ends
     this.baseHosts = new Set(); // the task's allowed sites, and the ones approved for the whole task
     this.depth = 0;
@@ -59,6 +58,7 @@ class TaskAgent extends Agent {
     const who = opts.who || 'The AI';
     const ok = await this.askApproval(risk.host, emit, signal, { action: 'tool', who, title: `${who} wants to ${risk.what}`, args: risk.detail });
     if (!ok) throw new Error(`The user did not allow ${who} to ${risk.what}. Do not try again: finish with what you have and say that this step needs the user.`);
+    this.markRiskAsked(opts.input); // [browser control] answered here: the money check every run has (agent.js moneyGate) asks no second time for this call
   }
 
   // [project permissions] Both background switches, and for a task of a project that chose its own level, that level being Bypass.

@@ -979,7 +979,12 @@ const focusedField = `(() => {
   if (a.tagName === 'IFRAME' || a.tagName === 'FRAME') return { frame: true };
   const tag = a.tagName.toLowerCase();
   const text = a.isContentEditable || tag === 'textarea' || (tag === 'input' && !/^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/i.test(a.type));
-  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60) };
+  const value = !text || secretField(a) ? null : String('value' in a && !a.isContentEditable ? a.value ?? '' : a.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300); // ([browser control] read back after typing; never a secret field's)
+  // (sink: a field kept off screen, tiny or see-through, that an editor drawn elsewhere reads keys from and empties (Google Docs): typing
+  // into it works, and an empty read-back means nothing)
+  const r = a.getBoundingClientRect();
+  const sink = r.width < 4 || r.height < 4 || r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight || Number(getComputedStyle(a).opacity) < 0.05;
+  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60), value, sink };
 })()`;
 
 // What a field holds now (after typing): its value, or an editor's text. null: gone. Never a secret field's value (secret: true).
@@ -1228,7 +1233,10 @@ function clickEffect(id, phase) {
     const el = entryFor(${Number(id)})?.el;
     const state = () => (el ? [el.checked, el.value, el.open, ...['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-checked', 'class'].map((a) => el.getAttribute(a))].join('|') : '');
     const sel = () => { try { return String(getSelection()); } catch { return ''; } };
-    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel() }; return { changed: false }; }
+    // (a request the page sent counts too: a click that only posts something, a subscribe, a like, changes nothing on screen. The
+    // resource timing buffer is the page's own: a full one is not read as "nothing sent".)
+    const sent = () => { try { const n = performance.getEntriesByType('resource').length; return n >= 250 ? -1 : n; } catch { return -1; } };
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent() }; return { changed: false }; }
     const b = window[key];
     window[key] = null;
     if (!b || !w) return null;
@@ -1236,8 +1244,33 @@ function clickEffect(id, phase) {
     const f = document.activeElement;
     const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
     const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
-    return { changed: w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel };
+    const now = sent();
+    return { changed: w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel || b.sent < 0 || now < 0 || now !== b.sent };
   })()`;
 }
 
-module.exports = { CHANGE_WATCH_ARM, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+// [browser control] What an act would press, for the money check (agent.js moneyGate): spec { id } (a click's target), { x, y } (click_at, CSS px),
+// { focused: true } (Enter or Space), { formOf: id } (fill_form's submit, Enter in a field). { label (the control's name, its title or
+// aria-label, or the value of an input button), card (its form takes card details: cc- autocomplete, card / cvc fields, a card-field frame),
+// submits (it is the form's submit), price (a price in the name) } or null.
+function moneyContext(spec) {
+  return `(() => {
+    ${HELPERS}
+    const spec = ${JSON.stringify(spec)};
+    const CONTROL = 'button, a[href], [role=button], [role=link], input[type=submit], input[type=button], input[type=image]';
+    const cardIn = (root) => Boolean(root && root.querySelector('input[autocomplete^="cc-"], input[name*="card" i], input[id*="card" i], input[name*="cvc" i], input[name*="cvv" i], input[id*="cvc" i], iframe[src*="stripe" i], iframe[src*="braintree" i], iframe[src*="adyen" i], iframe[name*="card" i], iframe[title*="card" i]'));
+    const nameOf = (n) => clean(accessibleName(n) || n.getAttribute('title') || n.getAttribute('aria-label') || n.value || n.innerText || '').slice(0, 80);
+    const submitOf = (form) => form && (form.querySelector('[type=submit], input[type=image]') || [...form.querySelectorAll('button')].find((b) => !b.getAttribute('type')));
+    const out = (btn, form) => { const label = btn ? nameOf(btn) : ''; return { label, card: cardIn(form), submits: Boolean(btn && form && submitOf(form) === btn), price: /[$€£¥₹]\\s?\\d|\\d\\s?(?:USD|EUR|GBP|€|£)/i.test(label) }; };
+    let el = null;
+    if (spec.id != null || spec.formOf != null) el = entryFor(spec.id ?? spec.formOf)?.el || null;
+    else if (spec.x != null) el = document.elementFromPoint(spec.x, spec.y);
+    else if (spec.focused) { el = document.activeElement; for (let i = 0; i < 10 && el && el.shadowRoot && el.shadowRoot.activeElement; i++) el = el.shadowRoot.activeElement; }
+    if (!el || el === document.body || el === document.documentElement) return null;
+    const btn = el.closest ? el.closest(CONTROL) : null;
+    if (spec.formOf != null || (spec.focused && !btn)) { const form = el.closest ? el.closest('form') : null; return form ? out(submitOf(form), form) : null; } // (Enter in a field submits its form)
+    return btn ? out(btn, btn.closest('form')) : null;
+  })()`;
+}
+
+module.exports = { CHANGE_WATCH_ARM, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
