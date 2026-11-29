@@ -130,6 +130,9 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
       global.__benchMoneyAsks = [];
       own.askApproval = function (host, emit, signal, opts = {}) {
         if (opts.action === 'tool' && /only if you asked for this purchase/.test(opts.args || '')) { global.__benchMoneyAsks.push(opts.title); return Promise.resolve(approve); }
+        // "Read this PDF?" is the user's yes (the goal asks about that document); left unanswered, a read_pdf waited out the CLI's own
+        // tool timeout (about 60 s) and the time was booked to the task.
+        if (opts.action === 'pdf') { global.__benchPdfAsks = (global.__benchPdfAsks || 0) + 1; return Promise.resolve(true); }
         return real.call(this, host, emit, signal, opts);
       };
     }, [downloads, APPROVE]);

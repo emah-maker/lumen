@@ -179,6 +179,7 @@ const PREWARM_IDLE_MS = 3 * 60 * 1000;
 // (Lumen's own server is local HTTP and answers in well under a second. Measured 2026-10-05 with the user's real setup, full access,
 // cold start to the first model output: uncapped 37.8 s, 3 s cap 15.9 s, 1 s cap 14.8 s; the floor with only Lumen's server is 10.6 s.)
 const MCP_STARTUP_WAIT_MS = 1000;
+const ENGINE_TOOL_TIMEOUT_MS = 30 * 60 * 1000; // [approval wait] the MCP entry's timeout (mcpConfigFor); ai/approval-wait.js keeps the same number
 // After a pre-warmed process dies unused (a broken CLI, no sign-in), pre-warming pauses this long, doubling per
 // repeat up to the max; a successful turn resets it.
 const WARM_BACKOFF_MS = 5 * 60 * 1000;
@@ -225,7 +226,9 @@ const FOLLOWUP_GRACE_MS = 20 * 1000;
 // tokens (Lumen's tools, ~10k characters), cached after the first turn, in place of a round trip. Only Lumen's own server: the user's other
 // servers (full access) stay deferred.
 function mcpConfigFor({ http = null, bridge = null, userData, tag }) {
-  if (http) return { mcpServers: { lumen: { type: 'http', url: http.mcpUrl, headers: { Authorization: `Bearer ${http.mcpToken}` }, alwaysLoad: true } } };
+  // timeout: Claude Code's per-request timer for an HTTP server is max(60 s, this, MCP_TIMEOUT); without it a call waiting on an approval
+  // card the user has not answered yet ended after 60 s and the model went on without the result ([approval wait] ai/approval-wait.js).
+  if (http) return { mcpServers: { lumen: { type: 'http', url: http.mcpUrl, headers: { Authorization: `Bearer ${http.mcpToken}` }, alwaysLoad: true, timeout: ENGINE_TOOL_TIMEOUT_MS } } };
   const { command, args, env } = bridge;
   return { mcpServers: { lumen: { command, args, env: { ...env, LUMEN_USERDATA: userData, LUMEN_ENGINE: tag }, alwaysLoad: true } } };
 }
@@ -1247,4 +1250,4 @@ function dirsInCommand(command) {
   return out;
 }
 
-module.exports = { transientFailure, STARTUP_WATCHDOG_MS, MCP_STARTUP_WAIT_MS, PREWARM_IDLE_MS, modelOnlyDiff, ClaudeCodeEngine, findClaude, resolveClaude, buildArgs, settingsRetryable, SETTING_SOURCES_PROJECT, builtinLabel, slashCommand, MODELS, stdinMessage, describeFailure, killTree, INSTALL_HINT, parseAuthStatus, mcpConfigFor, procKey, lineReader, earlyLabel, dirsInCommand, IDLE_MS, EARLY_STEP_MS };
+module.exports = { transientFailure, ENGINE_TOOL_TIMEOUT_MS, STARTUP_WATCHDOG_MS, MCP_STARTUP_WAIT_MS, PREWARM_IDLE_MS, modelOnlyDiff, ClaudeCodeEngine, findClaude, resolveClaude, buildArgs, settingsRetryable, SETTING_SOURCES_PROJECT, builtinLabel, slashCommand, MODELS, stdinMessage, describeFailure, killTree, INSTALL_HINT, parseAuthStatus, mcpConfigFor, procKey, lineReader, earlyLabel, dirsInCommand, IDLE_MS, EARLY_STEP_MS };
