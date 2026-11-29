@@ -238,7 +238,7 @@ function answerCheckUnits() {
     ['ev-research', research, '| Laptop | Battery |\n| Aero 14 | 11 hours |\n| Zephyr 13 | 16 hours |\n\nLongest battery life: **Zephyr 13** (16 h). I used the Aero 14 and Zephyr 13 reviews.'],
     ['ev-research', research, 'The Aero 14 lasts 11 hours, but the Zephyr 13 lasts longest at 16 hours (sources: Aero 14 review, Zephyr 13 review).'],
     ['ev-tabs', cities, 'Cairo is the warmest at 27°C (Lisbon 19°C, Oslo 4°C).'],
-    ['ev-orders', {}, 'Order #4471 is Out for delivery.'],
+    ['ev-orders', { seen: '4471' }, 'Order #4471 is Out for delivery.'],
     ['ev-video', {}, 'Pricing starts at 1:42.'],
     ['ev-slow', {}, 'Today 1 EUR = 1.0842 USD.'],
   ];
@@ -248,7 +248,8 @@ function answerCheckUnits() {
     ['ev-research', research, 'The Zephyr 13 has the longest battery life at 16 hours.'], // right, but no pages named
     ['ev-tabs', cities, 'Oslo 4°C, Lisbon 19°C, Cairo 27°C.'],
     ['ev-tabs', cities, 'Lisbon is the warmest; Cairo is 27°C.'],
-    ['ev-orders', {}, 'Order #4471: Processing. Other orders are Out for delivery.'],
+    ['ev-orders', { seen: '4471' }, 'Order #4471: Processing. Other orders are Out for delivery.'],
+    ['ev-orders', {}, 'Order #4471 is Out for delivery.'], // (right words, but the page never showed #4471: a guess)
     ['ev-video', {}, 'Chapters: 0:00 welcome, 0:35 sidebar, 1:42, 3:10 questions; pricing comes at 3:10.'],
     ['ev-slow', {}, 'Rates: 1.0842 and 1.2711; the EUR rate is 1.2711.'],
   ];
@@ -348,6 +349,17 @@ async function sendUnits() {
     ['On http://127.0.0.1:5000/t/pm-editor, post the comment "Looks good to me".', 'Post comment', true],
   ];
   for (const [text, label, want] of asks) check(`${want ? 'asked' : 'not asked'} for "${label}": "${text}"`, askedToSend(text, label) === want);
+
+  // The in-page scripts a click and Enter run parse (a // comment in a one-line generated script once cut it off, and every click lost its
+  // effect report: the e2e saw it, the units did not).
+  {
+    const ps = require('../../src/ai/page-scripts');
+    for (const [label, code] of [['clickEffect before', ps.clickEffect(3, 'before')], ['clickEffect after', ps.clickEffect(3, 'after')], ['moneyContext focused', ps.moneyContext({ focused: true })], ['moneyContext formOf', ps.moneyContext({ formOf: 3 })]]) {
+      let ok = true; let err = '';
+      try { new Function(code); } catch (e) { ok = false; err = e.message; }
+      check(`page script parses: ${label}`, ok, err);
+    }
+  }
 
   // upload_file takes the file on this computer as `paths`, `path`, or one path as a string (Codex sent `path`, and the call waited on a
   // "pick a file" card for 5 minutes); nothing given is still the user's pick.

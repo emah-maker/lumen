@@ -9070,7 +9070,11 @@ ${same}
         const view = after?.view && after.view !== effect?.view ? ` Now: ${after.view}` : ''; // [browser control] the tab and page it moved to
         const nowIs = after?.word && after.changed ? ` It is now ${after.word}.` : ''; // [browser control] a checkbox, switch, toggle or select: its state after the click, so the reply can say it without another read
         // [browser control] The fields a click showed (a settings tab, a section, the next step of a form), with ids: the next act needs no read.
-        const shown = after?.shown?.length ? `\nIt showed: ${after.shown.map((s) => `[${s.id}] ${s.kind} ${quote(s.label || '')}${s.state ? ` (${s.state})` : ''}`).join(', ')}${after.shownMore ? ', and more (read_page)' : ''}.` : '';
+        let shown = after?.shown?.length ? `\nIt showed: ${after.shown.map((s) => `[${s.id}] ${s.kind} ${quote(s.label || '')}${s.state ? ` (${s.state})` : ''}`).join(', ')}${after.shownMore ? ', and more (read_page)' : ''}.` : '';
+        // [browser control] A list it opened: how to pick from it (models wrote scripts to search a long one); a short text that appeared or
+        // changed next to the control or in a status area ("Saved"): the outcome, so no reload or read is needed to check it.
+        if (after?.list) shown += `\nIt opened a list (${after.list.options} option${after.list.options === 1 ? '' : 's'} drawn${after.list.more ? '; it scrolls, so there are more' : ''}). To pick one, click it by its text or find it: both search the whole list${after.list.more ? ', the rows not drawn yet too' : ''}.`;
+        if (after?.says?.length) shown += `\nIt now says: ${after.says.map((t) => quote(t, 120)).join('; ')}.`;
         return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${nowIs}${still}${view}${shown}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
@@ -9459,7 +9463,10 @@ ${same}
           }
           return JSON.stringify({ ...(result || {}), until: { found: false, screens: went }, note: result?.atBottom ? `"${want}" is not on the page: it reached the end and nothing more loaded.` : `"${want}" did not show within ${went} screens.` });
         }
-        return JSON.stringify(await once(input.direction === 'up' ? -screens : screens));
+        const moved = await once(input.direction === 'up' ? -screens : screens);
+        // [browser control] A feed that loads more as it scrolls: one call goes on to a given item (models scrolled a screen at a time, 4-7 calls).
+        if (moved && typeof moved === 'object' && moved.loadedMore && input.direction !== 'up') return JSON.stringify({ ...moved, note: 'The page loaded more as it scrolled. To get to an item further down, scroll with until: "<its text>" (one call: it keeps going until the text shows).' });
+        return JSON.stringify(moved);
       }
       case 'go_back': {
         const wc = this.requireTab();
