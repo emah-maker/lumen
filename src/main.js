@@ -9418,8 +9418,12 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   w.on('focus', () => { if (rec.agent) rec.agent.looked = true; if (rec.agent && !agentSeen) { agentSeen = true; freshFront(); } });
   // Full screen (F11 / the View menu) has no window controls to clear: the strip drops its caption reserve (renderer: body.window-fullscreen). The first time, the toast says how to leave.
   w.on('enter-full-screen', () => { ui()?.send('window-fullscreen', true); if (process.platform !== 'darwin' && !fullScreenHinted) { fullScreenHinted = true; toast(t('fullscreen.exitHint')); } });
-  w.on('leave-full-screen', () => ui()?.send('window-fullscreen', false));
-  w.on('resize', () => { hideSuggestions(); hideDownloadsPanel(); dialogs.layout(); if (tabs.some((t) => t.fullscreen)) layout(); });
+  // A page leaving full screen (Esc, its button) is laid out at once (leave-html-full-screen), and on Windows that can come before the window is
+  // back at its size: the tab's view was left at the full-screen size under the strip. So leaving full screen, and the window's resizes just
+  // after, lay the tabs out too. (test/e2e/fullscreen-speed.js)
+  let leftFullScreenAt = 0;
+  w.on('leave-full-screen', () => { leftFullScreenAt = Date.now(); ui()?.send('window-fullscreen', false); layout(); });
+  w.on('resize', () => { hideSuggestions(); hideDownloadsPanel(); dialogs.layout(); if (tabs.some((t) => t.fullscreen) || Date.now() - leftFullScreenAt < 1000) layout(); });
   w.on('blur', hideSuggestions);
   // [agent window] Making the window (~5 ms), showing it (~2-5 ms) and starting its UI's load (~3 ms) are each a turn of their own: in one they
   // were a 12 ms stall of the main process, which other sessions' calls were then waiting behind (test/mcp-perf.js).

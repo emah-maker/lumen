@@ -157,9 +157,9 @@ const PAGE = (name) => `<!doctype html><title>Player ${name}</title><body style=
       }
       const how = i % 2 ? 'esc' : 'page';
       const after = await leave(how);
-      if (i < 2) {
-        check(`leaving by ${how === 'esc' ? 'Esc' : 'the page'}: the window and the tab view are back where they were`, restored(before, after), `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
-        check(`leaving by ${how === 'esc' ? 'Esc' : 'the page'}: the strip shows its caption reserve again`, await waitFor(async () => !(await uiFull()), 2000), 'still window-fullscreen');
+      {
+        check(`run ${i + 1}, leaving by ${how === 'esc' ? 'Esc' : 'the page'}: the window and the tab view are back where they were (within 300 ms)`, after && await waitFor(async () => restored(before, await shape()), 300), `${JSON.stringify(before)} -> ${JSON.stringify(await shape())}`);
+        check(`run ${i + 1}, leaving by ${how === 'esc' ? 'Esc' : 'the page'}: the strip shows its caption reserve again`, await waitFor(async () => !(await uiFull()), 2000), 'still window-fullscreen');
       }
       await sleep(500);
     }
