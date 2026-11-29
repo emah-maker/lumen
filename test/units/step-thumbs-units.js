@@ -286,6 +286,21 @@ function rig(opts = {}) {
   check('a blank (one-colour) frame is never shown: it is redrawn once the other way, then the card shows the tab name', cap.includes('function isBlankFrame') && cap.includes('state.blank = true') && main.includes('return state.blank ? { blank: true, ...named } : null') && read('src/features/step-thumbs.js').includes("kind: 'blank'"), '');
   check('the live preview is sharp and never resizes the live page: one compositor-scaled screencast frame (340 CSS px x the display scale, quality 80), else the page pixels (clip inside the viewport, scale 1, no emulation); captures of a page run one at a time; Light / software keep a smaller picture', /SHOW_CSS = 340/.test(cap) && cap.includes('Page.startScreencast') && cap.includes('Math.round(SHOW_CSS * Math.max(1, dpr / zoom))') && cap.includes('quality: lowRes ? 55 : 80') && cap.includes('clip: await viewClip(dbg, { width: cssW, height: cssH, scale: 1 })') && !cap.includes('clip: { x: 0, y: 0') && cap.includes('cssVisualViewport') && cap.includes('captureBeyondViewport: false') && !cap.includes('scale: Math.min(1,') && /function oneAtATime/.test(cap) && main.includes('captureThumb(wc, { lowRes, state })') && /const CAP = 340/.test(ui), '');
   { const saved = main.slice(main.indexOf('function savedThumb'), main.indexOf('// (the tab, never its picture)')); check('the saved reply keeps the tab the card names (id, address, title), never a picture of it', main.includes('thumb: savedThumb(d.thumb)') && /tabId: t\.tabId/.test(saved) && !/data/.test(saved), saved); }
+  { // [live preview] a tab in front of the user: one 'blank' event marked front (the card names the tab), sent once; a frame after it (the tab went behind) is sent
+    const sent = [];
+    let front = true;
+    const t = createThumbs({ capture: async () => (front ? { blank: true, front: true, url: 'http://x/', title: 'X', tabId: 3 } : { data: 'F1', url: 'http://x/', title: 'X', tabId: 3 }), send: (e) => sent.push(e), intervalMs: 20, settleMs: 5 });
+    t.activity();
+    await sleep(80);
+    const frontEvents = sent.filter((e) => e.kind === 'blank' && e.front === true && e.tabId === 3);
+    front = false;
+    t.settled();
+    await sleep(60);
+    t.stop();
+    check('a tab in front gives the card one "blank, front" event (no picture), and a frame once it is behind another tab', frontEvents.length === 1 && sent.filter((e) => e.kind === 'blank').length === 1 && sent.some((e) => e.data === 'F1'), JSON.stringify(sent));
+  }
+  check('main draws no picture of a tab in front of the user (its probe, capture and stream all ask agentTabInFront)', (main.match(/agentTabInFront\(tab\.id\)/g) || []).length >= 4 && main.includes('{ blank: true, front: true, ...named }'), '');
+  check('the Browser card draws its frames again (setFrame, decoded off to the side) and is watched while it works', /function setFrame\(card, src/.test(ui) && /function swapFrame/.test(ui) && /else if \(card\.hadBrowser\) \{ card\.hb = true;[^\n]*\n\s*if \(state === 'working' \|\| state === 'approval'\) watch\(card\.el\); else unwatch\(card\.el\);/.test(ui), '');
   check('chats saved before cards fall back to the old rows', /item\.cards && window\.stepUI/.test(read('src/renderer/chat-actions.js')), '');
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');

@@ -12244,8 +12244,8 @@ const thumbsVisible = () => {
     if (!wc || wc.isDestroyed()) { thumbVisibleBy.delete(id); continue; }
     if (v) any = true;
   }
-  return any; // (no chat has said a card wants frames: none does. A Browser card never draws its tab, so this used to stream a run's first frames
-  // until the chat's first report came in, later on a busy computer; a Computer or Word card says it is on screen as it appears.)
+  return any; // (no chat has said a card wants frames yet: none is sent. A card says it is on screen as it appears: a Browser card while it works,
+  // a Computer or Word card too; a stream of a run's first frames before that report came in only cost the main process, later on a busy computer.)
 };
 if (TEST) {
   global.__tabCapture = require('./features/tab-capture'); // (a test takes captures of any tab, as the AI's tools do)
@@ -12296,6 +12296,7 @@ async function captureRunThumb(run, { saved = false } = {}) {
   const url = wc.getURL();
   if (aiSites.isOff(url)) return null; // a page the AI may not read is not drawn in the chat either
   const named = { url, title: wc.getTitle?.() || '', tabId: tab.id, favicon: typeof tab.favicon === 'string' ? tab.favicon : null };
+  if (agentTabInFront(tab.id)) return { blank: true, front: true, ...named }; // [live preview] the tab is in front of the user: the page itself shows it, the card names it
   if (!/^(https?|file|lumen-pdf):/i.test(url)) return { blank: true, ...named }; // (one of Lumen's own pages: no picture of it, its name)
   const lowRes = saved || graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false; // (saved: the run's last frame is the one the chat keeps, small: scaling a sharp one down on the main process costs 15-45 ms) // (Light graphics or software drawing: the small picture)
   const state = {};
@@ -12307,6 +12308,7 @@ async function captureRunThumb(run, { saved = false } = {}) {
 const THUMB_PROBE = '(()=>{try{const d=document,e=d.scrollingElement||d.documentElement;return location.href+"|"+d.readyState+"|"+Math.round(e.scrollTop)+"|"+Math.round(e.scrollLeft)+"|"+e.scrollHeight+"|"+innerWidth+"x"+innerHeight+"|"+d.getElementsByTagName("*").length+"|"+d.title}catch(_){return ""}})()';
 async function probeRunThumb(run) {
   const tab = thumbTabOf(run);
+  if (tab && agentTabInFront(tab.id)) return tab.id + '|front'; // (in front: one capture says so, then nothing until it goes behind another tab)
   if (!tab || tab.wc.isLoading?.()) return tab ? 'loading' : null; // (a page still loading changes by the moment: a frame while it does)
   const url = tab.wc.getURL();
   if (!/^(https?|file|lumen-pdf):/i.test(url) || aiSites.isOff(url)) return null;
@@ -12325,20 +12327,30 @@ async function streamRunThumb(run, onFrame, onEnd) {
   if (!tab) return null;
   const wc = tab.wc;
   const url0 = wc.getURL();
-  if (aiSites.isOff(url0) || !/^https?:/i.test(url0)) return null; // (Lumen's own pages, files and viewers: the capture path knows their blank frames)
+  if (aiSites.isOff(url0) || !/^https?:/i.test(url0) || agentTabInFront(tab.id)) return null; // (Lumen's own pages, files and viewers: the capture path knows their blank frames; a tab in front: it says so)
   const named = { tabId: tab.id, favicon: typeof tab.favicon === 'string' ? tab.favicon : null };
-  return require('./features/tab-capture').streamThumb(wc, {
+  let h = null;
+  let front = false;
+  h = await require('./features/tab-capture').streamThumb(wc, {
     fps: THUMB_FPS,
     onEnd,
     onFrame: (data) => {
       const t0 = TEST ? performance.now() : 0;
       const url = wc.getURL();
       if (!/^https?:/i.test(url) || aiSites.isOff(url)) return; // (the page moved on to one the card does not draw)
+      if (front) return;
+      if (agentTabInFront(tab.id)) { // the user brought the tab to the front: the card names it, and the stream ends (the probe sees it go behind again)
+        front = true;
+        onFrame({ blank: true, front: true, url, title: wc.getTitle?.() || '', ...named });
+        setImmediate(() => { try { h?.stop(); } catch { /* gone */ } onEnd(); });
+        return;
+      }
       onFrame({ data, url, title: wc.getTitle?.() || '', ...named });
       fillCheck(tab.id, 'stream', 400); // (read at most every 1.5 s, see checkPageSize in tab-capture.js)
       if (TEST) { const st = global.__thumbsState; const ms = performance.now() - t0; st.frameMs = (st.frameMs || 0) + ms; st.frames = (st.frames || 0) + 1; st.frameBytes = (st.frameBytes || 0) + data.length; st.frameMax = Math.max(st.frameMax || 0, ms); } // (a test reports what a frame costs the main process)
     },
   });
+  return h;
 }
 // The one last frame of a run: the tab it ended on, once that page has finished loading and drawing (it can have navigated after the last frame).
 // `last`: the address and age of the last frame shown; none is taken when one came a moment ago and the page has not moved on.

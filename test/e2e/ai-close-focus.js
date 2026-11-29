@@ -143,12 +143,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
       };
     });
     const before = await waitFor(async () => { const s = await cardState(); return s.state === 'open' && s.icon && s; });
-    check('while the tab is open: the chip shows its icon, the card is the tab\'s name row (no picture) not marked closed, and the button says "Go to tab"', Boolean(before) && before.shot === '' && before.frame === false && before.mode === 'site' && before.name === 'Reading Page card-tab' && before.btn === 'Go to tab' && /favicon[.]ico$/.test(before.icon), J(before || await cardState()));
+    check('while the tab is open: the chip shows its icon, the card shows the frame of the tab (its name on it), not marked closed, and the button says "Go to tab"', Boolean(before) && before.shot === '' && before.frame === true && before.mode === 'frame' && before.name === 'Page card-tab' && before.btn === 'Go to tab' && /favicon[.]ico$/.test(before.icon), J(before || await cardState()));
     await aiClose(T);
     await gone(T);
     const after = await waitFor(async () => { const s = await cardState(); return s.state === 'closed' && s; });
     check('the AI closed it: the card keeps the chip (icon and title) marked closed', Boolean(after) && after.icon === before.icon && /card-tab/.test(after.title), J(after || await cardState()));
-    check('...and keeps the tab\'s name row, marked "closed", still with no picture, and the button now says "Reopen page"', Boolean(after) && after.frame === false && after.mode === 'site' && after.name === 'Reading Page card-tab' && !after.hidden && after.shot === '1' && after.label === 'closed' && after.btn === 'Reopen page', J(after));
+    check('...and keeps the tab\'s last picture, marked "closed", and the button now says "Reopen page"', Boolean(after) && after.frame === true && after.mode === 'frame' && after.name === 'Page card-tab' && !after.hidden && after.shot === '1' && after.label === 'closed' && after.btn === 'Reopen page', J(after));
     const entry = await app.evaluate((_e, id) => global.__tabChips.rt().describe(String(id)), T);
     check('main reports it closed, with its icon, reopenable', entry.state === 'closed' && entry.reopen === true && entry.favicon === before.icon, J(entry));
     const listBefore = await app.evaluate(() => global.__closedTabs().length);
