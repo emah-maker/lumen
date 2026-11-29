@@ -930,7 +930,7 @@ ${json.length > 20000 ? `${json.slice(0, 20000)}
 [truncated: ${json.length} chars; use selector]` : json}
 </untrusted_page_content>`;
   }
-  if (name === 'screenshot' && input.pdf === true && agent.savePdf) return agent.savePdf(agent.screenshotWc ? agent.screenshotWc(input) : agent.requireTab()); // [save as pdf] ai/page-pdf.js
+  if (name === 'screenshot' && input.pdf === true) throw new Error('screenshot does not save files: call save_pdf to save the page as a PDF.'); // [save as pdf] (its own tool now, with its own checks)
   if (name === 'screenshot') return screenshot(agent, agent.screenshotWc ? agent.screenshotWc(input) : agent.requireTab(), input, h);
   if (name === 'find') {
     const wc = agent.requireTab();

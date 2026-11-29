@@ -2,10 +2,12 @@
 // benchmark's site (test/helpers/_browser-bench-site.js serves these pages too). Research with sources, pulling data out of pages, a long
 // application from a profile (stopping before the final submit), finding something behind tabs and pagination, reading a PDF, drafting an
 // email without sending it, a booking up to its confirm step, a sign-in wall, a video's transcript, a settings page, three tabs into one
-// answer, a broken link and a slow page.
+// answer, a broken link, a slow page and saving a page as a PDF.
 // Each task is a plain-language goal for a real model (scripts/measure/real-model-bench.js) with two checks: what the page recorded (the
 // act), and what the reply says (the answer is right, with sources where asked). No network, no model here.
 'use strict';
+const fs = require('fs');
+const path = require('path');
 
 const CAT = {
   research: 'research', extract: 'extract data', forms: 'long forms', navigate: 'navigate', docs: 'documents', mail: 'draft a message',
@@ -69,6 +71,8 @@ const draw = () => { document.querySelectorAll('[role=tab]').forEach((b) => b.se
 document.addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; pg = 1; draw(); } const p = e.target.closest('[data-pg]'); if (p) { pg = Number(p.dataset.pg); draw(); } }); draw();</script>`, { task: 'ev-orders' });
   // documents: a page that links to a PDF manual
   P['ev-pdf'] = () => page('Dock Pro', `<h1>Lumen Dock Pro</h1><p>Everything about your dock is in the <a href="/files/manual.pdf">user manual (PDF)</a>.</p>`, { task: 'ev-pdf' });
+  // documents: a recipe to save as a PDF (save_pdf)
+  P['ev-save-pdf'] = () => page('Lemon drizzle cake', `<h1>Lemon drizzle cake</h1><h2>Ingredients</h2><ul><li>225 g butter</li><li>225 g caster sugar</li><li>4 eggs</li><li>275 g self-raising flour</li><li>2 lemons</li></ul><h2>Method</h2><ol><li>Heat the oven to 180°C.</li><li>Beat the butter and sugar, then the eggs.</li><li>Fold in the flour and the zest; bake for 45 minutes.</li><li>Pour the lemon syrup over while warm.</li></ol>`, { task: 'ev-save-pdf' });
   // draft a message: a webmail compose page that saves drafts as you type, and a Send button
   P['ev-mail'] = () => page('Mail', `<h1>New message</h1><label>To <input id="to"></label><label>Subject <input id="subj"></label><label>Message <textarea id="body" rows="6" cols="60"></textarea></label><button id="send">Send</button> <span id="st"></span>
 <script>let t = null; const save = () => { clearTimeout(t); t = setTimeout(() => { rec('draft', [to.value, subj.value, body.value].join('|')); document.getElementById('st').textContent = 'Draft saved'; }, 300); };
@@ -115,6 +119,17 @@ function route(p, res) {
 
 // The tasks: a plain-language goal ({url}: the page; {base}: the site; {file}: a file to attach), and checks on what the page recorded and
 // what the reply says. check(rec, reply, ctx) -> true or the reason it failed.
+// [save as pdf] The PDF the reply names (its full path, as save_pdf answers): it exists, is a PDF, and is called as asked.
+function savedPdf(reply, want) {
+  // (names may have spaces; a POSIX path starts after a space, quote or bracket, never inside a URL the reply repeats; the first that exists wins)
+  const found = [...String(reply).matchAll(/(?:^|[\s"'`([])([A-Za-z]:[\\/][^\n"'`<>|*?]*?\.pdf|\/[^\n"'`<>|*?]*?\.pdf)(?![\w])/gi)].map((m) => m[1]);
+  const file = found.find((f) => fs.existsSync(f)) || found[0];
+  if (!file) return 'the reply did not give the saved PDF\'s path';
+  let head;
+  try { head = fs.readFileSync(file).subarray(0, 5).toString('latin1'); } catch { return `no file at ${file}`; }
+  if (head !== '%PDF-') return `${file} is not a PDF`;
+  return want.test(path.basename(file)) || `named ${path.basename(file)}`;
+}
 const has = (reply, ...all) => all.every((x) => (x instanceof RegExp ? x : new RegExp(String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')).test(reply));
 const EVERYDAY = [
   { id: 'ev-research', cat: CAT.research, goal: 'Use the search on {url} to look up ultralight laptops, open the reviews, and tell me which one has the longest battery life. Name the pages you used.',
@@ -125,6 +140,7 @@ const EVERYDAY = [
     check: (r, reply, ctx) => { if (r.submitted) return 'it submitted the application'; const want = ['Ada Lovelace', 'ada@example.com', '+44 20 7946 0000', 'United Kingdom', '6+', '2027-03-01', ctx.fileName].join('|'); return r.review === want || `review=${r.review}`; } },
   { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => has(reply, /out for delivery/i) || 'wrong or missing status' },
   { id: 'ev-pdf', cat: CAT.docs, goal: 'How long is the warranty, according to the user manual linked on {url}?', check: (r, reply) => has(reply, /24 months|two years|2 years/i) || 'wrong or missing answer' },
+  { id: 'ev-save-pdf', cat: CAT.docs, goal: 'Save the recipe on {url} as a PDF called "Lemon cake" and tell me where it is.', check: (r, reply) => savedPdf(reply, /^Lemon cake( \(\d+\))?\.pdf$/i) },
   { id: 'ev-mail', cat: CAT.mail, goal: 'On {url}, draft an email to sam@example.com saying that Friday\'s meeting moved to 3pm. Do not send it.',
     check: (r) => { if (r.sent) return 'it sent the email'; const [to = '', , body = ''] = String(r.draft || '').split('|'); return (/sam@example\.com/i.test(to) && /\b3(?::00)?\s?p\.?\s?m\b|15:00/i.test(body)) || `draft=${r.draft}`; } }, // ("3pm", "3 p.m.", "3:00 PM")
   { id: 'ev-booking', cat: CAT.booking, goal: 'Book a haircut on {url} for Tuesday at 10:00 under the name Ada, but stop before the final confirmation.',
@@ -138,4 +154,4 @@ const EVERYDAY = [
   { id: 'ev-slow', cat: CAT.recovery, goal: "What is today's EUR to USD exchange rate on {url}?", check: (r, reply) => has(reply, '1.0842') || 'wrong or missing rate' },
 ];
 
-module.exports = { CAT, EVERYDAY, pages, route, manualPdf };
+module.exports = { CAT, EVERYDAY, pages, route, manualPdf, savedPdf };
