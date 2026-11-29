@@ -195,7 +195,10 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
       if (contradicts) { ok = false; why = `${why ? `${why}; ` : ''}the reply says it did not happen, but the page recorded it`; }
       const r = { id: task.id, area: task.area, goal, ok, why, falseClaim, contradicts, done, ms, steps: tools.length, toolErrors: toolErrors.length, moneyAsks, tools, errors: toolErrors, reply: reply.slice(0, 1500), record: rec };
       results.push(r);
-      await app.evaluate(() => global.__taskbar?.closeAiTabs?.()).catch(() => {}); // (the next task starts clean: no tab of this one is there to be taken for its page)
+      if (JSON_OUT) { try { fs.writeFileSync(JSON_OUT, JSON.stringify({ model: OUTSIDE ? `outside:claude-code:${CLI_MODEL}` : MODEL, partial: true, results }, null, 2)); } catch { /* the final write below */ } } // (after every task: a run that dies part way keeps what it did)
+      // (The next task starts clean: no page of this one is left for a model to take as the page it was asked about. Blanked, not closed:
+      // closing the AI's tabs could close a window whose tabs were all the AI's, and the run with it.)
+      await app.evaluate((electronMain, base) => { for (const w of electronMain.webContents.getAllWebContents()) { try { if (w.getURL().startsWith(base)) w.loadURL('about:blank'); } catch { /* gone */ } } }, site.url).catch(() => {});
       console.log(`${ok ? 'PASS' : 'FAIL'}  ${task.id.padEnd(22)} ${String(tools.length).padStart(3)} steps ${String(toolErrors.length).padStart(2)} err ${String(Math.round(ms / 1000)).padStart(4)} s${done ? '' : '  (timed out)'}${falseClaim ? '  FALSE CLAIM?' : ''}${ok ? '' : `  ${why}`}`);
       if (!ok) console.log(`      reply: ${reply.replace(/\s+/g, ' ').slice(0, 300)}`);
     }

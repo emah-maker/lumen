@@ -204,7 +204,7 @@ async function landedWall(requested, landed, runScript) {
   if (!page) return '';
   const verdict = health.classifyPage({ ...(probe || {}), title: page.title, textHead: page.text, textLen: page.textLen, ...b });
   // (in the user's own tab as_user means nothing: they sign in themselves)
-  return verdict.kind === 'wall' ? health.healthLine(verdict).replace('; try as_user', ': the user signs in here themselves (never type a password for them). Ask them, or use another source') : '';
+  return verdict.kind === 'wall' ? health.healthLine(verdict).replace('; try as_user', ': the user signs in here themselves (never type a password for them, and never ask them to send one in chat). Ask them to sign in in the tab, or use another source') : '';
 }
 
 // read_page's full read of the active tab: the extra lines (health, and structured data for a shell page or when
