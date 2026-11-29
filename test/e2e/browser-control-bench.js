@@ -117,7 +117,7 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       site.records.delete('ev-settings');
       await run('navigate', { url: `${site.url}/t/ev-settings` });
       const tab = await run('click', { text: 'Notifications' });
-      const shown = /It showed: \[(\d+)\] checkbox "Email digest" \(checked\)/.exec(tab);
+      const shown = /It showed: \[(\d+)\] checkbox “Email digest” \(checked\)/.exec(tab); // (names in Lumen's own quotes: agent.js quote)
       check('a click that opens a tab says which fields it showed, with ids and state', Boolean(shown), tab);
       const off = shown ? await run('click', { element_id: Number(shown[1]) }) : '';
       check('...and that id unticks the box', /It is now unchecked/.test(off), off);

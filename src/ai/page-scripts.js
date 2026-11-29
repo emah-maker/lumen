@@ -1266,19 +1266,11 @@ function clickEffect(id, phase) {
     if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent(), fields: new WeakSet(fields()) }; return { changed: false, view }; }
     const b = window[key];
     window[key] = null;
-    if (!b || !w) return null;
-    // (The focus landing on the clicked button itself is no effect; on a field it is: typing goes there now.)
-    const f = document.activeElement;
-    const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
-    const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
-    const now = sent();
-    const visible = w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel;
-    const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
-    // (a toggle's state in words: checked, on, pressed, expanded, the option shown)
-    const word = (() => { if (!el) return ''; const role = el.getAttribute('role'); if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? (el.type === 'radio' ? 'selected' : 'checked') : (el.type === 'radio' ? 'not selected' : 'unchecked'); if (role === 'switch' || role === 'checkbox' || role === 'menuitemcheckbox') return el.getAttribute('aria-checked') === 'true' ? (role === 'switch' ? 'on' : 'checked') : (role === 'switch' ? 'off' : 'unchecked'); if (role === 'radio' || role === 'tab' || role === 'option') return el.getAttribute(role === 'radio' ? 'aria-checked' : 'aria-selected') === 'true' ? 'selected' : 'not selected'; if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true' ? 'pressed' : 'not pressed'; if (el.hasAttribute('aria-expanded')) return el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed'; if (el.tagName === 'SELECT') return 'showing "' + clean(el.selectedOptions?.[0]?.text || '') + '"'; return ''; })();
+    if (!b) return null;
+    // (the fields it showed: read whether or not this page has a change watch)
     const shown = [];
     let shownMore = false;
-    if (visible) {
+    {
       const reg = window.__claudeEls;
       for (const f of fields()) {
         if (b.fields.has(f)) continue;
@@ -1293,6 +1285,16 @@ function clickEffect(id, phase) {
         shown.push({ id: i + 1, kind, label, state: st });
       }
     }
+    if (!w) return { changed: null, shown, shownMore }; // (no change watch here: whether anything else changed is not known)
+    // (The focus landing on the clicked button itself is no effect; on a field it is: typing goes there now.)
+    const f = document.activeElement;
+    const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
+    const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
+    const now = sent();
+    const visible = w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel;
+    const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
+    // (a toggle's state in words: checked, on, pressed, expanded, the option shown)
+    const word = (() => { if (!el) return ''; const role = el.getAttribute('role'); if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? (el.type === 'radio' ? 'selected' : 'checked') : (el.type === 'radio' ? 'not selected' : 'unchecked'); if (role === 'switch' || role === 'checkbox' || role === 'menuitemcheckbox') return el.getAttribute('aria-checked') === 'true' ? (role === 'switch' ? 'on' : 'checked') : (role === 'switch' ? 'off' : 'unchecked'); if (role === 'radio' || role === 'tab' || role === 'option') return el.getAttribute(role === 'radio' ? 'aria-checked' : 'aria-selected') === 'true' ? 'selected' : 'not selected'; if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true' ? 'pressed' : 'not pressed'; if (el.hasAttribute('aria-expanded')) return el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed'; if (el.tagName === 'SELECT') return 'showing "' + clean(el.selectedOptions?.[0]?.text || '') + '"'; return ''; })();
     return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state, shown, shownMore }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }

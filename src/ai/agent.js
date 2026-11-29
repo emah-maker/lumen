@@ -8172,7 +8172,7 @@ ${CLI_DESKTOP_RULE}`;
     await settleAfterAction(wc);
     const how = dragData ? ' as a drag-and-drop (the page received a drop there)' : ' with the mouse button held';
     const after = dragEffect && !wc.isDestroyed() ? await runScript(wc, scripts.clickEffect(0, 'after'), 1500).catch(() => null) : null;
-    if (after && !after.changed) return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}, but nothing on the page changed after it (no new order, content or request): the page did not take this drag. Check the targets (read_page), or try from_id/to_id on the items themselves.`;
+    if (after && after.changed === false) return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}, but nothing on the page changed after it (no new order, content or request): the page did not take this drag. Check the targets (read_page), or try from_id/to_id on the items themselves.`;
     return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}. The page changed after it: read it or take a screenshot to check it is the change you meant.`;
   }
 
@@ -9026,7 +9026,7 @@ ${same}
         if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
           after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
           if (after && after.changed && after.sent && !after.visible) still = ' The page sent a request, but nothing on it visibly changed (no message or new content). Tell the user that much (it may have gone through), not that nothing happened or that it surely worked.';
-          if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
+          if (after && after.changed === false) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
         }
         const view = after?.view && after.view !== effect?.view ? ` Now: ${after.view}` : ''; // [browser control] the tab and page it moved to
         const nowIs = after?.word && after.changed ? ` It is now ${after.word}.` : ''; // [browser control] a checkbox, switch, toggle or select: its state after the click, so the reply can say it without another read
@@ -9097,7 +9097,7 @@ ${same}
           // (No navigation, no tab, no message and no change at all: the page did not take it, and "Submitted." would not be true.)
           const still = effect && !moved && !opened && !after ? await this.elementRun(wc, lastId, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null) : null;
           const head = /The page shows problems/.test(after) ? 'Tried to submit, but the page did not take it.'
-            : still && !still.changed ? `Tried to submit, but nothing on the page changed (no navigation, new content or message in ${((Date.now() - since) / 1000).toFixed(1)} s): the page may not have taken it. Look for its own submit button (click it), or read_page for a message.`
+            : still && still.changed === false ? `Tried to submit, but nothing on the page changed (no navigation, new content or message in ${((Date.now() - since) / 1000).toFixed(1)} s): the page may not have taken it. Look for its own submit button (click it), or read_page for a message.`
             : 'Submitted.';
           report.push(`${head}${moved ? ` Page is now ${wc.getURL()}.` : ''}${after}${await this.landedHead(wc, urlBefore, input)}`);
         }
@@ -9251,7 +9251,7 @@ ${same}
         if (input.press_enter) {
           await settleAfterAction(wc);
           const still = enterEffect && wc.getURL() === urlBefore ? await this.elementRun(wc, input.element_id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null) : null;
-          const none = still && !still.changed ? ` Nothing on the page changed after Enter (no navigation, new content or request in ${((Date.now() - enterAt) / 1000).toFixed(1)} s): this field may not submit on Enter; look for its button.` : '';
+          const none = still && still.changed === false ? ` Nothing on the page changed after Enter (no navigation, new content or request in ${((Date.now() - enterAt) / 1000).toFixed(1)} s): this field may not submit on Enter; look for its button.` : '';
           return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${none}${captchaNote(wc.getURL())}${await this.afterAct(wc, urlBefore)}${await this.landedHead(wc, urlBefore, input)}`;
         }
         // [browser control] Did it stick? The field read back: one the page emptied again is a failure, one it reformatted (a phone mask, a
@@ -9285,7 +9285,7 @@ ${same}
         else this.pressKey(wc, input.key, modifiers);
         await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
         const still = keyEffect && wc.getURL() === urlBefore ? await runScript(wc, scripts.clickEffect(0, 'after'), 1500).catch(() => null) : null;
-        const none = still && !still.changed ? ` Nothing on the page changed after it (no navigation, new content, focus change or request in ${((Date.now() - since) / 1000).toFixed(1)} s).` : '';
+        const none = still && still.changed === false ? ` Nothing on the page changed after it (no navigation, new content, focus change or request in ${((Date.now() - since) / 1000).toFixed(1)} s).` : '';
         return `Pressed ${[...modifiers, input.key].join('+')}.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : ''}${none}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'click_at': {
