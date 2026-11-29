@@ -22,7 +22,7 @@ const WAIT_MS = 1500; // the test's stand-in for the client's limit (50 s for an
     res.setHeader('content-type', 'text/html');
     if (req.url === '/manual.pdf') { res.setHeader('content-type', 'application/pdf'); res.end(['%PDF-1.4', '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj', '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj', '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj', 'trailer<</Root 1 0 R>>', '%%EOF'].join('\n')); return; }
     if (req.url === '/upload') { res.end('<!doctype html><title>Upload</title><label>Resume <input type="file" id="f"></label>'); return; }
-    res.end('<!doctype html><title>Go</title><button onclick="fetch(\'/hit\');this.textContent=\'Went\'">Go</button>');
+    res.end('<!doctype html><title>Go</title><button onclick="fetch(\'/hit\')">Go</button>');
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -102,6 +102,21 @@ const WAIT_MS = 1500; // the test's stand-in for the client's limit (50 s for an
     const told = await call('c', 'click', { text: 'Go' });
     check('declined while parked: the same call again says the user did not allow it', WAITING.test(denied.text) && told.isError && /did not allow/.test(told.text) && !/Waiting for the user's OK/.test(told.text), JSON.stringify({ denied, told }));
     check('...and nothing was pressed', hits === 0, String(hits));
+
+    // 5b. A second call queued behind a parked call's card (same tab): told it waits behind that card, and kept too, so once the card is
+    //     answered each runs once, and calling either again gets its result without running it a second time.
+    await load(`${base}/`);
+    hits = 0;
+    const head = await call('d', 'click', { text: 'Go' });
+    const behind = await call('d', 'click', { text: 'Go', observe: true });
+    check('a call queued behind a parked call\'s card: waiting, and says it is queued behind that card', WAITING.test(head.text) && behind.isError && /queued behind an earlier call/.test(behind.text) && hits === 0, JSON.stringify({ head, behind, hits }));
+    await answer(true);
+    await until(() => hits >= 2, 5000);
+    await new Promise((r) => setTimeout(r, 500));
+    const headAgain = await call('d', 'click', { text: 'Go' });
+    const behindAgain = await call('d', 'click', { text: 'Go', observe: true });
+    await new Promise((r) => setTimeout(r, 500));
+    check('...once answered, each ran once, and calling both again gets their results without pressing again', hits === 2 && !headAgain.isError && !behindAgain.isError, JSON.stringify({ hits, headAgain, behindAgain }));
 
     // 6. An upload that needs the user to choose a file (the card only the user can answer, even with Bypass on): waiting, not a timeout.
     await load(`${base}/upload`);

@@ -71,7 +71,7 @@ function waitingText(tool, card, ms, mine = true) {
   const secs = Math.max(1, Math.round(ms / 1000));
   if (!mine) {
     return `Waiting for the user's OK: this call is queued behind an earlier call on the same tab, whose card ("${card.text.slice(0, 160)}") has not been answered yet (${secs} s). `
-      + `This is not the tool's result. Tell the user the card is waiting in Lumen and ask them to answer it, then call the earlier tool again with its same input, and ${tool} after it.`;
+      + `This is not the tool's result. Tell the user the card is waiting in Lumen and ask them to answer it, then call the earlier tool again with its same input, and ${tool} again with this same input: this call is kept too, and runs once (never twice).`;
   }
   return `Waiting for the user's OK: Lumen is showing them a card ("${card.text.slice(0, 160)}") and it has not been answered yet (${secs} s). `
     + 'This is not the tool\'s result: do not answer from what you have so far or guess what it would have returned. '

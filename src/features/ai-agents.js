@@ -623,10 +623,10 @@ function setupAiAgents(deps) {
       const others = [...parks.values()].filter((p) => p !== entry).map((p) => ({ w: p.watch, from: Date.now(), mine: false })); // (an earlier parked call this one may queue behind)
       const got = await aw.race(entry.running, [{ w: entry.watch, from }, ...others], limit);
       if (got.result) return got.result;
-      if (got.mine) {
-        parks.set(parkKey, entry);
-        entry.running.then(() => { entry.timer = setTimeout(() => { if (parks.get(parkKey) === entry) parks.delete(parkKey); }, aw.PARK_MS); entry.timer.unref?.(); });
-      }
+      // Parked either way: a call queued behind another call's card keeps running too (the tab queue runs it after that one), so it must be
+      // joined, never run a second time.
+      parks.set(parkKey, entry);
+      entry.running.then(() => { entry.timer = setTimeout(() => { if (parks.get(parkKey) === entry) parks.delete(parkKey); }, aw.PARK_MS); entry.timer.unref?.(); });
       return { content: [{ type: 'text', text: aw.waitingText(name, got.waiting, Date.now() - got.waiting.since, got.mine) }], isError: true };
     };
     const parked = parks.get(parkKey);
