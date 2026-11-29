@@ -60,6 +60,25 @@ const HELPERS = `
     return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
   };
   const clean = (s) => (s || '').trim().replace(/\\s+/g, ' ');
+  // [browser control] Is b part of a, or a of b, across shadow roots and slots (a web component's button and the text slotted into it, its
+  // host as hit-testing returns it from outside)? contains() sees through neither.
+  const composedUp = (n) => n.assignedSlot || n.parentNode || (n.host instanceof Element ? n.host : null);
+  const within = (inner, outer) => { for (let n = inner, i = 0; n && i < 60; n = composedUp(n), i++) if (n === outer) return true; return false; };
+  const sameComposed = (a, b) => within(a, b) || within(b, a);
+  // The text a user sees in an element through the flat tree: <slot>s show the nodes assigned to them, shadow hosts their shadow root.
+  const slottedText = (el) => {
+    if (!el.querySelector('slot') && !el.shadowRoot) return '';
+    let out = '';
+    const visit = (n, depth) => {
+      if (depth > 12 || out.length > 200) return;
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName)) return;
+      if (n.tagName === 'SLOT') { const a = n.assignedNodes({ flatten: true }); for (const c of (a.length ? a : n.childNodes)) visit(c, depth + 1); return; }
+      for (const c of (n.shadowRoot ? n.shadowRoot.childNodes : n.childNodes)) visit(c, depth + 1);
+    };
+    visit(el, 0);
+    return clean(out);
+  };
   const accessibleName = (el) => {
     const doc = el.ownerDocument;
     const by = el.getAttribute('aria-labelledby');
@@ -82,6 +101,8 @@ const HELPERS = `
     if (el.tagName !== 'SELECT') {
       const text = clean(el.innerText);
       if (text) return text;
+      const slotted = slottedText(el); // a web component's button: its words come through a <slot> (innerText does not follow it)
+      if (slotted) return slotted;
       const img = el.querySelector('img[alt]');
       if (img && clean(img.alt)) return clean(img.alt);
     }
@@ -110,7 +131,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
       'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
       '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=checkbox]',
       '[role=radio]', '[role=option]', '[role=combobox]', '[role=searchbox]', '[role=textbox]',
-      '[role=switch]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]',
+      '[role=switch]', '[role=slider]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]', '[draggable=true]',
     ].join(',');
     const registry = [];
     let crossOriginFrames = 0;
@@ -142,6 +163,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
       const merged = kept.map((e) => {
         const now = e && !e.gone ? fresh.get(e.el) : null;
         if (now) { fresh.delete(e.el); return now; }
+        if (e && e.pinned && !e.gone && e.el.isConnected) return e; // [browser control] an element find or a text click gave an id to (no control): kept while it is on the page
         return { el: goneEl, chain: [], label: '', gone: true };
       });
       for (const e of fresh.values()) merged.push(e);
@@ -218,11 +240,21 @@ function locate(id) {
     if (!entry) return null;
     const { el, chain } = entry;
     bringIntoView(el, true);
-    const r = el.getBoundingClientRect();
-    let x = r.left + r.width / 2, y = r.top + r.height / 2;
+    let r = el.getBoundingClientRect();
     const root = el.getRootNode();
-    const hit = (root.elementFromPoint ? root : el.ownerDocument).elementFromPoint(x, y);
-    const covered = !(hit && (hit === el || el.contains(hit) || hit.contains(el)));
+    const hitAt = (box) => (root.elementFromPoint ? root : el.ownerDocument).elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    const over = (h) => !(h && (h === el || el.contains(h) || h.contains(el) || sameComposed(el, h)));
+    let hit = hitAt(r);
+    // [browser control] Under a sticky header or a fixed bar (in view, but the bar is on top): the middle of the window is clear of them.
+    if (over(hit)) {
+      let layer = null;
+      for (let n = hit; n && n.nodeType === 1 && n !== el.ownerDocument.body; n = n.parentElement) { const p = getComputedStyle(n).position; if (p === 'fixed' || p === 'sticky') { layer = n; break; } }
+      const lr = layer && layer.getBoundingClientRect();
+      if (lr && lr.width * lr.height < innerWidth * innerHeight * 0.4) { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); r = el.getBoundingClientRect(); hit = hitAt(r); }
+    }
+    let x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const covered = over(hit);
+    const disabled = Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]'));
     for (let i = chain.length - 1; i >= 0; i--) {
       const f = chain[i].getBoundingClientRect();
       x += f.left + chain[i].clientLeft;
@@ -237,7 +269,7 @@ function locate(id) {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches; // (no fade: it stays a moment, then goes)
     if (!still) requestAnimationFrame(() => { ring.style.opacity = '0'; });
     setTimeout(() => ring.remove(), still ? 600 : 900);
-    return { x: Math.round(x), y: Math.round(y), covered, tag: el.tagName.toLowerCase(), label: entry.label || accessibleName(el) };
+    return { x: Math.round(x), y: Math.round(y), covered, disabled, tag: el.tagName.toLowerCase(), label: entry.label || accessibleName(el) };
   })()`;
 }
 
@@ -363,11 +395,14 @@ function focusForTyping(id) {
     if (!entry) return 'missing';
     const el = entry.el;
     bringIntoView(el, false);
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return 'disabled';
+    if (el.readOnly || el.getAttribute('aria-readonly') === 'true') return 'readonly';
     if (el.tagName === 'SELECT') return 'setvalue';
     if (el.tagName === 'INPUT') {
       if (['checkbox', 'radio'].includes(el.type)) return 'toggle';
       if (['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(el.type)) return 'setvalue';
     }
+    if (!(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return 'notext'; // a button, a link, a plain element: typed text goes nowhere
     el.focus();
     if (typeof el.select === 'function') el.select();
     else if (el.isContentEditable) {
@@ -555,8 +590,26 @@ function scroll(pages) {
       setTimeout(tick, 50);
     });
     const before = scrollY;
+    const root = document.scrollingElement || document.documentElement;
+    // [browser control] At the bottom of the page (or already there), a feed loads more as it is reached: wait up to 1.2 s for the page to
+    // grow, follow it down once, and say so, so the model knows whether scrolling on can bring more.
+    const atEnd = () => scrollY + innerHeight >= root.scrollHeight - 2;
+    const more = (y, then) => {
+      if (${pages} <= 0 || !atEnd()) return then({ scrolled: 'window', y });
+      const h0 = root.scrollHeight;
+      return new Promise((resolve) => {
+        const began = Date.now();
+        const tick = () => {
+          if (root.scrollHeight > h0 + 4) { window.scrollBy(0, Math.min(dy, root.scrollHeight - h0)); return resolve(then({ scrolled: 'window', y: Math.round(scrollY), loadedMore: true })); }
+          if (Date.now() - began >= 1200) return resolve(then({ scrolled: y === Math.round(before) ? 'none' : 'window', y, atBottom: true, loadedMore: false }));
+          setTimeout(tick, 100);
+        };
+        setTimeout(tick, 100);
+      });
+    };
     window.scrollBy(0, dy);
-    if (scrollY !== before) return settle(() => Math.round(scrollY), (y) => ({ scrolled: 'window', y }));
+    if (scrollY !== before) return settle(() => Math.round(scrollY), (y) => y).then((y) => more(y, (r) => r));
+    if (${pages} > 0 && root.scrollHeight > innerHeight + 2 && atEnd()) return more(Math.round(scrollY), (r) => r); // already at the bottom of a page that scrolls
     // The window cannot move (a web app: Google Docs draws inside .kix-appview-editor): the largest scrollable container around
     // the middle of the view, else the largest one anywhere.
     const scrollable = (el) => {
@@ -596,7 +649,7 @@ function findTarget(text, mode) {
     if (!registry) return { error: 'no-registry' };
     const want = ${JSON.stringify(text)}.trim().toLowerCase().replace(/\\s+/g, ' ');
     const isField = (el) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable ||
-      ['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch'].includes(el.getAttribute('role')) || el.getAttribute('aria-haspopup') === 'listbox'; // (a listbox button: Headless UI, MUI)
+      ['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'slider'].includes(el.getAttribute('role')) || el.getAttribute('aria-haspopup') === 'listbox'; // (a listbox button: Headless UI, MUI)
     // [select boxes] A dropdown widget standing in for a hidden <select> (Select2, Chosen, Choices.js): the select's label names it.
     const standIn = (el) => {
       if (el.getAttribute('role') !== 'combobox' && !/select2|chosen|choices/i.test(typeof el.className === 'string' ? el.className : '')) return null;
@@ -606,12 +659,17 @@ function findTarget(text, mode) {
       }
       return null;
     };
-    let best = null, bestScore = 0, ties = 0;
+    let best = null, bestScore = 0, ties = 0, tied = [];
+    const groups = new Map(); // index -> the field's group name (a fieldset's legend, a named group)
+    const groupOf = (el) => clean(el.closest('fieldset')?.querySelector('legend')?.innerText || el.closest('[role=group][aria-label], [role=radiogroup][aria-label], [role=region][aria-label]')?.getAttribute('aria-label') || '');
     registry.forEach((entry, index) => {
       if (!entry.el.isConnected) return;
       if (${JSON.stringify(mode)} === 'field' && !isField(entry.el)) return;
       const legend = ['radio', 'checkbox'].includes(entry.el.type) ? entry.el.closest('fieldset')?.querySelector('legend')?.innerText : null;
-      const names = [entry.label ?? accessibleName(entry.el), entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el)] // never match on a password
+      const own = entry.label ?? accessibleName(entry.el);
+      const group = ${JSON.stringify(mode)} === 'field' ? groupOf(entry.el) : '';
+      if (group) groups.set(index, group);
+      const names = [own, entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el), group && own ? group + ' ' + own : null] // never match on a password; "Shipping address Street"
         .filter(Boolean).map((n) => clean(String(n)).toLowerCase());
       let score = 0;
       for (const n of names) {
@@ -621,11 +679,12 @@ function findTarget(text, mode) {
       }
       if (!score) return;
       if (${JSON.stringify(mode)} === 'click' && /^(A|BUTTON)$/.test(entry.el.tagName)) score += 0.5;
-      if (score > bestScore) { best = index; bestScore = score; ties = 0; }
-      else if (score === bestScore) ties++;
+      if (score > bestScore) { best = index; bestScore = score; ties = 0; tied = [index]; }
+      else if (score === bestScore) { ties++; tied.push(index); }
     });
     if (best === null) return { error: 'not-found' };
-    return { id: best + 1, ambiguous: ties > 0 && bestScore < 3, score: bestScore };
+    const other = tied.find((i) => i !== best && groups.get(i) && groups.get(i) !== groups.get(best));
+    return { id: best + 1, ambiguous: ties > 0 && bestScore < 3, score: bestScore, twins: ${JSON.stringify(mode)} === 'field' && bestScore >= 3 ? ties : 0, group: groups.get(best) || '', otherGroup: other !== undefined ? groups.get(other) : '' };
   })()`;
 }
 
@@ -664,7 +723,8 @@ function findToggle(text) {
 }
 
 function toggleState(id) {
-  return `(() => { ${HELPERS} const e = entryFor(${id}); return e ? { checked: Boolean(e.el.checked ?? e.el.getAttribute('aria-checked') === 'true'), type: e.el.type || e.el.getAttribute('role') } : null; })()`;
+  // (an ARIA widget's role wins over its element's type: a <button role="switch"> is a switch, not a submit button)
+  return `(() => { ${HELPERS} const e = entryFor(${id}); if (!e) return null; const role = (e.el.getAttribute('role') || '').replace(/^menuitem(?=checkbox|radio)/, ''); const aria = /^(switch|checkbox|radio|slider)$/.test(role); const native = e.el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(e.el.type); return { checked: native ? Boolean(e.el.checked) : e.el.getAttribute('aria-checked') === 'true', type: aria && !native ? role : e.el.type || role }; })()`;
 }
 
 // Submits the form that contains the element, the way pressing its submit button would.
@@ -907,4 +967,277 @@ const glance = `(() => {
   return { title: document.title, focus };
 })()`;
 
-module.exports = { glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+// ---- [browser control] checks around an action, so a tool says what really happened and what to do next.
+
+// type_text with no element_id: the field that has the keyboard focus (through shadow roots), or why there is none to type into.
+// { frame: true } when the focus is in an embedded frame (frames.js types there).
+const focusedField = `(() => {
+  ${HELPERS}
+  let a = document.activeElement;
+  for (let i = 0; i < 10 && a && a.shadowRoot && a.shadowRoot.activeElement; i++) a = a.shadowRoot.activeElement;
+  if (!a || a === document.body || a === document.documentElement) return { none: true };
+  if (a.tagName === 'IFRAME' || a.tagName === 'FRAME') return { frame: true };
+  const tag = a.tagName.toLowerCase();
+  const text = a.isContentEditable || tag === 'textarea' || (tag === 'input' && !/^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/i.test(a.type));
+  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60) };
+})()`;
+
+// What a field holds now (after typing): its value, or an editor's text. null: gone. Never a secret field's value (secret: true).
+function fieldValue(id) {
+  return `(() => {
+    ${HELPERS}
+    const el = entryFor(${id})?.el;
+    if (!el) return null;
+    if (secretField(el)) return { secret: true };
+    const v = 'value' in el && el.tagName !== 'BUTTON' ? String(el.value ?? '') : String(el.innerText || '');
+    return { value: v.replace(/\\s+/g, ' ').trim().slice(0, 300) };
+  })()`;
+}
+
+// An ARIA slider (role="slider"): its value and range, read from aria-value*; focus: also give it the keyboard focus (its keys move it).
+function sliderState(id, focus = false) {
+  return `(() => {
+    ${HELPERS}
+    const el = entryFor(${id})?.el;
+    if (!el) return null;
+    if (${focus ? 'true' : 'false'}) { bringIntoView(el, false); el.focus(); }
+    const num = (n, d) => { const v = parseFloat(el.getAttribute(n)); return Number.isFinite(v) ? v : d; };
+    return { now: num('aria-valuenow', NaN), min: num('aria-valuemin', 0), max: num('aria-valuemax', 100), text: el.getAttribute('aria-valuetext') || '', focused: el.getRootNode().activeElement === el };
+  })()`;
+}
+
+// A link or button with this text that is hidden in a closed menu (a CSS :hover dropdown, a menu that opens on mouseover): the point to
+// hover to open it, the middle of the menu's visible trigger (the nearest shown ancestor's first shown link or button), or null.
+function menuTrigger(text) {
+  return `(() => {
+    ${HELPERS}
+    const want = ${JSON.stringify(String(text))}.trim().toLowerCase().replace(/\\s+/g, ' ');
+    if (!want) return null;
+    const hidden = [...document.querySelectorAll('a[href], button, [role=menuitem], [role=link], [role=button]')].find((el) => !isVisible(el) && clean(el.textContent).toLowerCase() === want);
+    if (!hidden) return null;
+    for (let n = hidden.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (!isVisible(n)) continue;
+      const trigger = [...n.querySelectorAll('a, button, [role=button], [aria-haspopup], summary')].find((el) => isVisible(el) && !el.contains(hidden)) || n;
+      bringIntoView(trigger, false);
+      const r = trigger.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: accessibleName(trigger).slice(0, 40) };
+    }
+    return null;
+  })()`;
+}
+
+// A control matching the words that is there but disabled (the registry leaves disabled controls out): its name, or null.
+function disabledMatch(text) {
+  return `(() => {
+    ${HELPERS}
+    const want = ${JSON.stringify(String(text))}.trim().toLowerCase().replace(/\\s+/g, ' ');
+    if (!want) return null;
+    const out = [];
+    const walk = (root) => {
+      for (const el of root.querySelectorAll('button, input, select, textarea, [aria-disabled="true"], fieldset[disabled] *')) {
+        if (!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]')) || !isVisible(el)) continue;
+        const name = accessibleName(el).toLowerCase();
+        if (name && (name === want || name.includes(want))) out.push(accessibleName(el).slice(0, 60));
+      }
+      for (const el of root.querySelectorAll('*')) if (el.shadowRoot && el.id !== '__lumen-agent-cursors') walk(el.shadowRoot);
+    };
+    walk(document);
+    return out[0] || null;
+  })()`;
+}
+
+// The registry entries whose names share the most words with `text` (a click or field that matched nothing): [{ id, label }], best first.
+function nearTargets(text, mode) {
+  return `(() => {
+    ${HELPERS}
+    const words = ${JSON.stringify(String(text))}.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter((w) => w.length > 1);
+    const reg = window.__claudeEls || [];
+    const isField = (el) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable || /^(textbox|searchbox|combobox|checkbox|radio|switch|slider)$/.test(el.getAttribute('role') || '');
+    const scored = [], others = [];
+    reg.forEach((entry, i) => {
+      if (!entry || entry.gone || !entry.el.isConnected || !isVisible(entry.el)) return;
+      if (${JSON.stringify(mode)} === 'field' && !isField(entry.el)) return;
+      const label = entry.label || accessibleName(entry.el);
+      const have = label.toLowerCase().split(/[^\\p{L}\\p{N}]+/u);
+      const score = words.filter((w) => have.some((h) => h === w || (w.length > 3 && h.startsWith(w.slice(0, 4))))).length;
+      if (score) scored.push({ id: i + 1, label: label.slice(0, 50), score });
+      else if (label.trim() && others.length < 8) others.push({ id: i + 1, label: label.slice(0, 50), score: 0 }); // (no name like it: what there is)
+    });
+    return scored.length ? scored.sort((a, b) => b.score - a.score).slice(0, 4) : others;
+  })()`;
+}
+
+// click by text that no button, link or field has: the smallest visible element whose own text is it (a "Click to start typing" hint,
+// a card, a tab drawn as a div). It joins the registry, so it gets an id like any other. { id, label } or null.
+function plainTextTarget(text) {
+  return `(() => {
+    ${HELPERS}
+    const want = ${JSON.stringify(String(text))}.trim().toLowerCase().replace(/\\s+/g, ' ');
+    if (want.length < 2 || !window.__claudeEls) return null;
+    let best = null, bestScore = 0, bestArea = Infinity;
+    const walk = (root) => {
+      for (const el of root.querySelectorAll('body *')) {
+        if (el.shadowRoot && el.id !== '__lumen-agent-cursors') walk(el.shadowRoot);
+        if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HTML|BODY|OPTION)$/.test(el.tagName) || el.hasAttribute('data-lumen-ui') || !isVisible(el)) continue;
+        if (el.closest('button:disabled, [aria-disabled="true"], fieldset:disabled')) continue; // a disabled control's words are not a way around it
+        const t = clean(el.innerText || slottedText(el)).toLowerCase();
+        if (!t || t.length > want.length * 2 + 20) continue;
+        const score = t === want ? 3 : t.startsWith(want) ? 2 : 0; // (a paragraph that merely contains the words is not what was meant)
+        if (!score) continue;
+        const r = el.getBoundingClientRect();
+        const area = r.width * r.height;
+        if (score > bestScore || (score === bestScore && area < bestArea)) { best = el; bestScore = score; bestArea = area; }
+      }
+    };
+    walk(document);
+    if (!best) return null;
+    const reg = window.__claudeEls;
+    let i = reg.findIndex((e) => e && e.el === best);
+    if (i < 0) { reg.push({ el: best, chain: [], label: clean(best.innerText || slottedText(best)).slice(0, 80), pinned: true }); i = reg.length - 1; }
+    return { id: i + 1, label: reg[i].label, exact: bestScore === 3 };
+  })()`;
+}
+
+// Is the page still changing? A watch (armed on first use, in the AI's own world) notes the time of the last DOM change that is not
+// Lumen's own; busy: a visible loading marker (aria-busy, a progressbar, a spinner). { quietMs, busy }
+// Arms the watch below (once per document, in the AI's own world): the time of the last DOM change that is not Lumen's own. Run with every
+// registry build (snapshot.js), so by the time a target is missed the page's stillness is known.
+const CHANGE_WATCH_ARM = `(() => { try {
+  const key = Symbol.for('lumen.changeWatch');
+  if (window[key] || !document.documentElement) return;
+  const w = window[key] = { last: performance.now(), armedAt: performance.now() };
+  const ours = (n) => Boolean(n && n.nodeType === 1 && (n.id === '__lumen-agent-cursors' || n.hasAttribute('data-lumen-ui')));
+  new MutationObserver((rs) => { if (rs.some((r) => !ours(r.target) && ![...r.addedNodes, ...r.removedNodes].every(ours))) w.last = performance.now(); })
+    .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+} catch {} })();`;
+// Is the page still changing? { quietMs (since its last change), busy (a visible loading marker: aria-busy, a progressbar, a spinner),
+// fresh (the watch was armed only now, so quietMs knows nothing yet) }
+const changeWatch = `(() => {
+  ${CHANGE_WATCH_ARM}
+  const w = window[Symbol.for('lumen.changeWatch')] || { last: performance.now(), armedAt: performance.now() };
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  // (also a control or status line that reads like work in progress: "Checking…", "Saving...", "Sending…"; not "Read more…")
+  const working = (el) => { const t = (el.textContent || '').trim(); return t.length < 40 && /\\b\\w+ing\\s*(…|\\.\\.\\.)$/i.test(t); };
+  const busy = [...document.querySelectorAll('[aria-busy="true"], [role=progressbar], .spinner, .loading, [class*="spinner"]')].some(shown)
+    || [...document.querySelectorAll('button, [role=button], [role=status], [aria-live]')].some((el) => working(el) && shown(el));
+  return { quietMs: Math.round(performance.now() - w.last), busy, fresh: performance.now() - w.armedAt < 50 };
+})()`;
+
+// After a submit or a click: fields the page now marks invalid, with the message it shows for each (aria-describedby / aria-errormessage,
+// the browser's own validation message, an alert). [{ label, message }], at most 6.
+const formProblems = `(() => {
+  ${HELPERS}
+  const out = [];
+  const seen = new Set();
+  const tried = window[Symbol.for('lumen.triedForms')];
+  const textOf = (ids) => clean(String(ids || '').split(/\\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' '));
+  for (const el of document.querySelectorAll('[aria-invalid="true"], input, select, textarea')) {
+    if (out.length >= 6 || seen.has(el) || !isVisible(el)) continue;
+    const invalid = el.getAttribute('aria-invalid') === 'true' || (el.form && tried && tried.has(el.form) && el.willValidate && !el.checkValidity());
+    if (!invalid) continue;
+    seen.add(el);
+    const message = textOf(el.getAttribute('aria-errormessage')) || textOf(el.getAttribute('aria-describedby')) || el.validationMessage || '';
+    out.push({ label: accessibleName(el).slice(0, 50) || el.name || el.tagName.toLowerCase(), message: message.slice(0, 120) });
+  }
+  if (!out.length) {
+    const alert = [...document.querySelectorAll('[role=alert], [aria-live=assertive]')].map((a) => clean(a.innerText)).find((t) => t && t.length < 200);
+    if (alert) out.push({ label: '', message: alert });
+  }
+  return out;
+})()`;
+// Marks the form of an element as tried, so formProblems also counts the browser's own constraint checks (required, type=email...).
+function markTried(id) {
+  return `(() => { ${HELPERS} const f = entryFor(${id})?.el.form; if (f) (window[Symbol.for('lumen.triedForms')] ||= new WeakSet()).add(f); return Boolean(f); })()`; // (kept in the AI's own world: nothing is written to the page)
+}
+
+// A CAPTCHA on the page (reCAPTCHA, hCaptcha, Turnstile, Arkose, or a "verify you are human" check): its kind, or ''.
+const captchaProbe = `(() => {
+  const sel = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[src*="arkoselabs"], iframe[title*="captcha" i], .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]';
+  const el = document.querySelector(sel);
+  if (el) { const s = (el.getAttribute('src') || el.className || el.title || '').toLowerCase(); return /hcaptcha/.test(s) ? 'hCaptcha' : /cloudflare|turnstile/.test(s) ? 'Cloudflare Turnstile' : /arkose/.test(s) ? 'Arkose' : 'reCAPTCHA'; }
+  const t = (document.body ? document.body.innerText : '').slice(0, 4000);
+  return /verify (that )?you are (a )?human|are you a robot|i'?m not a robot|press (&|and) hold|unusual traffic from your (computer|network)/i.test(t) ? 'a human check' : '';
+})()`;
+
+// What covers element \`id\` at its center (locate said covered): { label, modal, layer, buttons }. modal: inside a dialog; layer: a fixed
+// or sticky layer, big: one over most of the window. A dialog open elsewhere on the page (a cookie banner beside a click-catching layer)
+// is named with its buttons too.
+function coverOf(id) {
+  return `(() => {
+    ${HELPERS}
+    const entry = entryFor(${id});
+    if (!entry) return null;
+    const el = entry.el;
+    const r = el.getBoundingClientRect();
+    const root = el.getRootNode();
+    const hit = (root.elementFromPoint ? root : el.ownerDocument).elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || hit === el || el.contains(hit) || hit.contains(el) || sameComposed(el, hit)) return null;
+    const dialogOf = (n) => n && n.closest('[role=dialog], [role=alertdialog], [aria-modal="true"], dialog[open]');
+    let layer = null;
+    for (let n = hit; n && n !== document.body; n = n.parentElement) { const p = getComputedStyle(n).position; if (p === 'fixed' || p === 'sticky') { layer = n; break; } }
+    const lr = (layer || hit).getBoundingClientRect();
+    const big = lr.width * lr.height > innerWidth * innerHeight * 0.5;
+    let dialog = dialogOf(hit);
+    if (!dialog && big) dialog = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal="true"], dialog[open], [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i]')].find(isVisible) || null;
+    const nameOf = (n) => clean(n.getAttribute('aria-label') || (n.getAttribute('aria-labelledby') && document.getElementById(n.getAttribute('aria-labelledby'))?.innerText) || n.querySelector('h1,h2,h3')?.innerText || n.innerText || '').slice(0, 60);
+    const buttons = dialog ? [...dialog.querySelectorAll('button, [role=button], a[href]')].filter(isVisible).map((b) => accessibleName(b)).filter(Boolean).slice(0, 5) : [];
+    const own = dialogOf(hit);
+    if (own && own.contains(el)) return { label: nameOf(hit), tag: hit.tagName.toLowerCase(), modal: false, dialog: false, layer: false, big: false, sticky: false, buttons: [] }; // (something else in the same dialog)
+    return { label: nameOf(dialog || layer || hit), tag: (dialog || layer || hit).tagName.toLowerCase(), modal: Boolean(own), dialog: Boolean(dialog), layer: Boolean(layer), big, sticky: Boolean(layer) && !big && !dialog, buttons };
+  })()`;
+}
+
+// [browser control] What a hover showed: phase 'before' notes the controls in view (in this isolated world); 'after' registers the ones that
+// came into view since (a hover menu's items, with ids to click) and a tooltip's text. { items: [{ id, label }], more, tip } or null.
+function hoverWatch(phase) {
+  return `(() => {
+    ${HELPERS}
+    const SEL = 'a[href], button, input, select, textarea, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=tab], [role=tooltip]';
+    const all = [];
+    const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.shadowRoot && el.id !== '__lumen-agent-cursors') walk(el.shadowRoot); if (el.matches(SEL) && !el.hasAttribute('data-lumen-ui')) all.push(el); } };
+    walk(document);
+    const vis = all.filter((el) => isVisible(el));
+    if (${JSON.stringify(phase)} === 'before') { window.__lumenHoverSeen = new WeakSet(vis); return { items: [], more: false, tip: '' }; }
+    const seen = window.__lumenHoverSeen;
+    window.__lumenHoverSeen = null;
+    if (!seen) return null;
+    const fresh = vis.filter((el) => !seen.has(el));
+    const reg = window.__claudeEls;
+    const items = [];
+    let tip = '';
+    for (const el of fresh) {
+      if (el.getAttribute('role') === 'tooltip') { tip = tip || clean(el.innerText || slottedText(el)).slice(0, 160); continue; }
+      const label = clean(accessibleName(el) || el.innerText || '').slice(0, 60);
+      if (!label || items.length >= 10) continue;
+      let i = reg ? reg.findIndex((e) => e && e.el === el) : -1;
+      if (reg && i < 0) { reg.push({ el, chain: [], label, pinned: true }); i = reg.length - 1; }
+      items.push({ id: i >= 0 ? i + 1 : null, label });
+    }
+    return { items, more: fresh.filter((el) => el.getAttribute('role') !== 'tooltip').length > items.length, tip };
+  })()`;
+}
+
+// [browser control] Did a click change anything? 'before' notes the moment, the scroll, the focus, the selection and the target's own state
+// (checked, value, open, aria-expanded/pressed/selected/checked); 'after' says whether any of it, or the page (the change watch), changed
+// since. { changed } or null (not known: no change watch in this page, or a new page).
+function clickEffect(id, phase) {
+  return `(() => {
+    ${HELPERS}
+    const key = Symbol.for('lumen.clickEffect');
+    const w = window[Symbol.for('lumen.changeWatch')];
+    const el = entryFor(${Number(id)})?.el;
+    const state = () => (el ? [el.checked, el.value, el.open, ...['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-checked', 'class'].map((a) => el.getAttribute(a))].join('|') : '');
+    const sel = () => { try { return String(getSelection()); } catch { return ''; } };
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel() }; return { changed: false }; }
+    const b = window[key];
+    window[key] = null;
+    if (!b || !w) return null;
+    // (The focus landing on the clicked button itself is no effect; on a field it is: typing goes there now.)
+    const f = document.activeElement;
+    const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
+    const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
+    return { changed: w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel };
+  })()`;
+}
+
+module.exports = { CHANGE_WATCH_ARM, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

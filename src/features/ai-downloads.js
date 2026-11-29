@@ -40,6 +40,7 @@ function sizeOf(entry) {
 function lineOf(entry) {
   const name = entry.name || path.basename(entry.path || '') || 'a file';
   if (entry.state === 'completed' && entry.path) return `Downloaded: ${name} (${sizeText(sizeOf(entry))}) at ${entry.path}`;
+  if (entry.awaitingOk && entry.held === 'agent') return `Download not finished: ${name} waits for the user's OK (a file an outside agent's page downloads never reaches their disk without it). wait_for download:true reports it once they answer.`; // [browser control] the true reason, not "a program"
   if (entry.awaitingOk) return `Download not finished: ${name} is a program or script, so Lumen is asking the user before it saves it.`;
   if (entry.state === 'cancelled') return `Download cancelled: ${name}.`;
   if (entry.state === 'interrupted') return `Download failed: ${name}.`;

@@ -43,7 +43,7 @@ const dangerousLabel = (label) => DANGER.test(String(label || ''));
 
 // 'type' | 'key' | 'script' | 'click' | 'selectall' | null: which kind of risk a call carries. `label` is the control's name for a click.
 function classify(name, input = {}, label = '') {
-  if (name === 'type_text') return 'type';
+  if (name === 'type_text') return input.element_id == null ? 'key' : 'type'; // (no id: typed at the caret of the focused field, so only a selection is replaced)
   if (name === 'run_script') return 'script';
   if (name === 'click') return dangerousLabel(label) || dangerousLabel(input.text) ? 'click' : null;
   if (name === 'press_key') {

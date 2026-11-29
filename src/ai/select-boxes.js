@@ -205,12 +205,28 @@ function scanList(id, want, step = '', exactOnly = false) {
     if (!list) return { list: false, options: [], match: null, atEnd: true, loading: false };
     const scroller = scrollerOf(list);
     const step = ${JSON.stringify(step)};
+    // A virtualized list draws the rows for the new position: as the scroll event runs (seen at once), or a moment later (a framework's
+    // update, waited for up to 120 ms). A list whose rows are all in the page already does not redraw: no wait.
+    const redrawn = async (move) => {
+      const mo = new MutationObserver(() => {});
+      mo.observe(list, { childList: true, subtree: true, characterData: true });
+      move();
+      scroller.dispatchEvent(new Event('scroll')); // (a tab that paints no frames fires its own scroll events late)
+      if (mo.takeRecords().length) { mo.disconnect(); return; }
+      const rows = optionsIn(list);
+      const tall = rows.reduce((a, o) => a + o.getBoundingClientRect().height, 0);
+      if (rows.length && tall >= scroller.scrollHeight * 0.9) { mo.disconnect(); return; } // every row is drawn already
+      await new Promise((done) => {
+        const t = setTimeout(() => { mo.disconnect(); done(); }, 120);
+        mo.disconnect();
+        new MutationObserver((_r, o) => { o.disconnect(); clearTimeout(t); setTimeout(done, 0); }).observe(list, { childList: true, subtree: true, characterData: true });
+      });
+    };
+    const span = () => Math.max(1, scroller.scrollHeight - scroller.clientHeight);
     if (scroller && step) {
       const before = scroller.scrollTop;
-      if (step === 'top') scroller.scrollTop = 0;
-      else scroller.scrollTop = before + Math.max(20, scroller.clientHeight - 24);
-      if (scroller.scrollTop !== before) scroller.dispatchEvent(new Event('scroll')); // (a tab that paints no frames fires its own scroll events late)
-      if (scroller.scrollTop !== before) await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 120); }); // a virtualized list renders the new rows
+      const to = step === 'top' ? 0 : step.startsWith('to:') ? Math.round(Number(step.slice(3)) * span()) : before + Math.max(20, scroller.clientHeight - 24);
+      if (Math.abs(to - before) >= 1) await redrawn(() => { scroller.scrollTop = to; });
     }
     const opts = optionsIn(list);
     const texts = opts.map((o) => norm(o.innerText || o.textContent));
@@ -224,14 +240,17 @@ function scanList(id, want, step = '', exactOnly = false) {
       let opt = opts[k];
       const r = opt.getBoundingClientRect(), s = scroller ? scroller.getBoundingClientRect() : null;
       if (s && (r.top < s.top || r.bottom > s.bottom)) {
-        opt.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-        scroller.dispatchEvent(new Event('scroll'));
-        await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 120); });
+        await redrawn(() => opt.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
         if (!opt.isConnected) opt = optionsIn(list).find((o) => norm(o.innerText || o.textContent) === texts[k]) || opt; // a virtualized list drew the row again
       }
       match = { id: register(opt, chain, texts[k]), text: texts[k] };
     }
-    return { list: true, options: texts.filter(Boolean), match, atEnd, loading, whole: !scroller };
+    // A sorted list (names, numbers) is searched by halves (search): where the option would be against the rows drawn now.
+    const col = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const rows = texts.filter(Boolean);
+    const sorted = rows.length >= 3 && rows.every((t, i) => !i || col.compare(rows[i - 1], t) <= 0);
+    const cmp = !want || !sorted ? null : col.compare(want, rows[0]) < 0 ? -1 : col.compare(want, rows[rows.length - 1]) > 0 ? 1 : 0;
+    return { list: true, options: rows, match, atEnd, loading, whole: !scroller, sorted, cmp, at: scroller ? scroller.scrollTop / span() : 0, first: rows[0], last: rows[rows.length - 1] };
   })()`;
 }
 
@@ -352,7 +371,27 @@ async function search(agent, wc, id, want, { scroll = true, waitMs = 3000 } = {}
     }
     return s?.match || null;
   };
-  let match = await walk(want, true);
+  // A sorted list (each screen in order, and in order with the screens before it): halve the scroll range toward where the option would
+  // be (a 2,000-row list: about a dozen looks, not two hundred screens). Anything out of order falls back to the walk.
+  const halves = async (target) => {
+    const col = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    let lo = 0, hi = 1;
+    let s = await run('top', target, true);
+    for (let i = 0; s && i < 30; i++) {
+      seen.push(...s.options);
+      if (s.match) return s.match;
+      if (!s.sorted || s.cmp == null || s.cmp === 0) return null; // out of order, or not where it would be: the walk decides
+      if (s.cmp < 0) hi = Math.min(hi, s.at); else lo = Math.max(lo, s.at);
+      if (hi - lo < 1e-4) return null;
+      const next = await run('to:' + ((lo + hi) / 2).toFixed(6), target, true);
+      if (next && next.sorted && s.sorted && Math.sign(col.compare(next.first, s.first)) !== Math.sign(next.at - s.at) && next.at !== s.at) return null; // screens out of order
+      if (!next || next.at === s.at) { if (next?.match) return next.match; return null; }
+      s = next;
+    }
+    return null;
+  };
+  let match = await halves(want);
+  if (!match) match = await walk(want, true);
   if (!match) {
     const texts = [...new Set(seen)];
     const k = matchOption(texts.map((text) => ({ text })), want);

@@ -406,6 +406,7 @@ Something broken, or something missing? [Open an issue on GitHub](https://github
 - [Let other apps use Lumen](docs/external-apps.md): set up Claude Desktop, Cursor, VS Code and Claude Code with a token each, and watch, stop or revoke them
 - [Connectors](docs/connectors.md): let the AI use Canvas, Gmail, Google Drive, Docs, Sheets, Calendar, Tasks and Contacts, Outlook, OneDrive, GitHub, Todoist, Notion, Zotero and more once you connect them, what each can read and do (including the writes it asks you to allow), and where the secrets go
 - [MCP tool reference](docs/mcp-tools.md): every tool with its parameters
+- [How the AI controls the browser](docs/browser-control.md): what the page tools handle on real sites, how they report what happened, and the benchmark that checks them
 - [Local models](docs/local-models.md): chat with Ollama or LM Studio models on your own computer, no key, what stays local, and tools versus plain chat
 - [Settings reference](docs/settings.md): every setting, its key in `settings.json` and its default
 - [Privacy protections](docs/privacy-protections.md): what Lumen hides from websites (leaving the tab, window size, fingerprints, WebRTC IP, tracking links and pings), and the limits

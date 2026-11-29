@@ -176,6 +176,7 @@ function createDownloads(deps) {
       }
       const entry = { id: ++downloadSeq, name: path.basename(target || base), path: target, state: 'progressing', received: 0, total: item.getTotalBytes(), paused: risky || Boolean(agent), awaitingOk: risky || Boolean(agent), started: Date.now(), url, endedAt: null, speed: 0 };
       Object.defineProperties(entry, { item: { value: item, writable: true }, contents: { value: contents }, saveAs: { value: ask } });
+      if (agent && !risky) Object.defineProperty(entry, 'held', { value: 'agent' }); // (why it waits: ai-downloads.js says so; not sent to the page)
       let lastAt = Date.now();
       let lastReceived = 0;
       downloads.unshift(entry);

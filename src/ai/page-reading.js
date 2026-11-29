@@ -181,10 +181,21 @@ function bounce(requested, landed) {
   return { loginRedirect: both && health.loginRedirect(requested, landed), homeBounce: both && health.homeBounce(requested, landed) };
 }
 
+// The tab ended up at another page than the one asked for (host or path changed; a #fragment or query alone does not count).
+function movedTo(requested, landed) {
+  try { const a = new URL(requested); const b = new URL(landed); return a.host !== b.host || a.pathname.replace(/\/$/, '') !== b.pathname.replace(/\/$/, ''); } catch { return false; }
+}
+
 // navigate's own answer: the wall line when the page asked for at `requested` landed on a sign-in page, or on the site's front page asking
 // to sign in (x.com/home signed out -> x.com/), else ''. The page is only looked at when the address moved that way.
 async function landedWall(requested, landed, runScript) {
   const b = bounce(requested, landed);
+  // [browser control] Sent somewhere else that is a sign-in form (a password field shown) under an address no rule knows (/auth-login,
+  // /authenticate, /welcome?next=…): a sign-in redirect too.
+  if (!b.loginRedirect && !b.homeBounce && movedTo(requested, landed)) {
+    const pw = await runScript(`(() => [...document.querySelectorAll('input[type=password]')].some((i) => { const r = i.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(i).visibility !== 'hidden'; }))()`).catch(() => false);
+    if (pw) b.loginRedirect = true;
+  }
   if (!b.loginRedirect && !b.homeBounce) return '';
   const [page, probe] = await Promise.all([
     runScript(`({ title: document.title, text: document.body ? document.body.innerText.slice(0, 3000) : '', textLen: document.body ? document.body.innerText.length : 0 })`),
@@ -192,7 +203,8 @@ async function landedWall(requested, landed, runScript) {
   ]).catch(() => [null, null]);
   if (!page) return '';
   const verdict = health.classifyPage({ ...(probe || {}), title: page.title, textHead: page.text, textLen: page.textLen, ...b });
-  return verdict.kind === 'wall' ? health.healthLine(verdict) : '';
+  // (in the user's own tab as_user means nothing: they sign in themselves)
+  return verdict.kind === 'wall' ? health.healthLine(verdict).replace('; try as_user', ': the user signs in here themselves (never type a password for them). Ask them, or use another source') : '';
 }
 
 // read_page's full read of the active tab: the extra lines (health, and structured data for a shell page or when
