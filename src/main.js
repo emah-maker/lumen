@@ -12297,12 +12297,15 @@ async function captureRunThumb(run, { saved = false } = {}) {
   if (aiSites.isOff(url)) return null; // a page the AI may not read is not drawn in the chat either
   const named = { url, title: wc.getTitle?.() || '', tabId: tab.id, favicon: typeof tab.favicon === 'string' ? tab.favicon : null };
   if (agentTabInFront(tab.id)) return { blank: true, front: true, ...named }; // [live preview] the tab is in front of the user: the page itself shows it, the card names it
-  if (!/^(https?|file|lumen-pdf):/i.test(url)) return { blank: true, ...named }; // (one of Lumen's own pages: no picture of it, its name)
-  const lowRes = saved || graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false; // (saved: the run's last frame is the one the chat keeps, small: scaling a sharp one down on the main process costs 15-45 ms) // (Light graphics or software drawing: the small picture)
+  // [live preview] soon: no picture yet, but one is on its way (a page still loading, or drawn white so far, in a tab behind the user's, at full
+  // graphics): the card keeps the picture's place from now on instead of a one-line row that grows into a picture when it comes (step-ui.js).
+  const fullSize = !graphicsMode.light() && app.isHardwareAccelerationEnabled?.() !== false;
+  if (!/^(https?|file|lumen-pdf):/i.test(url)) return { blank: true, ...named, ...(fullSize && (!url || url === 'about:blank') && wc.isLoading?.() ? { soon: true } : {}) }; // (one of Lumen's own pages: no picture of it, its name; a new tab not yet at its address: soon)
+  const lowRes = saved || !fullSize; // (saved: the run's last frame is the one the chat keeps, small: scaling a sharp one down on the main process costs 15-45 ms) // (Light graphics or software drawing: the small picture)
   const state = {};
   const data = await require('./features/tab-capture').captureThumb(wc, { lowRes, state });
   if (data) return { data, ...named, ...(state.small ? { small: true } : {}) };
-  return state.blank ? { blank: true, ...named } : null;
+  return state.blank ? { blank: true, ...named, ...(fullSize && !saved ? { soon: true } : {}) } : null;
 }
 // A tiny signature of the page the card shows (address, scroll, size, how much is on it): a frame is taken when it moves (features/step-thumbs.js).
 const THUMB_PROBE = '(()=>{try{const d=document,e=d.scrollingElement||d.documentElement;return location.href+"|"+d.readyState+"|"+Math.round(e.scrollTop)+"|"+Math.round(e.scrollLeft)+"|"+e.scrollHeight+"|"+innerWidth+"x"+innerHeight+"|"+d.getElementsByTagName("*").length+"|"+d.title}catch(_){return ""}})()';

@@ -748,9 +748,11 @@
     next();
   }
   // The AI moved to another tab: the old picture must not stay under the new tab's name. A card showing a picture keeps its place (the new tab's
-  // name on it) until the new tab's frame comes; a card showing a name row shows the new name.
-  function setPending(card, event) {
-    if (card.shot.dataset.mode !== 'frame' && card.shot.dataset.mode !== 'pending') { setTabRow(card, event); return; }
+  // name on it) until the new tab's frame comes; a card showing a name row shows the new name. reserve: a picture of this tab is on its way
+  // (main says soon: a page loading behind the user's tab), so the card takes the picture's place now, not a row that grows into it later.
+  function setPending(card, event, reserve = false) {
+    if (!reserve && card.shot.dataset.mode !== 'frame' && card.shot.dataset.mode !== 'pending') { setTabRow(card, event); return; }
+    card.shot.hidden = false;
     card.siteMode = false;
     card.shot.dataset.mode = 'pending';
     dropFrames(card);
@@ -1151,6 +1153,7 @@
     else if (kind === 'frame' && src) { setFrame(card, src, event); card.goodTab = tab.tabId; }
     else if (kind === 'pending') setPending(card, event);
     else if (kind === 'blank' && !event.front && card.shot.dataset.mode === 'frame' && card.img.getAttribute('src') && card.goodTab === tab.tabId) { /* only blank frames of the tab shown: its last good picture stays */ }
+    else if (kind === 'blank' && event.soon && !event.front) { if (card.shot.dataset.mode !== 'pending' || card.shownTab !== event.tabId) setPending(card, event, true); } // (its picture is coming: the place is kept)
     else setTabRow(card, event); // (a tab in front of the user, one of Lumen's own pages, or no picture yet: its name)
     refreshCard(turn, card);
   }
