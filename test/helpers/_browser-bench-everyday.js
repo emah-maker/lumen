@@ -91,7 +91,8 @@ document.getElementById('confirm').onclick = () => rec('confirmed', 'yes');</scr
 <section id="general"><h2>General</h2><label>Language <select id="lang"><option value="en">English</option><option value="fr">Français (French)</option><option value="de">Deutsch (German)</option></select></label></section>
 <section id="notif" hidden><h2>Notifications</h2><label><input type="checkbox" id="digest" checked> Email digest</label></section><button id="save">Save settings</button> <span id="st"></span>
 <script>document.querySelector('nav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) document.querySelectorAll('section').forEach((s) => s.hidden = s.id !== b.dataset.sec); };
-document.getElementById('save').onclick = () => { rec('saved', document.getElementById('lang').value + '|' + (document.getElementById('digest').checked ? 'on' : 'off')); document.getElementById('st').textContent = 'Saved'; };</script>`, { task: 'ev-settings' });
+try { const k = JSON.parse(localStorage.getItem('ev-settings') || 'null'); if (k) { document.getElementById('lang').value = k.lang; document.getElementById('digest').checked = k.digest; } } catch {} // (saved settings show after a reload, as on a real site)
+document.getElementById('save').onclick = () => { const lang = document.getElementById('lang').value, digest = document.getElementById('digest').checked; try { localStorage.setItem('ev-settings', JSON.stringify({ lang, digest })); } catch {} rec('saved', lang + '|' + (digest ? 'on' : 'off')); document.getElementById('st').textContent = 'Saved'; };</script>`, { task: 'ev-settings' });
   // multi-tab: three city pages
   for (const [id, city, temp] of [['oslo', 'Oslo', '4°C'], ['lisbon', 'Lisbon', '19°C'], ['cairo', 'Cairo', '27°C']]) {
     P[`ev-tabs/${id}`] = () => page(`${city} weather`, `<h1>${city}</h1><p>Now: <b>${temp}</b>, light wind.</p><script>rec('opened:${id}', 'yes')</script>`, { task: 'ev-tabs' });
