@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The Browser card no longer jumps when the first picture of a background tab comes in.** While a tab the AI opened behind yours was still loading, the card showed it as a one-line name row, then grew it into a picture once the page drew. Now the card keeps the picture's place, at the size the picture will have and with the tab's name in it, from the moment the AI starts opening the tab, and the picture fills that place. A tab in front of you, or one of Lumen's own pages, still gets a name row.
+
 ## 0.5.122 (2026-11-29)
 
 - **Opening a PDF by clicking its link asks before the AI reads it, as `read_pdf` does.** The AI asks "Allow the AI to read <file>?" once per PDF per chat before it reads a PDF. But a click on a link to a web PDF opened it in Lumen's viewer and handed the AI its text with no card, and reading or searching the viewer page did the same. Now the page a click or navigate lands on, `read_page` and `find` ask that same card in Lumen's PDF viewer. A "no" gives the AI no text and tells it so, and once you allow a PDF nothing asks again in that chat. New test: `test/e2e/pdf-read-card.js`.

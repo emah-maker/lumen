@@ -2,7 +2,8 @@
 // A fake Claude client whose tool calls go through the real tool paths (open_tab, navigate); no network, no key. One run opens tabs
 // through several paths while it is held open, the test touches some of them the way a user would (pins, types, fronts one), then
 // the run ends three ways (normally, by Stop, by an error) and the suite asserts that exactly the untouched AI tabs closed:
-//   open_tab, navigate's own tab, a link / window.open tab opened by an AI page, a popup window an AI page opened, a tab asleep when the
+//   open_tab, navigate's own tab, a link / window.open tab opened by an AI page, a popup an AI page opened (a background AI tab, never a window: main.js
+//   "[browser control]"), a tab asleep when the
 //   run ends; and a restart after a crash closes what a killed run left behind.
 // Run with LUMEN_TEST_BACKGROUND=1 so the windows stay invisible and never take focus.
 require('../helpers/_tmp-cleanup');
@@ -105,9 +106,10 @@ const fakeModel = (app, base) => app.evaluate((_e, b) => {
   const [t0, t1, t3, t4] = [await id(0), await id(1), await id(3), await id(4)];
   await inPage(t0, `window.open('/N-link', '_blank'); 0`); // a tab by window.open from an AI page
   await inPage(t0, `document.getElementById('l').click(); 0`); // a target=_blank link
-  await inPage(t0, `window.open('/win-1', 'w1', 'popup,width=300,height=300'); 0`); // a popup window
-  await waitFor(async () => (await marks()).length >= 9, 8000);
-  const popWin = await waitFor(async () => (await popupWindows()).length >= 1, 8000);
+  await inPage(t0, `window.open('/win-1', 'w1', 'popup,width=300,height=300'); 0`); // a popup (comes as a background tab of the AI's)
+  await waitFor(async () => (await marks()).length >= 10, 8000);
+  const popTab = await waitFor(async () => (await marks()).some((x) => /\/win-1$/.test(x.url)), 8000);
+  check('a popup an AI page opened comes as a background tab marked as the AI\'s, not a window in front of the user', Boolean(popTab) && (await popupWindows()).length === 0, JSON.stringify({ marks: (await marks()).map((x) => x.url), windows: await popupWindows() }));
   await waitFor(async () => (await marks()).every((x) => x.url), 8000); // (a tab opened from a page names its address once it commits)
   const m1 = await marks();
   check('a tab opened by an AI page (window.open, a link) is marked as the AI\'s, with its run', m1.filter((x) => /\/N-link$|\/link\/N-0$/.test(x.url)).length === 2 && m1.every((x) => x.mark.runId === m1[0].mark.runId), JSON.stringify(m1.map((x) => [x.url, x.mark.runId])));
@@ -126,7 +128,7 @@ const fakeModel = (app, base) => app.evaluate((_e, b) => {
   check('the tab that was asleep when the run ended closed', !(await app.evaluate((_e, tid) => global.__tabSleep.state().some((s) => s.id === tid), t1)), JSON.stringify(leftUrls));
   check('navigate\'s own tab closed', !leftUrls.some((u) => u.endsWith('/N-nav')), JSON.stringify(leftUrls));
   check('the tabs an AI page opened (window.open, a link) closed', !leftUrls.some((u) => /\/N-link$|\/link\/N-0$/.test(u)), JSON.stringify(leftUrls));
-  check('the popup window an AI page opened closed', popWin && (await popupWindows()).length === 0, JSON.stringify(await popupWindows()));
+  check('the popup an AI page opened closed', Boolean(popTab) && !leftUrls.some((u) => /\/win-1$/.test(u)) && (await popupWindows()).length === 0, JSON.stringify({ left: leftUrls, windows: await popupWindows() }));
   check('nothing else of the run is left marked except what the user did not touch', (await marks()).every((x) => [t4].includes(x.id) === false), JSON.stringify(await marks()));
 
   // ---- 2. Stop.

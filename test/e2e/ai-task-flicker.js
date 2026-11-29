@@ -70,6 +70,7 @@ const startMain = (app) => app.evaluate(async ({ BrowserWindow, View, WebContent
   wrap(WebContentsView.prototype, 'setBounds', (a) => `${a[0].x},${a[0].y},${a[0].width}x${a[0].height}`);
   wrap(View.prototype, 'addChildView', (a) => idOf(a[0]));
   wrap(View.prototype, 'removeChildView', (a) => idOf(a[0]));
+  for (const c of win.contentView.children) log.push({ t: 0, op: 'addChildView', id: 'window', arg: idOf(c) }); // (the views already in the window when logging starts)
   global.__flash = { frames: [], stop: false, busy: true, t0 };
   (async () => {
     while (!global.__flash.stop) {
@@ -195,7 +196,10 @@ const runOnce = async ({ hideAiTabs, base, check, label }) => {
       // The page is never resized while the task works (a resize reflows it in front of the user): no setBounds between the first step and the last,
       // and the user's page keeps one size (this would also catch an emulation or zoom left on it by a capture).
       const steps = vlog.filter((e) => e.op === 'STEP');
-      const inside = vlog.filter((e) => e.op === 'setBounds' && steps.length && e.t > steps[0].t && e.t < steps[steps.length - 1].t);
+      // (Only a view in the window counts: one not added yet, or taken out, is drawn nowhere. A new tab's view is laid out at a tab's size before
+      // it is added (main.js openTab), so a page opened behind can scroll and load; that moves nothing on screen.)
+      const inWindow = (e) => { let on = false; for (const x of vlog) { if (x === e) return on; if (x.op === 'addChildView' && x.arg === e.id) on = true; if (x.op === 'removeChildView' && x.arg === e.id) on = false; } return on; };
+      const inside = vlog.filter((e) => e.op === 'setBounds' && steps.length && e.t > steps[0].t && e.t < steps[steps.length - 1].t && inWindow(e));
       check(`${label}: no view is resized between the first and the last step`, inside.length === 0, JSON.stringify(inside));
       const sizes = new Set(Object.values(scrolls).map((v) => String(v).split(':')[1]));
       check(`${label}: the user's page keeps one size through the task`, sizes.size === 1, [...sizes].join(' '));
