@@ -25,7 +25,7 @@ async function withChart(extra, run, tv = {}) {
     await app.evaluate(() => new Promise((res) => { const t = global.__agent.browser.openTab(); global.__wtab = t; t.webContents.once('did-finish-load', res); }));
     const scheme = (v) => app.evaluate(async (_e, val) => { const d = global.__wtab.webContents.debugger; if (!d.isAttached()) d.attach('1.3'); await d.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: val }] }); }, v);
     const page = (code) => app.evaluate((_e, c) => global.__wtab.webContents.executeJavaScript(c), code);
-    const src = async () => { for (let i = 0; i < 60; i++) { const u = await page(`(() => { const f = document.querySelector('.w-card.tradingview iframe'); return f && f.getAttribute('src'); })()`); if (u) return new URL(u); await sleep(150); } return null; };
+    const src = async () => { for (let i = 0; i < 60; i++) { const u = await page(`(() => { const f = document.querySelector('.w-card.tradingview iframe'); return f && f.getAttribute('src'); })()`); if (u && u !== 'about:blank') return new URL(u); await sleep(150); } return null; }; // (a theme change reloads the embed through about:blank on purpose, newtab-widgets.js load(): that step is not the chart's address)
     const theme = async () => { await sleep(800); const u = await src(); return u && u.searchParams.get('theme'); };
     await run({ scheme, page, src, theme, app, profile });
   } finally {

@@ -124,7 +124,9 @@ const path = require('path');
   sent = await lastSent();
   check('@all tabs attaches alpha, beta and gamma with labels', ['alpha', 'beta', 'gamma'].every((n) => sent.includes(`marker-${n}`) && sent.includes(`[Tab: Page ${n} — `)) && /tabs="3"/.test(sent), sent.slice(0, 300));
   check('and never the private window\'s tab', !sent.includes('marker-secret'), '');
-  check('the bubble counts them', /3 tabs attached/.test(await ui.evaluate(() => [...document.querySelectorAll('.msg.user .msg-tabs')].pop()?.textContent || '')), '');
+  const tabsLine = () => ui.evaluate(() => [...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || '');
+  await ui.waitForFunction(() => /3 tabs attached/.test([...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || ''), null, { timeout: 5000 }).catch(() => {}); // (the line is written from main's tabs_attached, which can land after the run's end under load)
+  check('the bubble counts them', /3 tabs attached/.test(await tabsLine()), await tabsLine());
 
   // A chip comes off with Backspace in the empty composer.
   await ui.evaluate(() => { if (document.body.classList.contains('sidebar-hidden')) document.getElementById('toggle-sidebar').click(); }); await sleep(400); // [sidebar per tab]
