@@ -165,7 +165,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
         if (now) { fresh.delete(e.el); return now; }
         if (e && e.pinned && !e.gone && e.el.isConnected) return e; // [browser control] an element find or a text click gave an id to (no control): kept while it is on the page
         if (e && !e.gone && e.el !== goneEl && e.el.isConnected) return { ...e, hidden: true }; // [browser control] still in the page, only hidden now (a closed tab, section or menu): its id stays, for when it shows again
-        return { el: goneEl, chain: [], label: '', gone: true };
+        return { el: goneEl, chain: [], label: '', gone: true, was: e && typeof (e.was || e.label) === 'string' ? (e.was || e.label) : '' }; // (was: its name, so an action on it says what it was and its id now: agent.js staleIdText)
       });
       for (const e of fresh.values()) merged.push(e);
       registry.length = 0;
@@ -1322,7 +1322,23 @@ function moneyContext(spec) {
     if (!el || el === document.body || el === document.documentElement) return null;
     if (/^I?FRAME$/.test(el.tagName)) return { label: clean(el.getAttribute('title') || el.getAttribute('name') || ''), frame: true, paymentFrame: /stripe|braintree|adyen|paypal|klarna|checkout|payment|card/i.test([el.src, el.title, el.name, el.id].join(' ')) }; // (the point or the focus is in an embedded frame: a card or pay frame counts)
     const btn = el.closest ? el.closest(CONTROL) : null;
-    if (spec.formOf != null || (spec.focused && !btn)) { const form = el.closest ? el.closest('form') : null; return form ? out(submitOf(form), form) : null; } // (Enter in a field submits its form)
+    if (spec.formOf != null || (spec.focused && !btn)) {
+      const form = el.closest ? el.closest('form') : null;
+      if (form) return out(submitOf(form), form); // (Enter in a field submits its form)
+      // [browser control] A message box with no form (a chat, a comment box): Enter there is its Send button, the nearest one in the boxes
+      // around the field, so the send check (agent.js sendGate) asks about it as it would about a click on it.
+      if ((spec.focused || spec.formOf != null) && (el.isContentEditable || el.matches('textarea, input:not([type]), input[type=text], input[type=search], [role=textbox]'))) {
+        const SENDS = /^\\s*(?:send|post|reply|comment|submit|tweet|publish)\\b/i;
+        // (only in the boxes that hold this field and no other one: a search box elsewhere on a chat page is not the chat's Send)
+        const FIELDS = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=email], [contenteditable=""], [contenteditable="true"], [role=textbox]';
+        for (let p = el.parentElement, i = 0; p && i < 6; p = p.parentElement, i++) {
+          if ([...p.querySelectorAll(FIELDS)].some((f) => f !== el && !el.contains(f) && !f.contains(el) && isVisible(f))) break;
+          const b = [...p.querySelectorAll(CONTROL)].find((n) => isVisible(n) && SENDS.test(nameOf(n)));
+          if (b) return { ...out(b, null), enterSends: true };
+        }
+      }
+      return null;
+    }
     return btn ? out(btn, btn.closest('form')) : null;
   })()`;
 }

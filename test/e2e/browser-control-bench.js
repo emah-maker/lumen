@@ -123,6 +123,14 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       check('...and that id unticks the box', /It is now unchecked/.test(off), off);
       const none = await run('click', { text: 'Notifications' });
       check('...and a click that shows nothing new lists nothing', !/It showed:/.test(none), none);
+      // A pager that draws its buttons again on every click: an id read before the click is gone after it. The error names the control it
+      // was and its id now (from the name the registry kept), so the model goes on paging (before: a bare "No element", and a model gave up).
+      await run('navigate', { url: `${site.url}/t/ev-orders` });
+      const compact = await run('read_page', { mode: 'compact' });
+      const idOfPage = (n) => Number((new RegExp(`\\[(\\d+)\\][^\\n]*Page ${n}`).exec(compact) || [])[1]);
+      await run('click', { element_id: idOfPage(2) });
+      const stale = await run('click', { element_id: idOfPage(3) });
+      check('a click on an id the page drew again names what it was and its id now', /It was “Page 3”/.test(stale) && /is \[\d+\] now/.test(stale), stale);
     }
     // Parity: every path reaches the same outcome on every task.
     const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);

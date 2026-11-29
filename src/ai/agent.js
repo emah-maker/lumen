@@ -1379,6 +1379,15 @@ function coerceCommonSlips(name, input, schema) {
     const mods = parts.map((p) => MODIFIER_NAMES[p.toLowerCase()]);
     if (key && mods.length && mods.every(Boolean)) { input.key = [...key].length === 1 ? key.toLowerCase() : key; input.modifiers = [...new Set(mods)]; }
   }
+  // (the singular of a list the tool takes: {"path": "C:\\...\\cv.txt"} is {"paths": ["C:\\...\\cv.txt"]}; Codex sent it, and upload_file
+  // waited on a "pick a file" card)
+  for (const key of Object.keys(input)) {
+    // (the same field in another case or camelCase: elementId is element_id)
+    const same = !schema.properties?.[key] && Object.keys(schema.properties || {}).find((k) => k.replace(/[_-]/g, '').toLowerCase() === key.replace(/[_-]/g, '').toLowerCase());
+    if (same && !(same in input)) { input[same] = input[key]; delete input[key]; continue; }
+    const list = schema.properties?.[`${key}s`];
+    if (!schema.properties?.[key] && list?.type === 'array' && !(`${key}s` in input) && input[key] != null && input[key] !== '') { input[`${key}s`] = Array.isArray(input[key]) ? input[key] : [input[key]]; delete input[key]; }
+  }
   const stepKinds = schema.properties?.steps?.items?.properties?.do?.enum;
   if (name === 'batch' && Array.isArray(input.steps) && stepKinds) {
     for (const step of input.steps) {
@@ -1387,6 +1396,18 @@ function coerceCommonSlips(name, input, schema) {
       if (kind) { step.do = kind; for (const k of ['action', 'op', 'kind']) if (step[k] === kind) delete step[k]; if (step.type === kind) delete step.type; }
     }
   }
+}
+
+// [browser control] The field a misnamed one surely meant: the same name in another case or with _ for camelCase (elementId: element_id), or
+// one letter off in a name of 5 letters or more, when that field was not sent too. Anything else unknown is passed over, as before.
+function nearField(key, schema) {
+  const flat = (k) => String(k).replace(/[_-]/g, '').toLowerCase();
+  const one = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i); };
+  for (const k of Object.keys(schema.properties || {})) {
+    if (k === key) continue;
+    if (flat(k) === flat(key) || (key.length >= 5 && one(key.toLowerCase(), k.toLowerCase()))) return k;
+  }
+  return null;
 }
 
 function validateInput(name, input) {
@@ -1403,7 +1424,7 @@ function validateInput(name, input) {
   }
   for (const [key, value] of Object.entries(input)) {
     const prop = schema.properties[key];
-    if (!prop) continue;
+    if (!prop) { const near = nearField(key, schema); if (near && !(near in input)) return `Unknown field "${key}" for ${name}: did you mean "${near}"? Nothing was done.`; continue; } // [browser control] a misnamed field was dropped without a word, and the call did something else
     const problem = checkType(key, value, prop);
     if (problem) return problem;
   }
@@ -1627,6 +1648,8 @@ const SEND_DO = {
   submit: /\b(?:submit|apply (?:for|to)|sign (?:me )?up)\b/gi, // (not "finish" or "complete": "complete the form" is filling it in)
   post: /\b(?:post|publish|tweet|comment|reply)\b|\bleave (?:a|my|this) (?:comment|reply|review)\b/gi,
 };
+const SEND_LEAD = /^\s*(?:(?:please|then|and|also|now|just|so|kindly|first|next|finally|go ahead and|can you|could you|would you|will you|i want you to|i'd like you to|i need you to|you can|on [^,]+,)\s*,?\s*)*$/i;
+const SEND_OBJECT = /^\s+(?:(?:it|this|that|them|him|her|me|us|back|the|a|an|my|our|your|their|all|to|for)\b|["“'*]|[A-Z]\w*|[\w.+-]+@[\w.-]+)/;
 const SEND_NOUN = /(?:\b(?:the|a|an|this|that|these|those|my|your|his|her|their|our|its|each|every|any|no|latest|last|first|next|new|blog|draft|unread|sent|of)|['’]s?)\s+(?:[\w-]+\s+)?$/i; // ("the sales email", "Sam's last message")
 const SEND_NOT = {
   send: /\b(?:do\s?n['’]?t|do not|never|without|no need to|not|before (?:you |it is |it's |i )?)\s*(?:\w+\s+){0,3}?(?:send|e-?mail|message|reply|respond)/i,
@@ -1638,7 +1661,14 @@ const askedToSend = (text, label) => {
   if (label == null) return ['Send', 'Submit', 'Post'].some((l) => askedToSend(t, l)); // (no button named: any kind)
   const kind = sendKind(label);
   if (SEND_NOT[kind].test(t) || /\bstop (?:at|before|short of)\b/i.test(t)) return false;
-  for (const m of t.matchAll(SEND_DO[kind])) if (!SEND_NOUN.test(t.slice(Math.max(0, m.index - 20), m.index))) return true;
+  // (as something to do: the verb starts its part of the sentence, or comes after "please", "then", "and", "to"…, or has an object after it
+  // ("email Sam", "post it", "send the report"); "check email" and "what did they post" ask for nothing)
+  for (const m of t.matchAll(SEND_DO[kind])) {
+    if (SEND_NOUN.test(t.slice(Math.max(0, m.index - 20), m.index))) continue;
+    const before = t.slice(0, m.index).split(/[.!?;:\n]/).pop();
+    const after = t.slice(m.index + m[0].length);
+    if (SEND_LEAD.test(before) || /(?:\b(?:to|and|then|please|also|just|now|kindly)|[,(])\s*$/i.test(before) || SEND_OBJECT.test(after)) return true;
+  }
   return false;
 };
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
@@ -5976,7 +6006,10 @@ ${prompt}` : prompt), historyImages: [] };
   // again for it: the old ids are stale anyway), so the next call can use it.
   async staleIdText(wc, id) {
     const base = `No element with id ${id}: the page changed since ids were read.`;
-    const was = (await this.elementRun(wc, id, scripts.labelOf, { timeoutMs: 1500 }).catch(() => null))?.label?.trim();
+    // (the element itself, else the name the registry kept for that id: a list that drew itself again (a page of orders) took the old
+    // element out of the page, and the reply had only the bare "No element", so a model gave up on the paging)
+    const was = (await this.elementRun(wc, id, scripts.labelOf, { timeoutMs: 1500 }).catch(() => null))?.label?.trim()
+      || (Number.isInteger(id) && !frames.decodeId(id) ? String(await runScript(wc, `(() => { const e = (window.__claudeEls || [])[${id - 1}]; return e ? String(e.was || e.label || '') : ''; })()`, 1500).catch(() => '') || '').trim() : '');
     if (was) {
       await this.refreshRegistry(wc).catch(() => {});
       const now = await this.findTargetAll(wc, was, 'click').catch(() => null);
@@ -7471,10 +7504,16 @@ ${out.text}${note}
   // and disk paths: never the picker, never the need for the user to have attached or picked the file.
 
   // The names the step row shows (describeStep): attached files by ref, else that the user will be asked.
+  // [device access] The files on this computer a call names: `paths`, or `path`, or one path as a string (Codex sent {"path": "C:\\...\\cv.txt"}
+  // for a file the user named, and the call sat on a "pick a file" card nobody expected: 5 minutes in the benchmark).
+  uploadPaths(input) {
+    const p = input?.paths ?? input?.path;
+    return (Array.isArray(p) ? p : typeof p === 'string' ? [p] : []).filter((x) => typeof x === 'string' && x).slice(0, uploadFiles.MAX_UPLOAD_FILES);
+  }
   uploadLabel(input) {
     const host = hostOf(this.taskTabUrl()) || 'the page';
     const refs = Array.isArray(input?.files) ? input.files : [];
-    const local = Array.isArray(input?.paths) ? input.paths : []; // [device access]
+    const local = this.uploadPaths(input); // [device access]
     if (!refs.length && local.length) return `Uploading ${local.map((p) => require('path').basename(String(p))).join(', ')} to ${host}`;
     if (!refs.length) return `Asking you to choose a file for ${host}`;
     let names = [];
@@ -7562,7 +7601,7 @@ ${out.text}${note}
     // 1. Which files: attached ones by ref, else the user picks.
     let files;
     const refs = Array.isArray(input.files) ? input.files : [];
-    let local = Array.isArray(input.paths) ? input.paths.slice(0, uploadFiles.MAX_UPLOAD_FILES) : []; // [device access] files on this computer
+    let local = this.uploadPaths(input); // [device access] files on this computer
     // [browser control] No file given, and the user's own message names exactly one file on this computer ("attach my CV C:\...\cv.pdf"):
     // that file, through the same approval as any path (a model left the path out and the call sat on a "pick a file" card for minutes).
     if (!refs.length && !local.length) {
@@ -9277,7 +9316,7 @@ ${same}
         // (Not the macOS edit commands pressKey runs itself: those act on the focused frame already.)
         const macCommand = process.platform === 'darwin' && [...input.key].length === 1 && (modifiers.includes('control') || modifiers.includes('meta'));
         const inFrame = !macCommand && await this.focusInFrame(wc);
-        if (/^(Enter|Space| |\n|\r)$/.test(input.key) && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'key'); // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
+        if (/^(Enter|Space| |\n|\r)$/.test(input.key) && this.gatedAct(input)) { let ctx = inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }); if (ctx?.enterSends && !/^(Enter|\n|\r)$/.test(input.key)) ctx = null; /* (Space in a message box types a space: only Enter is its Send) */ await this.moneyGate(wc, input, ctx, 'key'); } // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
         const urlBefore = wc.getURL();
         const since = Date.now();
         const keyEffect = input.key === 'Enter' && !inFrame ? await runScript(wc, scripts.clickEffect(0, 'before'), 1500).catch(() => null) : null; // [browser control] did Enter do anything
