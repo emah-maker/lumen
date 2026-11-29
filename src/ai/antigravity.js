@@ -460,10 +460,17 @@ class AntigravityEngine {
       } catch { resolve({ models: [], names: {} }); }
     });
     const { models } = listed;
-    if (models.length) { this.lastModels = models; this.lastNames = listed.names; }
+    if (models.length) { this.lastModels = models; this.lastNames = listed.names; effortLib.agyRemember(models, listed.names); } // [antigravity variants] the list the effort row's variants are read from
     const value = { signedIn: this.signedOut ? false : 'unknown', detail: null, models: models.length ? models : this.lastModels || FALLBACK_MODELS, names: models.length ? listed.names : this.lastNames || {} };
     this.statusCache = { at: Date.now(), value };
     return { installed: true, ...value };
+  }
+
+  // [antigravity variants] The list a run's pick and effort level are resolved against (effort.js agyResolve): the last one read, or
+  // `agy models` now when none was (the first message after a start). Never rejects: { models, names }.
+  async modelList() {
+    if (effortLib.agyKnown.models) return { models: effortLib.agyKnown.models, names: effortLib.agyKnown.names };
+    try { const s = await this.status(); return { models: s.models || [], names: s.names || {} }; } catch { return { models: [], names: {} }; }
   }
 
   // Runs the official installer (installArgv). Called only from the user's click in Settings; resolves { ok, output }.

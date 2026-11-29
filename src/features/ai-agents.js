@@ -886,6 +886,7 @@ function setupAiAgents(deps) {
       antigravitySignedIn = s.signedIn;
       antigravityModels = s.models || [];
       antigravityNames = s.names || {};
+      if (s.installed) require('../ai/effort').agyRemember(antigravityModels, antigravityNames); // [antigravity variants] the list the picker groups is the one old picks move by
       if (s.installed) modelsChanged();
       return s;
     });
@@ -1090,16 +1091,22 @@ function grokBuildOptions({ signedIn = 'unknown', accountDetail = null, models =
 }
 
 // The picker entries for the user's own Antigravity CLI (agy, which replaces Gemini CLI): its default, then each model `agy models`
-// lists. A saved pick the CLI didn't list this time stays offered, as for Grok Build.
+// lists. agy lists each effort level as a model of its own ("Gemini 4 Hydrogen (High)", "(Low)"…): those are one row per base model
+// whose Effort row picks the level (efforts: the levels agy has for it; ai/effort.js agyPickerRows), and a model with one level or
+// none has no Effort row. A saved pick the CLI didn't list this time stays offered, as for Grok Build.
 function antigravityOptions({ signedIn = 'unknown', models = [], names = {}, saved = null } = {}) {
-  const list = models.filter((m) => m !== 'default' && validModel(m));
-  const pick = /^antigravity:(.+)$/.exec(String(saved || ''))?.[1];
-  if (pick && pick !== 'default' && validModel(pick) && !list.includes(pick)) list.push(pick);
+  const effortLib = require('../ai/effort');
+  const valid = models.filter((m) => m !== 'default' && validModel(m));
+  const rows = effortLib.agyPickerRows(valid, names);
+  const savedId = effortLib.agyLegacy(saved, valid, names)?.model || saved; // (a pick saved before grouping shows as its base model's row)
+  const pick = /^antigravity:(.+)$/.exec(String(savedId || ''))?.[1];
+  if (pick && pick !== 'default' && validModel(pick) && !rows.some((r) => r.id === pick)) rows.push({ id: pick, name: '', levels: [] });
   const note = 'experimental: only Lumen’s browser tools are allowed';
-  return ['default', ...list].map((model) => ({
+  return [{ id: 'default', name: '', levels: null }, ...rows].map(({ id: model, name: rowName, levels }) => ({
     id: `antigravity:${model}`,
     label: model === 'default' ? 'Antigravity (experimental)' : `Antigravity · ${model} (experimental)`,
-    name: model === 'default' ? 'Antigravity' : names[model] || require('./model-names').prettyModel(model) || model,
+    name: model === 'default' ? 'Antigravity' : rowName || require('./model-names').prettyModel(model) || model,
+    ...(levels ? { efforts: levels } : {}), // (the default's: every level agy's --effort takes, from main.js pickerOptions)
     provider: 'Antigravity',
     badges: [...(signedIn === false ? ['sign in'] : []), ...(model === 'default' ? ['experimental'] : [])],
     detail: signedIn === false
