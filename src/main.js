@@ -12262,20 +12262,28 @@ function thumbTargetOf(run, name, input) {
     const first = (Array.isArray(inp.urls) ? inp.urls : [inp.url]).find((u) => /^https?:\/\//i.test(String(u || '')));
     if (first) { let host = ''; try { host = new URL(String(first)).host.replace(/^www\./, ''); } catch { /* none */ } return { kind: 'site', url: String(first).slice(0, 500), host }; }
   }
+  // [live preview] open_tab of a web page behind the user's: the card names the tab on its way (and keeps its picture's place) until it exists
+  // (tool_done retargets to it), not the run's own tab meanwhile
+  if (bare === 'open_tab' && !inp.show && /^https?:\/\//i.test(String(inp.url || ''))) { let host = ''; try { host = new URL(String(inp.url)).host.replace(/^www\./, ''); } catch { /* none */ } return { kind: 'opening', url: String(inp.url).slice(0, 500), host }; }
   const named = bare === 'read_tabs' ? (Array.isArray(inp.ids) ? inp.ids : []).find(Number.isInteger) : Number.isInteger(inp.tab_id) ? inp.tab_id : null;
   if (bare === 'close_tab' && run.thumbTarget) return run.thumbTarget; // closing a tab changes nothing about what the card shows: it keeps the tab it had and its last picture
   if (Number.isInteger(named)) return { kind: 'tab', tabId: named };
   const pinned = agent.runTabIdFor(run.messages) ?? run.tabId;
   return pinned != null ? { kind: 'tab', tabId: pinned } : run.thumbTarget || null;
 }
-const thumbKey = (t) => (!t ? '' : t.kind === 'site' ? 'site:' + t.url : 'tab:' + t.tabId);
+const thumbKey = (t) => (!t ? '' : t.kind === 'site' || t.kind === 'opening' ? t.kind + ':' + t.url : 'tab:' + t.tabId);
 function thumbTabOf(run) {
   const t = run.thumbTarget;
-  const id = t?.kind === 'tab' ? t.tabId : t?.kind === 'site' ? null : (agent.runTabIdFor(run.messages) ?? run.tabId);
+  const id = t?.kind === 'tab' ? t.tabId : t?.kind === 'site' || t?.kind === 'opening' ? null : (agent.runTabIdFor(run.messages) ?? run.tabId);
   if (id != null && run.thumbHold === id) return null; // (a step is closing this tab: nothing is asked of a page on its way out)
   const hit = id != null ? tabAnywhere(id) : null;
   return hit && alive(hit.t) ? { id, wc: hit.t.view.webContents, favicon: hit.t.favicon || null } : null;
 }
+// [live preview] soon: a picture of a tab behind the user's is on its way, so the card keeps the picture's place from now on instead of a one-line
+// row that grows into a picture when it comes (step-ui.js setPending reserve). Its value: the picture's width in pixels when it is the small one
+// (Graphics on Light, no hardware drawing: tab-capture.js lowRes, 420 px), which the card shows at that over the display scale, as capSize does;
+// else true (the sharp one: the card's full width).
+const thumbSoon = () => (graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false ? 420 : true);
 // What the card shows right away when the target changes (before the new picture): the tab's name for the chip, or "Reading <site>".
 function thumbTargetEvent(run) {
   const t = run.thumbTarget;
@@ -12285,9 +12293,13 @@ function thumbTargetEvent(run) {
     try { icon = faviconFile(faviconStore.get(hostOf(t.url))) || null; } catch { /* none */ }
     return { type: 'thumb', kind: 'site', data: '', url: t.url, title: t.host, tabId: null, favicon: icon };
   }
+  if (t.kind === 'opening') return aiSites.isOff(t.url) ? null : { type: 'thumb', kind: 'pending', data: '', url: t.url, title: t.host, tabId: null, soon: thumbSoon() };
   const tab = thumbTabOf(run);
   if (!tab) return { type: 'thumb', kind: 'pending', data: '', url: '', title: '', tabId: t.tabId };
-  return { type: 'thumb', kind: 'pending', data: '', url: tab.wc.getURL(), title: tab.wc.getTitle?.() || '', tabId: tab.id };
+  // (soon: a page, or one loading, behind the user's tab: its picture will follow)
+  const url = tab.wc.getURL();
+  const soon = !agentTabInFront(tab.id) && !aiSites.isOff(url) && (/^(https?|file|lumen-pdf):/i.test(url) || tab.wc.isLoading?.());
+  return { type: 'thumb', kind: 'pending', data: '', url, title: tab.wc.getTitle?.() || '', tabId: tab.id, ...(soon ? { soon: thumbSoon() } : {}) };
 }
 async function captureRunThumb(run, { saved = false } = {}) {
   const tab = thumbTabOf(run);
@@ -12297,15 +12309,13 @@ async function captureRunThumb(run, { saved = false } = {}) {
   if (aiSites.isOff(url)) return null; // a page the AI may not read is not drawn in the chat either
   const named = { url, title: wc.getTitle?.() || '', tabId: tab.id, favicon: typeof tab.favicon === 'string' ? tab.favicon : null };
   if (agentTabInFront(tab.id)) return { blank: true, front: true, ...named }; // [live preview] the tab is in front of the user: the page itself shows it, the card names it
-  // [live preview] soon: no picture yet, but one is on its way (a page still loading, or drawn white so far, in a tab behind the user's, at full
-  // graphics): the card keeps the picture's place from now on instead of a one-line row that grows into a picture when it comes (step-ui.js).
-  const fullSize = !graphicsMode.light() && app.isHardwareAccelerationEnabled?.() !== false;
-  if (!/^(https?|file|lumen-pdf):/i.test(url)) return { blank: true, ...named, ...(fullSize && (!url || url === 'about:blank') && wc.isLoading?.() ? { soon: true } : {}) }; // (one of Lumen's own pages: no picture of it, its name; a new tab not yet at its address: soon)
-  const lowRes = saved || !fullSize; // (saved: the run's last frame is the one the chat keeps, small: scaling a sharp one down on the main process costs 15-45 ms) // (Light graphics or software drawing: the small picture)
+  // (soon, thumbSoon: no picture yet, but one is on its way: a page still loading, or drawn white so far, in a tab behind the user's)
+  if (!/^(https?|file|lumen-pdf):/i.test(url)) return { blank: true, ...named, ...((!url || url === 'about:blank') && wc.isLoading?.() ? { soon: thumbSoon() } : {}) }; // (one of Lumen's own pages: no picture of it, its name; a new tab not yet at its address: soon)
+  const lowRes = saved || thumbSoon() !== true; // (saved: the run's last frame is the one the chat keeps, small: scaling a sharp one down on the main process costs 15-45 ms) // (Light graphics or software drawing: the small picture)
   const state = {};
   const data = await require('./features/tab-capture').captureThumb(wc, { lowRes, state });
   if (data) return { data, ...named, ...(state.small ? { small: true } : {}) };
-  return state.blank ? { blank: true, ...named, ...(fullSize && !saved ? { soon: true } : {}) } : null;
+  return state.blank ? { blank: true, ...named, ...(!saved ? { soon: thumbSoon() } : {}) } : null;
 }
 // A tiny signature of the page the card shows (address, scroll, size, how much is on it): a frame is taken when it moves (features/step-thumbs.js).
 const THUMB_PROBE = '(()=>{try{const d=document,e=d.scrollingElement||d.documentElement;return location.href+"|"+d.readyState+"|"+Math.round(e.scrollTop)+"|"+Math.round(e.scrollLeft)+"|"+e.scrollHeight+"|"+innerWidth+"x"+innerHeight+"|"+d.getElementsByTagName("*").length+"|"+d.title}catch(_){return ""}})()';
@@ -12389,6 +12399,9 @@ function noteThumbs(run, msg, push) {
       const next = thumbTargetOf(run, name, msg.input);
       const changed = thumbKey(next) !== thumbKey(run.thumbTarget);
       if (next) run.thumbTarget = next;
+      // [live preview] the step itself says a picture is coming (open_tab of a web page behind): the card keeps its place from the moment it
+      // draws the step, before the target event that follows the step could be drawn (a frame of the one-line row in between)
+      if (next?.kind === 'opening' && !aiSites.isOff(next.url)) msg.thumbSoon = thumbSoon();
       thumbs.activity();
       if (changed && !fresh) { // the exact tab this step acts on: the chip and the picture switch with it
         const ev = thumbTargetEvent(run);
