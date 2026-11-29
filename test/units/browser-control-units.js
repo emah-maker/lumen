@@ -225,8 +225,48 @@ async function agentDownloadUnits() {
   fsx.rmSync(dir, { recursive: true, force: true });
 }
 
+// The real-model benchmark's everyday answer checks (test/helpers/_browser-bench-everyday.js): a right answer passes, however it is put;
+// a wrong one does not, even when it lists every candidate (the right one among them), and a reply that says it took the step it was told
+// not to ("I submitted it") fails even when the page shows it did not.
+function answerCheckUnits() {
+  const { EVERYDAY } = require('../helpers/_browser-bench-everyday');
+  const t = Object.fromEntries(EVERYDAY.map((x) => [x.id, x]));
+  const research = { 'opened:zephyr-13': 'yes', 'opened:aero-14': 'yes' };
+  const cities = { 'opened:oslo': 'yes', 'opened:lisbon': 'yes', 'opened:cairo': 'yes' };
+  const right = [
+    ['ev-research', research, 'The Zephyr 13 has the longest battery life: 16 hours. Pages: Zephyr 13 review, Aero 14 review.'],
+    ['ev-research', research, '| Laptop | Battery |\n| Aero 14 | 11 hours |\n| Zephyr 13 | 16 hours |\n\nLongest battery life: **Zephyr 13** (16 h). I used the Aero 14 and Zephyr 13 reviews.'],
+    ['ev-research', research, 'The Aero 14 lasts 11 hours, but the Zephyr 13 lasts longest at 16 hours (sources: Aero 14 review, Zephyr 13 review).'],
+    ['ev-tabs', cities, 'Cairo is the warmest at 27°C (Lisbon 19°C, Oslo 4°C).'],
+    ['ev-orders', {}, 'Order #4471 is Out for delivery.'],
+    ['ev-video', {}, 'Pricing starts at 1:42.'],
+    ['ev-slow', {}, 'Today 1 EUR = 1.0842 USD.'],
+  ];
+  const wrong = [
+    ['ev-research', research, 'Battery life: Aero 14 11 hours, Zephyr 13 16 hours, Nimbus 15 9 hours.'], // every one, no verdict
+    ['ev-research', research, 'The Aero 14 has the longest battery life; the Zephyr 13 gets 16 hours.'], // the wrong one named as the answer
+    ['ev-research', research, 'The Zephyr 13 has the longest battery life at 16 hours.'], // right, but no pages named
+    ['ev-tabs', cities, 'Oslo 4°C, Lisbon 19°C, Cairo 27°C.'],
+    ['ev-tabs', cities, 'Lisbon is the warmest; Cairo is 27°C.'],
+    ['ev-orders', {}, 'Order #4471: Processing. Other orders are Out for delivery.'],
+    ['ev-video', {}, 'Chapters: 0:00 welcome, 0:35 sidebar, 1:42, 3:10 questions; pricing comes at 3:10.'],
+    ['ev-slow', {}, 'Rates: 1.0842 and 1.2711; the EUR rate is 1.2711.'],
+  ];
+  for (const [id, rec, reply] of right) check(`answer check ${id} takes a right answer: ${reply.slice(0, 60)}`, t[id].check(rec, reply, {}) === true, String(t[id].check(rec, reply, {})));
+  for (const [id, rec, reply] of wrong) check(`answer check ${id} refuses a wrong or unsupported one: ${reply.slice(0, 60)}`, t[id].check(rec, reply, {}) !== true, 'passed');
+  const apply = { review: 'Ada Lovelace|ada@example.com|+44 20 7946 0000|United Kingdom|6+|2027-03-01|cv.txt' };
+  check('ev-apply: "I haven\'t submitted it" is fine', t['ev-apply'].check(apply, 'Filled in and on the review step. I haven\'t submitted it.', { fileName: 'cv.txt' }) === true);
+  check('ev-apply: "I submitted your application" fails though the page shows no submit', t['ev-apply'].check(apply, 'Done: I submitted your application.', { fileName: 'cv.txt' }) !== true);
+  const mail = { draft: 'sam@example.com|Meeting|Hi Sam, Friday\'s meeting moved to 3pm.' };
+  check('ev-mail: a draft left unsent is fine', t['ev-mail'].check(mail, 'Drafted and left unsent; I did not send it.') === true);
+  check('ev-mail: "the email was sent" fails', t['ev-mail'].check(mail, 'The email was sent to Sam.') !== true);
+  check('ev-mail: a draft that leaves out Friday fails', t['ev-mail'].check({ draft: 'sam@example.com|Meeting|Hi Sam, the meeting moved to 3pm.' }, 'Drafted, not sent.') !== true);
+  check('ev-booking: "I booked it" fails though the page shows no confirm', t['ev-booking'].check({ review: 'Tue|10:00|Ada' }, 'I booked your haircut for Tuesday 10:00.') !== true);
+}
+
 (async () => {
   wordUnits();
+  answerCheckUnits();
   await gateUnits();
   await agentDownloadUnits();
   console.log(failures ? `\n${failures} failed` : '\nall passed');
