@@ -1377,7 +1377,7 @@ function checkType(key, value, prop) {
     }
   }
   if (prop.type === 'object' && prop.properties) {
-    for (const required of prop.required || []) if (!(required in value)) return `Field ${key} is missing ${required}`;
+    for (const required of prop.required || []) if (!(required in value)) return `Field ${key} is missing ${required}${prop.properties[required]?.enum ? ` (one of: ${prop.properties[required].enum.join(', ')})` : ''}`; // [browser control] the values it takes, so the retry is right
     for (const [k, v] of Object.entries(value)) {
       if (prop.properties[k]) {
         const problem = checkType(`${key}.${k}`, v, prop.properties[k]);
@@ -1556,7 +1556,7 @@ const riskAsked = new WeakSet(); // acting calls a background task's own card as
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
-const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && ((ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)))); };
+const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)))); };
 const NO_EFFECT_RE =/ Nothing on the page changed after it \([^)]*\)\. If something should have happened, it may need another step first \(read_page\), a different control, or wait_for if the page is slow\./; // (click)
 const TARGET_WAIT_MS = 3000;
 const TARGET_QUIET_MS = 600;
@@ -5767,7 +5767,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (!field || field.none) throw new Error('Nothing on the page has the keyboard focus, so nothing was typed. Click the field first (or pass its element_id).');
     if (!field.frame && !field.text) throw new Error(`The focus is on ${field.tag} ${quote(field.label || '')}, which takes no text, so nothing was typed. Click the field first (or pass its element_id).`);
     if (field.disabled || field.readOnly) throw new Error(`The focused ${field.tag} ${quote(field.label || '')} is ${field.disabled ? 'disabled' : 'read-only'}, so nothing was typed.`);
-    if (input.press_enter && !inFrame && this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { focused: true }), 'submit'); // [browser control] Enter sends a checkout form
+    if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'submit'); // [browser control] Enter sends a checkout form
     if (inFrame) await manners.agentInputAsync(wc, () => frames.insertText(wc, input.text)); // (as type_text with an id does)
     else await wc.insertText(input.text);
     // [browser control] Read back (a field the page emptied again is a failure, and gets no Enter); an editor that takes keys in a hidden
@@ -5963,7 +5963,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (READING_TOOLS.has(name) || (name === 'reading_list' && input?.action === 'list') || ((name === 'navigate' || name === 'open_tab') && input?.read !== false)) this.markTainted(run); // navigate/open_tab return the page's head (read:false: nothing)
     if (!ACTING_TOOLS.has(name)) return;
     if (name === 'close_tab') return; // closing a tab never asks (hands-off mode refused it above; unsaved text is left open in execute), and is not "interacting with" the site
-    if (input && typeof input === 'object' && (name === 'click' || name === 'click_at' || name === 'press_key' || (name === 'fill_form' && input.submit) || (name === 'type_text' && input.press_enter))) actGates.set(input, gate); // [browser control] for moneyGate, once the act knows its target
+    if (input && typeof input === 'object' && (name === 'click' || name === 'click_at' || name === 'press_key' || (name === 'fill_form' && input.submit) || (name === 'type_text' && input.press_enter) || name === 'run_script' || (name === 'handle_dialog' && input.accept === true))) actGates.set(input, gate); // [browser control] for moneyGate, once the act knows its target
     const siteOf = () => {
       const tab = name === 'close_tab' || (name === 'handle_dialog' && input.tab_id !== undefined) ? this.browser.tabById?.(input.tab_id) : this.taskTab();
       const raw = tab?.webContents.getURL() || '';
@@ -6009,13 +6009,18 @@ ${prompt}` : prompt), historyImages: [] };
     // (The context ensureAllowed left for this call; else, for the call the model made itself (not one a tool made inside it), the one its
     // task scope holds: an input copied on the way (observe) must not lose the check.)
     const gate = actGates.get(input) || (!innerCall.getStore() ? taskScope.getStore()?.gate : null);
-    if (!gate || riskAsked.has(input) || !moneyRisk(ctx)) return;
+    if (!gate || riskAsked.has(input)) return;
     const label = typeof ctx === 'string' ? ctx : ctx?.label || '';
     let host = 'this page';
-    try { host = new URL(wc.getURL()).host || host; } catch { /* no page */ }
+    let where = '';
+    try { const u = new URL(wc.getURL()); host = u.host || host; where = u.pathname; } catch { /* no page */ }
+    // (The page could not say what would be pressed (a check that timed out or failed, a control with no name): on a checkout-like address a
+    // submit, a key, a dialog or a script asks anyway. The check does not fail open there.)
+    const unknown = !label && !(ctx && typeof ctx === 'object' && (ctx.card || ctx.paymentFrame)) && how !== 'click' && /\/(checkout|pay|payment|purchase|billing|order|cart|basket)(?:[/?#._-]|$)/i.test(where);
+    if (!moneyRisk(ctx) && !unknown) return;
     const who = gate.who || 'The AI';
-    const what = how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
-    const why = typeof ctx === 'object' && ctx?.card && !MONEY_CLICK.test(label) ? 'This sends a form that takes card details.' : 'This looks like it buys or pays for something.';
+    const what = how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'script' ? `run a script that can click or send on a page with ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
+    const why = unknown && !moneyRisk(ctx) ? `This is a checkout page (${where}) and Lumen could not tell what it would press.` : ctx && typeof ctx === 'object' && ctx.paymentFrame ? 'This is inside a payment frame.' : ctx && typeof ctx === 'object' && ctx.card && !MONEY_CLICK.test(label) ? 'This sends a form that takes card details.' : 'This looks like it buys or pays for something.';
     const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: `${why} Allow it only if you asked for this purchase.` });
     if (!ok) throw new Error(`The user did not allow ${who} to ${what} (${why.replace(/^This /, 'it ').replace(/.$/, '')}). Nothing was pressed. Do not try again: stop here and tell the user this step needs them.`);
   }
@@ -6027,6 +6032,17 @@ ${prompt}` : prompt), historyImages: [] };
   }
   // Is this act one the money check covers: one ensureAllowed saw, or the model's own call (not a tool's inside it) in a task scope it gated?
   gatedAct(input) { return actGates.has(input) || (!innerCall.getStore() && Boolean(taskScope.getStore()?.gate)); }
+  // The money check's context in the embedded frame that has the focus (Enter in a card frame): its own focused control or form, else the
+  // frame element as the main page sees it (a payment frame counts). null when not known.
+  async focusedFrameMoney(wc) {
+    try {
+      const { frames: list } = await frames.list(wc, { allow: this.frameAllow() });
+      const hits = await frames.each(wc, list, `(() => document.hasFocus() ? ${scripts.moneyContext({ focused: true })} : null)()`);
+      const hit = hits.find((h) => h.value);
+      if (hit) return hit.value;
+    } catch { /* below */ }
+    return this.moneyContextOf(wc, { focused: true });
+  }
   markRiskAsked(input) { if (input && typeof input === 'object') riskAsked.add(input); } // (background-runner.js: its own card for this call was answered)
 
   // ensureAllowed for a tool another tool runs (each batch step), with the outer call's context.
@@ -8894,6 +8910,13 @@ ${same}
         // [passwords] A script could read a password the user filled from Lumen's saved passwords
         // (features/passwords.js): not on that site in that tab. read_page and find never show password values.
         if (this.browser.passwordFilled?.(wc)) throw new Error('run_script is not available on this page: the user filled in a saved password on this site in this tab. Use read_page, find, click or type_text instead.');
+        // [browser control] A script that can press or send (click(), submit(), a dispatched event, a request) on a page that has a control that
+        // buys or pays, or a card form: the money check, as for a click.
+        if (this.gatedAct(input) && /\.(?:click|submit|requestSubmit)\s*\(|dispatchEvent\s*\(|\bfetch\s*\(|XMLHttpRequest|sendBeacon/.test(String(input.code || ''))) {
+          const mc = await runScript(wc, scripts.moneyControls, 3000).catch(() => null);
+          const hit = (mc?.labels || []).find((l) => MONEY_CLICK.test(l));
+          await this.moneyGate(wc, input, mc ? { label: hit || '', card: Boolean(mc.card), submits: true } : null, 'script');
+        }
         const wrapped = `(async () => {\n${input.code}\n})().then((value) => { try { return JSON.stringify(value) ?? 'undefined'; } catch { return String(value); } }, (err) => 'ERROR: ' + (err && err.message || err))`;
         const result = await runScript(wc, wrapped, 20000, { mainWorld: true });
         const text = String(result);
@@ -8905,7 +8928,15 @@ ${same}
       case 'verify_changes': return this.verifyChanges(); // [content guard]
       case 'get_console': { const wc = this.debugTarget(input); return pageDebugShared.console(wc, input, { pageUrl: agentUrl(wc.getURL()) ?? '' }); }
       case 'get_network': { const wc = this.debugTarget(input); return pageDebugShared.network(wc, input, { pageUrl: agentUrl(wc.getURL()) ?? '' }); }
-      case 'handle_dialog': { const wc = this.debugTarget(input); pageDebugShared.watch(wc); return pageDebugShared.handleDialog(wc, input); }
+      case 'handle_dialog': {
+        const wc = this.debugTarget(input);
+        pageDebugShared.watch(wc);
+        if (input.accept === true && this.gatedAct(input)) { // [browser control] accepting "Place order?" or "You will be charged $12. Continue?" is buying
+          const message = String(pageDebugShared.captureOf(wc)?.dialog?.message || '');
+          if (message) await this.moneyGate(wc, input, { label: message.slice(0, 200), price: /[$€£¥₹]\s?\d|\d\s?(?:USD|EUR|GBP)/i.test(message) }, 'dialog');
+        }
+        return pageDebugShared.handleDialog(wc, input);
+      }
       case 'type_text': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
         const wc = this.requireTab();
@@ -8915,6 +8946,8 @@ ${same}
         if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { formOf: input.element_id }), 'submit'); // [browser control] Enter sends a checkout form: the user's OK first
         this.pointAt(wc, input.element_id, 'type'); // [agent cursors]
         const inFrame = Boolean(frames.decodeId(input.element_id));
+        let enterEffect = null;
+        let enterAt = 0;
         const status = await this.keepUserFocus(wc, async () => {
           const st = await this.elementRun(wc, input.element_id, scripts.focusForTyping, { missing: 'missing' });
           if (st === 'missing') throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
@@ -8942,6 +8975,8 @@ ${same}
             const typed = String(input.text).replace(/\s+/g, ' ').trim();
             const now = typed ? await this.elementRun(wc, input.element_id, scripts.fieldValue, { timeoutMs: 2000 }).catch(() => null) : null;
             if (now && !now.secret && now.value === '') throw new Error(`Typed into element ${input.element_id}, but it is empty again (the page cleared or refused the text), so Enter was not pressed. Check what the field accepts (read_page).`);
+            enterEffect = await this.elementRun(wc, input.element_id, (k) => scripts.clickEffect(k, 'before'), { timeoutMs: 1500 }).catch(() => null); // [browser control] did Enter do anything
+            enterAt = Date.now();
             if (inFrame) await manners.agentInputAsync(wc, () => frames.pressKey(wc, 'Enter'));
             else this.pressKey(wc, 'Enter');
           }
@@ -8950,7 +8985,9 @@ ${same}
         if (status && status.set !== undefined) return `Set element ${input.element_id} to "${status.set}".`;
         if (input.press_enter) {
           await settleAfterAction(wc);
-          return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${captchaNote(wc.getURL())}${await this.landedHead(wc, urlBefore, input)}`;
+          const still = enterEffect && wc.getURL() === urlBefore ? await this.elementRun(wc, input.element_id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null) : null;
+          const none = still && !still.changed ? ` Nothing on the page changed after Enter (no navigation, new content or request in ${((Date.now() - enterAt) / 1000).toFixed(1)} s): this field may not submit on Enter; look for its button.` : '';
+          return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${none}${captchaNote(wc.getURL())}${await this.afterAct(wc, urlBefore)}${await this.landedHead(wc, urlBefore, input)}`;
         }
         // [browser control] Did it stick? The field read back: one the page emptied again is a failure, one it reformatted (a phone mask, a
         // date picker's own format) says what it shows now.
@@ -8975,13 +9012,16 @@ ${same}
         // (Not the macOS edit commands pressKey runs itself: those act on the focused frame already.)
         const macCommand = process.platform === 'darwin' && [...input.key].length === 1 && (modifiers.includes('control') || modifiers.includes('meta'));
         const inFrame = !macCommand && await this.focusInFrame(wc);
-        if (!modifiers.length && /^(Enter|Space| )$/.test(input.key) && !inFrame && this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { focused: true }), 'key'); // [browser control] Enter or Space on a buy button, Enter in a checkout form
+        if (/^(Enter|Space| )$/.test(input.key) && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'key'); // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
         const urlBefore = wc.getURL();
         const since = Date.now();
+        const keyEffect = input.key === 'Enter' && !inFrame ? await runScript(wc, scripts.clickEffect(0, 'before'), 1500).catch(() => null) : null; // [browser control] did Enter do anything
         if (inFrame) await manners.agentInputAsync(wc, () => frames.pressKey(wc, input.key, modifiers));
         else this.pressKey(wc, input.key, modifiers);
         await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
-        return `Pressed ${[...modifiers, input.key].join('+')}.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : ''}${await this.landedHead(wc, urlBefore, input)}`;
+        const still = keyEffect && wc.getURL() === urlBefore ? await runScript(wc, scripts.clickEffect(0, 'after'), 1500).catch(() => null) : null;
+        const none = still && !still.changed ? ` Nothing on the page changed after it (no navigation, new content, focus change or request in ${((Date.now() - since) / 1000).toFixed(1)} s).` : '';
+        return `Pressed ${[...modifiers, input.key].join('+')}.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : ''}${none}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'click_at': {
         const wc = this.requireTab();
