@@ -19,7 +19,7 @@ const PATHS = (process.env.BENCH_PATHS || 'api,engine,mcp').split(',');
 // Measured with scripts/measure/measure-browser-control.js; a regression that sends tasks down their fallbacks fails this.
 const STEP_BUDGET = 150;
 // The tasks whose act sends or publishes for the user, with the "sends or submits" cards each raises (agent.js sendGate).
-const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1'; // (a request sent, a comment posted, a draft published) // (measured 145-147 per path on 46 tasks, 2026-11-28)
+const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a request sent, a comment posted, a draft published, a wizard's Finish) // (measured 145-147 per path on 46 tasks, 2026-11-28)
 
 (async () => {
   let failures = 0;
@@ -113,6 +113,16 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1'; // (a request s
       const picked = m ? await run('click', { element_id: Number(m[1]) }) : '';
       for (let end = Date.now() + 3000; Date.now() < end && !(site.records.get('virtualized') || {}).product; ) await new Promise((r) => setTimeout(r, 100)); // (the page reports by fetch)
       check('...which a click then picks', (site.records.get('virtualized') || {}).product === 'Widget 1234', `${JSON.stringify(site.records.get('virtualized') || {})} ${picked}`);
+      // A click that opens a settings tab lists the fields it showed, with ids a click takes (before, every model read the page again here).
+      site.records.delete('ev-settings');
+      await run('navigate', { url: `${site.url}/t/ev-settings` });
+      const tab = await run('click', { text: 'Notifications' });
+      const shown = /It showed: \[(\d+)\] checkbox “Email digest” \(checked\)/.exec(tab); // (names in Lumen's own quotes: agent.js quote)
+      check('a click that opens a tab says which fields it showed, with ids and state', Boolean(shown), tab);
+      const off = shown ? await run('click', { element_id: Number(shown[1]) }) : '';
+      check('...and that id unticks the box', /It is now unchecked/.test(off), off);
+      const none = await run('click', { text: 'Notifications' });
+      check('...and a click that shows nothing new lists nothing', !/It showed:/.test(none), none);
     }
     // Parity: every path reaches the same outcome on every task.
     const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);

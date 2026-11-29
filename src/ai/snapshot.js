@@ -116,7 +116,7 @@ function compactOutline(opts) {
     const tag = el.tagName;
     if (tag === 'A') return 'link';
     if (tag === 'BUTTON' || tag === 'SUMMARY') return 'button';
-    if (tag === 'SELECT') return 'select';
+    if (tag === 'SELECT') return 'dropdown'; // (not "select": models took it for a tool of that name)
     if (tag === 'TEXTAREA') return 'textbox';
     if (tag === 'INPUT') {
       const t = (el.type || 'text').toLowerCase();
@@ -955,6 +955,7 @@ ${json.length > 20000 ? `${json.slice(0, 20000)}
       const sb = require('./select-boxes');
       const box = await h.runScript(wc, sb.OPEN_BOX, 1500).catch(() => null);
       if (box) {
+        // (waitMs: at most this long for rows still loading; a list already drawn is searched at once)
         let found = await sb.searchList(agent, wc, box, String(input.query || ''), { scroll: true, waitMs: 1000 }).catch(() => null);
         if (found?.match) { // (the list draws its rows again once its scroll event comes: the option's id is read again from the rows it drew)
           await new Promise((r) => setTimeout(r, 200));
