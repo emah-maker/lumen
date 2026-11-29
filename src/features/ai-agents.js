@@ -612,22 +612,52 @@ function setupAiAgents(deps) {
       acting = true;
       return abortable(require('./agent-tags').run(agentTag, () => runAgent.execute(name, args)), signal);
     };
+    // [approval wait] A call waiting on an approval card the user has not answered returns "waiting for the user's OK" before its
+    // client's time limit (ai/approval-wait.js), and is parked with its card open: the same call again (same tool, same input) joins it.
+    const aw = require('../ai/approval-wait');
+    const testWait = require('../test-mode').isTest() && Number(global.__approvalWaitMs) > 0 ? Number(global.__approvalWaitMs) : 0;
+    const limit = testWait || (owner?.kind === 'claudecode' ? aw.ENGINE_TOOL_TIMEOUT_MS - 60000 : owner?.kind === 'codex' ? 550000 : aw.OUTSIDE_WAIT_MS); // (claude-code.js mcpConfigFor's timeout; codex.js tool_timeout_sec 600)
+    const parks = (session.parkedCalls ||= new Map());
+    const parkKey = `${name} ${JSON.stringify(args)}`;
+    const settle = async (entry, from) => {
+      const others = [...parks.values()].filter((p) => p !== entry).map((p) => ({ w: p.watch, from: Date.now(), mine: false })); // (an earlier parked call this one may queue behind)
+      const got = await aw.race(entry.running, [{ w: entry.watch, from }, ...others], limit);
+      if (got.result) return got.result;
+      if (got.mine) {
+        parks.set(parkKey, entry);
+        entry.running.then(() => { entry.timer = setTimeout(() => { if (parks.get(parkKey) === entry) parks.delete(parkKey); }, aw.PARK_MS); entry.timer.unref?.(); });
+      }
+      return { content: [{ type: 'text', text: aw.waitingText(name, got.waiting, Date.now() - got.waiting.since, got.mine) }], isError: true };
+    };
+    const parked = parks.get(parkKey);
+    if (parked) { // the same call again: its answer, or still waiting (this row ends either way; the parked call's own row ends when it does)
+      parks.delete(parkKey);
+      clearTimeout(parked.timer);
+      finished = true;
+      const out = await settle(parked, Date.now());
+      toUi({ type: 'tool_done', id: stepId, ok: !out.isError, ...(out.isError ? { error: String(out.content?.[0]?.text || '').split('\n')[0] } : {}) });
+      return out;
+    }
     // The engine counts this call (a message that ran a tool is never re-sent silently) and pauses its
     // inactivity watchdog while it runs, approval card included (claude-code.js callBegin).
     if (engineRun) owner.callBegin?.(engineRun);
-    try {
-      const result = await (require('../automation/mcp').QUEUE_EXEMPT.has(name) ? inPin(work) : (session.tabQueue ||= require('./tab-queue').createTabQueue()).run(front, () => inPin(work), signal));
-      toUi({ type: 'tool_done', id: stepId, ok: true });
-      return { content: toMcpContent(result), isError: false };
-    } catch (err) {
-      const message = signal.aborted ? 'Stopped by the user.' : String(err?.message || err);
-      toUi({ type: 'tool_done', id: stepId, ok: false, error: message.split('\n')[0] });
-      return { content: [{ type: 'text', text: message }], isError: true };
-    } finally {
-      finished = true; // a label still being worked out is dropped: the row is done
-      if (mineApprovals.size) { for (const id of mineApprovals) pendingApprovals.remove(id); sendPending(); }
-      if (engineRun) owner.callEnd?.(engineRun);
-    }
+    const runCall = async () => {
+      try {
+        const result = await (require('../automation/mcp').QUEUE_EXEMPT.has(name) ? inPin(work) : (session.tabQueue ||= require('./tab-queue').createTabQueue()).run(front, () => inPin(work), signal));
+        toUi({ type: 'tool_done', id: stepId, ok: true });
+        return { content: toMcpContent(result), isError: false };
+      } catch (err) {
+        const message = signal.aborted ? 'Stopped by the user.' : String(err?.message || err);
+        toUi({ type: 'tool_done', id: stepId, ok: false, error: message.split('\n')[0] });
+        return { content: [{ type: 'text', text: message }], isError: true };
+      } finally {
+        finished = true; // a label still being worked out is dropped: the row is done
+        if (mineApprovals.size) { for (const id of mineApprovals) pendingApprovals.remove(id); sendPending(); }
+        if (engineRun) owner.callEnd?.(engineRun);
+      }
+    };
+    const watch = aw.watch();
+    return settle({ watch, running: aw.within(watch, runCall), timer: null }, 0);
   }
 
   // Only listens while "Allow AI agents to connect" is on (it is by default); turning it on later

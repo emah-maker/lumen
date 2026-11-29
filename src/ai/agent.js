@@ -7334,8 +7334,11 @@ ${out.text}${note}
       : action === 'script'
         ? { type: 'approval', approvalId, host, action, title: `${who || 'Claude'} wants to run a script on ${host}` }
         : { type: 'approval', approvalId, host, ...(project ? { project } : {}) }); // ([project permissions] project: its Always is "on <host> in <project>")
+    // [approval wait] an MCP call waiting on this card says so before its client's time limit (ai/approval-wait.js)
+    const closed = require('./approval-wait').opened(title || (action === 'interact' ? `Allow ${who || 'Claude'} to interact with ${host}?` : host));
     return new Promise((resolve, reject) => {
       const onAbort = () => {
+        closed();
         this.pendingApprovals.delete(approvalId);
         this.pendingUploads.delete(approvalId);
         emit({ type: 'approval_done', approvalId, ok: false });
@@ -7343,6 +7346,7 @@ ${out.text}${note}
       };
       signal.addEventListener('abort', onAbort, { once: true });
       this.pendingApprovals.set(approvalId, (ok) => {
+        closed();
         signal.removeEventListener('abort', onAbort);
         this.pendingUploads.delete(approvalId);
         emit({ type: 'approval_done', approvalId, ok: ok && typeof ok === 'object' ? true : ok, ...(ok?.picked ? { names: ok.picked.map((p) => p.name) } : {}) }); // (a file pick answers with the files: their names are on the card, never their paths)
@@ -7431,7 +7435,15 @@ ${out.text}${note}
     // 1. Which files: attached ones by ref, else the user picks.
     let files;
     const refs = Array.isArray(input.files) ? input.files : [];
-    const local = Array.isArray(input.paths) ? input.paths.slice(0, uploadFiles.MAX_UPLOAD_FILES) : []; // [device access] files on this computer
+    let local = Array.isArray(input.paths) ? input.paths.slice(0, uploadFiles.MAX_UPLOAD_FILES) : []; // [device access] files on this computer
+    // [browser control] No file given, and the user's own message names exactly one file on this computer ("attach my CV C:\...\cv.pdf"):
+    // that file, through the same approval as any path (a model left the path out and the call sat on a "pick a file" card for minutes).
+    if (!refs.length && !local.length) {
+      const said = lastUserText(scope);
+      const named = [...new Set(said.match(/[A-Za-z]:\\[^\s"'<>|*?]+|\/(?:Users|home|tmp|var|private)\/[^\s"'<>|*?]+/g) || [])].map((p) => p.replace(/[.,;:)]+$/, ''))
+        .filter((p) => { try { return require('fs').statSync(p).isFile(); } catch { return false; } });
+      if (named.length === 1) { try { this.requireDeviceAccess(); deviceAccess.checkedPath(named[0], 'file', this.deviceOpts()); local = named; } catch { /* device access off, or a path it refuses: the user picks the file, as before */ } }
+    }
     if (refs.length || local.length) {
       if (refs.length) {
         try { files = this.uploads.resolve(scope?.chatId, refs); } catch (err) { throw new Error(err.message); }
