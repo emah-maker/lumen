@@ -196,6 +196,11 @@ const fakeWc = (over = {}) => {
     fs.writeFileSync(path.join(benchDir, 'Lemon cake (2).pdf'), 'not a pdf');
     check('benchmark: the everyday task passes only a real PDF, named as asked, at the path the reply gives', bench && bench.check({}, `Saved it as a PDF (2 pages): ${real}`) === true && bench.check({}, 'Saved it to your Downloads.') !== true && bench.check({}, `at ${path.join(benchDir, 'Lemon cake (2).pdf')}`) !== true && bench.check({}, `at ${path.join(benchDir, 'Other.pdf')}`) !== true);
     fs.rmSync(benchDir, { recursive: true, force: true });
+    const { savedPdf } = require('../helpers/_browser-bench-everyday');
+    const posix = savedPdf('Saved http://127.0.0.1:4000/t/ev-save-pdf as a PDF (1 page): /tmp/bench dir/Lemon cake.pdf', /x/);
+    check('benchmark: a POSIX path with spaces is read whole, not from inside the URL before it (macOS, Linux)', posix === 'no file at /tmp/bench dir/Lemon cake.pdf', posix);
+    const quoted = savedPdf('It is at "C:\\Users\\a b\\Downloads\\Lemon cake.pdf".', /x/);
+    check('benchmark: a quoted Windows path is read whole', quoted === 'no file at C:\\Users\\a b\\Downloads\\Lemon cake.pdf', quoted);
   }
 
   fs.rmSync(dir, { recursive: true, force: true });
