@@ -120,6 +120,46 @@ test('restore ignores junk', () => {
   assert.deepStrictEqual([1, 2, 3, 4].map((id) => st.isOpen(id)), [false, false, false, false]);
 });
 
+// [sidebar keeps its chat] the chat each tab's sidebar was closed on
+test('a tab whose sidebar was never closed has no chat to bring back', () => {
+  const st = create();
+  assert.strictEqual(st.chatOf(1), null);
+});
+
+test('rememberChat: each tab keeps its own, the last one wins, null forgets', () => {
+  const st = create();
+  st.rememberChat(1, 'a'); st.rememberChat(2, 'b');
+  assert.strictEqual(st.chatOf(1), 'a');
+  assert.strictEqual(st.chatOf(2), 'b');
+  st.rememberChat(1, 'c'); // another chat picked there, then closed again
+  assert.strictEqual(st.chatOf(1), 'c');
+  st.rememberChat(1, null);
+  assert.strictEqual(st.chatOf(1), null);
+  st.rememberChat(null, 'x'); st.rememberChat(3, ''); st.rememberChat(4, 7);
+  assert.deepStrictEqual([3, 4].map((id) => st.chatOf(id)), [null, null]);
+  assert.strictEqual(st.chatOf(2), 'b');
+});
+
+test('a closed tab forgets its chat too', () => {
+  const st = create();
+  st.rememberChat(1, 'a'); st.set(1, false);
+  st.forget(1);
+  assert.strictEqual(st.chatOf(1), null);
+  assert.strictEqual(st.has(1), false);
+});
+
+test('snapshotChats / restoreChats: one chat id per tab in order; an open sidebar saves what it shows; a deleted chat is dropped', () => {
+  const st = create();
+  st.rememberChat(1, 'a'); st.rememberChat(3, 'c'); st.rememberChat(4, 'old');
+  const saved = st.snapshotChats([1, 2, 3, 4], (id) => (id === 4 ? 'now' : null)); // tab 4's sidebar is open on chat "now"
+  assert.deepStrictEqual(saved, ['a', null, 'c', 'now']);
+  const fresh = create();
+  fresh.restoreChats([10, 11, 12, 13], JSON.parse(JSON.stringify(saved)), (c) => c !== 'c');
+  assert.deepStrictEqual([10, 11, 12, 13].map((id) => fresh.chatOf(id)), ['a', null, null, 'now']);
+  fresh.restoreChats([20, 21], [5, {}]); fresh.restoreChats(null, null); fresh.restoreChats([22], undefined);
+  assert.deepStrictEqual([20, 21, 22].map((id) => fresh.chatOf(id)), [null, null, null]);
+});
+
 test('set with no tab does nothing', () => {
   const st = create();
   assert.deepStrictEqual(st.set(null, true), []);

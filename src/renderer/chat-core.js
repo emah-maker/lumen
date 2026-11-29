@@ -578,14 +578,20 @@ window.addEventListener('beforeunload', () => saveDraft());
 const viewStash = new Map(); // chat id ('new': not named yet) -> { attachments, chips, fromBottom, open }
 const STASH_MAX = 60;
 let pendingView = null; // { fromBottom, atTop, open } of the chat just shown, applied as soon as it is drawn
+// [sidebar keeps its chat] Where the chat on screen is scrolled, noted on each scroll while the sidebar shows it: a chat put away while the
+// sidebar is closed (another tab's chat taking the view, a new chat started as it opens) can't be measured then (the closed sidebar has
+// no width, so the text wraps a word a line), and keeps the place it was last read at instead.
+let placeNow = null; // { id, fromBottom, atTop }
 const stashKey = (id) => (id ? String(id) : 'new');
 const foldables = () => [...messages.querySelectorAll('details, .step[data-more]')].reverse(); // (counted from the end: older parts drawn later don't shift them)
 function stashView(id) {
   const kept = { attachments: attachments.slice(), chips: window.tabsAsk?.snapshot?.() || null };
-  if (!lazyItems && !pendingView && messages.clientHeight > 0 && messages.querySelector('.msg')) { // (a chat not drawn yet, or the view hidden, has no position to keep)
-    const fromBottom = Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
+  const hidden = viewHidden();
+  if (!lazyItems && !pendingView && (hidden || messages.clientHeight > 0) && messages.querySelector('.msg')) { // (a chat not drawn yet has no position to keep)
+    const last = hidden && placeNow && stashKey(placeNow.id) === stashKey(id) ? placeNow : null; // (the sidebar closed: where it was last read)
+    const fromBottom = hidden ? (last?.fromBottom ?? 0) : Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight);
     if (fromBottom > 48) kept.fromBottom = fromBottom;
-    if (fromBottom > 48 && messages.scrollTop <= 4) kept.atTop = true; // (the top is kept as the top: cards drawn after it is shown would otherwise move it down)
+    if (fromBottom > 48 && (hidden ? last?.atTop : messages.scrollTop <= 4)) kept.atTop = true; // (the top is kept as the top: cards drawn after it is shown would otherwise move it down)
     const open = [];
     foldables().forEach((el, i) => { if (el.tagName === 'DETAILS' ? el.open : el.getAttribute('aria-expanded') === 'true') open.push(i); });
     if (open.length) kept.open = open;
@@ -810,6 +816,7 @@ messages.addEventListener('scroll', () => {
   stuck = atBottom();
   jump.hidden = stuck || !messages.querySelector('.msg');
   noteReading();
+  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 }; // [sidebar keeps its chat]
 }, { passive: true });
 let lazyItems = null; // a chat handed over while the sidebar was hidden, drawn when it is shown (applySync)
 let historyTarget = null; // while an older slice is built: where append() puts what it makes (a fragment, put above the chat in one go)

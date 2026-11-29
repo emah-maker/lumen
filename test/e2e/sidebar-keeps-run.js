@@ -1,9 +1,10 @@
-// The sidebar button (Ask AI) opens on a NEW chat, never the tab's last one, unless a chat is running in this tab (main.js chat:sidebar-target,
+// The sidebar button (Ask AI) opens on a NEW chat on a tab with no chat of its own, and on the running chat when one runs in this tab (main.js chat:sidebar-target,
 // app.js toggleSidebarByHand), with a fake slow model and invisible windows (LUMEN_TEST_BACKGROUND=1). With "Sidebar button starts a
 // new chat" ON (the default):
 //   a run streaming on this tab, sidebar closed: opening shows THAT chat, live; New chat inside the sidebar still starts a new one;
-//   a reply that finished while the sidebar was closed: opening shows a new empty chat too (the reply is in History);
-//   an empty chat open already: it is reused (no pile of empty chats);
+//   a reply that finished while the sidebar was closed: opening shows that chat, the one this tab's sidebar was closed on
+//   ([sidebar keeps its chat], test/e2e/sidebar-reopen-chat.js);
+//   an empty chat open already (New chat): it is reused (no pile of empty chats);
 //   a run waiting for an OK: opening shows its approval card (a question waiting for the user is never hidden);
 //   New chat pressed inside the sidebar during a run: a new chat starts; the old one keeps working and is listed as working.
 require('../helpers/_tmp-cleanup');
@@ -104,7 +105,7 @@ const fakeModel = (app, other) => app.evaluate((_e, otherUrl) => {
     check('the chat finishes its reply, in the open sidebar', await waitFor(() => app.evaluate((_e, id) => global.__tabChats.runs().every((r) => r.chatId !== id || !r.live), chatA)), 'still live');
     await idle();
 
-    // 2. a reply that finished while the sidebar was closed: a new empty chat too (the finished one is in History)
+    // 2. a reply that finished while the sidebar was closed: the same chat comes back (the sidebar was closed on it in this tab)
     await ask('slow again please');
     await gated();
     const chatB2 = await chatId();
@@ -113,9 +114,11 @@ const fakeModel = (app, other) => app.evaluate((_e, otherUrl) => {
     await idle();
     check('the finished reply is unread on the closed sidebar button', await waitFor(async () => (await attention()) === 'unread'), await attention());
     await open();
-    check('opening shows a new empty chat, not the one with the finished reply', (await chatId()) !== chatB2 && await emptyShown() && (await userMsgs()).length === 0, `${await chatId()} ${await userMsgs()}`);
+    check('opening shows the chat with the finished reply, the one this tab was closed on', (await chatId()) === chatB2 && !(await emptyShown()) && (await userMsgs()).some((t) => /slow again/.test(t)), `${await chatId()} ${await userMsgs()}`);
 
     // 3. an empty chat is open: reuse it (no duplicate empty chats)
+    await ui.click('#new-chat');
+    await waitFor(() => emptyShown());
     const chatEmpty = await chatId();
     await close();
     await open();
