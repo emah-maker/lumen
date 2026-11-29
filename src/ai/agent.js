@@ -632,10 +632,10 @@ const WORD_READS = new Set(['list', 'read', 'open', 'inspect', 'fields']); // wh
 const WORD_ACTING = new Set(['open', 'new', 'show', 'insert', 'replace', 'style', 'format', 'table', 'image', 'comment', 'track', 'save', 'save_as', 'delete', 'toc', 'restore']); // (list, read, inspect and checkpoint only read; fields only when it changes something: wordActing)
 const wordActing = (input) => WORD_ACTING.has(String(input?.action || '')) || (input?.action === 'fields' && require('../word/spec').fieldsChange(input));
 // [save as pdf] save_pdf (ai/page-pdf.js): the tab printed to a PDF file in Downloads (Lumen's download location when one is set), listed with
-// the downloads. Offered once a chat asks for a PDF or a print (pdfOffered), and kept once used, as word is: the sidebar's API chats in their
-// request, the CLI engines (Claude Code, Codex, Grok Build, Antigravity) as an extra of the chat's run (cliPdfToolDefs, features/ai-agents.js
-// runTools). The default request and the shared MCP listing are at their size budgets, so it is in neither (an outside agent may still call it,
-// and is asked about each file: allowSavePdf). Options other than tab_id and filename are named in the description, not listed (RARE_FOR).
+// the downloads. Outside agents and the CLI engines (Claude Code, Codex, Grok Build, Antigravity) always have it (EXTERNAL_TOOLS; an outside
+// agent is asked about each file: allowSavePdf). The sidebar's API chats are offered it once a chat asks for a PDF or a print (pdfOffered), and
+// keep it once used, as word is: their default request is at its size budget. Options other than filename are named in the description, not
+// listed (RARE_FOR).
 const SAVE_PDF_TOOL = {
   name: 'save_pdf',
   description: 'Save this tab or tab_id as a PDF in Downloads. filename: name only; landscape, paper:A4, pages:"1-3", background:false.',
@@ -752,7 +752,18 @@ function slimProp(prop) {
   if (prop.type === 'array' && prop.items) out.items = { type: prop.items.type }; // some providers (Gemini) refuse an array without items
   return out;
 }
-const RARE_FOR = { save_pdf: new Set(['landscape', 'paper', 'pages', 'background']) }; // [save as pdf] options its description names (one tool's names: read_pdf's pages stays listed)
+// Options a tool's own description already names ("as_user:true", "svg: ...", "show/keep as open_tab"): left out of the slim listing like RARE_ARGS,
+// still accepted and type-checked (TOOL_SCHEMAS). Per tool, so another tool's option of the same name stays listed (read_pdf's pages). This is
+// the room save_pdf takes in the outside agents' listing ([save as pdf]): no tool lost an option, only the second mention of it.
+const RARE_FOR = {
+  save_pdf: new Set(['tab_id', 'landscape', 'paper', 'pages', 'background']),
+  generate_image: new Set(['svg', 'url']),
+  read_urls: new Set(['as_user']),
+  run_macro: new Set(['list']),
+  switch_tab: new Set(['show', 'keep']),
+  fill_form: new Set(['submit']),
+  navigate: new Set(['read']),
+};
 function slimTool(tool) {
   const schema = tool.input_schema;
   const required = schema.required || [];
@@ -7787,14 +7798,6 @@ ${wordRule(this.filesInApps(), 'word')}`;
   // [desktop apps] The CLI engines (Claude Code, Codex, Grok Build, Antigravity): the desktop tool as an extra of a sidebar chat's run (features/ai-agents.js runTools),
   // offered on the API chats' terms (desktopOffered: the switch is on, or the chat asks for an app) and kept for the chat once offered or used. Its calls take the
   // same path as an API chat's (desktopTool: per-app cards, the never list, the banner, Stop); an outside MCP client never gets it (gate.external).
-  // [save as pdf] The CLI engines: save_pdf as an extra of a sidebar chat's run (features/ai-agents.js runTools), on the API chats' terms (pdfOffered),
-  // kept for the chat once offered so a process that listed it is never refused it mid-chat.
-  cliPdfToolDefs(chat) {
-    try {
-      if (chat && chat.cliPdf !== true && this.pdfOffered(chat)) chat.cliPdf = true;
-      return chat?.cliPdf === true ? [OTHER_SAVE_PDF] : [];
-    } catch { return []; }
-  }
   cliDesktopToolDefs(chat) {
     try {
       if (!chat || !this.browser.desktop) return [];
@@ -8167,10 +8170,13 @@ ${CLI_DESKTOP_RULE}`;
   // without a card, as the user's own Ctrl+P → Save as PDF does. Bypass permissions answers it (askApproval).
   async allowSavePdf(input, { emit, signal, who, external }) {
     if (!external) return;
+    const pdf = require('./page-pdf');
+    const name = pdf.requestedName(input?.filename); // (a bad name or option is refused before any card: no card for a call that cannot run)
+    pdf.printOptions(input);
     let page = 'this page';
     try { page = siteOf(this.pdfTabWc(input).getURL()) || page; } catch { /* the call itself says what is wrong */ }
     const title = `${who} wants to save ${page} as a PDF in your Downloads folder`;
-    const answer = await this.askApproval('save_pdf', emit, signal, { action: 'tool', who, title, args: typeof input?.filename === 'string' ? input.filename.slice(0, 120) : null, noAlways: true });
+    const answer = await this.askApproval('save_pdf', emit, signal, { action: 'tool', who, title, args: name || null, noAlways: true });
     if (!answer) throw new Error('The user did not allow saving that PDF. Ask them what to do instead.');
   }
   screenshotWc(input = {}) {
@@ -9655,8 +9661,8 @@ function describeError(err, auth = null) {
   return { text: String(err.message || err) };
 }
 
-// Tools offered to external agents over MCP: every browser tool plus the client-side web search.
-const EXTERNAL_TOOLS = OTHER_TOOLS;
+// Tools offered to external agents over MCP (and Lumen's own CLI engines): every browser tool plus the client-side web search, and save_pdf.
+const EXTERNAL_TOOLS = [...OTHER_TOOLS, OTHER_SAVE_PDF];
 // What prewarm() routes when the composer is empty: a typical short first browser prompt (light tier).
 const PREWARM_GUESS = 'open a page';
 

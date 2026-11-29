@@ -1,8 +1,8 @@
 // [save as pdf] save_pdf in the real app (ai/page-pdf.js, agent.js savePdf), with a temp profile, a temp Downloads folder and a local page (no
 // network, no model): the tab is printed by Chromium into a real PDF in Lumen's download folder, with pages and the page's text; it shows in
 // the downloads list; a file name from the model is used but never written over a file or outside the folder; options reach the print;
-// hands-off mode refuses a PDF of the user's own tab while the AI's own tab still works; a CLI engine's run lists it once asked; and
-// screenshot pdf:true (the old way) now points at save_pdf.
+// hands-off mode refuses a PDF of the user's own tab while the AI's own tab still works; screenshot pdf:true (the old way) points at save_pdf;
+// and an outside agent over the real MCP bridge sees save_pdf in tools/list, is asked about each save, and gets a real PDF once allowed.
 // Run with LUMEN_TEST_BACKGROUND=1 so the window stays invisible and never takes focus.
 require('../helpers/_tmp-cleanup'); // removes the temp folders this suite makes when it exits, pass or fail
 const { _electron: electron } = require('playwright-core');
@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
+const { spawn } = require('child_process');
 const { extractPages } = require('../../src/features/pdf-text');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,6 +26,7 @@ const ARTICLE = `<!doctype html><title>Kelvin Waves | Ocean Notes</title><body s
   const base = `http://127.0.0.1:${server.address().port}`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-savepdf-'));
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-savepdf-dl-')); // never the user's real Downloads
+  let bridge = null;
   const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test' } });
   try {
     const ui = await app.firstWindow();
@@ -87,12 +89,72 @@ const ARTICLE = `<!doctype html><title>Kelvin Waves | Ocean Notes</title><body s
     r = await run(user, 'save_pdf', { filename: 'User tab' });
     check('hands-off off: the user\'s tab saves', r.ok && fs.existsSync(path.join(downloads, 'User tab.pdf')), JSON.stringify(r));
 
-    // ---- 4. Every path lists it; the old way points at it.
-    const cli = await app.evaluate(() => { const chat = [{ role: 'user', content: 'save this page as a PDF' }]; chat.settings = {}; return global.__agent.cliPdfToolDefs(chat)[0] || null; });
-    check('the CLI engines\' run lists save_pdf over MCP once the chat asks for a PDF', cli && /PDF in Downloads/.test(cli.description) && cli.input_schema.properties.filename, JSON.stringify(cli));
     r = await run(ai, 'screenshot', { pdf: true });
     check('screenshot pdf:true says to call save_pdf', !r.ok && /save_pdf/.test(r.error), JSON.stringify(r));
+
+    // ---- 4. An outside agent over MCP: the real bridge (`electron mcp.js`, as Claude Code or Codex starts it) lists save_pdf, and a save
+    // waits for the user's OK on a card in the agent's own window, as its downloads do (also with "agents don't ask" on).
+    await ui.evaluate(() => window.assistant.setMcpEnabled(true));
+    await app.evaluate(() => global.__settings.backend.set('agentsNoAsk', true));
+    bridge = spawn(require('electron'), [path.join(__dirname, '..', '..', 'mcp.js')], { env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let buffer = '';
+    let stderr = '';
+    const waiting = new Map();
+    bridge.stderr.on('data', (d) => { stderr += d; });
+    bridge.stdout.setEncoding('utf8');
+    bridge.stdout.on('data', (chunk) => {
+      buffer += chunk;
+      for (let i; (i = buffer.indexOf('\n')) >= 0;) {
+        const line = buffer.slice(0, i).trim();
+        buffer = buffer.slice(i + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        waiting.get(msg.id)?.(msg);
+        waiting.delete(msg.id);
+      }
+    });
+    let nextId = 1;
+    const request = (method, params, ms = 60000) => new Promise((resolve, reject) => {
+      const id = nextId++;
+      waiting.set(id, resolve);
+      bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      setTimeout(() => reject(new Error(`timeout waiting for ${method}; stderr: ${stderr}`)), ms);
+    });
+    const call = (name, args) => request('tools/call', { name, arguments: args });
+    const text = (res) => (res.result?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+    await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', title: 'Claude Code', version: '1.0' } });
+    bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    const offered = (await request('tools/list', {})).result?.tools?.find((t) => t.name === 'save_pdf');
+    check('MCP: tools/list gives an outside agent save_pdf (not marked read-only)', offered && /PDF in Downloads/.test(offered.description) && offered.inputSchema?.properties?.filename && !offered.annotations?.readOnlyHint, JSON.stringify(offered));
+    r = await call('navigate', { url: `${base}/article` });
+    check('MCP: the agent opens the article in its own window', !r.result?.isError && /Kelvin/.test(text(r)), JSON.stringify(r).slice(0, 300));
+    const agentUi = async () => { for (const p of app.windows()) if (await p.evaluate(() => document.body.classList.contains('agent-window')).catch(() => false)) return p; return null; };
+    const answer = async (allow) => {
+      let aui = null;
+      for (let i = 0; i < 100 && !aui; i++) { aui = await agentUi(); if (!aui) await sleep(100); }
+      await aui?.waitForSelector('.approval:not(.resolved)', { state: 'attached', timeout: 15000 }).catch(() => {});
+      const title = await aui?.$eval('.approval:not(.resolved) .approval-title', (e) => e.textContent).catch(() => '');
+      await aui?.click(`.approval:not(.resolved) .btn${allow ? '.primary' : ':not(.primary)'}`).catch(() => {});
+      return title;
+    };
+    const agentBefore = files();
+    let pending = call('save_pdf', { filename: 'From the agent' });
+    let title = await answer(false);
+    r = await pending;
+    check('MCP: the save waits for a card that names the agent, the site and Downloads', /Claude Code wants to save 127\.0\.0\.1.* as a PDF in your Downloads folder/.test(title), title);
+    check('MCP: a no is a refusal, and nothing is written', r.result?.isError && /did not allow saving that PDF/.test(text(r)) && files().join('|') === agentBefore.join('|'), JSON.stringify(r).slice(0, 300));
+    pending = call('save_pdf', { filename: 'From the agent', paper: 'A4' });
+    title = await answer(true);
+    r = await pending;
+    const agentFile = path.join(downloads, 'From the agent.pdf');
+    let agentPages = [];
+    try { agentPages = extractPages(fs.readFileSync(agentFile)); } catch { /* checked below */ }
+    check('MCP: allowed, it saves a real PDF in Downloads and says where', !r.result?.isError && text(r).includes(agentFile) && agentPages.length > 0 && /Kelvin wave is a wave/.test(agentPages.join(' ')), JSON.stringify(r).slice(0, 300));
+    check('MCP: no chat to attach it to: no file ref for an outside agent', !/file ref/.test(text(r)), text(r));
+    r = await call('save_pdf', { filename: '../escape' });
+    check('MCP: a path for filename is refused before any card or file', r.result?.isError && /file name only/.test(text(r)) && !fs.existsSync(path.join(path.dirname(downloads), 'escape.pdf')), JSON.stringify(r).slice(0, 300));
   } finally {
+    bridge?.kill();
     await app.close().catch(() => {});
     server.close();
     fs.rmSync(downloads, { recursive: true, force: true });

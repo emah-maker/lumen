@@ -1,7 +1,7 @@
 // [save as pdf] save_pdf (ai/page-pdf.js, agent.js savePdf): the tab printed to a PDF in Downloads under its title or a safe file name the
 // model gives, never over another file and never outside that folder; listed with the downloads; attached to the chat for upload_file;
-// refused while planning, to helpers, in hands-off mode on the user's tabs and on a tab kept off; an outside agent asks first; offered to the
-// API chats and the CLI engines once a chat asks for a PDF, the shared listings kept at their budgets. Plain Node: no Electron.
+// refused while planning, to helpers, in hands-off mode on the user's tabs and on a tab kept off; an outside agent asks first; always listed to
+// outside agents and the CLI engines (room made by not listing options twice), offered to API chats once a chat asks for a PDF. Plain Node.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -138,6 +138,8 @@ const fakeWc = (over = {}) => {
     check('outside agent: asks the user first, naming the agent, the site and Downloads (no Always)', asked.length === 1 && /Codex wants to save .* as a PDF in your Downloads folder/.test(asked[0].title) && asked[0].noAlways === true, JSON.stringify(asked));
     const no = await asyncErrorOf(() => agent.allowSavePdf({ tab_id: 9 }, gate));
     check('outside agent: a no is a refusal', /did not allow saving that PDF/.test(no), no);
+    const badName = await asyncErrorOf(() => agent.allowSavePdf({ tab_id: 9, filename: '..\\up' }, gate));
+    check('outside agent: a path for filename is refused before any card', /file name only/.test(badName) && asked.length === 2, `${badName} / ${asked.length} cards`);
     await agent.allowSavePdf({ tab_id: 9 }, { ...gate, external: false, who: 'Claude' });
     check('sidebar AI and its engines: no card (like the user\'s own Save as PDF)', asked.length === 2);
     const helperErr = errorOf(() => require('../../src/ai/subagents').isHelperTool('save_pdf') || require('../../src/ai/acting-helpers').isActTool?.('save_pdf') ? 'offered' : '');
@@ -165,18 +167,32 @@ const fakeWc = (over = {}) => {
     check('intent: a chat that already saved a PDF keeps the tool', agent.pdfOffered(used));
     const offered = requestFor(m('x').settings, m('save this page as a PDF'), undefined, { pdf: true }).tools.find((t) => t.name === 'save_pdf');
     check('tool: offered to an API chat with every option in its schema', offered && ['tab_id', 'filename', 'landscape', 'paper', 'pages', 'background'].every((k) => offered.input_schema.properties[k]), JSON.stringify(offered));
-    check('tool: the shared MCP listing stays at its budget (save_pdf is a run\'s extra)', !EXTERNAL_TOOLS.some((t) => t.name === 'save_pdf'));
-    const cliChat = m('hi');
-    check('CLI engines: a chat that does not ask for a PDF gets no extra', agent.cliPdfToolDefs(cliChat).length === 0);
-    cliChat.push({ role: 'assistant', content: 'ok' }, { role: 'user', content: 'now save this page as a PDF please' });
-    const extra = agent.cliPdfToolDefs(cliChat)[0];
-    check('CLI engines: asked for a PDF, the run lists save_pdf (tab_id, filename listed; the other options named)', extra && extra.name === 'save_pdf' && Object.keys(extra.input_schema.properties).join() === 'tab_id,filename' && /PDF in Downloads/.test(extra.description) && ['landscape', 'paper', 'pages', 'background'].every((k) => extra.description.includes(k)), JSON.stringify(extra));
-    for (let i = 0; i < 8; i++) cliChat.push({ role: 'assistant', content: 'ok' }, { role: 'user', content: 'something else' });
-    check('CLI engines: once offered it stays for the chat (a process that listed it is never refused it)', agent.cliPdfToolDefs(cliChat).length === 1 && !agent.pdfOffered(cliChat));
-    const cliUsed = Object.assign([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'done', meta: { tools: [{ name: 'mcp__lumen__save_pdf' }] } }, { role: 'user', content: 'again' }], { settings: {} });
-    check('CLI engines: a chat whose saved steps hold a save_pdf call gets it back after a reload', agent.cliPdfToolDefs(cliUsed).length === 1);
-    const agentsSrc = fs.readFileSync(path.join(__dirname, '../../src/features/ai-agents.js'), 'utf8');
-    check('CLI engines: the run\'s extras and the kept-process check both include pdfTools', (agentsSrc.match(/deps\.pdfTools\?\.\(chat\)/g) || []).length === 2 && /pdfTools: \(chat\) => agent\.cliPdfToolDefs\(chat\)/.test(fs.readFileSync(path.join(__dirname, '../../src/main.js'), 'utf8')));
+    const listed = EXTERNAL_TOOLS.filter((t) => t.name === 'save_pdf');
+    check('MCP: outside agents and the CLI engines always see save_pdf, once (filename listed; tab_id and the options named)', listed.length === 1 && Object.keys(listed[0].input_schema.properties).join() === 'filename' && /PDF in Downloads/.test(listed[0].description) && ['tab_id', 'landscape', 'paper', 'pages', 'background'].every((k) => listed[0].description.includes(k)), JSON.stringify(listed));
+    {
+      const mcp = require('../../src/automation/mcp');
+      const sent = [];
+      const session = mcp.createSession({ tools: EXTERNAL_TOOLS, callTool() {}, enabled: () => true, onEvent() {}, send: (o) => sent.push(o) });
+      await session.handle({ id: 1, method: 'tools/list' });
+      const row = sent[0]?.result?.tools.find((t) => t.name === 'save_pdf');
+      check('MCP: tools/list carries save_pdf, not marked read-only (it writes a file: clients that ask before acting ask)', row && !row.annotations?.readOnlyHint && !mcp.QUEUE_EXEMPT.has('save_pdf') && !mcp.TAB_ARG_TOOLS.has('save_pdf'), JSON.stringify(row));
+    }
+    const { cliSystemPrompt } = require('../../src/ai/agent');
+    check('CLI engines: Grok Build is told the tool by name', /save_pdf\(/.test(cliSystemPrompt({ model: 'grokbuild:default', adhdMode: true }, 'grokbuild')));
+    // The room it takes: options a description already names are left out of the slim listing only, never out of what a call may use.
+    const named = { generate_image: { svg: '<svg/>', url: 'https://a.test/x.png' }, read_urls: { as_user: true }, run_macro: { list: true }, switch_tab: { show: true, keep: true }, fill_form: { submit: true }, navigate: { read: true } };
+    for (const [tool, opts] of Object.entries(named)) {
+      const slim = EXTERNAL_TOOLS.find((t) => t.name === tool);
+      const desc = slim?.description || '';
+      const gone = Object.keys(opts).every((k) => !slim.input_schema.properties[k]);
+      const said = Object.keys(opts).every((k) => desc.includes(k) || (tool === 'switch_tab' && /show\/keep as open_tab/.test(desc)));
+      const required = Object.fromEntries((slim.input_schema.required || []).map((k) => [k, k === 'fields' ? [] : k === 'urls' ? ['https://a.test/'] : k === 'tab_id' ? 1 : 'x']));
+      const accepted = validateInput(tool, { ...required, ...opts }) === null;
+      const key = Object.keys(opts)[0];
+      const typed = validateInput(tool, { ...required, [key]: typeof opts[key] === 'boolean' ? 'yes' : 5 }) !== null;
+      check(`room: ${tool} ${Object.keys(opts).join('/')} is out of the listing, named in its description, and still accepted and type-checked`, gone && said && accepted && typed, JSON.stringify({ gone, said, accepted, typed, desc }));
+    }
+    check('room: open_tab keeps show and keep in its listing (switch_tab points at it)', ['show', 'keep'].every((k) => EXTERNAL_TOOLS.find((t) => t.name === 'open_tab').input_schema.properties[k]));
     check('tool: read_pdf keeps pages in its listing (the hidden options are save_pdf\'s own)', Boolean(EXTERNAL_TOOLS.find((t) => t.name === 'read_pdf')?.input_schema.properties.pages));
   }
   {
