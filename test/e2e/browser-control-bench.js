@@ -73,12 +73,20 @@ const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
       const outline = await run('read_page', { mode: 'compact' });
       const idOf = (re) => { for (const line of outline.split('\n')) { const m = /\[(\d+)\]/.exec(line); if (m && re.test(line)) return Number(m[1]); } return null; };
       const drag = { from_id: idOf(/Delta/), to_id: idOf(/Alpha/) };
+      // Every tool that acts on the page, each with a plain input: refused in both, before it touches the page.
+      const acts = [['drag', drag], ['click', { element_id: idOf(/Delta/) }], ['click_at', { x: 40, y: 40 }], ['hover', { element_id: idOf(/Alpha/) }], ['press_key', { key: 'Enter' }], ['type_text', { text: 'x' }], ['fill_form', { fields: [{ label: 'Alpha', value: 'x' }] }], ['scroll', { direction: 'down' }], ['run_script', { code: 'document.title' }], ['reload', {}], ['navigate', { url: `${site.url}/t/tiny` }]];
       await app.evaluate(() => { const b = global.__agent.browser; global.__benchKeep = { tabOff: b.tabOff, handsOff: b.handsOff, isAiTab: b.isAiTab }; b.tabOff = () => true; }); // (the real ones are put back below)
       const kept = await run('drag', drag);
       check('a tab kept off the AI refuses a drag', /keeps the AI from acting on this tab/.test(kept), kept);
+      const keptAll = [];
+      for (const [n, i] of acts.slice(1)) { const r = await run(n, i); if (!/keeps the AI from acting on this tab/.test(r)) keptAll.push(`${n}: ${r.slice(0, 120)}`); }
+      check('...and every other acting tool too (click, click_at, hover, press_key, type_text, fill_form, scroll, run_script, reload, navigate)', !keptAll.length, keptAll.join(' | '));
       await app.evaluate(() => { const b = global.__agent.browser; b.tabOff = global.__benchKeep.tabOff; b.handsOff = () => true; b.isAiTab = () => false; });
       const hands = await run('drag', drag);
       check('hands-off mode refuses a drag on the user\'s own tab', /^ERROR: Hands-off mode is on/.test(hands), hands);
+      const handsAll = [];
+      for (const [n, i] of acts.slice(1)) { const r = await run(n, i); if (!/^ERROR: Hands-off mode is on/.test(r)) handsAll.push(`${n}: ${r.slice(0, 120)}`); }
+      check('...and every other acting tool too', !handsAll.length, handsAll.join(' | '));
       await app.evaluate(() => { const b = global.__agent.browser; b.handsOff = global.__benchKeep.handsOff; b.isAiTab = global.__benchKeep.isAiTab; });
       await new Promise((r) => setTimeout(r, 300));
       check('...and the list was not reordered by either', !(site.records.get('sortable') || {}).order, JSON.stringify(site.records.get('sortable') || {}));

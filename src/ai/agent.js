@@ -9303,9 +9303,19 @@ ${same}
       case 'desktop': return this.desktopTool(input); // [desktop apps]
       case 'word': return this.wordTool(input); // [word]
       case 'wait': {
-        const until = Date.now() + Math.min(Math.max(input.seconds, 1), 10) * 1000;
-        while (Date.now() < until && !this.signalAborted()) await sleep(Math.min(250, until - Date.now()));
-        return 'Done waiting.';
+        const started = Date.now();
+        const until = started + Math.min(Math.max(input.seconds, 1), 10) * 1000;
+        // [browser control] A page that shows it is loading (a busy marker, a spinner, "Loading…"): the wait ends when it stops, not at the
+        // full time, and says how long it took. A page that shows nothing of the kind waits the time asked.
+        let wc = null;
+        try { wc = this.taskTab()?.webContents || null; } catch { /* no tab */ }
+        const busyNow = async () => (wc && !wc.isDestroyed() ? Boolean((await runScript(wc, scripts.changeWatch, 1000).catch(() => null))?.busy) : false);
+        const wasBusy = await busyNow();
+        while (Date.now() < until && !this.signalAborted()) {
+          await sleep(Math.min(250, until - Date.now()));
+          if (wasBusy && !(await busyNow())) return `The page finished loading after ${((Date.now() - started) / 1000).toFixed(1)} s (wait_for the text you need does this by itself next time).`;
+        }
+        return wasBusy ? 'Done waiting; the page still shows it is loading.' : 'Done waiting.';
       }
       default:
         throw new Error(`Unknown tool: ${name}`);

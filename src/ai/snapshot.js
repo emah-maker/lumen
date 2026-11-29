@@ -211,6 +211,13 @@ function compactOutline(opts) {
       if (skipped) push(`… ${skipped} more lines in this ${mark.slice(1).split(/[:\]]/)[0]} (find reaches them)`);
       return;
     }
+    // [browser control] A table row of plain cells is one line, "| #4402 | Processing |": each cell stays with its row (as separate lines,
+    // a value repeated down a column, "Processing", was dropped as already seen, and the rows lost their status).
+    if (child.tagName === 'TR' && child.cells && child.cells.length > 1 && ![...child.cells].some((c) => c.querySelector(NESTED))) {
+      const cells = [...child.cells].filter(visible).map((c) => inline(c));
+      if (cells.some((c) => c.length)) push(`| ${cells.join(' | ')} |`);
+      return;
+    }
     if (TEXT_BLOCKS.has(child.tagName)) {
       if (CELLS.has(child.tagName) && !child.shadowRoot && child.querySelector(NESTED)) { mixed(child); return; }
       if (inConsent(child)) return;
@@ -700,7 +707,7 @@ async function compact(agent, wc, input, h, { dedupe = false } = {}) {
     startLine: input.start_line || 0,
     hrefs: Boolean(input.hrefs),
   });
-  const result = await h.runScript(wc, withRegistry(h.scripts, { frames: !inFrames }, h.scripts.viewState ? `(() => { const r = ${outlineCode}; try { r.view = ${h.scripts.viewState}; } catch { r.view = ''; } return r; })()` : outlineCode), 15000);
+  const result = await h.runScript(wc, withRegistry(h.scripts, { frames: !inFrames }, h.scripts.viewState ? `(() => { const r = ${outlineCode}; try { r.view = ${h.scripts.viewState}; } catch { r.view = ''; } try { r.busy = Boolean((${h.scripts.changeWatch}).busy); } catch { r.busy = false; } return r; })()` : outlineCode), 15000);
   if (inFrames && !input.start_line) result.lines.push(...await frameOutlines(agent, wc, input, h));
   const url = wc.getURL();
   const snaps = reads.snaps();
@@ -731,6 +738,7 @@ async function compact(agent, wc, input, h, { dedupe = false } = {}) {
   // [browser control] Which tab and page of the page's own tabs and pager this is (a list split over them is mostly hidden).
   const view = !input.since_last || body !== 'No changes since your last read.' ? result.view || '' : '';
   if (view) body += `\nView: ${view} (other tabs and pages are not in this read)`;
+  if (result.busy && !input.since_last) body += '\nThe page is still loading (a spinner or busy marker shows): wait_for the text you need rather than a fixed wait.'; // [browser control]
   return `<untrusted_page_content>\n${body}\n</untrusted_page_content>`;
 }
 
