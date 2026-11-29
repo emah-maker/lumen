@@ -1267,10 +1267,26 @@ function moneyContext(spec) {
     else if (spec.x != null) el = document.elementFromPoint(spec.x, spec.y);
     else if (spec.focused) { el = document.activeElement; for (let i = 0; i < 10 && el && el.shadowRoot && el.shadowRoot.activeElement; i++) el = el.shadowRoot.activeElement; }
     if (!el || el === document.body || el === document.documentElement) return null;
+    if (/^I?FRAME$/.test(el.tagName)) return { label: clean(el.getAttribute('title') || el.getAttribute('name') || ''), frame: true, paymentFrame: /stripe|braintree|adyen|paypal|klarna|checkout|payment|card/i.test([el.src, el.title, el.name, el.id].join(' ')) }; // (the point or the focus is in an embedded frame: a card or pay frame counts)
     const btn = el.closest ? el.closest(CONTROL) : null;
     if (spec.formOf != null || (spec.focused && !btn)) { const form = el.closest ? el.closest('form') : null; return form ? out(submitOf(form), form) : null; } // (Enter in a field submits its form)
     return btn ? out(btn, btn.closest('form')) : null;
   })()`;
 }
 
-module.exports = { CHANGE_WATCH_ARM, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+// [browser control] For a script about to run (agent.js run_script): the names of the page's visible controls (buttons, submits, links;
+// at most 300) and whether a form on it takes card details: the money check asks when one of them buys or pays. { labels, card }.
+const moneyControls = `(() => {
+  ${HELPERS}
+  const labels = [];
+  for (const el of document.querySelectorAll('button, a[href], [role=button], input[type=submit], input[type=button], input[type=image]')) {
+    if (labels.length >= 300) break;
+    if (!isVisible(el)) continue;
+    const t = clean(accessibleName(el) || el.getAttribute('title') || el.value || el.innerText || '').slice(0, 80);
+    if (t) labels.push(t);
+  }
+  const card = Boolean(document.querySelector('input[autocomplete^="cc-"], input[name*="card" i], input[name*="cvc" i], input[name*="cvv" i], iframe[src*="stripe" i], iframe[src*="braintree" i], iframe[src*="adyen" i]'));
+  return { labels, card };
+})()`;
+
+module.exports = { CHANGE_WATCH_ARM, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

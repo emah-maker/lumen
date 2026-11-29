@@ -107,6 +107,43 @@ async function gateUnits() {
   err = null;
   try { await agent.moneyGate(tab.webContents, input, { label: 'Continue', card: true, submits: true }, 'submit'); } catch (e) { err = e; }
   check('gate: a card form sent by its plain "Continue" asks, saying it takes card details', agent.asked.length === 1 && /card details/.test(agent.asked[0].args) && err, JSON.stringify(agent.asked));
+
+  // Round 4: a dialog accepted, a script on a buying page, a payment frame, and a page that could not say what would be pressed.
+  agent = make();
+  input = { accept: true };
+  await agent.ensureAllowed('handle_dialog', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Place your order for $12.00?', price: true }, 'dialog'); } catch (e) { err = e; }
+  check('gate: accepting a "Place your order?" dialog asks, naming the dialog', agent.asked.length === 1 && /accept the dialog “Place your order/.test(agent.asked[0].title) && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { accept: true };
+  await agent.ensureAllowed('handle_dialog', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  await agent.moneyGate(tab.webContents, input, { label: 'Delete this draft?' }, 'dialog');
+  check('gate: a dialog that buys nothing asks nothing', agent.asked.length === 0, JSON.stringify(agent.asked));
+  agent = make();
+  input = { code: "document.querySelector('#po').click()" };
+  await agent.ensureAllowed('run_script', () => {}, new AbortController().signal, { hosts: new Set(['shop.test', 'script:shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Place order', card: false, submits: true }, 'script'); } catch (e) { err = e; }
+  check('gate: a script that can click, on a page with "Place order", asks', agent.asked.length === 1 && /run a script that can click or send on a page with “Place order”/.test(agent.asked[0].title) && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { x: 5, y: 5 };
+  await agent.ensureAllowed('click_at', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Secure card payment', frame: true, paymentFrame: true }); } catch (e) { err = e; }
+  check('gate: a click into a payment frame asks', agent.asked.length === 1 && /payment frame/.test(agent.asked[0].args) && err, JSON.stringify(agent.asked));
+  const checkout = { getURL: () => 'https://shop.test/checkout/review', isDestroyed: () => false };
+  agent = make();
+  input = { key: 'Enter' };
+  await agent.ensureAllowed('press_key', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(checkout, input, null, 'key'); } catch (e) { err = e; }
+  check('gate: on a checkout page, a key whose target the page could not name asks (it does not fail open)', agent.asked.length === 1 && /checkout page/.test(agent.asked[0].args) && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { key: 'Enter' };
+  await agent.ensureAllowed('press_key', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  await agent.moneyGate({ getURL: () => 'https://shop.test/products/mug', isDestroyed: () => false }, input, null, 'key');
+  check('gate: the same on an ordinary page asks nothing', agent.asked.length === 0, JSON.stringify(agent.asked));
 }
 
 async function agentDownloadUnits() {
