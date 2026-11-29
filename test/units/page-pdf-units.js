@@ -180,13 +180,13 @@ const fakeWc = (over = {}) => {
     const { cliSystemPrompt } = require('../../src/ai/agent');
     check('CLI engines: Grok Build is told the tool by name', /save_pdf\(/.test(cliSystemPrompt({ model: 'grokbuild:default', adhdMode: true }, 'grokbuild')));
     // The room it takes: options a description already names are left out of the slim listing only, never out of what a call may use.
-    const named = { generate_image: { svg: '<svg/>', url: 'https://a.test/x.png' }, read_urls: { as_user: true }, run_macro: { list: true }, switch_tab: { show: true, keep: true }, fill_form: { submit: true }, navigate: { read: true } };
+    const named = { generate_image: { svg: '<svg/>', url: 'https://a.test/x.png' }, click: { observe: true }, run_macro: { list: true }, switch_tab: { show: true, keep: true }, fill_form: { submit: true }, navigate: { read: true } };
     for (const [tool, opts] of Object.entries(named)) {
       const slim = EXTERNAL_TOOLS.find((t) => t.name === tool);
       const desc = slim?.description || '';
       const gone = Object.keys(opts).every((k) => !slim.input_schema.properties[k]);
       const said = Object.keys(opts).every((k) => desc.includes(k) || (tool === 'switch_tab' && /show\/keep as open_tab/.test(desc)));
-      const required = Object.fromEntries((slim.input_schema.required || []).map((k) => [k, k === 'fields' ? [] : k === 'urls' ? ['https://a.test/'] : k === 'tab_id' ? 1 : 'x']));
+      const required = Object.fromEntries((slim.input_schema.required || []).map((k) => [k, k === 'fields' ? [] : k === 'urls' ? ['https://a.test/'] : k === 'tab_id' ? 1 : 'x']).concat(tool === 'click' ? [['text', 'More']] : [])); // (click needs element_id or text)
       const accepted = validateInput(tool, { ...required, ...opts }) === null;
       const key = Object.keys(opts)[0];
       const typed = validateInput(tool, { ...required, [key]: typeof opts[key] === 'boolean' ? 'yes' : 5 }) !== null;

@@ -752,13 +752,13 @@ function slimProp(prop) {
   if (prop.type === 'array' && prop.items) out.items = { type: prop.items.type }; // some providers (Gemini) refuse an array without items
   return out;
 }
-// Options a tool's own description already names ("as_user:true", "svg: ...", "show/keep as open_tab"): left out of the slim listing like RARE_ARGS,
+// Options a tool's own description already names ("observe:true", "svg: ...", "show/keep as open_tab"): left out of the slim listing like RARE_ARGS,
 // still accepted and type-checked (TOOL_SCHEMAS). Per tool, so another tool's option of the same name stays listed (read_pdf's pages). This is
 // the room save_pdf takes in the outside agents' listing ([save as pdf]): no tool lost an option, only the second mention of it.
 const RARE_FOR = {
   save_pdf: new Set(['tab_id', 'landscape', 'paper', 'pages', 'background']),
   generate_image: new Set(['svg', 'url']),
-  read_urls: new Set(['as_user']),
+  click: new Set(['observe']), // (only click's own description names it; type_text, press_key and click_at keep it listed)
   run_macro: new Set(['list']),
   switch_tab: new Set(['show', 'keep']),
   fill_form: new Set(['submit']),
