@@ -106,6 +106,20 @@ async function run(wc, frame, script, timeoutMs = 10000, { userGesture = false }
   return within(exec(), timeoutMs, 'The embedded frame did not respond. Try again.');
 }
 
+// [browser control] upload_file into a frame: sets `paths` on the file field marked data-lumen-upload=<token> (page-scripts.js uploadProbe or
+// fileFieldMark), through that frame's own session (DOM.setFileInputFiles, as agent.js setFilesOnMarked does in the main frame).
+async function setFiles(wc, frame, token, paths) {
+  const contextId = await worldIn(wc, frame.id, frame.sessionId);
+  const out = await send(wc, 'Runtime.evaluate', { expression: `document.querySelector('[data-lumen-upload="${String(token).replace(/[^0-9a-f]/gi, '')}"]')`, contextId, returnByValue: false, silent: true }, frame.sessionId);
+  const objectId = out?.result?.objectId;
+  if (!objectId) throw new Error('The file field could not be found again; the frame may have changed. Read the page and try again.');
+  try {
+    await send(wc, 'DOM.setFileInputFiles', { files: paths, objectId }, frame.sessionId);
+  } finally {
+    send(wc, 'Runtime.releaseObject', { objectId }, frame.sessionId).catch(() => {});
+  }
+}
+
 // Where a frame's element (<iframe>) is in its parent's viewport, and whether it is shown.
 function ownerBox() {
   const r = this.getBoundingClientRect();
@@ -243,5 +257,5 @@ const FOCUS_IN_FRAME = "Boolean(document.activeElement && /^I?FRAME$/.test(docum
 
 module.exports = {
   WORLD, ID_BASE, MAX_FRAMES, MIN_SIZE, FRAME_CHARS, FRAMES_CHARS,
-  track, available, encodeId, decodeId, siteOf, labelOf, defang, compose, list, find, run, each, readTexts, mouseClick, mouseMove, insertText, pressKey, FOCUS_IN_FRAME,
+  track, available, encodeId, decodeId, siteOf, labelOf, defang, compose, list, find, run, each, setFiles, readTexts, mouseClick, mouseMove, insertText, pressKey, FOCUS_IN_FRAME,
 };

@@ -277,7 +277,7 @@ Move the mouse over an element by its id from read_page, e.g. to open a hover me
 
 ### `upload_file`
 
-Put a file into a page's file upload: `element_id` is the file input, its label or button, or a drop zone (from `read_page` or `find`). Leave it out to use any file field in the page (hidden ones too), or pass `open`, the visible texts of buttons and menu items to click in order, such as `["New", "File upload"]` on Google Drive: the page's file chooser is intercepted and answered, so no dialog shows. Up to 25 files per call. If the page has no field and no chooser opens, the files are dropped on the page's main area instead. `files` are refs of files the user attached to the chat (listed in the message as `<attached_files>`). `paths` are files on this computer (`~/Desktop/photo.png`, an absolute path or a `file://` address), accepted only while Settings → AI → "Let the AI use files on this computer" is on; Lumen's own profile, credentials folders (`~/.ssh`, `~/.aws`, keychains, ...) and `.env`/key files are always refused. Leave both out and the user is asked to choose a file with the OS picker. The first upload to a site in a chat shows a card naming the files (unless Auto-allow or Bypass is on). It does not submit the form. See [Uploading files for you](uploading-files.md).
+Put a file into a page's file upload: `element_id` is the file input, its label or button, or a drop zone (from `read_page` or `find`). Leave it out to use any file field in the page (hidden ones too; when the page itself has none, the one file field of an embedded frame, such as an application form in an iframe), or pass `open`, the visible texts of buttons and menu items to click in order, such as `["New", "File upload"]` on Google Drive: the page's file chooser is intercepted and answered, so no dialog shows. Up to 25 files per call. If the page has no field and no chooser opens, the files are dropped on the page's main area instead. `files` are refs of files the user attached to the chat (listed in the message as `<attached_files>`). `paths` are files on this computer (`~/Desktop/photo.png`, an absolute path or a `file://` address), accepted only while Settings → AI → "Let the AI use files on this computer" is on; Lumen's own profile, credentials folders (`~/.ssh`, `~/.aws`, keychains, ...) and `.env`/key files are always refused. Leave both out and the user is asked to choose a file with the OS picker. The first upload to a site in a chat shows a card naming the files (unless Auto-allow or Bypass is on). It does not submit the form. See [Uploading files for you](uploading-files.md).
 
 | Parameter | Type | Required |
 |---|---|---|
@@ -356,13 +356,14 @@ Take tabs out of their groups. Empty groups disappear.
 
 ### `scroll`
 
-Scroll the active tab up or down by a number of screens. When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page. At the bottom of a page that loads more as it is reached (a feed), it waits up to 1.2 s for more and says `loadedMore` (or `atBottom` with nothing more).
+Scroll the active tab up or down by a number of screens. `until` keeps scrolling down (a feed loading more as it goes) until that text is on the page, at most 15 screens, then brings it to the middle of the view and says whether it was found (`until: { found, screens }`). When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page. At the bottom of a page that loads more as it is reached (a feed), it waits up to 1.2 s for more and says `loadedMore` (or `atBottom` with nothing more).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `direction` | `up`, `down` | yes |  |
 | `screens` | number |  | Default 1. |
 | `page` | integer |  | PDF viewer only: go to this page. |
+| `until` | string |  | Scroll down until this text is on the page (at most 15 screens). |
 
 ### `go_back`
 
@@ -403,7 +404,7 @@ Wait for a page to finish updating.
 
 ### `find`
 
-Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. A snippet with no control in it (a list item, a card, a column heading) gets an [id] of its own, so `drag`, `hover` and `click` can name it. Much cheaper than reading the whole page; use it to locate a field, button, or fact.
+Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. A snippet with no control in it (a list item, a card, a column heading) gets an [id] of its own, so `drag`, `hover` and `click` can name it. Much cheaper than reading the whole page; use it to locate a field, button, or fact. With a dropdown list open that draws only the options in view (a virtualized list of thousands), the list is searched as `click` does and the option comes back, scrolled into view, with its id. A miss says which tab and page of a split list this is, and, when more of the page is below, to scroll with `until`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

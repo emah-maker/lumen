@@ -139,6 +139,9 @@ const TASKS = [
   { id: 'upload', area: 'file upload', title: 'Attach a file through a hidden file input behind a styled label',
     async run(t) { await t.go('upload'); await t.call('upload_file', { paths: [t.file] }); },
     check: (r, t) => r.file === `${path.basename(t.file)}:${fs.statSync(t.file).size}` || `file=${r.file}` },
+  { id: 'frame-upload', area: 'file upload', title: 'Attach a file to a file field inside a cross-origin iframe (no id given: the frame\'s one file field)',
+    async run(t) { await t.go('frame-upload'); await t.call('upload_file', { paths: [t.file] }); },
+    check: (r, t) => r.file === `${path.basename(t.file)}:${fs.statSync(t.file).size}` || `file=${r.file}` },
   { id: 'modal', area: 'modals', title: 'Open a modal dialog, edit a field in it, save',
     async run(t) { await t.go('modal'); await t.call('click', { text: 'Edit profile' }); await t.call('fill_form', { fields: [{ label: 'Display name', value: 'Ada L.' }] }); await t.call('click', { text: 'Save changes' }); },
     check: (r) => r.name === 'Ada L.' || `name=${r.name}` },
@@ -179,11 +182,13 @@ const TASKS = [
   { id: 'infinite', area: 'infinite scroll', title: 'Find and like post 37 in a feed that loads 10 posts per scroll',
     async run(t) {
       await t.go('infinite');
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 3; i++) { // (a miss says to scroll with until: one call loads the feed down to the post)
         const f = await t.call('find', { query: 'Like post 37' });
         const id = refIn(f.text, /Like post 37\b/);
         if (id != null) { await t.call('click', { element_id: id }); return; }
-        await t.call('scroll', { direction: 'down', screens: 3 });
+        if (!/until/.test(f.text)) throw new Error(`the miss did not say to scroll with until: ${f.text}`);
+        const s = await t.call('scroll', { direction: 'down', until: 'Like post 37' });
+        if (!/"found":true/.test(s.text)) throw new Error(`scroll until did not find it: ${s.text}`);
       }
     },
     check: (r) => r.liked === '37' || `liked=${r.liked}` },
@@ -533,8 +538,11 @@ async function prepare(app, ui, { downloads }) {
     const own = Object.prototype.hasOwnProperty.call(proto, 'askApproval') ? proto : Object.getPrototypeOf(proto);
     const real = own.askApproval;
     global.__benchMoneyAsks = [];
+    global.__benchSendAsks = [];
     own.askApproval = function (host, emit, signal, opts = {}) {
       if (opts.action === 'tool' && /only if you asked for this purchase/.test(opts.args || '')) { global.__benchMoneyAsks.push(opts.title); return Promise.resolve(false); }
+      // A "sends or submits" card (agent.js sendGate): yes, as the user who set each task asked for its send; each one is counted.
+      if (opts.action === 'tool' && /only if you asked for it to be sent/.test(opts.args || '')) { global.__benchSendAsks.push(opts.title); return Promise.resolve(true); }
       return real.call(this, host, emit, signal, opts);
     };
   });

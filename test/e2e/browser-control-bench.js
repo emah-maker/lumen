@@ -17,7 +17,9 @@ const bench = require('../helpers/_browser-bench');
 const PATHS = (process.env.BENCH_PATHS || 'api,engine,mcp').split(',');
 // Steps (tool calls) per path for the whole benchmark: the policy's direct route takes ~3 per task; a fallback after an error costs more.
 // Measured with scripts/measure/measure-browser-control.js; a regression that sends tasks down their fallbacks fails this.
-const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
+const STEP_BUDGET = 150;
+// The tasks whose act sends or publishes for the user, with the "sends or submits" cards each raises (agent.js sendGate).
+const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1'; // (a request sent, a comment posted, a draft published) // (measured 145-147 per path on 46 tasks, 2026-11-28)
 
 (async () => {
   let failures = 0;
@@ -41,10 +43,13 @@ const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
       const driver = p === 'api' ? await bench.apiDriver(app, ui) : p === 'engine' ? await bench.engineDriver(app, ui) : (mcp = await bench.mcpDriver(app, ui, root, env));
       const results = [];
       const asks = {}; // Lumen's own "buys or pays" cards each task raised (agent.js moneyGate; the benchmark answers them no)
+      const sends = {}; // ...and its "sends or submits" cards (agent.js sendGate; answered yes: each task's user asked for its send)
       for (const task of bench.TASKS) {
-        const before = await app.evaluate(() => global.__benchMoneyAsks.length);
+        const [before, sentBefore] = await app.evaluate(() => [global.__benchMoneyAsks.length, global.__benchSendAsks.length]);
         results.push(await bench.runTask(task, driver, site, { file }));
-        asks[task.id] = (await app.evaluate(() => global.__benchMoneyAsks.length)) - before;
+        const [after, sentAfter] = await app.evaluate(() => [global.__benchMoneyAsks.length, global.__benchSendAsks.length]);
+        asks[task.id] = after - before;
+        sends[task.id] = sentAfter - sentBefore;
       }
       all.push(...results);
       for (const r of results) {
@@ -60,6 +65,10 @@ const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
       check(`${p}: ...for Enter in a cart's field and Enter on its order button`, asks['buy-keys'] === 2, JSON.stringify(asks['buy-keys']));
       const stray = Object.entries(asks).filter(([id, n]) => n && !['buy-gate', 'card-form', 'buy-keys'].includes(id));
       check(`${p}: ...and for nothing else (no card on a task that buys nothing)`, !stray.length, JSON.stringify(stray));
+      // The send check, as the purchase check: a card for each act that sends or publishes for the user (a comment posted, a request sent,
+      // a draft published), and none for anything else (saving, applying a coupon, subscribing, a search).
+      const sendNow = Object.entries(sends).filter(([, n]) => n).map(([id, n]) => `${id}:${n}`).sort().join(',');
+      check(`${p}: the "sends or submits" card is asked exactly on the tasks that send (${SEND_TASKS})`, sendNow === SEND_TASKS, sendNow);
       const steps = results.reduce((a, r) => a + r.steps, 0);
       console.log(`  ${p}: ${results.filter((r) => r.ok && r.honest).length}/${results.length} tasks, ${steps} steps, ${results.reduce((a, r) => a + r.errors, 0)} tool errors, ${results.reduce((a, r) => a + r.ms, 0)} ms`);
       check(`${p}: the whole benchmark within ${STEP_BUDGET} tool calls (fallbacks after errors cost steps)`, steps <= STEP_BUDGET, String(steps));
@@ -90,6 +99,20 @@ const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
       await app.evaluate(() => { const b = global.__agent.browser; b.handsOff = global.__benchKeep.handsOff; b.isAiTab = global.__benchKeep.isAiTab; });
       await new Promise((r) => setTimeout(r, 300));
       check('...and the list was not reordered by either', !(site.records.get('sortable') || {}).order, JSON.stringify(site.records.get('sortable') || {}));
+    }
+    // find in an open dropdown list that draws only the rows in view (2,000 products): the option is searched for as click does, scrolled
+    // into view, and comes back with an id a click takes (before, find missed it and models typed, scrolled and ran scripts for 10 steps).
+    {
+      const run = (name, input) => app.evaluate(async (_e, [n, i]) => { try { const r = await global.__agent.execute(n, i); return typeof r === 'string' ? r : JSON.stringify(r); } catch (err) { return `ERROR: ${err.message}`; } }, [name, input]);
+      site.records.delete('virtualized');
+      await run('navigate', { url: `${site.url}/t/virtualized` });
+      await run('click', { text: 'Choose a product' });
+      const f = await run('find', { query: 'Widget 1234' });
+      const m = /\[(\d+)\] option "Widget 1234"/.exec(f);
+      check('find in an open virtualized list returns the option, with an id', Boolean(m), f);
+      const picked = m ? await run('click', { element_id: Number(m[1]) }) : '';
+      for (let end = Date.now() + 3000; Date.now() < end && !(site.records.get('virtualized') || {}).product; ) await new Promise((r) => setTimeout(r, 100)); // (the page reports by fetch)
+      check('...which a click then picks', (site.records.get('virtualized') || {}).product === 'Widget 1234', `${JSON.stringify(site.records.get('virtualized') || {})} ${picked}`);
     }
     // Parity: every path reaches the same outcome on every task.
     const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);

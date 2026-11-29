@@ -945,9 +945,24 @@ ${json.length > 20000 ? `${json.slice(0, 20000)}
         for (const m of value?.matches || []) if (r.matches.length < max) r.matches.push(`${frames.defang(m)} (in ${frames.labelOf(frame, value.title)})`);
       }
     }
-    if (!r.matches.length) { // [browser control] a list split over tabs and pages: what this view is, so "not here" is not "not there"
-      const view = await h.runScript(wc, h.scripts.viewState, 1500).catch(() => '');
-      return `No matches for "${input.query}" on ${r.url}.${view ? ` This view only: ${view} Look on the other tabs and pages before saying it is not there.` : ''}`;
+    if (!r.matches.length) {
+      // [browser control] An open dropdown list that draws only the options in view (2,000 products, 8 rows drawn): searched as click does
+      // (select-boxes.js), and the option it finds, scrolled into view, is the match. Then: a list split over tabs and pages (what this view
+      // is, so "not here" is not "not there"), and more of the page below (a feed that loads more as it scrolls: scroll until).
+      const sb = require('./select-boxes');
+      const box = await h.runScript(wc, sb.OPEN_BOX, 1500).catch(() => null);
+      if (box) {
+        let found = await sb.searchList(agent, wc, box, String(input.query || ''), { scroll: true, waitMs: 1000 }).catch(() => null);
+        if (found?.match) { // (the list draws its rows again once its scroll event comes: the option's id is read again from the rows it drew)
+          await new Promise((r) => setTimeout(r, 200));
+          const now = await sb.searchList(agent, wc, box, String(input.query || ''), { scroll: false, waitMs: 300 }).catch(() => null);
+          if (now?.match) found = now;
+        }
+        if (found?.match) return `<untrusted_page_content>\n[${found.match.id}] option "${String(found.match.text).slice(0, 80)}" (in the open list, scrolled into view)\n</untrusted_page_content>`;
+      }
+      const where = await h.runScript(wc, `(() => { const view = ${h.scripts.viewState}; const se = document.scrollingElement || document.documentElement; return { view, below: se.scrollHeight - scrollY - innerHeight > 200 }; })()`, 1500).catch(() => null);
+      const view = where?.view || '';
+      return `No matches for "${input.query}" on ${r.url}.${view ? ` This view only: ${view} Look on the other tabs and pages before saying it is not there.` : ''}${where?.below ? ` More of the page is below: scroll with until: "${String(input.query || '').slice(0, 60)}" scrolls (and loads more) until it shows.` : ''}`;
     }
     return `<untrusted_page_content>\n${r.matches.join('\n')}\n</untrusted_page_content>`;
   }

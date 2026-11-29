@@ -44,15 +44,19 @@ const WAIT_MS = 1500; // the test's stand-in for the client's limit (50 s for an
     check('outside agents: the waiting result comes before a 60 s client limit', cfg.outside > 0 && cfg.outside < 60000, JSON.stringify(cfg));
 
     await app.evaluate((_e, ms) => { global.__mcpSharedWindow = true; global.__approvalWaitMs = ms; }, WAIT_MS);
-    const load = (url) => app.evaluate(async (_e, u) => { const tab = global.__agent.browser.activeTab(); await tab.webContents.loadURL(u).catch(() => {}); }, url);
+    // One tab for the whole test, put in front before each step (the shared window's calls act on the tab in front, and a tab Lumen opens
+    // itself after start, such as a new-tab page, must not take them).
+    const tabId = await app.evaluate(() => global.__agent.browser.activeTab().id);
+    const front = () => app.evaluate((_e, id) => { if (global.__agent.browser.activeTab()?.id !== id) global.__agent.browser.switchTab(id); }, tabId);
+    const load = async (url) => { await front(); await app.evaluate(async (_e, u) => { await global.__agent.execute('navigate', { url: u }).catch(() => {}); }, url); }; // (Lumen's own navigate: a loadURL from the new-tab page can be cut short by it)
     // One call from an outside agent (session `key`; each key is its own session, so its own approvals). -> { ms, isError, text }
-    const call = (key, name, args) => app.evaluate(async (_e, [k, n, a]) => {
+    const call = async (key, name, args) => { await front(); return app.evaluate(async (_e, [k, n, a]) => {
       global.__awSessions ||= {};
       const s = (global.__awSessions[k] ||= { approvedHosts: new Set(), clientName: 'Wait Check', controller: new AbortController() });
       const t0 = Date.now();
       const r = await global.__mcpCallTool(n, a, s);
       return { ms: Date.now() - t0, isError: Boolean(r.isError), text: (r.content || []).map((c) => c.text || '').join('\n') };
-    }, [key, name, args]);
+    }, [key, name, args]); };
     const cards = () => app.evaluate(() => [...global.__agent.pendingApprovals.keys()]);
     const answer = (ok) => app.evaluate((_e, v) => { for (const id of [...global.__agent.pendingApprovals.keys()]) global.__agent.resolveApproval(id, v); }, ok);
     const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await fn()) return true; return false; };
