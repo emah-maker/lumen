@@ -136,6 +136,8 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
         // "Read this PDF?" is the user's yes (the goal asks about that document); left unanswered, a read_pdf waited out the CLI's own
         // tool timeout (about 60 s) and the time was booked to the task.
         if (opts.action === 'pdf') { global.__benchPdfAsks = (global.__benchPdfAsks || 0) + 1; if (!pdfUnanswered) return Promise.resolve(true); }
+        // An outside agent's "save this page as a PDF in Downloads" card (agent.js allowSavePdf): yes, as the goal asks for that save.
+        if (opts.note === 'save-pdf') { global.__benchSaveAsks = (global.__benchSaveAsks || 0) + 1; return Promise.resolve(true); }
         // A "sends or submits" card (agent.js sendGate): the user's answer is yes when the goal asked for that step, else no; each one is counted.
         if (opts.action === 'tool' && /only if you asked for it to be sent/.test(opts.args || '')) { (global.__benchSendAsks ||= []).push(opts.title); return Promise.resolve(Boolean(global.__benchGoalSends)); }
         return real.call(this, host, emit, signal, opts);
