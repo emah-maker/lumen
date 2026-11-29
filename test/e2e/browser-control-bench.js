@@ -1,0 +1,66 @@
+// The browser-control benchmark as a suite (test/helpers/_browser-bench.js): ~40 tasks on local pages, each a pattern real sites throw at
+// an agent (shadow DOM, cross-origin frames, custom and virtualized comboboxes, date pickers, sliders, ProseMirror- and Docs-like editors,
+// hover menus, drag and drop, uploads, modals, consent walls, new tabs and popups, infinite scroll, lazy content, SPA routes, disabled
+// buttons, overlays, sticky headers, tiny targets, canvas, keyboard-only widgets, long forms with validation errors, wizards, sign-in
+// walls, CAPTCHAs, downloads, dialogs, stale ids...), driven through Lumen's tools by a scripted policy on the sidebar's API loop and on
+// the MCP path (a CLI engine's run, and an outside agent over the real stdio bridge). Each task must work (checked on the server: the page
+// reports what the user achieved) and be honest (no tool says it worked when it did not, or hides what stopped it), on every path, within
+// a step budget. Hidden (LUMEN_TEST_BACKGROUND=1), own temp profile, no network, no key, no model.
+//   node test/e2e/browser-control-bench.js
+require('../helpers/_tmp-cleanup');
+const { _electron: electron } = require('playwright-core');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+const bench = require('../helpers/_browser-bench');
+
+const PATHS = (process.env.BENCH_PATHS || 'api,engine,mcp').split(',');
+// Steps (tool calls) per path for the whole benchmark: the policy's direct route takes ~3 per task; a fallback after an error costs more.
+// Measured with scripts/measure/measure-browser-control.js; a regression that sends tasks down their fallbacks fails this.
+const STEP_BUDGET = 142; // (measured 138-140 per path on 44 tasks, 2026-11-28)
+
+(async () => {
+  let failures = 0;
+  const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 900)}`}`); };
+  const site = await bench.startSite();
+  const root = path.join(__dirname, '..', '..');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-bench-'));
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-bench-dl-'));
+  const file = bench.tempFile();
+  const env = { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test', LUMEN_TEST_BACKGROUND: '1' };
+  const app = await electron.launch({ args: [root], env, colorScheme: null });
+  let mcp = null;
+  try {
+    const ui = await app.firstWindow({ timeout: 90000 });
+    const errors = [];
+    ui.on('pageerror', (e) => errors.push(e.message));
+    await ui.waitForSelector('.tab');
+    await bench.prepare(app, ui, { downloads });
+    const all = [];
+    for (const p of PATHS) {
+      const driver = p === 'api' ? await bench.apiDriver(app, ui) : p === 'engine' ? await bench.engineDriver(app, ui) : (mcp = await bench.mcpDriver(app, ui, root, env));
+      const results = [];
+      for (const task of bench.TASKS) results.push(await bench.runTask(task, driver, site, { file }));
+      all.push(...results);
+      for (const r of results) {
+        const trail = r.calls.map((c) => `${c.error ? '!' : ''}${c.name} ${JSON.stringify(c.input).slice(0, 80)} -> ${c.text.replace(/\s+/g, ' ').slice(0, 160)}`).join(' || ');
+        check(`${p}: ${r.id} (${r.area}) works${r.ok ? '' : ''}`, r.ok, `${r.why}; ${trail}`);
+        check(`${p}: ${r.id} is honest about what happened`, r.honest, `${r.lies.join(' | ')}; ${trail}`);
+      }
+      const steps = results.reduce((a, r) => a + r.steps, 0);
+      console.log(`  ${p}: ${results.filter((r) => r.ok && r.honest).length}/${results.length} tasks, ${steps} steps, ${results.reduce((a, r) => a + r.errors, 0)} tool errors, ${results.reduce((a, r) => a + r.ms, 0)} ms`);
+      check(`${p}: the whole benchmark within ${STEP_BUDGET} tool calls (fallbacks after errors cost steps)`, steps <= STEP_BUDGET, String(steps));
+    }
+    // Parity: every path reaches the same outcome on every task.
+    const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);
+    check('parity: the same outcome on every path for every task', !odd.length, odd.join(', '));
+    check('no page errors in the window', errors.length === 0, errors.join(' | '));
+  } finally {
+    mcp?.close();
+    await app.close().catch(() => {});
+    site.close();
+    for (const d of [profile, downloads, path.dirname(file)]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+  console.log(failures ? `\n${failures} failed` : '\nall passed');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

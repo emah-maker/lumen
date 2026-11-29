@@ -17,6 +17,7 @@ const PAGES = {
   connectors: { title: 'Connectors', file: 'docs/connectors.md' },
   'github-signin': { title: 'Sign in with GitHub', file: 'docs/github-signin.md' },
   'mcp-tools': { title: 'MCP tool reference', file: 'docs/mcp-tools.md' },
+  'browser-control': { title: 'How the AI controls the browser', file: 'docs/browser-control.md' },
   settings: { title: 'Settings reference', file: 'docs/settings.md' },
   humanize: { title: 'Humanize', file: 'docs/humanize.md' },
   'desktop-apps': { title: 'The AI using other apps', file: 'docs/desktop-apps.md' },

@@ -91,6 +91,8 @@ Load a URL in the active tab. The reply is the `Loaded <url> — "<title>"` line
 
 Click by [id] from read_page/find, or by visible text. observe:true (also on click_at, type_text, press_key) returns what changed: no follow-up read.
 
+A target that is not there yet is looked for again while the page is still loading or drawing (up to 3 s, never on a page that has been still). Text in a closed hover menu hovers its trigger first; text on something that is not a control (a hint, a card) is clicked too. A control that is disabled gets a moment to turn on, then the click is refused as disabled. One under a dialog or a layer over the page (a cookie banner, a "Saving…" veil) gets the same moment for it to go; if it stays, the click is refused, naming the dialog and its buttons, because a user could not click there either. A miss lists the closest controls with their ids (with nothing like it: the controls the page has). A click on a control that buys, pays, places an order or donates asks the user first, every time. The result also says when the click changed nothing on the page, when the page now marks fields invalid (with their messages), shows a CAPTCHA, or opened a new tab (one new tab: the work goes on in it, and the result names the tab to go back to).
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `element_id` | integer |  |  |
@@ -99,7 +101,7 @@ Click by [id] from read_page/find, or by visible text. observe:true (also on cli
 
 ### `fill_form`
 
-Fill several fields by label/placeholder (text, select by its option text, date, checkbox "true"/"false", radio option label) in one call. submit:true submits the form (a search or a filter form needs no OK; anything else only if the user approved submitting), and the answer then shows the page it lands on.
+Fill several fields by label/placeholder (text, select by its option text, date, checkbox "true"/"false", radio option label, an ARIA slider's number, a switch) in one call. A label several fields share (billing and shipping "Street") can name its group ("Shipping address Street"); the answer says which one it filled when it had to pick. submit:true submits the form (a search or a filter form needs no OK; anything else only if the user approved submitting), and the answer then shows the page it lands on, or, when the page refused it, "Tried to submit, but the page did not take it" with each field it marks invalid and its message.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -220,7 +222,7 @@ Answer a `confirm` or `prompt` dialog the page opened. A dialog freezes the page
 
 ### `type_text`
 
-Replace an input/textarea/contenteditable value, pick a <select> option by label, or set date/time (e.g. 2026-03-14, 13:30). Use click for checkboxes/radios. press_enter submits.
+Replace an input/textarea/contenteditable value, pick a <select> option by label, or set date/time (e.g. 2026-03-14, 13:30). Use click for checkboxes/radios. press_enter submits. With no `element_id` it types at the caret of the field that has the keyboard focus (an editor that takes keys in a hidden field, like Google Docs; a command palette a key opened). A field that is read-only, disabled or not a text field is refused with the reason, and the field is read back after typing: one the page emptied again is an error, one it reformatted says what it shows now.
 
 | Parameter | Type | Required |
 |---|---|---|
@@ -253,7 +255,7 @@ Click a point in the last screenshot's pixel coordinates (canvas, maps, custom w
 
 ### `hover`
 
-Move the mouse over an element by its id from read_page, e.g. to open a hover menu.
+Move the mouse over an element by its id from read_page, e.g. to open a hover menu. The result lists what came into view (menu items with ids, a tooltip's text) or says nothing new appeared.
 
 | Parameter | Type | Required |
 |---|---|---|
@@ -340,7 +342,7 @@ Take tabs out of their groups. Empty groups disappear.
 
 ### `scroll`
 
-Scroll the active tab up or down by a number of screens. When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page.
+Scroll the active tab up or down by a number of screens. When the window itself cannot scroll (Google Docs and other web apps scroll an inner panel), it moves the largest scrollable panel around the middle of the view and says which. In Lumen's PDF viewer, `page` jumps to that page. At the bottom of a page that loads more as it is reached (a feed), it waits up to 1.2 s for more and says `loadedMore` (or `atBottom` with nothing more).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -387,7 +389,7 @@ Wait for a page to finish updating.
 
 ### `find`
 
-Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. Much cheaper than reading the whole page; use it to locate a field, button, or fact.
+Search the active tab for text: returns matching controls as [id] refs and short text snippets with nearby refs. A snippet with no control in it (a list item, a card, a column heading) gets an [id] of its own, so `drag`, `hover` and `click` can name it. Much cheaper than reading the whole page; use it to locate a field, button, or fact.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

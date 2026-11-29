@@ -205,6 +205,12 @@ const long = (n) => 'lorem ipsum dolor sit amet '.repeat(Math.ceil(n / 27)).slic
     const wall = typeof reading.landedWall === 'function' ? await reading.landedWall(x.requested, x.url, run) : '';
     check('navigate: x.com/home that landed on x.com\'s signed-out front page says it is a sign-in wall in its own answer', /^Page: wall — sign-in/.test(wall), wall);
     check('navigate: …asking for the front page itself, or a page that stayed put, says nothing (and reads nothing)', await reading.landedWall('https://x.com/', x.url, async () => { throw new Error('read'); }) === '' && await reading.landedWall('https://x.com/home', 'https://x.com/home', async () => { throw new Error('read'); }) === '');
+    // [browser control] a redirect to a sign-in form at an address no rule knows: the password field says it
+    const formRun = async (code) => (/type=password/.test(code) ? true : /scriptCount|islandBytes/.test(code) ? {} : { title: 'Sign in', text: 'Sign in to continue. Email Password Sign in', textLen: 40 });
+    const pwWall = await reading.landedWall('https://shop.test/account', 'https://shop.test/auth-login?next=%2Faccount', formRun);
+    check('navigate: sent to a password form under an unknown address is a sign-in wall too, and says the user signs in themselves', /^Page: wall — sign-in required: the user signs in here themselves/.test(pwWall) && !/as_user/.test(pwWall), pwWall);
+    const noPw = await reading.landedWall('https://shop.test/account', 'https://shop.test/welcome', async (code) => (/type=password/.test(code) ? false : { title: 'Welcome', text: 'Hello', textLen: 5 }));
+    check('navigate: …a redirect to a page with no password field is not', noPw === '', noPw);
     const page = { title: x.title, text: x.text, totalTextChars: x.textLen };
     const full = await reading.fullReadExtras(page, run, { requested: x.requested, landed: x.url });
     check('read_page full: the same tab read after navigate reports the sign-in wall (it said ok before: no asked-for address)', /^Page: wall — sign-in/.test(full) && await reading.fullReadExtras(page, run) === '', full);

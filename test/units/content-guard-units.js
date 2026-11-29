@@ -10,7 +10,8 @@ const snapOf = (text, extra = {}) => ({ region: 1, kind: 'field', chars: text.le
 const para = (n, ch = 'a') => `${ch.repeat(n)}`;
 
 // ---- classify
-check('classify: type_text', G.classify('type_text', { text: 'x' }) === 'type');
+check('classify: type_text into a field by id (the whole field is replaced)', G.classify('type_text', { element_id: 3, text: 'x' }) === 'type');
+check('classify: type_text with no id types at the caret of the focused field: only a selection is replaced, as a key press', G.classify('type_text', { text: 'x' }) === 'key');
 check('classify: run_script', G.classify('run_script', { code: '1' }) === 'script');
 check('classify: Delete and Backspace keys', G.classify('press_key', { key: 'Delete' }) === 'key' && G.classify('press_key', { key: 'Backspace' }) === 'key');
 check('classify: cut is a key risk, select-all is only noted', G.classify('press_key', { key: 'x', modifiers: ['control'] }) === 'key' && G.classify('press_key', { key: 'a', modifiers: ['meta'] }) === 'selectall');
