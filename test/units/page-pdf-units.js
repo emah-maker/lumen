@@ -135,7 +135,7 @@ const fakeWc = (over = {}) => {
     agent.askApproval = async (host, emit, signal, card) => { asked.push(card); return asked.length === 1; };
     const gate = { emit: () => {}, signal: new AbortController().signal, who: 'Codex', external: true };
     await agent.allowSavePdf({ tab_id: 9, filename: 'x' }, gate);
-    check('outside agent: asks the user first, naming the agent, the site and Downloads (no Always)', asked.length === 1 && /Codex wants to save .* as a PDF in your Downloads folder/.test(asked[0].title) && asked[0].noAlways === true, JSON.stringify(asked));
+    check('outside agent: asks the user first, naming the agent, the site and Downloads (no Always)', asked.length === 1 && /Codex wants to save .* as a PDF in your Downloads folder/.test(asked[0].title) && asked[0].noAlways === true && asked[0].note === 'save-pdf', JSON.stringify(asked));
     const no = await asyncErrorOf(() => agent.allowSavePdf({ tab_id: 9 }, gate));
     check('outside agent: a no is a refusal', /did not allow saving that PDF/.test(no), no);
     const badName = await asyncErrorOf(() => agent.allowSavePdf({ tab_id: 9, filename: '..\\up' }, gate));

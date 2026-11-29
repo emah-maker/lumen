@@ -8176,7 +8176,7 @@ ${CLI_DESKTOP_RULE}`;
     let page = 'this page';
     try { page = siteOf(this.pdfTabWc(input).getURL()) || page; } catch { /* the call itself says what is wrong */ }
     const title = `${who} wants to save ${page} as a PDF in your Downloads folder`;
-    const answer = await this.askApproval('save_pdf', emit, signal, { action: 'tool', who, title, args: name || null, noAlways: true });
+    const answer = await this.askApproval(page, emit, signal, { action: 'tool', who, title, args: name || null, noAlways: true, note: 'save-pdf' }); // (note: an outside agent's card says what is saved, renderer app.js mcp.approval.savePdf)
     if (!answer) throw new Error('The user did not allow saving that PDF. Ask them what to do instead.');
   }
   screenshotWc(input = {}) {

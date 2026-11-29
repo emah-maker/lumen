@@ -141,7 +141,7 @@ const ARTICLE = `<!doctype html><title>Kelvin Waves | Ocean Notes</title><body s
     let pending = call('save_pdf', { filename: 'From the agent' });
     let title = await answer(false);
     r = await pending;
-    check('MCP: the save waits for a card that names the agent, the site and Downloads', /Claude Code wants to save 127\.0\.0\.1.* as a PDF in your Downloads folder/.test(title), title);
+    check('MCP: the save waits for a card that names the agent, the site and Downloads', /^An external agent \(Claude Code\) wants to save 127\.0\.0\.1 as a PDF in your Downloads folder$/.test(title), title);
     check('MCP: a no is a refusal, and nothing is written', r.result?.isError && /did not allow saving that PDF/.test(text(r)) && files().join('|') === agentBefore.join('|'), JSON.stringify(r).slice(0, 300));
     pending = call('save_pdf', { filename: 'From the agent', paper: 'A4' });
     title = await answer(true);
