@@ -886,6 +886,7 @@
   "mcp.approval.open": "An external agent ({client}) wants to open {host}",
   "mcp.approval.pdf": "An external agent ({client}) wants to read {file}",
   "mcp.approval.script": "An external agent ({client}) wants to run a script on {host}",
+  "mcp.approval.savePdf": "An external agent ({client}) wants to save {host} as a PDF in your Downloads folder",
   "mcp.approval.upload": "An external agent ({client}) wants to upload {names} to {host}",
   "mcp.approval.uploadPick": "An external agent ({client}) needs a file for {host}",
   "mcp.approval.search": "An external agent ({client}) wants to search {host} for “{query}”",
