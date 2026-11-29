@@ -824,7 +824,7 @@ function pickerOptions(options = modelOptions()) {
   const withOwn = autoModel.withProviderAutos(options, { pick, last, exclude: autoExcluded(), dedupe: true, describe: (scope) => t('models.auto.providerDetail', { name: autoModel.scopeName(scope) }) });
   // The levels each model takes, for the effort row of the model menu (ai/effort.js): none for Auto, local models and the rest.
   const effortLib = require('./ai/effort');
-  const withEfforts = (o) => (o.more || autoModel.isAuto(o.id) ? o : { ...o, efforts: effortLib.offered(o.id, { anthropicHasEffort: Boolean(MODELS[o.id]?.effort) }) });
+  const withEfforts = (o) => (o.more || autoModel.isAuto(o.id) || Array.isArray(o.efforts) ? o : { ...o, efforts: effortLib.offered(o.id, { anthropicHasEffort: Boolean(MODELS[o.id]?.effort) }) }); // (an Antigravity row says its own: the levels agy lists for it)
   return [autoModel.pickerEntry({ last: last && !last.scope ? last : null, describe: t('models.auto.detail') }), ...withOwn].map(withEfforts);
 }
 
@@ -14901,8 +14901,18 @@ function migrateGeminiCli(model) {
   writeSettings({ ...readSettings(), model: 'antigravity:default', antigravitySidebar: true, antigravityNotice: true });
   return 'antigravity:default';
 }
+// [antigravity variants] A saved default on one of agy's effort variants ('antigravity:gemini-4-hydrogen-high', from before the Effort
+// row picked them) moves once to its base model, its level becoming Settings' Antigravity effort when none was chosen there: a new
+// chat then runs the same variant. A chat's own pick moves with its chat (agent.js restore). Any other pick is returned as it is.
+function migrateAgyVariant(model) {
+  const old = require('./ai/effort').agyLegacy(model);
+  if (!old) return model;
+  const s = readSettings();
+  if (s.model === model) writeSettings({ ...s, model: old.model, aiEffort: { ...(s.aiEffort || {}), antigravity: s.aiEffort?.antigravity || old.level } });
+  return old.model;
+}
 function effectiveModel(preferred = readSettings().model) {
-  preferred = migrateGeminiCli(preferred);
+  preferred = migrateAgyVariant(migrateGeminiCli(preferred));
   const options = modelOptions().filter((o) => o.id !== 'openrouter:__more');
   // [auto model] Auto, picked: it stays the pick (settings.json keeps 'auto'); the model that answers is chosen per message.
   if (preferred === autoModel.AUTO && options.length) return autoModel.AUTO;

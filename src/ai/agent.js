@@ -2164,6 +2164,7 @@ class Agent {
     const forks = branches.hydrateForks(snapshot.forks, hyd);
     if (forks.length) messages.forks = forks;
     if (snapshot.settings) messages.settings = snapshot.settings;
+    effortLib.agyMigrateChat(messages.settings); // [antigravity variants] a pick saved before the effort row picked agy's variants
     this.settleStandIn(messages.settings);
     repairHistory(messages); // saved mid-task: answer the tool calls that never got a result
     // A saved chat may hold page content from before the restart: treat it as having read some.
@@ -2311,6 +2312,13 @@ class Agent {
     // pick while another empty chat is given a different one (the saved default only decides for chats begun later).
     else this.messages.settings = { adhdMode: true, ...this.getOptions(), model };
     return false;
+  }
+
+  // [antigravity variants] { model: the agy slug, effort: its --effort } for a chat's Antigravity pick: a grouped model's Effort level
+  // picks its variant (effort.js agyResolve), against the list agy last gave (engine.modelList; an engine without one: the kept list).
+  async agyPick(settings, engine = this.engineFor('antigravity')) {
+    const list = (await engine?.modelList?.()) || {};
+    return effortLib.agyResolve(engineModel(settings?.model), this.effortFor('antigravity', settings), list.models, list.names);
   }
 
   // The reasoning effort for one request: the chat's own level (the composer's model menu; messages.settings.effort), else the Settings
@@ -2467,6 +2475,10 @@ class Agent {
       if (typeof messages.settings.memoryQuery !== 'string' && userText) messages.settings.memoryQuery = String(userText).slice(0, 500); // [project memory] the first message picks which of a project's entries come first (kept, so the prompt stays the same)
       if (this.nextEffort != null && messages === this.messages) { if (this.nextEffort) messages.settings.effort = this.nextEffort; else delete messages.settings.effort; this.nextEffort = null; }
       if (this.nextModel && messages === this.messages) { messages.settings.model = this.nextModel; delete messages.settings.fallbackFrom; this.forgetAuto(messages.settings); this.nextModel = null; }
+      // [antigravity variants] A pick saved before the Effort row picked agy's variants moves to its base model and level (agy's list is
+      // read first if it wasn't yet, which only an Antigravity chat waits for), before the picker's fallback below could replace it.
+      const agyList = /^antigravity:/.test(String(messages.settings.model)) && !effortLib.agyKnown.models ? await this.engines?.antigravity?.modelList?.() : null;
+      effortLib.agyMigrateChat(messages.settings, agyList?.models || effortLib.agyKnown.models, agyList?.names || effortLib.agyKnown.names);
       // [model fallback] A stand-in from an earlier turn (fallbackFrom holds the user's own pick) goes back to the pick
       // first: whether it is still cooling down is decided again below, so the chat returns on its own when it isn't.
       this.settleStandIn(messages.settings);
@@ -2806,7 +2818,9 @@ class Agent {
     if (viaAntigravity) { // (the chat's home and the files in it, and [keep connected] the chat's kept agy process, while the page is read)
       const agyFull = this.browser.antigravityFullAccess?.() === true;
       const s = messages.settings;
-      this.engineFor('antigravity').prepare?.({ scope: taskScope.getStore(), sessionId: (Boolean(s.agyFull) === agyFull && s.agySession) || null, fullAccess: agyFull, model: engineModel(s.model), effort: this.effortFor('antigravity', s), workDir: projectFolders.workFolderOf(s) }).catch?.(() => {});
+      const agyEngine = this.engineFor('antigravity');
+      const scope = taskScope.getStore();
+      this.agyPick(s, agyEngine).then((r) => agyEngine.prepare?.({ scope, sessionId: (Boolean(s.agyFull) === agyFull && s.agySession && (!s.agyVariant || s.agyVariant === r.model) && s.agySession) || null, fullAccess: agyFull, model: r.model, effort: r.effort, workDir: projectFolders.workFolderOf(s) })).catch?.(() => {});
     }
     if (viaCodex) this.engineFor('codex').prepare?.().catch?.(() => {});
     // [mcp client] An API model's first request waits for the user's own MCP servers to start (externalToolDefs):
@@ -3734,10 +3748,15 @@ class Agent {
     const fullAccess = this.browser.antigravityFullAccess?.() === true;
     if (settings.agySession && Boolean(settings.agyFull) !== fullAccess) { delete settings.agySession; delete settings.agyModel; }
     settings.agyFull = fullAccess;
+    const engine = this.engineFor('antigravity');
+    // [antigravity variants] The pick and the Effort row's level as the agy model that runs. Another level of a grouped model is another
+    // agy model: like a model switch, a new conversation that is handed the chat so far.
+    const agyRun = await this.agyPick(settings, engine);
+    if (settings.agySession && settings.agyVariant && settings.agyVariant !== agyRun.model) { delete settings.agySession; delete settings.agyModel; }
     const resume = Boolean(settings.agySession);
     // [context] A new session (first message, a model switch, a compaction that dropped the old one) holds none of what the meter last showed.
     if (!resume && settings.context) { delete settings.context; emit({ type: 'context', context: null }); }
-    const picked = engineModel(settings.model);
+    const picked = agyRun.model;
     let text = resume ? interruptedNote(messages) + prompt : prompt;
     let historyImages = [];
     const unanswered = unansweredBlock(messages);
@@ -3758,7 +3777,6 @@ class Agent {
     if (about.text) text = about.text + text;
     emit({ type: 'turn_start' });
     if (this.browser.takeNotice?.('antigravityNotice')) emit({ type: 'notice', text: 'Gemini CLI was replaced by Antigravity, Google’s own agent. Your chat now uses it; sign in with your Google account in a terminal (run agy) if it asks.' });
-    const engine = this.engineFor('antigravity');
     const startedAt = Date.now() - 2000; // (see enginePictures)
     const out = await engine.run({
       scope: taskScope.getStore(), // [parallel CLI chats] see claudeCodeTurn
@@ -3769,7 +3787,7 @@ class Agent {
       systemPrompt: cliSystemFor(settings) + antigravityNote(picked === 'default' ? null : picked, new Date(), { fullAccess }),
       fullAccess,
       workDir: projectFolders.workFolderOf(settings), // [work folder]
-      effort: this.effortFor('antigravity', settings), // Settings → AI → AI providers
+      effort: agyRun.effort, // only agy's default model takes --effort; a grouped model's level is in its slug (effort.js agyResolve)
       signal,
       emit,
     });
@@ -3785,7 +3803,7 @@ class Agent {
     } else if (!out.failed && !out.stopped) this.reportUsage('antigravity', { limit: null, ok: true, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUSD: null, models: [] }, model: picked === 'default' ? null : picked }); // a turn with no counts still happened (last used; clears a past limit)
     let caughtUp = false;
     if (out.sessionId === null) { delete settings.agySession; delete settings.agyModel; }
-    else if (!out.failed && (!out.stopped || out.text)) { settings.agySession = out.sessionId; settings.agyModel = settings.model; caughtUp = true; }
+    else if (!out.failed && (!out.stopped || out.text)) { settings.agySession = out.sessionId; settings.agyModel = settings.model; settings.agyVariant = picked; caughtUp = true; }
     if (out.stopped) emit({ type: 'notice', text: 'Stopped.', stopped: true });
     const pics = await this.enginePictures(out.text || '', engine, emit, { ...(fullAccess ? { since: startedAt } : {}), paths: out.imagePaths });
     const files = await this.engineFiles(out.text || '', engine, emit, { ...(fullAccess ? { since: startedAt } : {}), written: out.writtenPaths, pictures: pics }); // [ai files]
@@ -5266,7 +5284,9 @@ ${prompt}` : prompt), historyImages: [] };
       } else if (kind === 'codex') {
         out = await lease.engine.run({ ...common, sessionId: null, quietExpired: false, model: picked, systemPrompt: systemFor(base) + codexNote(picked === 'default' ? null : picked, new Date(), { fullAccess: full }), fullAccess: full, workDir: '', effort: effortLib.clean('codex', this.browser.effort?.('codex')) });
       } else {
-        out = await lease.engine.run({ ...common, sessionId: null, model: picked, systemPrompt: systemFor(base) + antigravityNote(picked === 'default' ? null : picked, new Date(), { fullAccess: full }), fullAccess: full, workDir: '', effort: effortLib.clean('antigravity', this.browser.effort?.('antigravity')) });
+        const list = (await lease.engine.modelList?.()) || {}; // [antigravity variants] a grouped pick runs the variant for the Settings level
+        const run = effortLib.agyResolve(picked, effortLib.clean('antigravity', this.browser.effort?.('antigravity')), list.models, list.names);
+        out = await lease.engine.run({ ...common, sessionId: null, model: run.model, systemPrompt: systemFor(base) + antigravityNote(run.model === 'default' ? null : run.model, new Date(), { fullAccess: full }), fullAccess: full, workDir: '', effort: run.effort });
       }
       const text = String(out?.text || said || '').trim();
       return { text, failed: Boolean(out?.failed) || (!text && Boolean(problem)), stopped: Boolean(out?.stopped), error: problem };
