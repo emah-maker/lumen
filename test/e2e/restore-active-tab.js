@@ -23,23 +23,26 @@ const os = require('os');
   const base = `http://127.0.0.1:${server.address().port}`;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // The tab in front, as main and the window's own tab strip and address bar see it, once it has had time to load.
+  // The tab in front, as main and the window's own tab strip and address bar see it, once it has had time to load: main's state AND the
+  // strip's (the strip is drawn from main's state a moment later; reading it once, right after main was done, saw the spinner under load).
+  const stripOf = (ui) => ui.evaluate(() => {
+    const tab = document.querySelector('.tab.active');
+    const addr = document.getElementById('address');
+    return { title: tab?.textContent.trim() || '', loading: document.body.classList.contains('tab-loading'), address: addr?.value || '' };
+  });
   const front = async (app, ui) => {
     const deadline = Date.now() + 15000;
     let st = null;
+    let strip = null;
     while (Date.now() < deadline) {
       st = await app.evaluate(() => {
         const wc = global.__agent.browser.activeTab()?.webContents;
         return wc ? { url: wc.getURL(), title: wc.getTitle(), loading: wc.isLoading() } : null;
       });
-      if (st && !st.loading && st.title.startsWith('Page')) break;
+      strip = await stripOf(ui);
+      if (st && !st.loading && st.title.startsWith('Page') && !strip.loading && strip.title.includes(st.title)) break;
       await sleep(250);
     }
-    const strip = await ui.evaluate(() => {
-      const tab = document.querySelector('.tab.active');
-      const addr = document.getElementById('address');
-      return { title: tab?.textContent.trim() || '', loading: document.body.classList.contains('tab-loading'), address: addr?.value || '' };
-    });
     return { ...st, strip };
   };
 

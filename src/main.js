@@ -9178,6 +9178,7 @@ if (TEST) {
     pin: (windowId, tabId, on) => withWindow([...winRecs].find((r) => rcAlive(r) && r.win.id === windowId), () => pinTab(tabId, on)),
     // A new tab in that window, whichever window is current (a late focus event can move "current" under a test).
     open: (windowId, url) => withWindow([...winRecs].find((r) => rcAlive(r) && r.win.id === windowId), () => { const t = global.__agent.browser.openTab(url); return { id: t.id, contentsId: t.webContents.id }; }),
+    inWindow: (windowId, fn) => withWindow([...winRecs].find((r) => rcAlive(r) && r.win.id === windowId), fn), // code that acts on "this window's tabs", in that window (as a run's calls are, inRun)
     setSelection: (windowId, ids) => { const rec = [...winRecs].find((r) => rcAlive(r) && r.win.id === windowId); if (rec) rec.selection = ids; },
     tabMenu: (windowId, tabId) => withWindow([...winRecs].find((r) => rcAlive(r) && r.win.id === windowId), () => flatMenu(tabMenuTemplate(tabId)).filter((r) => r.item.label).map(({ item: i, depth }) => ({ label: i.label, depth, enabled: i.enabled !== false, sub: (i.submenu || []).map((s) => s.label) }))),
   };

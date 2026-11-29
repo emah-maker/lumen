@@ -6,6 +6,7 @@
 // Cases: subreddit listing, a thread with comments, a thread with a big "more replies" tail, search, old.reddit.com, a
 // /r/x/comments link, a share link (/r/x/s/<id>, found from a real post's page when Reddit offers one), a user page.
 if (!process.env.LUMEN_LIVE) { console.log('SKIP  live-reddit needs LUMEN_LIVE=1 (it reads reddit.com)'); process.exit(0); }
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const os = require('os');

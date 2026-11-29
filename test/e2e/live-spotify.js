@@ -18,6 +18,7 @@ if (process.env.LUMEN_LIVE_SPOTIFY !== '1') {
   console.log('SKIP  live Spotify check: set LUMEN_LIVE_SPOTIFY=1 (and CLAUDE_BROWSER_PROFILE=<a dedicated profile folder>) to run it');
   process.exit(0);
 }
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');

@@ -1,5 +1,6 @@
 // The chat's reasoning effort in the composer's model menu: an "Effort" row (only for models that take one), a quiet suffix on the
 // picker button, per chat (saved with it, new chats start on Auto), the choice reaching the request, and the same on lumen://chat.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const os = require('os');

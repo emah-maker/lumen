@@ -4,7 +4,9 @@
 // `node scripts/test/test-units.js foo-units` runs just the named suites.
 // `--jobs N` (or LUMEN_UNIT_JOBS=N) runs N suites at a time, each one's output printed in one block when it ends;
 // the default is one after another with the output going straight through.
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
+// Each suite's whole process tree goes on its timeout and when this runner exits or gets Ctrl+C (scripts/test/proc-tree.js).
+const { runTree, spawnTree, killTree } = require('./proc-tree');
 const fs = require('fs');
 const path = require('path');
 const { suiteTmp } = require('./test-tmp'); // each suite gets its own TEMP folder, removed after it
@@ -41,17 +43,17 @@ const summarize = (name, started, status, error, signal) => {
 };
 
 // One suite at a time with its output going straight to ours (the default).
-function runSerial() {
+async function runSerial() {
   const results = [];
   for (const name of names) {
     console.log(`\n=== ${name}`);
     const started = Date.now();
     const tmp = suiteTmp(name);
-    const run = spawnSync(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { stdio: 'inherit', env: tmp.env, timeout: TIMEOUT_MS, killSignal: 'SIGKILL' });
+    const run = await runTree(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { stdio: 'inherit', env: tmp.env, timeoutMs: TIMEOUT_MS });
     tmp.done();
-    results.push(summarize(name, started, run.status, run.error, run.signal));
+    results.push(summarize(name, started, run.code, run.timedOut ? Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) : run.error, run.signal));
   }
-  return Promise.resolve(results);
+  return results;
 }
 
 // `jobs` suites at once, each one's output printed as one block when it ends. The real temp folder is not swept (suiteTmp's sweep: false):
@@ -68,13 +70,13 @@ function runParallel() {
         active++;
         const started = Date.now();
         const tmp = suiteTmp(name);
-        const child = spawn(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { env: tmp.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        const child = spawnTree(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { env: tmp.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
         let out = '';
         let error = null;
         let ended = false;
         child.stdout.on('data', (d) => { out += d; });
         child.stderr.on('data', (d) => { out += d; });
-        const timer = setTimeout(() => { error = Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); child.kill('SIGKILL'); }, TIMEOUT_MS);
+        const timer = setTimeout(() => { error = Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); killTree(child.pid); }, TIMEOUT_MS);
         const end = (status, signal, err) => {
           if (ended) return;
           ended = true;

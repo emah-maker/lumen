@@ -124,7 +124,9 @@ const path = require('path');
   sent = await lastSent();
   check('@all tabs attaches alpha, beta and gamma with labels', ['alpha', 'beta', 'gamma'].every((n) => sent.includes(`marker-${n}`) && sent.includes(`[Tab: Page ${n} — `)) && /tabs="3"/.test(sent), sent.slice(0, 300));
   check('and never the private window\'s tab', !sent.includes('marker-secret'), '');
-  check('the bubble counts them', /3 tabs attached/.test(await ui.evaluate(() => [...document.querySelectorAll('.msg.user .msg-tabs')].pop()?.textContent || '')), '');
+  const tabsLine = () => ui.evaluate(() => [...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || '');
+  await ui.waitForFunction(() => /3 tabs attached/.test([...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || ''), null, { timeout: 5000 }).catch(() => {}); // (the line is written from main's tabs_attached, which can land after the run's end under load)
+  check('the bubble counts them', /3 tabs attached/.test(await tabsLine()), await tabsLine());
 
   // A chip comes off with Backspace in the empty composer.
   await ui.evaluate(() => { if (document.body.classList.contains('sidebar-hidden')) document.getElementById('toggle-sidebar').click(); }); await sleep(400); // [sidebar per tab]
@@ -152,7 +154,8 @@ const path = require('path');
   await ui.waitForFunction(() => document.querySelectorAll('.msg.user').length === 3 && !document.getElementById('send').classList.contains('stop'), null, { timeout: 10000 });
   sent = await lastSent();
   check('a sleeping tab: only its address, and the model is told it is asleep', /asleep/.test(sent) && !sent.includes('marker-beta') && /127\.0\.0\.1:\d+\/beta/.test(sent), sent.slice(0, 400));
-  const bubble3 = await ui.evaluate(() => [...document.querySelectorAll('.msg.user .msg-tabs')].pop()?.textContent || '');
+  await ui.waitForFunction(() => /1 not read/.test([...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || ''), null, { timeout: 5000 }).catch(() => {}); // (main's final tabs_attached rewrites the line, and can land after the run's end)
+  const bubble3 = await tabsLine();
   check('and the bubble does not count it as read', /0 tabs attached/.test(bubble3) && /1 not read/.test(bubble3), bubble3);
   await app.evaluate((_e, id) => global.__agent.browser.switchTab(id), gamma); // wakes nothing else; beta wakes when used
   await app.evaluate((_e, id) => global.__agent.browser.switchTab(id), beta);

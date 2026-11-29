@@ -221,6 +221,7 @@ const fakeModel = (app) => app.evaluate(() => {
   await waitFor(async () => (await active()) === tY);
   await sleep(300);
   await send('chat-QB: go');
+  await waitFor(() => ui.evaluate(() => document.getElementById('prompt').value === '')); // (Enter on a view still showing QA's running state asks main first (reconcile), then sends: the 4 s start once the box has sent; QA is held until after this check, so a queued QB can never arrive in time)
   check('the first message in a new tab is sent at once while another chat runs (not queued behind it)', Boolean(await waitFor(() => tc(() => global.__inflight.has('QB')), 4000)), `${await ui.evaluate(() => document.querySelectorAll('#messages .queued-bubble').length)} queued`);
   check('... and shows no queued notice', (await ui.evaluate(() => document.querySelectorAll('#messages .queued-bubble').length)) === 0, '');
   await tc(() => { global.__release('QA'); global.__release('QB'); });

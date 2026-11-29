@@ -68,7 +68,7 @@ const LIMIT_MS = 200;
   let settingsRun = await openSettingsTab(app);
   const inSettings = async (code) => {
     let r = await settingsRun(code);
-    if (typeof r === 'string' && /executeJavaScript/.test(r)) { settingsRun = await openSettingsTab(app); await waitFor(async () => (await settingsRun("Boolean(document.getElementById('ai-model'))")) === true); r = await settingsRun(code); }
+    if (typeof r === 'string' && /executeJavaScript|destroyed/.test(r)) { settingsRun = await openSettingsTab(app); await waitFor(async () => (await settingsRun("Boolean(document.getElementById('ai-model'))")) === true); r = await settingsRun(code); }
     return r;
   };
   await waitFor(async () => (await inSettings("Boolean(document.getElementById('ai-model'))").catch(() => false)) === true);
@@ -94,10 +94,10 @@ const LIMIT_MS = 200;
     global.__homeTab = t;
     return t.id;
   });
-  const home = (code) => app.evaluate((_e, c) => Promise.race([
+  const home = (code) => app.evaluate((_e, c) => { let timer; return Promise.race([
     global.__homeTab.webContents.executeJavaScript(c, true),
-    new Promise((_r, reject) => setTimeout(() => { const w = global.__homeTab.webContents; reject(new Error(`new-tab page did not answer: loading=${w.isLoading()} crashed=${w.isCrashed()} destroyed=${w.isDestroyed()} url=${w.getURL().slice(0, 60)}`)); }, 5000)),
-  ]), code);
+    new Promise((_r, reject) => { timer = setTimeout(() => { const w = global.__homeTab.webContents; reject(new Error(w.isDestroyed() ? 'new-tab page did not answer: destroyed' : `new-tab page did not answer: loading=${w.isLoading()} crashed=${w.isCrashed()} url=${w.getURL().slice(0, 60)}`)); }, 5000); }),
+  ]).finally(() => clearTimeout(timer)); }, code); // (the timer is cleared once the page answers: left running, it read a since-closed page 5 s later and threw in main)
   await newTab();
   await home("document.getElementById('mode-ask').getAttribute('aria-checked') === 'true' || document.getElementById('mode-ask').click()");
 

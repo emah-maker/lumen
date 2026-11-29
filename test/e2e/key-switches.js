@@ -66,6 +66,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwA
   const before = seen.length;
   await inSettings("document.querySelector('[data-provider=openai] .key-switch').click()");
   await waitFor(async () => (await inSettings("document.querySelector('[data-provider=openai] .key-state')?.textContent")) === 'Off');
+  await waitFor(() => J(settingsFile().keysOff) === J(['openai'])); // (the file is written after the row's text changes: under load, a moment later)
   check('the row says Off, and the switch is off', (await inSettings("document.querySelector('[data-provider=openai] .key-state')?.textContent")) === 'Off' && (await inSettings("document.querySelector('[data-provider=openai] .key-switch').checked")) === false, await inSettings("document.querySelector('[data-provider=openai]').textContent"));
   check('it is saved as off, and the key itself stays saved', J(settingsFile().keysOff) === J(['openai']) && typeof settingsFile().keys?.openai === 'string' && settingsFile().keys.openai.length > 10, J({ off: settingsFile().keysOff, has: Boolean(settingsFile().keys?.openai) }));
   await waitFor(async () => !(await modelIds()).some((id) => id.startsWith('openai:')));
@@ -96,6 +97,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwA
   await waitFor(() => inSettings("Boolean(document.querySelector('[data-provider=openai] .key-switch'))"));
   await inSettings("document.querySelector('[data-provider=openai] .key-switch').click()");
   await waitFor(async () => (await inSettings("document.querySelector('[data-provider=openai] .key-state')?.textContent")) === 'Saved');
+  await waitFor(() => J(settingsFile().keysOff) === '[]'); // (the file is written after the row's text changes: under load, a moment later)
   check('switched back on: Saved, nothing retyped', (await inSettings("document.querySelector('[data-provider=openai] .key-state')?.textContent")) === 'Saved' && J(settingsFile().keysOff) === '[]' && (await app.evaluate(() => global.__agent.getKey('openai'))) === KEYS.openai);
   await waitFor(async () => (await modelIds()).includes('openai:gpt-5.6'));
   check('its models are back in the model menu', (await modelIds()).includes('openai:gpt-5.6'), J(await modelIds()));
@@ -108,9 +110,11 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwA
   // ---- the Anthropic key switches too (the env key here): saved as off, and its row says so
   await inSettings("document.querySelector('[data-provider=anthropic] .key-switch').click()");
   await waitFor(async () => (await inSettings("document.querySelector('[data-provider=anthropic] .key-state')?.textContent")) === 'Off');
+  await waitFor(() => J(settingsFile().keysOff) === J(['anthropic'])); // (as above: the file follows the row)
   check('the Anthropic key (from the environment) can be switched off too', J(settingsFile().keysOff) === J(['anthropic']) && (await ui.evaluate(async () => (await window.assistant.getSettings()).anthropicKeyOff)) === true, J(settingsFile().keysOff));
   await inSettings("document.querySelector('[data-provider=anthropic] .key-switch').click()");
   await waitFor(async () => (await inSettings("document.querySelector('[data-provider=anthropic] .key-state')?.textContent")) === 'From environment');
+  await waitFor(() => J(settingsFile().keysOff) === '[]');
   check('and back on', J(settingsFile().keysOff) === '[]' && (await modelIds()).some((id) => id.startsWith('claude-')), J({ off: settingsFile().keysOff }));
 
   check('no page errors', errors.length === 0, errors.join('; '));

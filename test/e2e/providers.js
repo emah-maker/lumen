@@ -1,5 +1,6 @@
 // OpenAI / Grok / Gemini / OpenRouter: key entry, model list, a full agent turn against a local fake
 // OpenAI-compatible server (streamed text + a streamed tool call), and switching back to Claude.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const { openSettingsTab } = require('../helpers/settings-tab');
 const http = require('http');

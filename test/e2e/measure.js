@@ -1,6 +1,7 @@
 // Measures how many tokens (chars / 4) and tool calls four real browsing tasks cost, with the
 // classic tools (read_page full) and with the efficient ones (compact read_page, find, batch).
 // Needs internet. Usage: node test/e2e/measure.js [baseline|efficient|both]
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

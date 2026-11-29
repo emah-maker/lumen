@@ -219,7 +219,7 @@ const os = require('os');
     const drag = await waitFor(() => app.evaluate(() => global.__windows.dragState()));
     check('Side drag out: pulled past the list it is handed to main (a window of its own follows)', Boolean(drag) && drag.ids.includes(grabId), JSON.stringify(drag));
     await ui.mouse.up();
-    const two = await waitFor(() => app.evaluate(() => global.__windows.list().length === 2 ? global.__windows.list().map((w) => w.tabs.map((t) => t.id)) : null), 8000);
+    const two = await waitFor(() => app.evaluate((_e, id) => { const ids = global.__windows.list().map((w) => w.tabs.map((t) => t.id)); return ids.length === 2 && ids.some((x) => x.includes(id)) ? ids : null; }, grabId), 8000); // (the new window shows up a moment before the tab lands in it: under load the check read [[...],[]])
     check('Side drag out: released outside, the tab is in a new window and gone from this one', Boolean(two) && two.some((ids) => ids.length === 1 && ids[0] === grabId) && !two[0].includes(grabId), JSON.stringify(two));
     await app.evaluate(() => global.__windows.setCursor(null));
 

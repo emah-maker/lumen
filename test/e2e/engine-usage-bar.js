@@ -47,6 +47,8 @@ const path = require('path');
     const fill = bar && bar.querySelector('i');
     return m && { hidden: m.hidden, text: m.querySelector('.um-text')?.textContent || '', title: m.title, kind: m.dataset.kind || '', barHidden: bar ? bar.hidden : true, now: bar?.getAttribute('aria-valuenow'), label: bar?.getAttribute('aria-label'), width: fill?.style.width || '' };
   });
+  // The popover once it opens with its rows (it fills after the click; a fixed 300 ms missed it under load), or what it shows after 5 s.
+  const popover = async (ok) => { let p = null; for (let i = 0; i < 50; i++) { p = await ui.evaluate(() => { const el = document.getElementById('usage-popover'); return el && { open: !el.hidden, text: el.textContent, bars: el.querySelectorAll('[role=progressbar]').length }; }); if (p && ok(p)) return p; await sleep(100); } return p; };
   const until = async (ok) => { let r = null; for (let i = 0; i < 40; i++) { await apply(); await ui.evaluate(() => window.chatUsageMeter?.refresh()); await sleep(200); r = await read(); if (ok(r)) return r; } return r; };
 
   // ---- Codex, free plan: one 30-day window
@@ -59,8 +61,7 @@ const path = require('path');
   check('Codex free plan: the tooltip names the 30-day limit and what is left', m && /30-day limit is 29% used \(71% left\)/.test(m.title), m && m.title);
   await apply();
   await ui.evaluate(() => document.getElementById('usage-meter').click());
-  await sleep(300);
-  const pop = await ui.evaluate(() => { const p = document.getElementById('usage-popover'); return p && { open: !p.hidden, text: p.textContent, bars: p.querySelectorAll('[role=progressbar]').length }; });
+  const pop = await popover((p) => p.open && /30-day limit/.test(p.text));
   check('Codex free plan: the popover has the 30-day row, its time left and the plan', pop && pop.open && /30-day limit/.test(pop.text) && /29% used/.test(pop.text) && /in 2[34] d/.test(pop.text) && /Free plan/.test(pop.text) && pop.bars >= 1, JSON.stringify(pop));
   await ui.keyboard.press('Escape');
 
@@ -103,8 +104,7 @@ const path = require('path');
   check('Antigravity quota: 100% is drawn as high, like the other engines', high, String(high));
   await apply();
   await ui.evaluate(() => document.getElementById('usage-meter').click());
-  await sleep(300);
-  const agyPop = await ui.evaluate(() => { const p = document.getElementById('usage-popover'); return p && { open: !p.hidden, text: p.textContent }; });
+  const agyPop = await popover((p) => p.open && /5-hour limit/.test(p.text));
   check('Antigravity quota: the popover has the 5-hour and weekly rows and the plan\'s name', agyPop && agyPop.open && /5-hour limit/.test(agyPop.text) && /weekly limit/.test(agyPop.text) && /Google AI Pro/.test(agyPop.text), JSON.stringify(agyPop));
   await ui.keyboard.press('Escape');
 

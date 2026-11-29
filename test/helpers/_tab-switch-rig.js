@@ -9,6 +9,7 @@
 //   lag    main: the largest event-loop stall during the switch (the same 8-10 ms interval as test/e2e/perf-budget.js)
 //   long   UI: the longest 'longtask' during the switch
 // Everything runs in a private TEMP folder, on a fresh profile, never the user's.
+require('./_app-reaper'); // first: the Lumen this launches is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const fs = require('fs');

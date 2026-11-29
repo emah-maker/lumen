@@ -1,6 +1,7 @@
 // Starts Lumen without Playwright and drives its main process over the Node inspector (--inspect=0), for suites where Playwright's own Chromium
 // switches and CDP attachment get in the way (they keep hidden pages 'visible': test/e2e/video-frames.js). Same contract as electron.launch's
 // app.evaluate: evaluate((electron, arg) => ..., arg) runs in the main process. The caller sets the environment (a fresh profile, a private TEMP).
+require('./_app-reaper'); // first: the Lumen this launches is stopped when the run ends, however it ends
 const { spawn } = require('child_process');
 const path = require('path');
 

@@ -1,4 +1,5 @@
 // Hidden run: the Meeting helper button loads meeting.js / meeting.css and shows the panel.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const path = require('path');
 const root = path.join(__dirname, '..', '..');
 const { _electron: electron } = require('playwright-core');

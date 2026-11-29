@@ -186,6 +186,7 @@ const F = require('../helpers/_pptx-fixtures');
     await key(id, 'PageDown'); await key(id, 'PageDown'); await key(id, 'PageDown');
     await settle(id, 3);
     await still(id);
+    await waitFor(async () => { const t = await state(id); return t.current === 3 && atTop(t); }, 15000); // (a hidden window under load glides in slow steps: two equal scrollY reads 250 ms apart came mid-glide)
     await sleep(800);
     s = await state(id);
     check('three quick PageDowns during the glide end on slide 4, with slide 4 at the top', s.current === 3 && s.box === '4' && atTop(s), JSON.stringify(s));

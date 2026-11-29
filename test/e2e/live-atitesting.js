@@ -6,6 +6,7 @@
 // host (or the CDNs it needs) is blocked by Lumen. Analytics pings the ad blocker drops are expected and ignored.
 // Proctored exams use the school's own lockdown software (Proctorio, Respondus, PSI); Lumen does not stand in for those.
 if (!process.env.LUMEN_LIVE) { console.log('SKIP  live-atitesting needs LUMEN_LIVE=1 (it loads student.atitesting.com)'); process.exit(0); }
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const os = require('os');

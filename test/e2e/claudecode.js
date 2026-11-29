@@ -1,6 +1,7 @@
 // "Claude · your account (Claude Code)": the sidebar engine that runs the user's own `claude` CLI.
 // Offline checks always run; one real, cheap message runs when the CLI is installed (it uses the
 // user's plan). Skipped gracefully without the CLI.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 const { execFile } = require('child_process');

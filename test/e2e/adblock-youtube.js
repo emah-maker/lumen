@@ -3,6 +3,7 @@
 // A watch page must start playing with no ad overlay and no "ad blockers violate" dialog; the feed and search
 // pages must show no ad slots; the engine must carry the current YouTube rules; a pause the user makes holds even
 // when the enforcement dialog shows, while a pause the dialog makes is undone.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

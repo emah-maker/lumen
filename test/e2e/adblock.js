@@ -1,5 +1,6 @@
 // Built-in ad blocker: blocks ads on real pages, and pages don't see it (bait elements, failed ad
 // requests, missing ad libraries, late scriptlets, globals).
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 

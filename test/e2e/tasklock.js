@@ -1,6 +1,7 @@
 // The sidebar AI keeps working in the tab it started on (switching tabs mid-task can't redirect its
 // actions), the model it uses is the one the picker shows, long chats are trimmed to fit, and a few
 // reply-formatting cases (markdown tables, numbered lists, deep headings).
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const path = require('path');

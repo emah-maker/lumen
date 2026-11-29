@@ -56,7 +56,7 @@ addEventListener('resize', build);
     const lagAuto = await workout();
     check(`...and the main process keeps answering through focus changes and the sidebar (worst ${lagAuto} ms, was 1500+)`, lagAuto < 400, lagAuto);
     await mainLag(300);
-    await app.evaluate(() => { global.__a11yScreenReader = true; });
+    await app.evaluate(() => { global.__a11yScreenReader = true; global.__a11yMode.forgetProbe(); }); // (a screen reader that starts now: the app answers a program that keeps asking from its last probe for 30 s, so without this the check passed only when the run was slow enough, or another program on the machine had asked at startup)
     await app.evaluate(({ app: a }) => { a.setAccessibilitySupportFeatures([]); });
     await otherProgramAsks();
     const full = await waitFor(async () => (await features()).includes('webContents'));

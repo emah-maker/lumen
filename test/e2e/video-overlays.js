@@ -4,6 +4,7 @@
 //   - Chromium's own overlay info says no overlays (supportsOverlays false, every format NONE): the switch reached the GPU process
 //   - drawing is still on the GPU (gpu_compositing and rasterization hardware), and a page with a playing video still renders
 // Elsewhere it only reports: the switch is Windows-only.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path'); const fs = require('fs'); const os = require('os'); const http = require('http');
 require('../helpers/_tmp-cleanup');

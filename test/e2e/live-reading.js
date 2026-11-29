@@ -3,6 +3,7 @@
 // One app session in a throwaway profile; local fixtures for console/network/dialogs/video. Prints PASS/FAIL with
 // timings, and writes every tool result (trimmed) and the video contact sheet to outDir (default: the OS temp folder).
 if (!process.env.LUMEN_LIVE) { console.log('SKIP  live-reading needs LUMEN_LIVE=1 (it reads real sites)'); process.exit(0); }
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const http = require('http');
 const fs = require('fs');

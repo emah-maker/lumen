@@ -1,6 +1,7 @@
 // The look (Settings → Appearance): the accent color reaches the browser UI and the new-tab page,
 // and the new-tab page takes its background (presets or a picture kept in the profile), clock,
 // greeting name and sections from Settings, live, without reloading. Offline.
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');

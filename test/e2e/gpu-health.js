@@ -5,6 +5,7 @@
 //     renders) and the main process never blocks for 200 ms
 //   - during the calm window the new-tab effects are told to pause (and start again after) and the sidebar changes without a page snapshot
 //   - drawing in software after a reset (a test override of the feature status): one notice with a Restart button; Restart asks main to relaunch
+require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path'); const fs = require('fs'); const os = require('os'); const http = require('http');
 require('../helpers/_tmp-cleanup');

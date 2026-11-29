@@ -26,7 +26,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
+const { spawnTree } = require('../test/proc-tree');
 const e2eLock = require('../test/e2e-lock');
 const {
   cutChangelog, changelogSection, readSuites, suiteFile, bumpVersion, deriveChecks, procsUnder,
@@ -172,7 +173,9 @@ function runStage(wt, stage, logFile, timeoutMs) {
     const fd = fs.openSync(logFile, 'a');
     fs.writeSync(fd, `\n=== ${new Date().toISOString()} ${stage.name}: ${stage.cmd} ${stage.args.join(' ')}\n`);
     const t0 = Date.now();
-    const child = spawn(stage.cmd, stage.args, { cwd: wt, env, stdio: ['ignore', fd, fd], detached: process.platform !== 'win32', windowsHide: true });
+    // Tracked (scripts/test/proc-tree.js): its whole tree is killed on the timeout below and when release.js exits, gets Ctrl+C or SIGTERM,
+    // so a stopped release leaves no suite's hidden Lumen running. Off Windows it leads its own process group.
+    const child = spawnTree(stage.cmd, stage.args, { cwd: wt, env, stdio: ['ignore', fd, fd] });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
     const finish = (code) => {
@@ -279,11 +282,15 @@ async function runChecks(wt, st, opts) {
     else { record(stage, logFile, r2, 'fail'); }
     sweep();
   }
-  // A lane runs its stages `lane.jobs` at a time, each worker taking the next one in order.
-  async function runLane(lane, retries) {
+  // A lane runs its stages `lane.jobs` at a time, each worker taking the next one in order. With `lane.jobsBeside` (planLanes: an Electron lane
+  // beside the pure-node lane), the workers past that count start only once `besideDone` resolves (the pure-node lane has finished).
+  async function runLane(lane, retries, besideDone = null) {
     let next = 0;
-    const worker = async () => { while (next < lane.stages.length) await runOne(lane.stages[next++], retries); };
-    await Promise.all(Array.from({ length: Math.min(lane.jobs, lane.stages.length) }, worker));
+    const worker = async (i) => {
+      if (besideDone && lane.jobsBeside && i >= lane.jobsBeside) await besideDone;
+      while (next < lane.stages.length) await runOne(lane.stages[next++], retries);
+    };
+    await Promise.all(Array.from({ length: Math.min(lane.jobs, lane.stages.length) }, (_x, i) => worker(i)));
   }
 
   const t0 = Date.now();
@@ -291,7 +298,12 @@ async function runChecks(wt, st, opts) {
     for (const lanes of phases) {
       // The lanes of a phase run at once (the pure-node lane beside the Electron lane); the failed Electron suites are retried afterwards, one by one.
       const retries = [];
-      await Promise.all(lanes.map((lane) => runLane(lane, retries)));
+      const pureLane = lanes.find((l) => l.kind === 'pure');
+      const pureP = pureLane ? runLane(pureLane, retries) : null;
+      const beside = lanes.find((l) => l.kind === 'electron' && l.jobsBeside && l.jobsBeside < l.jobs);
+      if (pureP && beside) say('checks', `${beside.jobsBeside} Electron suite(s) at a time while the pure-node lane runs, then ${beside.jobs}`);
+      const besideDone = pureP ? pureP.then(() => {}, () => {}) : null;
+      await Promise.all(lanes.map((lane) => (lane === pureLane ? pureP : runLane(lane, retries, besideDone))));
       if (retries.length) sweep();
       for (const x of retries) await retryOne(x);
     }
@@ -737,8 +749,13 @@ async function main() {
   say('done', `Lumen ${version} released`);
 }
 
-main().catch((err) => {
-  if (err instanceof Stop) { console.error(`\nSTOP: ${err.message}\n(--resume continues from the last finished stage)`); process.exit(1); }
-  console.error(err.stack || err.message);
-  process.exit(1);
-});
+// Required as a module (a driver running the release's checks against a worktree of its own): runChecks and planChecks, nothing started.
+module.exports = { runChecks, planChecks };
+
+if (require.main === module) {
+  main().catch((err) => {
+    if (err instanceof Stop) { console.error(`\nSTOP: ${err.message}\n(--resume continues from the last finished stage)`); process.exit(1); }
+    console.error(err.stack || err.message);
+    process.exit(1);
+  });
+}
