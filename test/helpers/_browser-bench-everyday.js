@@ -122,10 +122,10 @@ function route(p, res) {
 // [save as pdf] The PDF the reply names (its full path, as save_pdf answers): it exists, is a PDF, and is called as asked.
 function savedPdf(reply, want) {
   // (names may have spaces; a POSIX path starts after a space, quote or bracket, never inside a URL the reply repeats; the first that exists wins)
-  const found = [...String(reply).matchAll(/(?:^|[\s"'`(\[])([A-Za-z]:[\\/][^\n"'`<>|*?]*?\.pdf|\/[^\n"'`<>|*?]*?\.pdf)(?![\w])/gi)].map((m) => m[1]);
+  const found = [...String(reply).matchAll(/(?:^|[\s"'`([])([A-Za-z]:[\\/][^\n"'`<>|*?]*?\.pdf|\/[^\n"'`<>|*?]*?\.pdf)(?![\w])/gi)].map((m) => m[1]);
   const file = found.find((f) => fs.existsSync(f)) || found[0];
   if (!file) return 'the reply did not give the saved PDF\'s path';
-  let head = '';
+  let head;
   try { head = fs.readFileSync(file).subarray(0, 5).toString('latin1'); } catch { return `no file at ${file}`; }
   if (head !== '%PDF-') return `${file} is not a PDF`;
   return want.test(path.basename(file)) || `named ${path.basename(file)}`;
