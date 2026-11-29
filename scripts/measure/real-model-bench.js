@@ -7,6 +7,7 @@
 //   node scripts/measure/real-model-bench.js --model=claudecode:sonnet [--only=a,b] [--json=out.json] [--timeout=300]
 //   node scripts/measure/real-model-bench.js --model=codex:default
 // It costs the user's plan: run it on purpose, not from the test suites.
+/* global document, window */ // (the ui.evaluate callbacks run in the browser window)
 require('../../test/helpers/_tmp-cleanup');
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
