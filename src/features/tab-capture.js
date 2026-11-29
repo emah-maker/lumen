@@ -9,6 +9,24 @@
 let nativeImage_ = null;
 const nativeImage = () => (nativeImage_ ||= require('electron').nativeImage);
 
+// A capture of part of a page (capturePage(rect): the page-size check's 2x2 corner, the AI's element and video-frame crops) tells Chromium the page
+// is being captured at that size. A page that asks for full screen meanwhile (a video's fullscreen button) then goes full screen within its tab
+// at the capture's size (Chromium's FullscreenController does that for a tab being shared): the window fills the screen, the page stays laid out
+// at 2x2 or at the video's old size, and keeps that size after the capture let go, until the view is next resized. So such captures are counted
+// here, and main (enter-html-full-screen) resizes the view once they are done: whenPartCapturesDone(wc). A whole-view capture (no rect) leaves
+// the size alone. (test/e2e/fullscreen-speed.js)
+const partCaptures = new Map(); // webContents -> { n, waiters }
+function capturePart(wc, rect) {
+  const rec = partCaptures.get(wc) || { n: 0, waiters: [] };
+  rec.n++; partCaptures.set(wc, rec);
+  const done = () => { if (--rec.n > 0) return; partCaptures.delete(wc); for (const w of rec.waiters.splice(0)) w(); };
+  const p = wc.capturePage(rect);
+  p.then(done, done);
+  return p;
+}
+// null when no part capture of the page is in flight, else a promise for when the last one has settled.
+const whenPartCapturesDone = (wc) => (partCaptures.has(wc) ? new Promise((resolve) => partCaptures.get(wc).waiters.push(resolve)) : null);
+
 // Page.captureScreenshot's clip is in CSS pixels; a crop in view pixels maps back through the zoom.
 function cssClip(rect, zoom) {
   const z = zoom > 0 ? zoom : 1;
@@ -108,7 +126,7 @@ async function viaDevToolsNow(wc, rect) {
 async function captureTab(wc, rect = null) {
   if (windowHidden(wc)) throw new NotDrawn();
   let image = null;
-  try { image = await inTime(wc, rect ? wc.capturePage(rect) : wc.capturePage()); } catch (err) { if (err?.notDrawn) throw err; } // (the other way would wait just as long)
+  try { image = await inTime(wc, rect ? capturePart(wc, rect) : wc.capturePage()); } catch (err) { if (err?.notDrawn) throw err; } // (the other way would wait just as long)
   if (image && !image.isEmpty()) return image;
   let fallback = null;
   try { fallback = await viaDevTools(wc, rect); } catch (err) { if (err?.notDrawn) throw err; }
@@ -363,7 +381,7 @@ function layoutMismatch(inner, bounds, zoom = 1) {
 async function surfaceSmaller(view) {
   const b = view.getBounds();
   try {
-    const image = await view.webContents.capturePage({ x: Math.max(0, b.width - 2), y: Math.max(0, b.height - 2), width: 2, height: 2 });
+    const image = await capturePart(view.webContents, { x: Math.max(0, b.width - 2), y: Math.max(0, b.height - 2), width: 2, height: 2 });
     return image.isEmpty();
   } catch { return true; } // (a rect outside the drawn surface: refused)
 }
@@ -513,4 +531,4 @@ function edgeSize(m, maxEdge) {
   return { k, width: Math.max(1, Math.round(v.clientWidth * dev * k)), height: Math.max(1, Math.round(v.clientHeight * dev * k)) };
 }
 
-module.exports = { viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };
+module.exports = { whenPartCapturesDone, viewClip, shoot, clippedSinceShown: (wc) => clipped.has(wc), CAPTURE_MS, NOT_DRAWN, inTime, checkPageSize, captureJpeg, jpegSize, whenCaptureIdle, layoutMismatch, oneAtATime, streamThumb, captureTab, cssClip, captureThumb, isBlankFrame };

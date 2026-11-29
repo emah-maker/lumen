@@ -2705,6 +2705,19 @@ function fillCheck(tabId, source, delay = 0) {
 }
 let viewVisibleCalls = 0; // setVisible calls layout() made (the switch-timing recorder reads the difference over one switch)
 function layout() { return hang.mark('layout', layoutBody); } // [hang recorder]
+// A page that went full screen while one of Lumen's captures of part of it was in flight (the page-size check's corner, an AI crop) is laid out at
+// the capture's size until its view is next resized (features/tab-capture.js whenPartCapturesDone): once those captures are done, the view is
+// resized by a pixel and back, and the page takes the full screen at once.
+function afterPartCaptures(tab) {
+  const done = require('./features/tab-capture').whenPartCapturesDone(tab.view.webContents);
+  if (!done) return;
+  done.then(() => setImmediate(() => {
+    if (!alive(tab) || !tab.fullscreen) return;
+    const b = tab.view.getBounds();
+    if (b.height < 2) return;
+    tab.view.setBounds({ ...b, height: b.height - 1 }); tab.view.setBounds(b);
+  }));
+}
 // [split view] Two tabs side by side (browser/split-layout.js, the "[split view]" section below). The module is loaded on first use.
 const splitLayout = lazy(() => require('./browser/split-layout'));
 // The other tab of `tab`'s pair, or null (no pair, the other half gone or closing).
@@ -3397,7 +3410,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     withWindow(tab.rec, () => openTab(target, { background: disposition === 'background-tab' || manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })); // a link from a research tab (or an account tab) stays in its session
     return { action: 'deny' };
   });
-  wc.on('enter-html-full-screen', () => { const side = Boolean(tab.split) && tab.id !== activeId && splitView()?.partner === tab; tab.fullscreen = true; if (side) switchTab(tab.id); else layout(); }); // ([split view] the other side of a pair going full screen comes to the front: it fills the window)
+  wc.on('enter-html-full-screen', () => { const side = Boolean(tab.split) && tab.id !== activeId && splitView()?.partner === tab; tab.fullscreen = true; if (side) switchTab(tab.id); else layout(); afterPartCaptures(tab); }); // ([split view] the other side of a pair going full screen comes to the front: it fills the window)
   wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layout(); });
   // A new page may come from a fresh renderer that doesn't carry the full-width layout override:
   // drop it and let layout() put it back if this is still (or now) the new-tab page under the sidebar.
@@ -9405,8 +9418,12 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   w.on('focus', () => { if (rec.agent) rec.agent.looked = true; if (rec.agent && !agentSeen) { agentSeen = true; freshFront(); } });
   // Full screen (F11 / the View menu) has no window controls to clear: the strip drops its caption reserve (renderer: body.window-fullscreen). The first time, the toast says how to leave.
   w.on('enter-full-screen', () => { ui()?.send('window-fullscreen', true); if (process.platform !== 'darwin' && !fullScreenHinted) { fullScreenHinted = true; toast(t('fullscreen.exitHint')); } });
-  w.on('leave-full-screen', () => ui()?.send('window-fullscreen', false));
-  w.on('resize', () => { hideSuggestions(); hideDownloadsPanel(); dialogs.layout(); if (tabs.some((t) => t.fullscreen)) layout(); });
+  // A page leaving full screen (Esc, its button) is laid out at once (leave-html-full-screen), and on Windows that can come before the window is
+  // back at its size: the tab's view was left at the full-screen size under the strip. So leaving full screen, and the window's resizes just
+  // after, lay the tabs out too. (test/e2e/fullscreen-speed.js)
+  let leftFullScreenAt = 0;
+  w.on('leave-full-screen', () => { leftFullScreenAt = Date.now(); ui()?.send('window-fullscreen', false); layout(); });
+  w.on('resize', () => { hideSuggestions(); hideDownloadsPanel(); dialogs.layout(); if (tabs.some((t) => t.fullscreen) || Date.now() - leftFullScreenAt < 1000) layout(); });
   w.on('blur', hideSuggestions);
   // [agent window] Making the window (~5 ms), showing it (~2-5 ms) and starting its UI's load (~3 ms) are each a turn of their own: in one they
   // were a 12 ms stall of the main process, which other sessions' calls were then waiting behind (test/mcp-perf.js).
