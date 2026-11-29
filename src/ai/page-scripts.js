@@ -1245,7 +1245,9 @@ function clickEffect(id, phase) {
     const takesText = el && (el.matches('input, textarea, select') || el.isContentEditable);
     const focusMoved = f !== b.focus && (takesText || !(el && (f === el || el.contains(f))));
     const now = sent();
-    return { changed: w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel || b.sent < 0 || now < 0 || now !== b.sent };
+    const visible = w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel;
+    const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
+    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }
 

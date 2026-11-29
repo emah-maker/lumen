@@ -166,6 +166,26 @@ async function gateUnits() {
   err = null;
   try { await agent.moneyGate(checkout, input, null, 'point'); } catch (e) { err = e; }
   check('gate: click_at on a checkout page where the page could not name the point asks (no fail-open)', agent.asked.length === 1 && err, JSON.stringify(agent.asked));
+
+  // Round 6: the user's own words, and a nameless button on a checkout page.
+  const chat = [{ role: 'user', content: 'Buy the Pro plan on that page.' }];
+  agent = make();
+  input = { text: 'Choose Pro' };
+  await allow(agent, input, { run: { chat } });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Choose Pro' }); } catch (e) { err = e; }
+  check('gate: when the user\'s message asks to buy, a click on "Choose Pro" (no price shown) asks', agent.asked.length === 1 && err, JSON.stringify(agent.asked));
+  agent = make();
+  input = { text: 'Choose Pro' };
+  await allow(agent, input, { run: { chat: [{ role: 'user', content: 'Show me what the Pro plan includes.' }] } });
+  await agent.moneyGate({ getURL: () => 'https://shop.test/plans', isDestroyed: () => false }, input, { label: 'Choose Pro' });
+  check('gate: ...not when the message asks for nothing like that', agent.asked.length === 0, JSON.stringify(agent.asked));
+  agent = make();
+  input = { element_id: 9 };
+  await allow(agent, input);
+  err = null;
+  try { await agent.moneyGate(checkout, input, { label: '' }); } catch (e) { err = e; }
+  check('gate: a nameless (icon) button on a checkout page asks', agent.asked.length === 1 && err, JSON.stringify(agent.asked));
 }
 
 async function agentDownloadUnits() {

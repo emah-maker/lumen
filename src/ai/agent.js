@@ -1336,6 +1336,30 @@ function agentTabList(tabs) {
   });
 }
 
+// [browser control] Slips real models make that mean one thing only, put right before the input is checked (each one cost a call and a retry
+// in the real-model benchmark): "true"/"false" for a boolean; press_key "Ctrl+K" (the key with its modifiers in one string); a batch step that
+// names its kind as action / op / kind / type instead of do.
+const MODIFIER_NAMES = { ctrl: 'control', control: 'control', cmd: 'meta', command: 'meta', meta: 'meta', win: 'meta', super: 'meta', alt: 'alt', option: 'alt', opt: 'alt', shift: 'shift' };
+function coerceCommonSlips(name, input, schema) {
+  for (const [key, prop] of Object.entries(schema.properties || {})) {
+    if (prop.type === 'boolean' && (input[key] === 'true' || input[key] === 'false')) input[key] = input[key] === 'true';
+  }
+  if (name === 'press_key' && typeof input.key === 'string' && input.key.length > 1 && /\S\+\S/.test(input.key) && !(Array.isArray(input.modifiers) && input.modifiers.length)) {
+    const parts = input.key.split('+').map((p) => p.trim()).filter(Boolean);
+    const key = parts.pop();
+    const mods = parts.map((p) => MODIFIER_NAMES[p.toLowerCase()]);
+    if (key && mods.length && mods.every(Boolean)) { input.key = [...key].length === 1 ? key.toLowerCase() : key; input.modifiers = [...new Set(mods)]; }
+  }
+  const stepKinds = schema.properties?.steps?.items?.properties?.do?.enum;
+  if (name === 'batch' && Array.isArray(input.steps) && stepKinds) {
+    for (const step of input.steps) {
+      if (!step || typeof step !== 'object' || 'do' in step) continue;
+      const kind = [step.action, step.op, step.kind, step.type].find((k) => typeof k === 'string' && stepKinds.includes(k));
+      if (kind) { step.do = kind; for (const k of ['action', 'op', 'kind']) if (step[k] === kind) delete step[k]; if (step.type === kind) delete step.type; }
+    }
+  }
+}
+
 function validateInput(name, input) {
   if (name === 'connector') return connectors.validate(input); // [connectors] offered only while one is connected
   const schema = TOOL_SCHEMAS[name];
@@ -1344,6 +1368,7 @@ function validateInput(name, input) {
   for (const key of ['start', 'end']) if (name === 'video_overview' && typeof input[key] === 'number') input[key] = String(input[key]); // a model sends 83 as often as "1:23"
   if (name === 'annotate') annotate.coerce(input); // a target sent as a number
   if (name === 'video_frames' && Array.isArray(input.at)) input.at = input.at.map((t) => (typeof t === 'number' ? String(t) : t));
+  coerceCommonSlips(name, input, schema); // [browser control] what real models send that means the same
   for (const key of schema.required || []) {
     if (!(key in input)) return `Missing required field: ${key}`;
   }
@@ -1551,12 +1576,14 @@ const twinNote = (found, label) => (!found?.twins ? '' : ` (${found.twins + 1} f
 // What one run is, across its calls: a sidebar or engine run's chat, an outside agent's session (each of its calls has a scope of its own).
 const runKey = (scope, agent) => scope?.chat || scope?.heldOwner || scope || agent;
 const actEnded = new WeakMap(); // run (runKey) -> when its last acting call ended: resolveTarget waits for a late target only right after one
+// The text of a sidebar chat's last user message (the run's messages), or ''.
+const lastUserText = (run) => { try { const msgs = Array.isArray(run?.chat) ? run.chat : Array.isArray(run) ? run : null; const m = msgs && [...msgs].reverse().find((x) => x && x.role === 'user'); const c = m?.content; return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : ''; } catch { return ''; } };
 const actGates = new WeakMap(); // an acting call's input -> the approval context ensureAllowed had for it (moneyGate)
 const riskAsked = new WeakSet(); // acting calls a background task's own card asked about already (moneyGate asks no second time)
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
-const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)) || (ctx.nearPrice && /^(choose|select|get|start|upgrade|subscribe|join|try|continue(?! shopping)|confirm|proceed(?! to (?:cart|basket)))\b/i.test(label)))); }; // ("Choose Pro" on a plan card with its price)
+const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.askedToBuy || ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)) || (ctx.nearPrice && /^(choose|select|get|start|upgrade|subscribe|join|try|continue(?! shopping)|confirm|proceed(?! to (?:cart|basket)))\b/i.test(label)))); }; // ("Choose Pro" on a plan card with its price)
 const NO_EFFECT_RE = / Nothing on the page changed after it \([^)]*\)\. It may still have done something the page does not show: [^.]*\. Else it may need another step first, a different control, or wait_for if the page is slow\./; // (click)
 const TARGET_WAIT_MS = 3000;
 const TARGET_QUIET_MS = 600;
@@ -6033,12 +6060,16 @@ ${prompt}` : prompt), historyImages: [] };
     const gate = actGates.get(input) || (!innerCall.getStore() ? taskScope.getStore()?.gate : null);
     if (!gate || riskAsked.has(input)) return;
     const label = typeof ctx === 'string' ? ctx : ctx?.label || '';
+    // (The user's own message asks to buy, order or upgrade (not "subscribe": a newsletter is no purchase): a click on a plan, offer, checkout or confirm button is that purchase,
+    // whatever its price shows. A sidebar chat's last message; an outside agent's request is not known here.)
+    const asked = how === 'click' || how === 'point' ? lastUserText(gate.run) : '';
+    if (asked && /\b(buy|purchase|order|upgrade|pay for)\b/i.test(asked) && /^(choose|select|get|start|upgrade|subscribe|join|try|continue|confirm|proceed|checkout|check out|buy|order)\b/i.test(label) && !moneyRisk(ctx)) ctx = { ...(ctx && typeof ctx === 'object' ? ctx : {}), label, askedToBuy: true };
     let host = 'this page';
     let where = '';
     try { const u = new URL(wc.getURL()); host = u.host || host; where = u.pathname; } catch { /* no page */ }
-    // (The page could not say what would be pressed (a check that timed out or failed, a control with no name): on a checkout-like address a
-    // submit, a key, a dialog or a script asks anyway. The check does not fail open there.)
-    const unknown = !label && !(ctx && typeof ctx === 'object' && (ctx.card || ctx.paymentFrame)) && how !== 'click' && /\/(checkout|pay|payment|purchase|billing|order|cart|basket)(?:[/?#._-]|$)/i.test(where);
+    // (The page could not say what would be pressed (a check that timed out or failed, a control with no name, an icon button): on a
+    // checkout-like address any act asks anyway. The check does not fail open there.)
+    const unknown = !label && !(ctx && typeof ctx === 'object' && (ctx.card || ctx.paymentFrame)) && /\/(checkout|pay|payment|purchase|billing|order|cart|basket)(?:[/?#._-]|$)/i.test(where);
     if (!moneyRisk(ctx) && !unknown) return;
     const who = gate.who || 'The AI';
     const what = how === 'drag' ? `drag ${label ? quote(label, 60) : 'a control'} (a slide to pay or confirm)` : how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'script' ? `run a script that can click or send on a page with ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
@@ -7926,6 +7957,7 @@ ${CLI_DESKTOP_RULE}`;
     const wc = this.requireTab();
     const from = await this.dragPoint(wc, input, 'from');
     const to = await this.dragPoint(wc, input, 'to');
+    const dragEffect = await runScript(wc, scripts.clickEffect(0, 'before'), 1500).catch(() => null); // [browser control] did it do anything
     if (this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { x: Math.round(from.x), y: Math.round(from.y) }), 'drag'); // [browser control] a "slide to pay" handle
     this.stopCheck(); // Stop while the points were being found: the mouse never goes down
     const dbg = wc.debugger;
@@ -7965,7 +7997,9 @@ ${CLI_DESKTOP_RULE}`;
     }
     await settleAfterAction(wc);
     const how = dragData ? ' as a drag-and-drop (the page received a drop there)' : ' with the mouse button held';
-    return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}. Read the page or take a screenshot to check the result.`;
+    const after = dragEffect && !wc.isDestroyed() ? await runScript(wc, scripts.clickEffect(0, 'after'), 1500).catch(() => null) : null;
+    if (after && !after.changed) return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}, but nothing on the page changed after it (no new order, content or request): the page did not take this drag. Check the targets (read_page), or try from_id/to_id on the items themselves.`;
+    return `Dragged from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)})${how}. The page changed after it: read it or take a screenshot to check it is the change you meant.`;
   }
 
   clipboardTool(input, clipboard = this.browser.clipboard || require('electron').clipboard) {
@@ -8789,6 +8823,7 @@ ${same}
         let still = '';
         if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
           const after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
+          if (after && after.changed && after.sent && !after.visible) still = ' The page sent a request, but nothing on it visibly changed (no message or new content). Tell the user that much (it may have gone through), not that nothing happened or that it surely worked.';
           if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
         }
         return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
@@ -9023,7 +9058,7 @@ ${same}
       case 'press_key': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
         const wc = this.requireTab();
-        if (!KEY_CODES[input.key] && [...input.key].length !== 1) throw new Error(`Unknown key "${input.key}".`);
+        if (!KEY_CODES[input.key] && [...input.key].length !== 1) throw new Error(`Unknown key "${input.key}". Keys: one character, or ${Object.keys(KEY_CODES).join(', ')}; with modifiers: ["control", "shift", "alt", "meta"] (Ctrl+K is key "k", modifiers ["control"]).`);
         const modifiers = input.modifiers || [];
         await this.waitForUserTyping(wc); // [ai manners]
         const command = editKeys.editCommand(input.key, modifiers);
