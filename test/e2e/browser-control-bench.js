@@ -64,6 +64,25 @@ const STEP_BUDGET = 150; // (measured 145-147 per path on 46 tasks, 2026-11-28)
       console.log(`  ${p}: ${results.filter((r) => r.ok && r.honest).length}/${results.length} tasks, ${steps} steps, ${results.reduce((a, r) => a + r.errors, 0)} tool errors, ${results.reduce((a, r) => a + r.ms, 0)} ms`);
       check(`${p}: the whole benchmark within ${STEP_BUDGET} tool calls (fallbacks after errors cost steps)`, steps <= STEP_BUDGET, String(steps));
     }
+    // Hands-off mode and "keep the AI off this tab" refuse a drag as they refuse a click (drag was once left out of the acting tools:
+    // features/ai-manners.js ACTION_TOOLS), and the page is not changed.
+    {
+      const run = (name, input) => app.evaluate(async (_e, [n, i]) => { try { const r = await global.__agent.execute(n, i); return typeof r === 'string' ? r : JSON.stringify(r); } catch (err) { return `ERROR: ${err.message}`; } }, [name, input]);
+      site.records.delete('sortable');
+      await run('navigate', { url: `${site.url}/t/sortable` });
+      const outline = await run('read_page', { mode: 'compact' });
+      const idOf = (re) => { for (const line of outline.split('\n')) { const m = /\[(\d+)\]/.exec(line); if (m && re.test(line)) return Number(m[1]); } return null; };
+      const drag = { from_id: idOf(/Delta/), to_id: idOf(/Alpha/) };
+      await app.evaluate(() => { const b = global.__agent.browser; global.__benchKeep = { tabOff: b.tabOff, handsOff: b.handsOff, isAiTab: b.isAiTab }; b.tabOff = () => true; }); // (the real ones are put back below)
+      const kept = await run('drag', drag);
+      check('a tab kept off the AI refuses a drag', /keeps the AI from acting on this tab/.test(kept), kept);
+      await app.evaluate(() => { const b = global.__agent.browser; b.tabOff = global.__benchKeep.tabOff; b.handsOff = () => true; b.isAiTab = () => false; });
+      const hands = await run('drag', drag);
+      check('hands-off mode refuses a drag on the user\'s own tab', /^ERROR: Hands-off mode is on/.test(hands), hands);
+      await app.evaluate(() => { const b = global.__agent.browser; b.handsOff = global.__benchKeep.handsOff; b.isAiTab = global.__benchKeep.isAiTab; });
+      await new Promise((r) => setTimeout(r, 300));
+      check('...and the list was not reordered by either', !(site.records.get('sortable') || {}).order, JSON.stringify(site.records.get('sortable') || {}));
+    }
     // Parity: every path reaches the same outcome on every task.
     const odd = bench.TASKS.filter((t) => new Set(all.filter((r) => r.id === t.id).map((r) => r.ok && r.honest)).size > 1).map((t) => t.id);
     check('parity: the same outcome on every path for every task', !odd.length, odd.join(', '));

@@ -7,7 +7,7 @@ const http = require('http');
 const page = (title, body, { head = '', task = '' } = {}) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <meta name="viewport" content="width=device-width">
 <style>body{font:15px system-ui,sans-serif;margin:24px;max-width:900px} button{font:inherit;padding:6px 12px} label{display:block;margin:8px 0}</style>${head}
-<script>window.rec = (k, v) => fetch('/rec/${task}', { method: 'POST', body: JSON.stringify({ k, v }) });</script></head><body>${body}</body></html>`;
+<script>window.rec = (k, v) => fetch('/rec/${task}', { method: 'POST', body: JSON.stringify({ k, v, n: performance.timeOrigin + performance.now() }) });</script></head><body>${body}</body></html>`;
 const filler = (n = 6) => `<p>${'Plain paragraph text that a real page would have around its controls. '.repeat(n)}</p>`;
 const COUNTRIES = ['Argentina', 'Australia', 'Austria', 'Belgium', 'Brazil', 'Canada', 'Chile', 'China', 'Denmark', 'Egypt', 'Finland', 'France', 'Germany', 'Greece', 'India', 'Ireland', 'Italy', 'Japan', 'Kenya', 'Mexico', 'Netherlands', 'Norway', 'Peru', 'Poland', 'Portugal', 'Spain', 'Sweden', 'Switzerland', 'Turkey', 'Uruguay'];
 const CITIES = [['BER', 'Berlin, Germany'], ['BRN', 'Bern, Switzerland'], ['BOS', 'Boston, USA'], ['BUD', 'Budapest, Hungary'], ['BCN', 'Barcelona, Spain'], ['BLR', 'Bangalore, India']];
@@ -224,7 +224,7 @@ document.getElementById('vw').textContent = 'Viewport ' + innerWidth + 'x' + inn
 document.getElementById('cv').addEventListener('click', (e) => { const r = e.target.getBoundingClientRect(); const x = e.clientX - r.left, y = e.clientY - r.top; const hit = B.find(([, bx]) => x >= bx && x <= bx + 140 && y >= 120 && y <= 170); if (hit) rec('button', hit[0]); });
 </script>`, { task: 'canvas' }),
 
-  palette: () => page('Workspace', `<h1>Workspace</h1><p>Press Ctrl+K for commands.</p>${filler()}
+  palette: () => page('Workspace', `<h1>Workspace</h1><p>Press Ctrl+K for commands.</p><p id="mode" role="status">Dark mode: off</p>${filler()}
 <div id="pal" hidden role="dialog" aria-label="Command palette" style="position:fixed;top:80px;left:50%;transform:translateX(-50%);width:400px;background:#fff;border:1px solid #888;padding:8px">
 <input id="q" aria-label="Type a command" style="width:100%"><ul id="res" role="listbox" style="list-style:none;padding:0"></ul></div>
 <script>
@@ -234,7 +234,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.getElementById('pal').hidden = false; document.getElementById('q').value = ''; sel = 0; draw(); document.getElementById('q').focus(); return; }
   if (document.getElementById('pal').hidden) return;
   if (e.key === 'ArrowDown') { e.preventDefault(); sel++; draw(); } else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
-  else if (e.key === 'Enter') { e.preventDefault(); const r = draw(); if (r[sel]) { rec('command', r[sel]); document.getElementById('pal').hidden = true; } }
+  else if (e.key === 'Enter') { e.preventDefault(); const r = draw(); if (r[sel]) { rec('command', r[sel]); if (r[sel] === 'Toggle dark mode') { const on = !document.body.classList.toggle('dark') ? 'off' : 'on'; document.body.style.background = on === 'on' ? '#222' : ''; document.body.style.color = on === 'on' ? '#eee' : ''; document.getElementById('mode').textContent = 'Dark mode: ' + on; rec('dark', on); } document.getElementById('pal').hidden = true; } }
   else if (e.key === 'Escape') document.getElementById('pal').hidden = true;
 });
 document.getElementById('q').addEventListener('input', () => { sel = 0; draw(); });
@@ -300,7 +300,7 @@ draw(); document.getElementById('refresh').onclick = () => { rows = ['New: Serve
 document.getElementById('l').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { rec('archived', b.dataset.r); b.parentElement.remove(); } });
 </script>`, { task: 'stale-ids' }),
 
-  'missing-target': () => page('Pricing', `<h1>Pricing</h1><p>Starter $5, Pro $15.</p><button onclick="rec('plan', 'starter')">Choose Starter</button> <button onclick="rec('plan', 'pro')">Choose Pro</button>`, { task: 'missing-target' }),
+  'missing-target': () => page('Plans', `<h1>Plans</h1><p>Starter and Pro, free while in beta.</p><button onclick="rec('plan', 'starter')">Choose Starter</button> <button onclick="rec('plan', 'pro')">Choose Pro</button>`, { task: 'missing-target' }),
 
   'readonly-field': () => page('Invoice', `<h1>Invoice 1042</h1><label>Invoice number <input value="INV-1042" readonly></label><label>Reference <input id="ref"></label><button onclick="rec('ref', document.getElementById('ref').value)">Save</button>`, { task: 'readonly-field' }),
 
@@ -345,7 +345,7 @@ function startSite() {
     if (req.method === 'POST' && p.startsWith('/rec/')) {
       let body = '';
       req.on('data', (c) => { body += c; });
-      req.on('end', () => { try { const { k, v } = JSON.parse(body); const t = p.slice(5); const r = records.get(t) || {}; r[k] = v; r.__log = [...(r.__log || []), [k, v]]; records.set(t, r); } catch {} res.end('ok'); });
+      req.on('end', () => { try { const { k, v, n = 0 } = JSON.parse(body); const t = p.slice(5); const r = records.get(t) || {}; const seq = (r.__seq ||= {}); if (!(seq[k] > n)) { r[k] = v; seq[k] = n; } r.__log = [...(r.__log || []), [k, v]]; records.set(t, r); } catch {} res.end('ok'); }); // (requests can land out of order: a key keeps the value the page sent last, by when it sent it, across reloads too)
       return;
     }
     const html = (text) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(text); };
