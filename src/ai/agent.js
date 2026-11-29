@@ -188,8 +188,8 @@ const TOOLS = [
   },
   {
     name: 'screenshot',
-    description: 'Screenshot this tab or tab_id; pdf:true saves a PDF. Text: read_page.',
-    input_schema: { type: 'object', properties: { tab_id: { type: 'integer' }, pdf: { type: 'boolean' } } },
+    description: 'Screenshot this tab or tab_id. Text: read_page.',
+    input_schema: { type: 'object', properties: { tab_id: { type: 'integer' } } },
   },
   {
     name: 'video_overview',
@@ -631,6 +631,19 @@ const WORD_TOOL = {
 const WORD_READS = new Set(['list', 'read', 'open', 'inspect', 'fields']); // what a document or Word shows is untrusted content: web actions ask after these (app-only taint), like text read from an app
 const WORD_ACTING = new Set(['open', 'new', 'show', 'insert', 'replace', 'style', 'format', 'table', 'image', 'comment', 'track', 'save', 'save_as', 'delete', 'toc', 'restore']); // (list, read, inspect and checkpoint only read; fields only when it changes something: wordActing)
 const wordActing = (input) => WORD_ACTING.has(String(input?.action || '')) || (input?.action === 'fields' && require('../word/spec').fieldsChange(input));
+// [save as pdf] save_pdf (ai/page-pdf.js): the tab printed to a PDF file in Downloads (Lumen's download location when one is set), listed with
+// the downloads. Offered once a chat asks for a PDF or a print (pdfOffered), and kept once used, as word is: the sidebar's API chats in their
+// request, the CLI engines (Claude Code, Codex, Grok Build, Antigravity) as an extra of the chat's run (cliPdfToolDefs, features/ai-agents.js
+// runTools). The default request and the shared MCP listing are at their size budgets, so it is in neither (an outside agent may still call it,
+// and is asked about each file: allowSavePdf). Options other than tab_id and filename are named in the description, not listed (RARE_FOR).
+const SAVE_PDF_TOOL = {
+  name: 'save_pdf',
+  description: 'Save this tab or tab_id as a PDF in Downloads. filename: name only; landscape, paper:A4, pages:"1-3", background:false.',
+  input_schema: { type: 'object', properties: { tab_id: { type: 'integer' }, filename: { type: 'string' }, landscape: { type: 'boolean' }, paper: { type: 'string', enum: ['Letter', 'Legal', 'Tabloid', 'A3', 'A4', 'A5'] }, pages: { type: 'string' }, background: { type: 'boolean' } } },
+  eager_input_streaming: true,
+};
+// "save this page as a PDF", "make a PDF of this article", "print this": a PDF or a print to make (not one to read).
+const PDF_INTENT = /\b(?:save|saving|export|exporting|print|printing|convert|turn|make|create|generate|download)\b[^.!?\n]{0,60}\bpdfs?\b|\b(?:as|into|to) (?:a )?pdf\b|\bpdf (?:of|version|copy)\b|\bprint (?:this|the|it|that|out|my)\b/i;
 // [research] research_board is the sidebar chat's own source list (settings.research), so, like delegate, it is not listed to MCP clients or the CLI engines.
 const BOARD_TOOL = { ...research.BOARD_TOOL, eager_input_streaming: true };
 // [skills] use_skill loads one of the user's skills that may be used on its own (features/skills.js useForAI). Offered only
@@ -739,10 +752,11 @@ function slimProp(prop) {
   if (prop.type === 'array' && prop.items) out.items = { type: prop.items.type }; // some providers (Gemini) refuse an array without items
   return out;
 }
+const RARE_FOR = { save_pdf: new Set(['landscape', 'paper', 'pages', 'background']) }; // [save as pdf] options its description names (one tool's names: read_pdf's pages stays listed)
 function slimTool(tool) {
   const schema = tool.input_schema;
   const required = schema.required || [];
-  const properties = Object.fromEntries(Object.entries(schema.properties || {}).filter(([k]) => required.includes(k) || !RARE_ARGS.has(k)).map(([k, p]) => [k, slimProp(p)]));
+  const properties = Object.fromEntries(Object.entries(schema.properties || {}).filter(([k]) => required.includes(k) || !(RARE_ARGS.has(k) || RARE_FOR[tool.name]?.has(k))).map(([k, p]) => [k, slimProp(p)]));
   return { name: tool.name, description: tool.description, input_schema: { type: 'object', properties, ...(required.length ? { required } : {}) } };
 }
 const OTHER_TOOLS = [...TOOLS, SEARCH_TOOL].map(slimTool);
@@ -752,6 +766,7 @@ const OTHER_APPLICATIONS = slimTool(APPLICATIONS_TOOL); // [project templates]
 const OTHER_PREFERENCES = slimTool(PREFERENCES_TOOL); // [ai preferences]
 const OTHER_READING = slimTool(READING_LIST_TOOL); // [reading list]
 const OTHER_TOOLS_DELEGATE = [...OTHER_TOOLS_BOARD, slimTool(DELEGATE_TOOL)];
+const OTHER_SAVE_PDF = slimTool(SAVE_PDF_TOOL); // [save as pdf]
 const OTHER_DESKTOP = slimTool(DESKTOP_TOOL); // [desktop apps]
 const OTHER_WORD = (() => { const t = slimTool(WORD_TOOL); t.input_schema.properties.offset = slimProp(WORD_TOOL.input_schema.properties.offset); return t; })(); // [word] (offset kept: it is how a read pages through a long document, and a model that is not shown it asks for paragraphs "1-30" instead)
 // [word] One line for the CLI engines (Claude Code, Codex, Grok Build, Antigravity), added to a message only on Word intent (wordOffered): they have shells or script tools, so without it a model edits a .docx by writing a script or a copy.
@@ -781,14 +796,13 @@ const OTHER_PROJECT = slimTool(PROJECT_TOOL); // [project workspace]
 const HELPER_TOOL_DEFS = [...TOOLS, SEARCH_TOOL].filter((t) => subagents.isHelperTool(t.name)).map((t) => {
   const properties = { ...t.input_schema.properties };
   delete properties.as_user;
-  delete properties.pdf; // [save as pdf] a helper only reads
   return { name: t.name, description: t.description, input_schema: { ...t.input_schema, properties } };
 });
 // What an acting helper is shown (acting-helpers.js ACT_TOOLS): its tab's tools, read_page in compact mode only, screenshot of its own tab only.
 let actDefs = null;
 const actHelperToolDefs = () => (actDefs ||= TOOLS.filter((t) => actingHelpers().isActTool(t.name)).map((t) => {
   const properties = { ...t.input_schema.properties };
-  if (t.name === 'screenshot') { delete properties.tab_id; delete properties.pdf; } // ([save as pdf] a helper never writes a file)
+  if (t.name === 'screenshot') delete properties.tab_id;
   if (t.name === 'read_page') for (const key of ['mode', 'extract', 'selector', 'elements', 'structured', 'text_offset', 'table']) delete properties[key];
   return { name: t.name, description: t.name === 'read_page' ? 'Read your tab as a compact outline: [id] per element to click or type into. since_last: only what changed.' : t.description, input_schema: { ...t.input_schema, properties } };
 }));
@@ -1167,7 +1181,7 @@ const isContextError = fallback.isContextError; // one matcher for every "too lo
 // stubbed prefix is the same on every later request and caches again at once.
 const pagesFor = (messages) => stubOldImages(messages.pageStubUpTo ? stubOldPages(messages, messages.pageStubUpTo) : messages);
 
-function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, preferences = false, filesInApps = 'auto', ask = false } = {}) { // ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
+function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, preferences = false, filesInApps = 'auto', ask = false, pdf = false } = {}) { // pdf: [save as pdf] save_pdf is offered; ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
   const picked = LEGACY_MODELS[settings.model] || settings.model;
   const model = MODELS[picked] ? picked : DEFAULT_MODEL;
   const cfg = MODELS[model];
@@ -1182,7 +1196,7 @@ function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { dele
     // Explicit breakpoint on system: tools+system (the stable prefix) always cache, independent of
     // whatever the moving tail (page context, tool results) does to the top-level auto-breakpoint.
     system: [{ type: 'text', text: systemFor(settings) + (skillsBlockOf(settings) ? `\n\n${skillsBlockOf(settings)}` : ''), cache_control: { type: 'ephemeral' } }],
-    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
+    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], pdf ? [SAVE_PDF_TOOL] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
     messages: historyFor(fitContext(pagesFor(messages), budget), model),
   };
   if (cfg.fallbacks) params.fallbacks = 'default';
@@ -1203,6 +1217,7 @@ TOOL_SCHEMAS.delegate = DELEGATE_TOOL.input_schema;
 TOOL_SCHEMAS.parallel_tasks = PARALLEL_TASKS_TOOL.input_schema; // [acting helpers]
 TOOL_SCHEMAS.desktop = DESKTOP_TOOL.input_schema;
 TOOL_SCHEMAS.word = WORD_TOOL.input_schema; // [word]
+TOOL_SCHEMAS.save_pdf = SAVE_PDF_TOOL.input_schema; // [save as pdf]
 TOOL_SCHEMAS.research_board = BOARD_TOOL.input_schema;
 TOOL_SCHEMAS.reading_list = READING_LIST_TOOL.input_schema; // [reading list]
 TOOL_SCHEMAS.use_skill = SKILL_TOOL.input_schema;
@@ -1265,6 +1280,8 @@ const pageDebugShared = new pageDebug.PageDebug(); // one for the app: Electron 
 const isChatPageUrl = (url) => /^lumen:\/\/chat(?:[/?#]|$)|\/renderer\/chat-page\.html(?:[?#]|$)/i.test(String(url || ''));
 const FULL_PAGE_NOTE = "This is the full-page chat: no screenshot is attached. Do not screenshot unless the user asks to see a specific tab; then call list_tabs and screenshot with that tab_id." + String.fromCharCode(10);
 const FULL_PAGE_SHOT_NEEDS_TAB = 'In the full-page chat a screenshot needs tab_id: only for a tab the user asked to see. Call list_tabs to find it, or use read_page.';
+const SAVE_PDF_HANDS_OFF = "Hands-off mode is on: the user does not let the AI act on their own tabs, so save_pdf was not run on this tab. Open the page in a tab of your own (open_tab) and save that one, or tell the user how to save it (Ctrl+P, Save as PDF)."; // [save as pdf]
+const SAVE_PDF_FULL_PAGE = 'In the full-page chat save_pdf needs tab_id: the tab the user asked for. Call list_tabs to find it.'; // [save as pdf]
 const CHAT_PAGE_SHOT_REFUSED = "That is the chat page itself, which is never captured. Name the tab the user wants to see (tab_id).";
 const TAB_NAMING_READS = new Set(['read_pdf', 'get_console', 'get_network', 'handle_dialog', 'video_overview', 'video_frames', 'screenshot']); // tools that may name another tab (tab_id) as well as the task's
 const LASTING_TOOLS = { click: 'clicked', click_at: 'clicked', drag: 'dragged', type_text: 'typed text', fill_form: 'filled a form', press_key: 'pressed keys', run_script: 'ran a script', batch: 'ran steps', upload_file: 'uploaded a file' };
@@ -4536,7 +4553,7 @@ ${prompt}` : prompt), historyImages: [] };
 
   // One Claude turn (streamed). Returns the final message, or null to re-issue the turn.
   async claudeTurn(messages, signal, emit, budget = CONTEXT_CHARS.anthropic, noTools = false) {
-    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
+    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), pdf: this.pdfOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
     // Settings → AI → AI providers: the user's effort for a model that already takes one (Opus 5.5), over the built-in choice.
     const userEffort = effortLib.anthropicEffort(this.effortFor('anthropic', messages.settings), Boolean(MODELS[params.model]?.effort));
     if (userEffort) params.output_config = { effort: userEffort };
@@ -4592,7 +4609,7 @@ ${prompt}` : prompt), historyImages: [] };
       // byte-identical and the provider's prefix cache keeps hitting; a second, moving trim here
       // rewrote a turn deep in the history on every call.
       messages: (blind ? withoutImages : (m) => m)(historyFor(fitContext(pagesFor(messages), budget), messages.settings.model)),
-      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
+      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
       signal,
       emit,
       noTools,
@@ -5647,6 +5664,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (name === 'batch') return `Doing ${input.steps.length} step${input.steps.length === 1 ? '' : 's'} on the page`;
       if (name === 'generate_image') return input.edit ? 'Editing the picture' : 'Making a picture';
       if (name === 'read_pdf') return 'Reading the PDF';
+      if (name === 'save_pdf') return 'Saving the page as a PDF';
       if (name === 'video_overview') return 'Looking over the video';
       if (name === 'video_frames') return `Looking at ${Array.isArray(input.at) ? input.at.length : 1} moment${Array.isArray(input.at) && input.at.length !== 1 ? 's' : ''} of the video`;
       if (name === 'parallel_tasks') return `Handing ${Array.isArray(input.tasks) ? Math.min(input.tasks.length, actingHelpers().MAX_TASKS) : 0} browser jobs to helpers`; // [acting helpers]
@@ -6002,6 +6020,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (!(await this.askOpen(`image prompt: ${prompt.slice(0, 200)}`, gate, card))) throw new Error(`The user did not allow ${who} to send this picture request out. Ask them what to do instead.`);
     }
     if (name === 'read_pdf') await this.allowPdf(input, gate); // per PDF per chat (features/pdf-text.js)
+    if (name === 'save_pdf') await this.allowSavePdf(input, gate); // [save as pdf] an outside agent's file asks, as its downloads do
     if (name === 'memory') await this.allowMemory(input, gate); // [memory]
     if (name === 'applications' && input?.action === 'remember') await this.allowProfile(input, gate); // [about you]
     if (name === 'preferences') await this.allowPreferences(input, gate); // [ai preferences]
@@ -6131,7 +6150,7 @@ ${prompt}` : prompt), historyImages: [] };
     const urlOf = (id) => this.browser.listTabs().find((t) => t.id === id)?.url || '';
     const named = name === 'switch_tab' || name === 'close_tab' ? [input.tab_id]
       : name === 'group_tabs' || name === 'ungroup_tabs' ? (Array.isArray(input.tab_ids) ? input.tab_ids : [])
-        : TAB_NAMING_READS.has(name) && input.tab_id !== undefined ? [input.tab_id] : [];
+        : (TAB_NAMING_READS.has(name) || name === 'save_pdf') && input.tab_id !== undefined ? [input.tab_id] : []; // ([save as pdf] names its tab too)
     for (const id of named) if (off(urlOf(id))) refuse(urlOf(id));
     if (!TAB_FREE_TOOLS.has(name)) {
       let url = '';
@@ -6147,12 +6166,13 @@ ${prompt}` : prompt), historyImages: [] };
   offTabCheck(name, input = {}) {
     const off = this.browser.tabOff;
     const held = this.browser.tabHeld; // [agent window] a tab of the agent's own window that the user took over (clicked or typed in)
-    if ((!off && !held) || !manners.isActionTool(name) || this.userRun()) return;
+    if ((!off && !held) || !(manners.isActionTool(name) || name === 'save_pdf') || this.userRun()) return; // ([save as pdf] a file made from a tab kept off is acting on it)
     const refuseIf = (id) => {
       if (id === undefined || id === null) return;
       if (off?.(id)) throw new Error(manners.offTabRefusal());
       if (held?.(id)) throw new Error(manners.userTookOverRefusal());
     };
+    if (name === 'save_pdf') { let id = null; try { id = this.pdfTabId(input); } catch {} refuseIf(id); return; }
     const named = name === 'close_tab' ? [input.tab_id]
       : name === 'group_tabs' || name === 'ungroup_tabs' ? (Array.isArray(input.tab_ids) ? input.tab_ids : []) : [];
     for (const id of named) refuseIf(id);
@@ -6201,6 +6221,12 @@ ${prompt}` : prompt), historyImages: [] };
   handsOffCheck(name, input = {}) {
     if (name === 'desktop' && DESKTOP_ACTING.has(String(input?.action || '')) && this.browser.handsOff?.() && !this.userRun()) throw new Error("Hands-off mode is on: the user does not let the AI click or type for them, so this app action was not run. Reading apps (list_apps, read_app, screenshot_app) still works."); // [desktop apps]
     if (name === 'word' && wordActing(input) && this.browser.handsOff?.() && !this.userRun()) throw new Error("Hands-off mode is on: the user does not let the AI change things for them, so this Word action was not run. Reading documents (list, read) still works."); // [word]
+    if (name === 'save_pdf' && this.browser.handsOff?.() && !this.userRun()) { // [save as pdf] a file made from one of the user's own tabs
+      let id;
+      try { id = this.pdfTabId(input); } catch { throw new Error(SAVE_PDF_HANDS_OFF); }
+      if (id !== null && id !== undefined && !this.browser.isAiTab?.(id)) throw new Error(SAVE_PDF_HANDS_OFF);
+      return;
+    }
     if (!manners.isActionTool(name) || !this.browser.handsOff?.() || this.userRun()) return;
     let ids;
     try {
@@ -7761,6 +7787,14 @@ ${wordRule(this.filesInApps(), 'word')}`;
   // [desktop apps] The CLI engines (Claude Code, Codex, Grok Build, Antigravity): the desktop tool as an extra of a sidebar chat's run (features/ai-agents.js runTools),
   // offered on the API chats' terms (desktopOffered: the switch is on, or the chat asks for an app) and kept for the chat once offered or used. Its calls take the
   // same path as an API chat's (desktopTool: per-app cards, the never list, the banner, Stop); an outside MCP client never gets it (gate.external).
+  // [save as pdf] The CLI engines: save_pdf as an extra of a sidebar chat's run (features/ai-agents.js runTools), on the API chats' terms (pdfOffered),
+  // kept for the chat once offered so a process that listed it is never refused it mid-chat.
+  cliPdfToolDefs(chat) {
+    try {
+      if (chat && chat.cliPdf !== true && this.pdfOffered(chat)) chat.cliPdf = true;
+      return chat?.cliPdf === true ? [OTHER_SAVE_PDF] : [];
+    } catch { return []; }
+  }
   cliDesktopToolDefs(chat) {
     try {
       if (!chat || !this.browser.desktop) return [];
@@ -7839,6 +7873,21 @@ ${CLI_DESKTOP_RULE}`;
       const tools = (branches.getMeta(m) || m.meta)?.tools;
       if (Array.isArray(tools) && tools.some((t) => isWord(t?.name))) return true;
     }
+    return false;
+  }
+  // [save as pdf] save_pdf is offered once one of the last six user messages asks for a PDF or a print to be made (PDF_INTENT), and from then
+  // on while the chat's last 40 messages hold a save_pdf call (an API chat's tool_use, a CLI chat's saved step).
+  pdfOffered(messages) {
+    try {
+      if (this.toolUsed(messages, 'save_pdf')) return true;
+      for (let i = messages.length - 1, seen = 0; i >= 0 && i >= messages.length - 40; i--) {
+        const m = messages[i];
+        if (m?.role !== 'user' || seen >= 6) continue;
+        seen++;
+        const text = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'text').map((b) => b.text).join(' ') : '';
+        if (text.length < 4000 && PDF_INTENT.test(text)) return true;
+      }
+    } catch { /* not offered */ }
     return false;
   }
   wordOffered(messages) {
@@ -8095,12 +8144,34 @@ ${CLI_DESKTOP_RULE}`;
   // The tab the screenshot tool looks at: the one named by tab_id; with none, the task's tab. A full-page chat run never has a default
   // (the user asks for a tab by name: list_tabs, then tab_id), and the chat page itself is never captured, however it is reached.
   // [save as pdf] ai/page-pdf.js (loaded on first use): the tab printed to a PDF in Downloads and, in a chat, attached to it for upload_file.
-  savePdf(wc) {
+  // The file is written only inside that folder (page-pdf.js refuses a path for filename), and listed with the downloads and on the Recent files.
+  savePdf(wc, input = {}) {
     const scope = taskScope.getStore();
     if (scope?.helper) throw new Error('A helper cannot save files. Say what to save and the main chat will do it.');
     const dir = this.browser.knownFolder?.('downloads');
     const chatId = scope?.gate && !scope.gate.external ? scope.chatId : null;
-    return require('./page-pdf').savePagePdf(wc, { dir, uploads: this.uploads, chatId, onSaved: (file) => this.browser.noteFile?.(file, 'ai') });
+    const onSaved = (file) => { this.browser.addDownload?.(file); this.browser.noteFile?.(file, 'ai'); };
+    return require('./page-pdf').savePagePdf(wc, { dir, input, uploads: this.uploads, chatId, onSaved });
+  }
+  // [save as pdf] The tab save_pdf prints: tab_id's (an outside agent's own window only), else the task's; never the chat page, and in the
+  // full-page chat (no tab of its own) only a tab the user named.
+  pdfTabWc(input = {}) {
+    const named = input?.tab_id !== undefined && input?.tab_id !== null;
+    if (named) this.foreignTabCheck([input.tab_id]);
+    else if (this.fullPageRun()) throw new Error(SAVE_PDF_FULL_PAGE);
+    return this.screenshotWc(input);
+  }
+  pdfTabId(input = {}) { return input?.tab_id !== undefined && input?.tab_id !== null ? input.tab_id : (this.taskTab()?.id ?? null); }
+  // [save as pdf] An outside agent (MCP) saving a file on the user's computer asks first, every time, as a file its page downloads does
+  // (features/downloads.js holds those for the user's OK, whatever "agents don't ask" says). The sidebar's own AI and its engines save
+  // without a card, as the user's own Ctrl+P → Save as PDF does. Bypass permissions answers it (askApproval).
+  async allowSavePdf(input, { emit, signal, who, external }) {
+    if (!external) return;
+    let page = 'this page';
+    try { page = siteOf(this.pdfTabWc(input).getURL()) || page; } catch { /* the call itself says what is wrong */ }
+    const title = `${who} wants to save ${page} as a PDF in your Downloads folder`;
+    const answer = await this.askApproval('save_pdf', emit, signal, { action: 'tool', who, title, args: typeof input?.filename === 'string' ? input.filename.slice(0, 120) : null, noAlways: true });
+    if (!answer) throw new Error('The user did not allow saving that PDF. Ask them what to do instead.');
   }
   screenshotWc(input = {}) {
     const named = input?.tab_id !== undefined && input?.tab_id !== null;
@@ -8934,6 +9005,7 @@ ${same}
       case 'generate_image': return this.generateImageTool(input).then(async (result) => { await this.showPicturesNow(); return result; }); // [image routing]
       case 'annotate': return this.annotateTool(input); // [annotate]
       case 'read_pdf': return this.readPdf(input);
+      case 'save_pdf': return this.savePdf(this.pdfTabWc(input), input); // [save as pdf] ai/page-pdf.js
       case 'video_overview':
       case 'video_frames': return this.videoTool(name, input);
       case 'upload_file': return this.uploadFile(input); // [uploads]
