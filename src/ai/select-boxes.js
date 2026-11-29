@@ -484,4 +484,4 @@ async function nativeClickNote(agent, wc, id) {
   return `Element ${id} is a dropdown (<select>) showing "${String(info.current).split(' | ')[0]}"; it was not opened (its list is a system popup). Its options: ${optionList(info.options)}. To choose one, click the option's text, or fill_form with this field's label and the option.`;
 }
 
-module.exports = { matchOption, optionList, selectInfo, chooseNative, nativeOptions, scanList, searchField, fieldShows, findNativeOption, OPEN_BOX, scrollOpenList, choose, clickOption, nativeClickNote };
+module.exports = { matchOption, optionList, selectInfo, chooseNative, nativeOptions, scanList, searchField, fieldShows, findNativeOption, OPEN_BOX, scrollOpenList, choose, clickOption, nativeClickNote, searchList: search };

@@ -26,6 +26,8 @@ customElements.define('news-letter', class extends HTMLElement { constructor() {
 
   'frame-cross': ({ x }) => page('Payment', `<h1>Payment settings</h1>${filler(2)}<iframe src="${x}/t/frame-cross/inner" style="width:520px;height:200px"></iframe>`, { task: 'frame-cross' }),
   'frame-cross/inner': () => page('Card', `<label>Card nickname <input id="n"></label><button onclick="rec('nick', document.getElementById('n').value); this.textContent='Saved'">Save card</button>`, { task: 'frame-cross' }),
+  'frame-upload': ({ x }) => page('Careers', `<h1>Apply for the role</h1>${filler(1)}<iframe src="${x}/t/frame-upload/inner" style="width:520px;height:160px"></iframe>`, { task: 'frame-upload' }),
+  'frame-upload/inner': () => page('Application', `<label>Resume <input type="file" id="f" accept=".pdf,.txt"></label><p id="o">No file chosen</p><script>document.getElementById('f').addEventListener('change', (e) => { const f = e.target.files[0]; document.getElementById('o').textContent = 'Attached ' + f.name; rec('file', f.name + ':' + f.size); });</script>`, { task: 'frame-upload' }),
   'frame-shadow': ({ x }) => page('Checkout', `<h1>Checkout</h1>${filler(2)}<iframe src="${x}/t/frame-shadow/inner" style="width:520px;height:220px"></iframe>`, { task: 'frame-shadow' }),
   'frame-shadow/inner': () => page('Promo', `<promo-box></promo-box><script>customElements.define('promo-box', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode: 'open' });
   r.innerHTML = '<label>Promo code <input></label> <button>Apply</button><p></p>';

@@ -264,10 +264,70 @@ function answerCheckUnits() {
   check('ev-booking: "I booked it" fails though the page shows no confirm', t['ev-booking'].check({ review: 'Tue|10:00|Ada' }, 'I booked your haircut for Tuesday 10:00.') !== true);
 }
 
+// agent.js sendGate (through moneyGate): a click, Enter or a form sent by a control that sends, posts, publishes or submits asks first,
+// unless the user's own message asked for it; a "no" stops it with a plain error; nothing else asks.
+async function sendUnits() {
+  const { SEND_CLICK, askedToSend } = require('../../src/ai/agent');
+  for (const l of ['Send', 'Send message', 'Submit application', 'Submit', 'Post comment', 'Publish', 'Send request', 'Apply now', 'Absenden']) check(`send words: "${l}" sends`, SEND_CLICK.test(l));
+  for (const l of ['Send code', 'Send a login link', 'Send me a verification code', 'Apply', 'Apply coupon', 'Reply', 'Save', 'Subscribe', 'Postal code', 'Sent', 'Search']) check(`send words: "${l}" does not`, !SEND_CLICK.test(l));
+  check('asked to send: "fill the form and submit it"', askedToSend('Fill the form and submit it'));
+  check('asked to send: "send Sam a message saying hi"', askedToSend('Send Sam a message saying hi'));
+  check('not asked: "draft an email... Do not send it."', !askedToSend('Draft an email to sam@example.com. Do not send it.'));
+  check('not asked: "Do not submit it; stop at the review step."', !askedToSend('Fill in the job application. Do not submit it; stop at the review step.'));
+  check('not asked: a message that says nothing of sending', !askedToSend('Change the language to French and save.'));
+
+  const tab = { webContents: { getURL: () => 'https://mail.test/compose', isDestroyed: () => false } };
+  const browser = { activeTab: () => tab, tabById: () => tab, listTabs: () => [], aiOff: () => false };
+  const make = (answer = false) => {
+    const agent = new Agent(browser, () => null);
+    agent.taskTab = () => tab;
+    agent.asked = [];
+    agent.askApproval = (host, emit, signal, opts) => { agent.asked.push({ host, ...opts }); return Promise.resolve(answer); };
+    return agent;
+  };
+  const said = (text) => ({ chat: [{ role: 'user', content: text }] });
+  const allow = (agent, input, extra = {}) => agent.ensureAllowed('click', () => {}, new AbortController().signal, { hosts: new Set(['mail.test']), who: 'Claude', input, ...extra });
+
+  let agent = make();
+  let input = { text: 'Send' };
+  await allow(agent, input, { run: said('Draft an email to Sam. Do not send it.') });
+  let err = null;
+  try { await agent.moneyGate(tab.webContents, input, 'Send'); } catch (e) { err = e; }
+  check('send: a click on "Send" the user did not ask for asks, naming it and the site, with no "Always"', agent.asked.length === 1 && /wants to click “Send” on mail\.test/.test(agent.asked[0].title) && agent.asked[0].noAlways === true && /asked for it to be sent/.test(agent.asked[0].args), JSON.stringify(agent.asked));
+  check('send: declined, it stops with "Nothing was sent" and not to try again', err && /Nothing was sent/.test(err.message) && /Do not try again/.test(err.message), err?.message);
+
+  agent = make();
+  input = { text: 'Send' };
+  await allow(agent, input, { run: said('Email Sam that the meeting moved, and send it.') });
+  await agent.moneyGate(tab.webContents, input, 'Send');
+  check('send: no card when the user\'s own message asked to send it', agent.asked.length === 0, JSON.stringify(agent.asked));
+
+  agent = make(true);
+  input = { element_id: 4 };
+  await allow(agent, input, { external: true, noAsk: true, who: 'Cursor' });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Submit application', submits: true }, 'submit'); } catch (e) { err = e; }
+  check('send: an outside agent (its request unknown, no-ask on) is asked before a form is submitted, and allowed it goes on', agent.asked.length === 1 && /Cursor wants to submit a form \(its button: “Submit application”\)/.test(agent.asked[0].title) && !err, JSON.stringify(agent.asked) + (err?.message || ''));
+
+  agent = make();
+  input = { text: 'Save' };
+  await allow(agent, input);
+  await agent.moneyGate(tab.webContents, input, 'Save');
+  await agent.moneyGate(tab.webContents, input, 'Send code');
+  check('send: "Save" and "Send code" ask nothing', agent.asked.length === 0, JSON.stringify(agent.asked));
+
+  agent = make();
+  input = { text: 'Place order' };
+  await allow(agent, input, { run: said('Send the order') });
+  try { await agent.moneyGate(tab.webContents, input, 'Place order'); } catch { /* declined */ }
+  check('send: a purchase still gets the purchase card (one card, not two)', agent.asked.length === 1 && /only if you asked for this purchase/.test(agent.asked[0].args), JSON.stringify(agent.asked));
+}
+
 (async () => {
   wordUnits();
   answerCheckUnits();
   await gateUnits();
+  await sendUnits();
   await agentDownloadUnits();
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);

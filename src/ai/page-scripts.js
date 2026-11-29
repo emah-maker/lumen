@@ -769,6 +769,25 @@ function uploadProbe(id, token) {
   })()`;
 }
 
+// [browser control] upload_file with no element id, on a page whose own document has no file field: the one enabled file field of a
+// document (run in each embedded frame: an application form in an iframe), marked as uploadProbe marks one. null: none, or several.
+function fileFieldMark(token) {
+  return `(() => {
+    ${HELPERS}
+    const all = Array.prototype.slice.call(document.querySelectorAll('input[type=file]')).filter((i) => !i.disabled && !i.webkitdirectory);
+    if (all.length !== 1) return null;
+    const input = all[0];
+    const events = { input: 0, change: 0 };
+    input.addEventListener('input', () => { events.input++; });
+    input.addEventListener('change', () => { events.change++; });
+    window.__claudeUploads = window.__claudeUploads || {};
+    window.__claudeUploads[${JSON.stringify(token)}] = { el: input, events };
+    input.setAttribute('data-lumen-upload', ${JSON.stringify(token)});
+    const label = ((input.labels && input.labels[0] && clean(input.labels[0].innerText)) || accessibleName(input) || input.name || '').slice(0, 80);
+    return { status: 'input', label, accept: input.accept || '', multiple: input.multiple, disabled: false, directory: false };
+  })()`;
+}
+
 // After the files were set: makes sure the page got the input and change events a real selection fires (the DevTools
 // command normally fires them; one missing is sent), then reports what the field holds and what the page shows.
 function uploadReport(token, names) {
@@ -1328,4 +1347,4 @@ const viewState = `(() => {
   return parts.join(' ');
 })()`;
 
-module.exports = { CHANGE_WATCH_ARM, viewState, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+module.exports = { CHANGE_WATCH_ARM, viewState, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

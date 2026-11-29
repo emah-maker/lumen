@@ -481,13 +481,14 @@ const TOOLS = [
   },
   {
     name: 'scroll',
-    description: 'Scroll the active tab.',
+    description: 'Scroll the active tab.', // (until_text: find's miss says when to use it, so the definitions stay inside their budget)
     input_schema: {
       type: 'object',
       properties: {
         direction: { type: 'string', enum: ['up', 'down'] },
         screens: { type: 'number' },
         page: { type: 'integer' },
+        until_text: { type: 'string' },
       },
       required: ['direction'],
     },
@@ -1599,6 +1600,14 @@ const actGates = new WeakMap(); // an acting call's input -> the approval contex
 const riskAsked = new WeakSet(); // acting calls a background task's own card asked about already (moneyGate asks no second time)
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
+// [browser control] A control that sends or submits for the user (agent.js sendGate): its name starts so. Not a sign-in step ("Send code",
+// "Send a login link"), "Apply" (a coupon), "Reply" or "Share" (they open an editor or a menu).
+const UNTIL_SCREENS = 15; // scroll until_text: at most this many screens
+const SEND_CLICK = /^\s*(?:send\b(?!\s+(?:(?:me|a|an|the|new|another|my|your)\s+){0,2}(?:verification\s+|login\s+|log-?in\s+|sign-?in\s+|one-time\s+|security\s+|magic\s+)?(?:code|link|otp|pin)\b)|submit\b|post\b|publish\b|tweet\b|apply now\b|send application\b|confirm and send\b|senden\b|absenden\b|enviar\b|envoyer\b|invia\b)/iu;
+// The user's own message asks for the send or submit, and does not say not to ("draft it, don't send it", "stop before submitting").
+const SEND_WORDS = /\b(?:send|submit|post|publish|tweet|apply|e-?mail (?:it|them|him|her|this))\b/i;
+const SEND_NOT = /\b(?:do\s?n['’]?t|do not|never|without|no need to|not)\s+(?:\w+\s+){0,3}?(?:send|submit|post|publish|tweet|apply)|\bstop (?:at|before|short of)\b|\bbefore (?:you |it is |it's )?(?:send|submit|post|publish)/i;
+const askedToSend = (text) => { const t = String(text || ''); return SEND_WORDS.test(t) && !SEND_NOT.test(t); };
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
 const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.askedToBuy || ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)) || (ctx.nearPrice && /^(choose|select|get|start|upgrade|subscribe|join|try|continue(?! shopping)|confirm|proceed(?! to (?:cart|basket)))\b/i.test(label)))); }; // ("Choose Pro" on a plan card with its price)
 const NO_EFFECT_RE = / Nothing on the page changed after it \([^)]*\)\. It may still have done something the page does not show: [^.]*\. Else it may need another step first, a different control, or wait_for if the page is slow\./; // (click)
@@ -6089,13 +6098,27 @@ ${prompt}` : prompt), historyImages: [] };
     // (The page could not say what would be pressed (a check that timed out or failed, a control with no name, an icon button): on a
     // checkout-like address any act asks anyway. The check does not fail open there.)
     const unknown = !label && !(ctx && typeof ctx === 'object' && (ctx.card || ctx.paymentFrame)) && /\/(checkout|pay|payment|purchase|billing|order|cart|basket)(?:[/?#._-]|$)/i.test(where);
-    if (!moneyRisk(ctx) && !unknown) return;
+    if (!moneyRisk(ctx) && !unknown) { await this.sendGate(gate, label, how, host); return; }
     const who = gate.who || 'The AI';
     const what = how === 'drag' ? `drag ${label ? quote(label, 60) : 'a control'} (a slide to pay or confirm)` : how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'script' ? `run a script that can click or send on a page with ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
     const why = unknown && !moneyRisk(ctx) ? `This is a checkout page (${where}) and Lumen could not tell what it would press.` : ctx && typeof ctx === 'object' && ctx.paymentFrame ? 'This is inside a payment frame.' : ctx && typeof ctx === 'object' && ctx.card && !MONEY_CLICK.test(label) ? 'This sends a form that takes card details.' : 'This looks like it buys or pays for something.';
     const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: `${why} Allow it only if you asked for this purchase.` });
     if (!ok) throw new Error(`The user did not allow ${who} to ${what} (${why.replace(/^This /, 'it ').replace(/.$/, '')}). Nothing was pressed. Do not try again: stop here and tell the user this step needs them.`);
   }
+  // [browser control] "Never send or submit for the user without their OK" kept in code too: a click (or click at a point, Enter on it, a
+  // form sent by it) on a control that sends a message, posts, publishes or submits (SEND_CLICK: "Send", "Submit application", "Post
+  // comment", "Publish"; not "Send code", "Apply", "Reply") asks first, unless the user's own message asked for that (askedToSend: "fill it
+  // in and submit it", not "draft it, don't send it"). An outside agent's request is not known here, so its sends always ask. No "Always";
+  // Bypass permissions answers it like every card. Called by moneyGate for an act that does not buy.
+  async sendGate(gate, label, how, host) {
+    if (!['click', 'point', 'key', 'submit'].includes(how) || !SEND_CLICK.test(label)) return;
+    if (askedToSend(lastUserText(gate.run))) return;
+    const who = gate.who || 'The AI';
+    const what = how === 'submit' ? `submit a form (its button: ${quote(label, 60)})` : how === 'key' ? `press Enter on ${quote(label, 60)}` : `click ${quote(label, 60)}`;
+    const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: 'This sends or submits it for you. Allow it only if you asked for it to be sent.' });
+    if (!ok) throw new Error(`The user did not allow ${who} to ${what}. Nothing was sent. Do not try again: stop here and tell the user it is ready for them to send or submit.`);
+  }
+
   // The money check's context for an act: moneyContext in the page (main frame, or the frame of an element id); null when not known.
   moneyContextOf(wc, spec) {
     const key = spec.id ?? spec.formOf;
@@ -7432,9 +7455,23 @@ ${out.text}${note}
   }
 
   // Facts about the field element_id names (and its marker, when `keep`): { status: 'input' | 'click', label, accept, multiple, ... }.
+  // upload_file with no id: when the page's own document has no file field, the one file field its embedded frames have (marked there,
+  // fileFieldMark), as a frame from frames.list with its field's facts; else null (and nothing is left marked).
+  async frameFileField(wc, token) {
+    const own = await runScript(wc, 'Boolean(document.querySelector(\'input[type=file]\'))', 1500).catch(() => true);
+    if (own) return null;
+    const { frames: list } = await frames.list(wc, { allow: this.frameAllow() });
+    if (!list.length) return null;
+    const hits = (await frames.each(wc, list, scripts.fileFieldMark(token))).filter((h) => h.value);
+    if (hits.length === 1) return { ...hits[0].frame, facts: hits[0].value };
+    await Promise.all(hits.map((h) => frames.run(wc, h.frame, scripts.uploadCleanup(token)).catch(() => {})));
+    return null;
+  }
+
+  // (An id in an embedded frame is probed in that frame: elementRun.)
   async probeUpload(wc, id, token, keep = false) {
-    const probe = await runScript(wc, scripts.uploadProbe(id, token));
-    if (!keep) await runScript(wc, scripts.uploadCleanup(token)).catch(() => {});
+    const probe = await this.elementRun(wc, id, (k) => scripts.uploadProbe(k, token));
+    if (!keep) await this.elementRun(wc, id, () => scripts.uploadCleanup(token)).catch(() => {});
     if (!probe || probe.status === 'missing') throw new Error(`No element with id ${id}: the page changed since ids were read. Call read_page mode:"compact" (or find) for fresh ids.`);
     if (probe.status === 'input' && probe.disabled) throw new Error('That file field is disabled. Look for another file field or an enabled upload button on the page.');
     if (probe.status === 'input' && probe.directory) throw new Error('That field takes a whole folder, which upload_file does not do. Upload the files inside it one at a time instead.');
@@ -7449,13 +7486,29 @@ ${out.text}${note}
     const wc = this.requireTab();
     const id = input.element_id; // (none: the page's own file field or chooser is found; `open` clicks through a menu to the chooser)
     const open = (Array.isArray(input.open) ? input.open : []).map((t) => String(t).trim()).filter(Boolean).slice(0, 4);
-    if (id !== undefined && frames.decodeId(id)) throw new Error('That element is inside an embedded frame, where upload_file does not reach. Open the address of the frame itself in a tab (open_tab) and upload there.');
     const hostNow = () => { try { return new URL(wc.getURL()).host; } catch { return ''; } };
-    const host = hostNow();
-    if (!host) throw new Error('upload_file only works on web pages.');
+    const pageHost = hostNow();
+    if (!pageHost) throw new Error('upload_file only works on web pages.');
     const { emit, signal, who, hosts } = gate;
     const token = crypto.randomBytes(8).toString('hex');
-    const facts = id === undefined ? { status: 'none', label: '', accept: '', multiple: true } : await this.probeUpload(wc, id, token);
+    // [browser control] A file field inside an embedded frame (an application form in an iframe): named by its id, or, with no id and no
+    // file field on the page itself, the one file field of the page's frames. Its files are set through that frame's own DevTools session
+    // (frames.setFiles), and the card names the frame's site: that is where the files go.
+    const at = id !== undefined ? frames.decodeId(id) : null;
+    let frame = null;
+    if (at) {
+      frame = await frames.find(wc, at.n, { allow: this.frameAllow() });
+      if (!frame) throw new Error(`No element with id ${id}: its embedded frame has gone. Call read_page mode:"compact" (or find) for fresh ids.`);
+    } else if (id === undefined && !open.length) {
+      frame = await this.frameFileField(wc, token);
+    }
+    const frameSite = frame ? frames.siteOf(frame.url) : '';
+    const host = frameSite && frameSite !== 'inline' ? frameSite : pageHost;
+    const facts = frame?.facts || (id === undefined ? { status: 'none', label: '', accept: '', multiple: true } : await this.probeUpload(wc, id, token, Boolean(frame)));
+    if (frame && facts.status !== 'input') {
+      await frames.run(wc, frame, scripts.uploadCleanup(token)).catch(() => {});
+      throw new Error('That upload button is inside an embedded frame and opens its own file chooser, which upload_file does not reach there. Use the frame\'s own file field (find "file"), or open the frame\'s address in a tab (open_tab) and upload there.');
+    }
     const known = facts.status === 'input'; // else a click opens the page's own chooser, and its accept types are only known then
     const field = { known, accept: facts.accept || '', multiple: Boolean(facts.multiple) };
     // 1. Which files: attached ones by ref, else the user picks.
@@ -7496,7 +7549,7 @@ ${out.text}${note}
       if (!answer || !Array.isArray(answer.picked)) throw new Error(`The user declined to choose a file for ${host}. Don't upload; ask them what to do instead.`);
       files = answer.picked;
     }
-    if (hostNow() !== host) throw new Error('The page moved to another site while the user was answering. Nothing was uploaded; read the page and try again.');
+    if (hostNow() !== pageHost) throw new Error('The page moved to another site while the user was answering. Nothing was uploaded; read the page and try again.');
     // 2. Put them in the field.
     const paths = files.map((f) => f.path);
     const dbg = wc.debugger;
@@ -7507,6 +7560,14 @@ ${out.text}${note}
     let marked = null;
     let how = '';
     try {
+      if (frame) { // (the frame's field, marked when it was found: its frame placed again, and still the same document)
+        const now = await frames.find(wc, frame.n, { allow: this.frameAllow() });
+        if (!now || now.url !== frame.url) throw new Error('The embedded frame changed while the user was answering. Nothing was uploaded; read the page and try again.');
+        await frames.setFiles(wc, now, token, paths);
+        await settleAfterAction(wc);
+        const report = await frames.run(wc, now, scripts.uploadReport(token, files.map((f) => f.name)), 8000).catch(() => null);
+        return this.uploadResult(files, facts, host, report, '');
+      }
       if (known) {
         marked = await this.probeUpload(wc, id, token, true);
         if (marked.status !== 'input') throw new Error('The page changed while the user was answering. Nothing was uploaded; read the page and try again.');
@@ -7519,6 +7580,7 @@ ${out.text}${note}
       return this.uploadResult(files, facts, host, report, how);
     } finally {
       if (marked) await runScript(wc, scripts.uploadCleanup(token)).catch(() => {});
+      if (frame) await frames.run(wc, frame, scripts.uploadCleanup(token)).catch(() => {});
       if (attachedHere) { try { dbg.detach(); } catch { /* gone */ } }
     }
   }
@@ -9276,20 +9338,43 @@ ${same}
         this.pointAt(wc, null, 'scroll'); // [agent cursors]
         const list = await runScript(wc, selectBoxes.scrollOpenList(input.direction === 'up' ? -screens : screens)).catch(() => null); // [select boxes] an open dropdown list scrolls, not the page
         if (list) return JSON.stringify(list);
-        let result = await runScript(wc, scripts.scroll(input.direction === 'up' ? -screens : screens)); // (resolves once the scroll position is stable)
-        // [browser control] At the bottom with nothing more, in a tab that is not on screen: such a tab draws no frames, so a feed that loads
-        // more when its end comes into view (an IntersectionObserver) never hears of it. The observer only reports a change, and it last saw
-        // the end in view (before the previous batch pushed it down), so the end is drawn out of view once and then in view again (1 px
-        // captures draw a frame), and the scroll looks again.
-        if (result?.atBottom && !result.loadedMore && !this.taskTabInFront()) {
-          await runScript(wc, 'window.scrollBy(0, -innerHeight); true').catch(() => null);
-          await this.paintFrames(wc, 1);
-          await runScript(wc, 'window.scrollTo(0, (document.scrollingElement || document.documentElement).scrollHeight); true').catch(() => null);
-          await this.paintFrames(wc, 2);
-          const again = await runScript(wc, scripts.scroll(screens)).catch(() => null);
-          if (again) result = again;
+        const once = async (n) => {
+          let result = await runScript(wc, scripts.scroll(n)); // (resolves once the scroll position is stable)
+          // [browser control] At the bottom with nothing more, in a tab that is not on screen: such a tab draws no frames, so a feed that loads
+          // more when its end comes into view (an IntersectionObserver) never hears of it. The observer only reports a change, and it last saw
+          // the end in view (before the previous batch pushed it down), so the end is drawn out of view once and then in view again (1 px
+          // captures draw a frame), and the scroll looks again.
+          if (result?.atBottom && !result.loadedMore && !this.taskTabInFront()) {
+            await runScript(wc, 'window.scrollBy(0, -innerHeight); true').catch(() => null);
+            await this.paintFrames(wc, 1);
+            await runScript(wc, 'window.scrollTo(0, (document.scrollingElement || document.documentElement).scrollHeight); true').catch(() => null);
+            await this.paintFrames(wc, 2);
+            const again = await runScript(wc, scripts.scroll(Math.abs(n))).catch(() => null);
+            if (again) result = again;
+          }
+          return result;
+        };
+        // [browser control] until_text: scroll down (a feed loading more as it goes) until that text is on the page, then bring it to the
+        // middle of the view; at most UNTIL_SCREENS screens, and it stops at the end when nothing more loads. One call instead of a
+        // scroll-then-find round per batch.
+        const want = typeof input.until_text === 'string' ? input.until_text.trim().slice(0, 200) : '';
+        if (want && input.direction !== 'up') {
+          const show = `(() => { const w = ${JSON.stringify(want.toLowerCase())}; const walk = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT); for (let n = walk.nextNode(); n; n = walk.nextNode()) { if (String(n.nodeValue).toLowerCase().includes(w) && n.parentElement && n.parentElement.getClientRects().length) { n.parentElement.scrollIntoView({ block: 'center' }); return true; } } return false; })()`;
+          let result = null;
+          let went = 0;
+          let still = 0; // (at the end with nothing new, in a row: a feed in a tab that is not on screen can load its next batch late)
+          for (let i = 0; i <= UNTIL_SCREENS; i++) {
+            if (await runScript(wc, show, 2000).catch(() => false)) return JSON.stringify({ ...(result || {}), until_text: { found: true, screens: went }, note: `"${want}" is in view now: find it (or read_page) for its id.` });
+            still = result?.atBottom && !result.loadedMore ? still + 1 : 0;
+            if (i === UNTIL_SCREENS || still >= 3) break;
+            if (still) await new Promise((r) => setTimeout(r, 400));
+            this.stopCheck?.();
+            result = await once(Math.max(screens, 2));
+            went += Math.max(screens, 2);
+          }
+          return JSON.stringify({ ...(result || {}), until_text: { found: false, screens: went }, note: result?.atBottom ? `"${want}" is not on the page: it reached the end and nothing more loaded.` : `"${want}" did not show within ${went} screens.` });
         }
-        return JSON.stringify(result);
+        return JSON.stringify(await once(input.direction === 'up' ? -screens : screens));
       }
       case 'go_back': {
         const wc = this.requireTab();
@@ -9660,4 +9745,4 @@ const EXTERNAL_TOOLS = OTHER_TOOLS;
 // What prewarm() routes when the composer is empty: a typical short first browser prompt (light tier).
 const PREWARM_GUESS = 'open a page';
 
-module.exports = { MONEY_CLICK, moneyRisk, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
+module.exports = { MONEY_CLICK, moneyRisk, SEND_CLICK, askedToSend, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
