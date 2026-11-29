@@ -177,9 +177,11 @@ process.stdin.on('data', async (d) => {
   await ui.evaluate(() => document.getElementById('toggle-sidebar').click());
   await sleep(500);
   const card = (sel = '#messages') => `${sel} .act-card[data-surface="browser"]`;
-  // The card's tab row: the tab's name (and icon) in place of the picture that used to be here; the <img> must never get a source or be drawn.
+  // The card's preview: a live picture of a tab behind the user's (the tab's name on it), or the name row (and icon) of the tab in front.
   const rowOf = (s) => ui.evaluate((sel) => { const c = document.querySelector(sel); const sh = c?.querySelector('.act-shot'); if (!sh) return null; const img = c.querySelector('.act-thumb'); const ico = sh.querySelector('.act-site-ico'); const cs = getComputedStyle(img); return { hidden: sh.hidden, mode: sh.dataset.mode || '', name: sh.querySelector('.act-site-name').textContent, src: img.hasAttribute('src'), imgShown: cs.display !== 'none' && cs.visibility !== 'hidden', ico: ico && !ico.hidden ? (ico.getAttribute('src') || '') : '' }; }, s);
   const framesStreamed = () => app.evaluate(() => global.__thumbsState.frames || 0);
+  // [live preview] a tab behind the user's is shown as a live picture with its name on it; the tab in front (the page is right there) as its name row
+  const showsTab = (r, name) => Boolean(r) && ((r.mode === 'frame' && r.name === name && r.src === true && r.imgShown === true) || (r.mode === 'site' && r.name === `Reading ${name}` && r.src === false && r.imgShown === false));
   await app.evaluate(() => { global.__slProbe.max = 0; global.__slProbe.big = []; });
   await ui.evaluate(() => { window.__status = []; window.__bar = []; window.__states = []; new MutationObserver(() => { const c = document.querySelector('#messages .act-card[data-surface="browser"]'); const n = c?.querySelector('[role="status"]'); if (n && n.textContent && window.__status[window.__status.length - 1]?.t !== n.textContent) window.__status.push({ t: n.textContent, at: performance.now() }); const b = c?.querySelector('.act-status-text')?.textContent; if (b && window.__bar[window.__bar.length - 1] !== b) window.__bar.push(b); const st = c?.dataset.state; if (st && window.__states[window.__states.length - 1] !== st) window.__states.push(st); }).observe(document.getElementById('messages'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-state'] }); });
   await ui.fill('#prompt', 'Can you find the lab TA on that site?');
@@ -191,13 +193,14 @@ process.stdin.on('data', async (d) => {
   check('a step row has a spinner and a ticking timer while it runs', await waitFor(() => ui.evaluate(() => { const r = document.querySelector('#messages .step.running[data-t0]'); return Boolean(r && /\d/.test(r.querySelector('.step-time')?.textContent || '')); }), 9000), 'no timer');
   console.log('      visibility:', await ui.evaluate(() => document.visibilityState + ' hidden=' + document.hidden));
   const firstRow = await waitFor(async () => { const r = await rowOf(card()); return r && !r.hidden && r.mode === 'site' && /^Reading .{3,}/.test(r.name) && r; }, 12000);
-  check('the card names the tab the AI works in as one row ("Reading <name>", data-mode site) and draws no picture of it: the thumbnail img has no src and is not drawn', Boolean(firstRow) && firstRow.src === false && firstRow.imgShown === false, J(firstRow));
+  check('the AI works in the tab in front of the user: the card names it as one row ("Reading <name>", data-mode site) and draws no picture of it (the page itself is right there): the thumbnail img has no src and is not drawn', Boolean(firstRow) && firstRow.src === false && firstRow.imgShown === false, J(firstRow));
   console.log('      card rect:', J(await ui.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: r.top, h: r.height, w: r.width, vh: innerHeight, vw: innerWidth, vis: document.visibilityState, io: typeof IntersectionObserver }; }, card())));
   console.log('      thumbs state:', J(await app.evaluate(() => ({ v: global.__thumbsState.visible(), by: global.__thumbsState.by() }))));
-  const followed = await waitFor(async () => { const r = await rowOf(card()); return r && r.mode === 'site' && r.name === 'Reading Page /c' && r; }, 14000);
-  check('the row follows the AI to the second page ("Reading Page /c"), still with no picture', Boolean(followed) && followed.src === false && followed.imgShown === false, J([firstRow, await rowOf(card())]));
-  const gateNow = await app.evaluate(() => ({ visible: global.__thumbsState.visible(), by: global.__thumbsState.by(), frames: global.__thumbsState.frames || 0 }));
-  check('a Browser card on screen asks main for no frames: thumbs-visible is false and no frame has been streamed (__thumbsState.frames stays 0)', gateNow.visible === false && gateNow.by.every(([, on]) => on === false) && gateNow.frames === 0, J(gateNow));
+  const followed = await waitFor(async () => { const r = await rowOf(card()); return r && r.mode === 'frame' && r.name === 'Page /c' && r.src && r.imgShown && r; }, 14000);
+  const gateNow = await app.evaluate(() => ({ visible: global.__thumbsState.visible(), by: global.__thumbsState.by() }));
+  const cardState = await ui.evaluate((sel) => document.querySelector(sel)?.dataset.state, card());
+  check('the card follows the AI to the tab it opened behind the user\'s ("Page /c"): a live picture of it, with its name on it', Boolean(followed), J([firstRow, await rowOf(card())]));
+  check('a working Browser card on screen asks main for frames (thumbs-visible is true while it works)', cardState !== 'working' || gateNow.visible === true, J({ ...gateNow, cardState }));
     await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 40000);
   // The run's final frame (a capture under way when the run ended) lands after "done" and is saved with the reply: a nativeImage decode, resize
   // and encode on the main process, 15-30 ms, once. Let it land inside the whole-run check below (50 ms, which still includes it), so that the
@@ -230,7 +233,8 @@ process.stdin.on('data', async (d) => {
   console.log('      main-process gaps over 10 ms:', J(gap.all), 'captures:', gap.captures, 'average wall time per capture (ms):', gap.avgCaptureMs);
   const longTasks = await ui.evaluate(() => window.__long);
   const thumbsSeen = await ui.evaluate(() => window.__thumbs);
-  check('the chat gets only the per-step frames now (the first step and the end of the run, not a stream: 1 to 5 of them), each a small JPEG (≤ 60 KB)', thumbsSeen.length >= 1 && thumbsSeen.length <= 5 && thumbsSeen.every((t) => t.bytes <= 60000), J(thumbsSeen));
+  const perSecond = Math.max(0, ...thumbsSeen.map((t) => thumbsSeen.filter((u) => u.at >= t.at && u.at < t.at + 1000).length));
+  check('the chat gets the live frames paced (at most 16 in any second, THUMB_FPS 15), each a small JPEG (≤ 120 KB as base64)', thumbsSeen.length >= 1 && perSecond <= 16 && thumbsSeen.every((t) => t.bytes <= 120000), J({ n: thumbsSeen.length, perSecond, max: Math.max(...thumbsSeen.map((t) => t.bytes)) }));
   check('over the whole run the main process never stalled more than 50 ms (page loads and tab changes included)', gap.n > 100 && gap.captures >= 1 && gap.max <= 50, J(gap));
   await app.evaluate(() => { global.__slProbe.max = 0; global.__slProbe.big = []; });
   const burstBytes = await app.evaluate(() => global.__thumbsState.burst(15));
@@ -330,11 +334,11 @@ process.stdin.on('data', async (d) => {
   await fresh('Hop between tabs please');
   const onB = await waitFor(async () => (await chipTitle()) === 'Page /b?B', 20000);
   check('the AI acts on tab B while the user looks at tab A: the chip names tab B', Boolean(onB) && (await front()) === tabA && (await running()), J([await chipTitle(), await front(), tabA, tabB]));
-  const rowB = await waitFor(async () => { const r = await rowOf(card()); return r && r.name === 'Reading Page /b?B' && r; }, 12000);
-  check('…and the name row is tab B\'s ("Reading Page /b?B"), not the page in front (tab A), with no picture', Boolean(rowB) && rowB.src === false && (await front()) === tabA, J(await rowOf(card())));
+  const rowB = await waitFor(async () => { const r = await rowOf(card()); return showsTab(r, 'Page /b?B') && r; }, 12000);
+  check('…and the card shows tab B ("Page /b?B", a picture of it or its name), not the page in front (tab A)', Boolean(rowB) && (await front()) === tabA, J(await rowOf(card())));
   const backOnA = await waitFor(async () => (await chipTitle()) === 'Page /a?A', 25000);
   const rowA = await waitFor(async () => { const r = await rowOf(card()); return r && r.name === 'Reading Page /a?A' && r; }, 12000);
-  check('after a call on tab A the chip and the name row switch to A ("Reading Page /a?A")', Boolean(backOnA) && Boolean(rowA) && rowA.src === false, J([await chipTitle(), await rowOf(card())]));
+  check('after a call on tab A (in front of the user) the chip and the name row switch to A ("Reading Page /a?A"), no picture of it', Boolean(backOnA) && Boolean(rowA) && rowA.src === false, J([await chipTitle(), await rowOf(card())]));
   await finished();
   const tabsEv = await ui.evaluate(() => ({ chips: window.__chips, thumbs: window.__thumbEv }));
   check('the chip went B then A, and one card the whole time', J(tabsEv.chips) === '["Page /b?B","Page /a?A"]' && (await ui.evaluate(() => document.querySelectorAll('#messages .act-card').length)) === 1, J(tabsEv));
@@ -353,8 +357,8 @@ process.stdin.on('data', async (d) => {
   const live = samples.filter((x) => x.n > 0);
   const seenFour = await ui.evaluate(() => ({ steps: window.__stepsSeen, says: window.__saysSeen })); // (every step count and live line the card showed, recorded as it changed: one on screen for less than the polling above used to be missed)
   const distinct = (k) => new Set([...live.map((x) => x[k]), ...(k === 'steps' ? seenFour.steps : [])]).size;
-  check('while the AI works, ONE card updates: its steps count 1 to 4, the status bar changing (the three openings of one site read alike), the tab\'s name row changing, never a picture, the chip following', live.every((x) => x.n === 1) && distinct('steps') >= 4 && distinct('bar') >= 2 && distinct('name') >= 2 && live.every((x) => x.src === false) && distinct('chip') >= 2, J({ n: samples.length, cards: [...new Set(live.map((x) => x.n))], steps: [...new Set(live.map((x) => x.steps))], bars: distinct('bar'), names: [...new Set(live.map((x) => x.name))], chips: [...new Set(live.map((x) => x.chip))] }));
-  check('…and no card asked main for frames the whole run: the thumbs gate stayed closed and no frame was streamed', samples.length >= 5 && samples.filter((x) => x.state === 'working').every((x) => x.gate === false && x.frames === 0), J(samples.map((x) => [x.state, x.gate, x.frames])));
+  check('while the AI works, ONE card updates: its steps count 1 to 4, the status bar changing (the three openings of one site read alike), the tab\'s name changing (a picture of a tab behind the user\'s, the name row of the one in front), the chip following', live.every((x) => x.n === 1) && distinct('steps') >= 4 && distinct('bar') >= 2 && distinct('name') >= 2 && live.every((x) => (x.src ? !/^Reading /.test(x.name) : /^Reading /.test(x.name) || x.name === '')) && live.some((x) => x.src) && distinct('chip') >= 2, J({ n: samples.length, cards: [...new Set(live.map((x) => x.n))], steps: [...new Set(live.map((x) => x.steps))], bars: distinct('bar'), names: [...new Set(live.map((x) => x.name))], chips: [...new Set(live.map((x) => x.chip))] }));
+  { const w = samples.filter((x) => x.state === 'working'); check('…and the card asked main for frames the whole time it worked (the thumbs gate open after its first report) and frames came', samples.length >= 5 && w.slice(2).every((x) => x.gate === true) && w.at(-1).frames >= w[0].frames && live.some((x) => x.src), J(samples.map((x) => [x.state, x.gate, x.frames]))); }
   await finished();
   const four = await ui.evaluate(() => {
     const cards = [...document.querySelectorAll('#messages .act-card')];
@@ -365,7 +369,7 @@ process.stdin.on('data', async (d) => {
      four.used === 0 && four.outside, J(four));
   check('…its narration lines were its live line (each shown in turn) and only the final answer is a bubble, under the card', ['One.', 'Two.', 'Three.', 'Four.'].every((t) => seenFour.says.includes(t) || live.some((x) => x.say === t)) && four.said.startsWith('All four done.') && ['One.', 'Two.', 'Three.', 'Four.'].every((t) => !four.said.includes(t)) && four.after, J({ says: [...new Set([...live.map((x) => x.say), ...seenFour.says])], said: four.said, after: four.after }));
   check('…it said Done only when the whole turn ended, and the bar ends as Done', J(four.states) === '["working","completed"]' && /^Done · /.test(four.sub) && /^Done: /.test(four.bar), J(four));
-  check('…its chip and name row are the tab of the last call (tab B), while tab A was in front', (await chipTitle()) === 'Page /b?B' && (await rowOf(card())).name === 'Reading Page /b?B' && (await front()) === tabA, J([await chipTitle(), await rowOf(card()), await front()]));
+  check('…its chip and picture are the tab of the last call (tab B, a picture with its name), while tab A was in front', (await chipTitle()) === 'Page /b?B' && showsTab(await rowOf(card()), 'Page /b?B') && (await rowOf(card())).mode === 'frame' && (await front()) === tabA, J([await chipTitle(), await rowOf(card()), await front()]));
   await ui.reload();
   await ui.waitForSelector('.tab');
   await ui.evaluate(() => { if (document.getElementById('toggle-sidebar').getAttribute('aria-pressed') !== 'true') document.getElementById('toggle-sidebar').click(); });
@@ -422,6 +426,8 @@ process.stdin.on('data', async (d) => {
     out.frame = state();
     window.stepUI.thumb(turn, { type: 'thumb', kind: 'blank', data: '', tabId: 77, url: 'file:///x/a', title: 'A' });
     out.sameTab = state();
+    window.stepUI.thumb(turn, { type: 'thumb', kind: 'blank', front: true, data: '', tabId: 77, url: 'file:///x/a', title: 'A' });
+    out.front = state();
     window.stepUI.thumb(turn, { type: 'thumb', kind: 'blank', data: '', tabId: 78, url: 'lumen-pdf://app/viewer.html', title: 'Report.pdf' });
     out.otherTab = state();
     window.stepUI.thumb(turn, { type: 'thumb', kind: 'blank', data: '', tabId: 79, url: 'http://127.0.0.1:4321/x', title: '', favicon: null });
@@ -432,7 +438,7 @@ process.stdin.on('data', async (d) => {
     return out;
   });
   check('a thumb event with no picture shows the tab\'s name row: "Reading <name>"', blankCase.first.mode === 'site' && blankCase.first.text === 'Reading Chapter 5 Final.pptx' && !blankCase.first.src && !blankCase.first.hidden, J(blankCase.first));
-  check('…a real frame is never drawn: it also gives the name row ("Reading A") with no src; a blank one of the same tab keeps it; another tab shows its own name', blankCase.frame.mode === 'site' && blankCase.frame.text === 'Reading A' && !blankCase.frame.src && blankCase.sameTab.mode === 'site' && blankCase.sameTab.text === 'Reading A' && !blankCase.sameTab.src && blankCase.otherTab.mode === 'site' && blankCase.otherTab.text === 'Reading Report.pdf' && !blankCase.otherTab.src, J(blankCase));
+  check('…a real frame is drawn (the picture, the tab\'s name "A" on it); a blank one of the same tab keeps it; the tab coming in front of the user gives its name row; another tab shows its own name', blankCase.frame.mode === 'frame' && blankCase.frame.text === 'A' && blankCase.frame.src && blankCase.sameTab.mode === 'frame' && blankCase.sameTab.src && blankCase.front.mode === 'site' && blankCase.front.text === 'Reading A' && !blankCase.front.src && blankCase.otherTab.mode === 'site' && blankCase.otherTab.text === 'Reading Report.pdf' && !blankCase.otherTab.src, J(blankCase));
   check('…a tab with no title is named by its host, and one with neither keeps the last name', blankCase.hostOnly.text === 'Reading 127.0.0.1:4321' && blankCase.noName.text === 'Reading 127.0.0.1:4321' && !blankCase.noName.src, J([blankCase.hostOnly, blankCase.noName]));
 
   // ---- the slides viewer and the PDF viewer, read in the background: the tab's name, never a picture or a solid black rectangle
@@ -466,14 +472,15 @@ process.stdin.on('data', async (d) => {
     const out = { mode, site: sh.querySelector('.act-site-name').textContent, chip: c.querySelector('.act-tabref .tab-ref-title')?.textContent || '' };
     const img = c.querySelector('.act-thumb');
     out.src = img.hasAttribute('src');
+    if (out.src && img.complete && img.naturalWidth) { const cv = document.createElement('canvas'); cv.width = 40; cv.height = 25; const g = cv.getContext('2d'); g.drawImage(img, 0, 0, 40, 25); const d = g.getImageData(0, 0, 40, 25).data; let lo = 255; let hi = 0; for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, v / 3); hi = Math.max(hi, v / 3); } out.spread = Math.round(hi - lo); }
     return out;
   }, card());
-  const okShot = (st) => st.mode === 'site' && st.src === false && /^Reading .{3,}/.test(st.site);
+  const okShot = (st) => (st.mode === 'site' && st.src === false && /^Reading .{3,}/.test(st.site)) || (st.mode === 'frame' && st.src === true && st.spread > 10 && st.site.length >= 3); // (the name row, or a picture that is not one colour)
   await fresh('Look at the viewers please');
   const settled = () => waitFor(async () => { const st = await shotState().catch(() => null); return st && (st.mode === 'frame' || st.mode === 'site') && st; }, 15000);
   const slidesShot = await settled();
   console.log('      viewer preview (slides):', J(slidesShot));
-  check('the AI reads a slides-viewer tab: the card shows "Reading <name>", no picture of it', Boolean(slidesShot) && okShot(slidesShot), J(slidesShot));
+  check('the AI reads a slides-viewer tab: the card shows "Reading <name>" or a real (not one-colour) picture of it', Boolean(slidesShot) && okShot(slidesShot), J(slidesShot));
   await waitFor(() => ui.evaluate(() => window.__tools.length >= 2), 20000);
   await sleep(1500);
   const pdfShot = await settled();
@@ -797,16 +804,16 @@ process.stdin.on('data', async (d) => {
   await finished();
 
   // ---- no live stream: a page that keeps changing is not streamed to the card (the page itself is the preview), in the tab the user looks at or one behind it
-  // (main streams frames only while a card that shows a picture, a program's window, is on screen; a Browser card shows none)
+  // (main streams frames only while a working card is on screen, and never of the tab in front of the user: the page is right there)
   const watch = async (prompt) => {
     await fresh(prompt);
     await waitFor(() => ui.evaluate(() => window.__tools.some((t) => /wait$/.test(t.name))), 20000);
     await sleep(300); // (the first frames of the page, which was loading, are over)
-    await app.evaluate(() => { global.__slProbe.max = 0; global.__slProbe.big = []; const st = global.__thumbsState; st.frames = 0; st.frameMs = 0; st.frameBytes = 0; st.frameMax = 0; });
+    await app.evaluate(() => { global.__slProbe.max = 0; global.__slProbe.big = []; const st = global.__thumbsState; st.frames = 0; st.frameMs = 0; st.frameBytes = 0; st.frameMax = 0; st.t0 = performance.now(); });
     await ui.evaluate(() => { window.__long = []; });
     const t0 = Date.now();
     await sleep(2700);
-    const cost = await app.evaluate(() => { const st = global.__thumbsState; return { frames: st.frames || 0, avgMs: Math.round((st.frameMs || 0) / Math.max(1, st.frames || 0) * 100) / 100, maxMs: Math.round((st.frameMax || 0) * 100) / 100, bytes: st.frameBytes || 0, mainGapMax: Math.round(global.__slProbe.max), mainGaps: global.__slProbe.big.map(([, g]) => Math.round(g)) }; });
+    const cost = await app.evaluate(() => { const st = global.__thumbsState; return { secs: Math.round((performance.now() - st.t0) / 100) / 10, frames: st.frames || 0, avgMs: Math.round((st.frameMs || 0) / Math.max(1, st.frames || 0) * 100) / 100, maxMs: Math.round((st.frameMax || 0) * 100) / 100, bytes: st.frameBytes || 0, mainGapMax: Math.round(global.__slProbe.max), mainGaps: global.__slProbe.big.map(([, g]) => Math.round(g)) }; });
     const long = await ui.evaluate(() => window.__long);
     const visible = await app.evaluate(() => global.__thumbsState.visible());
     const row = await rowOf(card());
@@ -820,12 +827,12 @@ process.stdin.on('data', async (d) => {
   await app.evaluate((_e, id) => global.__agent.browser.switchTab(id), tabA);
   const seen = await watch('Watch the moving page in this tab');
   console.log('      visible tab, frames streamed:', J({ ...seen.cost, mainGaps: seen.cost.mainGaps.length, frames: seen.during.length }));
-  check('a page that keeps changing is not streamed to the card in the tab in front: main streams no frame during the 3 s wait (__thumbsState.frames stays 0), thumbs-visible is false, and the card is still the name row', seen.cost.frames === 0 && seen.visible === false && seen.row && seen.row.mode === 'site' && seen.row.src === false, J({ cost: seen.cost, visible: seen.visible, row: seen.row, during: seen.during.length }));
+  check('a page that keeps changing is not streamed to the card in the tab in front: main streams no frame during the 3 s wait (__thumbsState.frames stays 0), and the card is still the name row', seen.cost.frames === 0 && seen.row && seen.row.mode === 'site' && seen.row.src === false, J({ cost: seen.cost, visible: seen.visible, row: seen.row, during: seen.during.length }));
   check('…and nothing runs over the main process meanwhile: no task over 20 ms (setImmediate gap) and the chat has no long task', seen.cost.mainGapMax <= 20 && seen.long.length === 0, J({ cost: seen.cost, long: seen.long }));
   // the tab the AI opened behind it
   const hidden = await watch('Watch the moving page');
   console.log('      hidden tab, frames streamed:', J({ ...hidden.cost, mainGaps: hidden.cost.mainGaps.length, frames: hidden.during.length }));
-  check('a tab the user does not look at is not streamed either: no frame during the 3 s wait (stays 0), thumbs-visible false, the name row only', hidden.cost.frames === 0 && hidden.visible === false && hidden.row && hidden.row.mode === 'site' && hidden.row.src === false, J({ cost: hidden.cost, visible: hidden.visible, row: hidden.row, during: hidden.during.length }));
+  check('a tab behind the user\'s is streamed live while the card works: frames keep coming (≥ 5 in the wait), at most 15 a second (+2), each small (≤ 60 KB) and cheap on main (≤ 2 ms on average, ≤ 8 ms at most); the card shows the picture', hidden.cost.frames >= 5 && hidden.cost.frames <= Math.ceil(15 * hidden.cost.secs) + 2 && hidden.kbPerFrame <= 60 && hidden.cost.avgMs <= 2 && hidden.cost.maxMs <= 8 && hidden.visible === true && hidden.row && hidden.row.mode === 'frame' && hidden.row.src === true, J({ cost: hidden.cost, visible: hidden.visible, row: hidden.row, during: hidden.during.length }));
   check('…and nothing runs over the main process meanwhile: no task over 25 ms and no long task in the chat', hidden.cost.mainGapMax <= 25 && hidden.long.length === 0, J({ cost: hidden.cost, long: hidden.long }));
   await fresh('Watch the still page');
   await finished();
@@ -839,15 +846,16 @@ process.stdin.on('data', async (d) => {
   await fresh('Show me the final frame of this');
   await finished();
   const endBar = await ui.evaluate((s) => document.querySelector(`${s} .act-status-text`)?.textContent, card());
-  const endRow = await waitFor(async () => { const r = await rowOf(card()); return r && r.name === 'Reading Blue page' && r; }, 12000);
+  const endRow = await waitFor(async () => { const r = await rowOf(card()); return showsTab(r, 'Blue page') && r; }, 12000);
   const endUrl = await ui.evaluate((s) => document.querySelector(`${s} .act-tabref .tab-ref-title`)?.textContent || '', card());
-  check('the name row is the page the run ended on once it had loaded ("Reading Blue page"), not the page before it ("Red page"), and no picture', Boolean(endRow) && endRow.src === false, J([await rowOf(card()), endUrl]));
+  check('the card ends on the page the run ended on once it had loaded ("Blue page": its last frame, or its name row), not the page before it ("Red page")', Boolean(endRow), J([await rowOf(card()), endUrl]));
   check('the final status says what came of it, not the last step ("Done: Opened the page")', /^Done: Opened the page( · \d+(\.\d)?s)?$/.test(endBar), endBar); // ([step time] the run's time follows from a second up: renderer/step-time.js)
   const widths = await ui.evaluate((s) => { const c = document.querySelector(s); const sh = c.querySelector('.act-shot'); const cr = c.getBoundingClientRect(); const sr = sh.getBoundingClientRect(); const msgs = document.getElementById('messages').getBoundingClientRect(); return { card: Math.round(cr.width), shot: Math.round(sr.width), msgs: Math.round(msgs.width), left: Math.round(cr.left - msgs.left), over: c.scrollWidth - c.clientWidth, kids: [...c.children].map((k) => Math.round(k.getBoundingClientRect().right - cr.right)).filter((d) => d > 0) }; }, card());
   check('the whole card is as wide as its preview (plus its padding), left-aligned, with nothing sticking out', widths.shot > 100 && Math.abs(widths.card - widths.shot - 26) <= 4 && widths.card < widths.msgs && widths.left <= 24 && widths.over <= 0 && widths.kids.length === 0, J(widths));
 
   // ---- Graphics on Light: the thumbnail refreshes on navigation only (a frame when the work starts, one per page change), never on the clock
   await app.evaluate(() => global.__settings.backend.set('graphicsMode', 'light'));
+  await app.evaluate(() => { global.__thumbsState.frames = 0; });
   await ui.click('#new-chat');
   await sleep(400);
   await watchUi();
@@ -856,7 +864,7 @@ process.stdin.on('data', async (d) => {
   await waitFor(() => ui.evaluate(() => document.querySelectorAll('#messages .act-card').length >= 1), 10000);
   await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 40000);
   const lightFrames = await ui.evaluate(() => window.__thumbs.map((t) => new URL(t.url).pathname));
-  check('Light graphics: the chat gets no stream either: at most the per-step frames (up to 4), and the card is the tab\'s name row without a picture', lightFrames.length <= 4 && (await framesStreamed()) === 0 && (await rowOf(card())).mode === 'site' && (await rowOf(card())).src === false && /^Reading Page /.test((await rowOf(card())).name), J([lightFrames, await rowOf(card()), await framesStreamed()]));
+  { const r = await rowOf(card()); check('Light graphics: the chat gets no stream: at most the per-step frames (up to 4), and the card shows the page the run ended on (its last picture, or its name row)', lightFrames.length <= 4 && (await framesStreamed()) === 0 && Boolean(r) && ((r.mode === 'frame' && r.src && /^Page /.test(r.name)) || (r.mode === 'site' && !r.src && /^Reading Page /.test(r.name))), J([lightFrames, r, await framesStreamed()])); }
   await app.evaluate(() => global.__settings.backend.set('graphicsMode', 'full'));
 
   // ---- "Close them": the tabs the AI opened close (with Undo), from the finished card
@@ -882,10 +890,10 @@ process.stdin.on('data', async (d) => {
   await inPage(`(() => { window.__long = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push(Math.round(e.duration)); }).observe({ entryTypes: ['longtask'] }); } catch (e) {} const p = document.getElementById('prompt'); p.value = 'Ask from the page please'; p.dispatchEvent(new Event('input')); document.getElementById('composer').requestSubmit(); })()`);
   const livePage = await waitFor(async () => inPage(`(() => { const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); return c && /^Working · /.test(c.querySelector('.act-sub').textContent) && c.querySelectorAll('.act-list .step').length >= 1 ? c.querySelector('.act-sub').textContent : null; })()`), 20000);
   check('a run from the full page draws a live Browser card too', Boolean(livePage), String(livePage));
-  const pageRow = await waitFor(() => inPage(`(() => { const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); const sh = c && c.querySelector('.act-shot'); return sh && !sh.hidden && sh.dataset.mode === 'site' && /^Reading .{3,}/.test(sh.querySelector('.act-site-name').textContent) ? { name: sh.querySelector('.act-site-name').textContent, src: c.querySelector('.act-thumb').hasAttribute('src') } : null; })()`), 15000);
-  check('…with the tab\'s name row and no picture', Boolean(pageRow) && pageRow.src === false, J(pageRow));
-  const cap = await inPage(`(async () => { await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))); const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); const sh = c.querySelector('.act-shot'); const sr = sh.getBoundingClientRect(); const cr = c.getBoundingClientRect(); return { shot: sr.width, h: sr.height, card: cr.width, left: sr.left - cr.left }; })()`);
-  check('the row is small: at most 360 px wide, one compact line (under 60 px tall), left-aligned, and the card is only as wide as it (plus padding)', cap.shot <= 360 && cap.h > 0 && cap.h < 60 && Math.abs(cap.card - cap.shot - 26) <= 4 && cap.left < 24, J(cap));
+  const pageRow = await waitFor(() => inPage(`(() => { const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); const sh = c && c.querySelector('.act-shot'); const mode = sh && !sh.hidden ? sh.dataset.mode : ''; const name = sh ? sh.querySelector('.act-site-name').textContent : ''; const src = c ? c.querySelector('.act-thumb').hasAttribute('src') : false; return (mode === 'site' && /^Reading .{3,}/.test(name) && !src) || (mode === 'frame' && name.length >= 3 && src) ? { mode, name, src } : null; })()`), 15000);
+  check('…with the tab it works in: a picture of it (a tab behind the user\'s) or its name row (the tab in front)', Boolean(pageRow), J(pageRow));
+  const cap = await inPage(`(async () => { await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))); const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); const sh = c.querySelector('.act-shot'); const sr = sh.getBoundingClientRect(); const cr = c.getBoundingClientRect(); return { mode: sh.dataset.mode, shot: sr.width, h: sr.height, card: cr.width, left: sr.left - cr.left }; })()`);
+  check('the preview is at most 360 px wide (a name row one compact line under 60 px tall, a picture 16:10), left-aligned, and the card is only as wide as it (plus padding)', cap.shot <= 360 && cap.h > 0 && (cap.mode === 'frame' ? Math.abs(cap.h - cap.shot * 10 / 16) <= 3 : cap.h < 60) && Math.abs(cap.card - cap.shot - 26) <= 4 && cap.left < 24, J(cap));
   await waitFor(async () => (await inPage(`document.getElementById('send').classList.contains('stop')`)) === false, 40000);
   const pageDone = await inPage(`(() => { const c = [...document.querySelectorAll('#messages .act-card[data-surface="browser"]')].pop(); return c && c.querySelector('.act-sub').textContent; })()`);
   check('…and "Done" at the end', /^Done · /.test(String(pageDone)), String(pageDone));

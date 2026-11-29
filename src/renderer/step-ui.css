@@ -50,6 +50,13 @@
 .act-shot[data-mode="site"] .act-site { position: static; flex: 1; min-width: 0; justify-content: flex-start; padding: var(--sp-4) var(--sp-5); color: var(--text); background: none; }
 .act-shot[data-mode="site"][data-tab-closed="1"] .act-site { color: var(--muted); }
 .act-shot[data-mode="site"][data-tab-closed="1"]::after { position: static; flex: none; margin-right: var(--sp-4); }
+/* [live preview] A picture of the tab (step-ui.js setFrame): the tab's icon and name on a chip at its foot; "Closed" moves to its top. A card waiting for
+   another tab's first frame (pending) keeps the picture's place with that tab's name in it. */
+.act-shot[data-mode="frame"] .act-site { display: flex; inset: auto auto var(--sp-4) var(--sp-4); max-width: calc(100% - 2 * var(--sp-4)); box-sizing: border-box; justify-content: flex-start; gap: var(--sp-3); padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); font-size: var(--fs-xs); line-height: 1.4; pointer-events: none; }
+.act-shot[data-mode="frame"] .act-site-ico { width: 14px; height: 14px; }
+.act-shot[data-mode="frame"][data-tab-closed="1"]::after { bottom: auto; top: var(--sp-4); }
+.act-shot[data-mode="frame"]:hover { border-color: var(--accent); }
+.act-shot[data-mode="pending"] .act-site { display: flex; }
 /* The status bar: what the AI is doing right now, one line, under the preview. */
 .act-status { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; max-width: 340px; padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); background: var(--field); color: var(--muted); font-size: var(--fs-sm); transition: background-color var(--t-base) ease-out, padding var(--t-base) ease-out; }
 .act-status[hidden] { display: none; }
@@ -205,9 +212,9 @@
 /* steady: while a Browser (or web) card works, every slot that can fill during the run keeps its place from the first step, empty or not (the site
    line, the "at once" pills, what the AI says, Tabs, Go to tab), so nothing in the card or under it moves until the run ends. An empty slot is
    only invisible (!important: styles.css hides [hidden] with !important; these are more specific); when the run ends the empty ones fold away. */
-.act-card:is([data-surface="browser"], .act-hold) > .act-shot:is(:not([data-mode="frame"]), [hidden]) { height: var(--act-site-h, 34px); box-sizing: border-box; aspect-ratio: auto; }
+.act-card:is([data-surface="browser"], .act-hold) > .act-shot:is(:not([data-mode="frame"], [data-mode="pending"]), [hidden]) { height: var(--act-site-h, 34px); box-sizing: border-box; aspect-ratio: auto; }
 .act-card.act-hold > .act-shot[hidden], .act-card.act-hold[data-surface="web"] > .act-shot { display: flex !important; visibility: hidden; } /* (a web step, a search, keeps the site line's place) */
-.act-card.act-hold > .act-shot { animation: none; } /* (its place is kept already: it does not grow in) */
+.act-card.act-hold > .act-shot, .act-card[data-surface="browser"] > .act-shot { animation: none; } /* (its place is kept already: it does not grow in. Never on a Browser card: act-hold drops when the run ends, and the grow-in played again from height 0, the preview blinking shut at Done; a picture that comes in mid-run glides, step-ui.js setFrame) */
 .act-card.act-hold .act-tabref[hidden] { display: block !important; visibility: hidden; min-height: calc(22px + var(--sp-1)); } /* the tab chip under the title (tab-ref.css: 22 px and its margin) */
 .act-card.act-hold > .act-many[hidden] { display: flex !important; visibility: hidden; }
 .act-card.act-hold > .act-say { min-height: 2lh; } /* (two lines, its clamp) */

@@ -8,8 +8,8 @@
 //    pills (two steps at once, then one), the agents' lines (short and very long), their clocks and tool counts (1 to 128) change and an agent
 //    finishes (its row stays, a line high)
 //  - a second agent's row opens smoothly (an animation), not in one jump
-//  - the run ends: the card says Done and keeps its height while it is on screen (the answer under it does not move); once it is scrolled
-//    out of view it lets the empty room go, and comes back smaller
+//  - the run ends: the card says Done and keeps its footprint while it is on screen (the answer under it does not move), the room it gave up
+//    UNDER its border, never as an empty box inside it (that read as a missing preview); once it is scrolled out of view it lets the room go
 // LUMEN_SHOT_DIR=<folder> also saves a picture of the sidebar with the card at work, and done.
 // Hidden: LUMEN_TEST_BACKGROUND=1 (run it through scripts/test/e2e-lock.js).
 require('../helpers/_tmp-cleanup');
@@ -77,7 +77,7 @@ const LONG = 'Reading the second half of the PDF on Gaussian elimination with pa
       const out = window.__steady = { phase: 'warm', samples: [], done: false };
       const frame = () => {
         const c = [...document.querySelectorAll('#messages .act-card')].at(-1);
-        if (c) { c.style.animation = 'none'; out.samples.push({ phase: out.phase, state: c.dataset.state, h: c.getBoundingClientRect().height, status: c.querySelector('.act-status-text').textContent, cardAnims: c.getAnimations().filter((a) => a.effect?.getKeyframes?.().some((k) => k.height)).length }); }
+        if (c) { c.style.animation = 'none'; out.samples.push({ phase: out.phase, state: c.dataset.state, h: c.getBoundingClientRect().height, foot: c.getBoundingClientRect().height + (parseFloat(getComputedStyle(c).marginBottom) || 0), status: c.querySelector('.act-status-text').textContent, cardAnims: c.getAnimations().filter((a) => a.effect?.getKeyframes?.().some((k) => k.height)).length }); }
         if (!out.done && out.samples.length < 20000) requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
@@ -134,7 +134,15 @@ const LONG = 'Reading the second half of the PDF on Gaussian elimination with pa
     const done = after.filter((s) => s.state === 'completed');
     const first = done[0];
     const lastWorking = after.filter((s) => s.state !== 'completed').at(-1);
-    check('...it keeps its height to the pixel while on screen (what is under it stays put)', Boolean(first && lastWorking) && done.every((s) => Math.abs(s.h - lastWorking.h) < 0.5), JSON.stringify({ working: lastWorking?.h, done: [...new Set(done.map((s) => s.h))] }));
+    check('...it keeps its footprint to the pixel while on screen (what is under it stays put)', Boolean(first && lastWorking) && done.every((s) => Math.abs(s.foot - lastWorking.foot) < 0.5), JSON.stringify({ working: lastWorking?.foot, done: [...new Set(done.map((s) => s.foot))] }));
+    const inside = await ui.evaluate(() => {
+      const c = [...document.querySelectorAll('#messages .act-card')].at(-1);
+      const cs = getComputedStyle(c);
+      let bottom = c.getBoundingClientRect().top;
+      for (const k of c.children) { if (getComputedStyle(k).position === 'absolute') continue; const r = k.getBoundingClientRect(); if (r.height) bottom = Math.max(bottom, r.bottom); }
+      return { empty: Math.round((c.getBoundingClientRect().bottom - parseFloat(cs.borderBottomWidth) - parseFloat(cs.paddingBottom) - bottom) * 10) / 10, min: c.style.minHeight, h: c.getBoundingClientRect().height, kept: c.dataset.kept || '' };
+    });
+    check('...and its border hugs what it shows: the kept room is under the card, not an empty box inside it', inside.kept === '1' && inside.empty <= 2 && !inside.min && inside.h < lastWorking.h - 1, JSON.stringify({ ...inside, was: lastWorking?.h }));
     // Scrolled out of view (room under it, the list at its foot): it lets the room go, and what is on screen does not move.
     const gone = await ui.evaluate(async () => {
       const box = document.getElementById('messages');
@@ -149,11 +157,11 @@ const LONG = 'Reading the second half of the PDF on Gaussian elimination with pa
       const keptAtFirst = c.dataset.kept || '';
       let padMoved = 0;
       for (let i = 0; i < 40; i++) { await frame(); padMoved = Math.max(padMoved, Math.abs(pad.getBoundingClientRect().top - y0)); }
-      const out = { keptAtFirst, kept: c.dataset.kept || '', min: c.style.minHeight, h: c.getBoundingClientRect().height, padMoved: Math.round(padMoved * 10) / 10 };
+      const out = { keptAtFirst, kept: c.dataset.kept || '', min: c.style.minHeight, mb: c.style.marginBottom, h: c.getBoundingClientRect().height, padMoved: Math.round(padMoved * 10) / 10 };
       pad.remove();
       return out;
     });
-    check('...scrolled out of view, it lets the room go (smaller than it was), with nothing on screen moving', gone.keptAtFirst === '1' && !gone.kept && !gone.min && gone.h < lastWorking.h - 1 && gone.padMoved <= 1, JSON.stringify({ ...gone, was: lastWorking?.h }));
+    check('...scrolled out of view, it lets the room go (smaller than it was), with nothing on screen moving', gone.keptAtFirst === '1' && !gone.kept && !gone.min && !gone.mb && gone.h < lastWorking.h - 1 && gone.padMoved <= 1, JSON.stringify({ ...gone, was: lastWorking?.h }));
     check('no page errors', errors.length === 0, errors.join(' | '));
   } catch (err) {
     failures++;

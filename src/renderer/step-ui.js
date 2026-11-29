@@ -273,7 +273,8 @@
       card.el.dataset.state = state;
       if (card.app) { card.hb = true; card.hbApp = true; // (a program's window: its live picture runs only while a card is on screen)
         if (state === 'working' || state === 'approval') watch(card.el); else unwatch(card.el); } // (a card on screen keeps its thumbnail refreshing; one that finished does not)
-      else if (card.hadBrowser) { card.hb = true; reportVisible(true); } // a browser card draws no picture of its tab (the page itself is the preview): main is told no card wants frames
+      else if (card.hadBrowser) { card.hb = true; // [live preview] the tab the AI works in, live, while the card is on screen and working (main sends no frames of a tab in front: the page itself shows it)
+        if (state === 'working' || state === 'approval') watch(card.el); else unwatch(card.el); }
     }
     const kind = card.surface === 'browser' || card.surface === 'web' ? 'browser' : card.surface === 'app' ? (card.wordWork && !card.otherApp ? 'word' : 'terminal') : card.surface === 'tool' ? 'tool' : card.shellKind; // (Word work, alone, is a Word card) // the step being done: Browser, Computer (a command or a program), Files changed (a file written)
     if (card.icon.dataset.k !== kind) { card.icon.dataset.k = kind; card.icon.innerHTML = ICONS[kind]; card.title.textContent = tr(`card.${kind}`); }
@@ -327,11 +328,18 @@
   // answer under it does not move; once it is out of view (scrolled away, a new message under it, the chat hidden) it lets that room go, out of
   // sight, scroll anchoring keeping what is on screen where it is.
   let keptWatch = null;
-  function release(node) { keptWatch?.unobserve(node); if (node.dataset.kept) { delete node.dataset.kept; node.style.minHeight = ''; } }
+  // The room is kept under the card (its bottom margin), never inside it: the card hugs what it shows, so it never reads as an empty box where a
+  // preview should be. The margin is measured against what follows the card, so a margin that collapses with the next one still adds up exactly.
+  function release(node) { keptWatch?.unobserve(node); if (node.dataset.kept) { delete node.dataset.kept; node.style.marginBottom = ''; } }
+  function nextBox(node) { for (let n = node; n && n !== document.body; n = n.parentElement) { for (let s = n.nextElementSibling; s; s = s.nextElementSibling) { if (s.getClientRects().length) return s; } } return null; }
   function keep(node, before) {
-    const cs = getComputedStyle(node);
-    const extra = cs.boxSizing === 'border-box' ? 0 : ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((s, k) => s + (parseFloat(cs[k]) || 0), 0);
-    node.style.minHeight = `${before - extra}px`;
+    const room = before - node.getBoundingClientRect().height;
+    const next = nextBox(node);
+    const gap = () => (next ? next.getBoundingClientRect().top - node.getBoundingClientRect().bottom : 0);
+    const g0 = gap();
+    const mb = parseFloat(getComputedStyle(node).marginBottom) || 0;
+    node.style.marginBottom = `${mb + room}px`;
+    if (next) { const off = g0 + room - gap(); if (Math.abs(off) > 0.5) node.style.marginBottom = `${mb + room + off}px`; } // (margins that collapse: put right once)
     node.dataset.kept = '1';
     keptWatch ||= new IntersectionObserver((entries) => { for (const e of entries) if (!e.isIntersecting) release(e.target); });
     keptWatch.observe(node);
@@ -398,7 +406,9 @@
   function capSize(card) {
     const w = card.img.naturalWidth;
     if (!w) return;
-    const shown = Math.min(CAP, Math.floor(w / Math.max(1, window.devicePixelRatio || 1)));
+    // (set by the first frame, then kept for the card's life: frames from the stream, a capture and the run's last frame differ in pixels, and a card
+    // that took each one's width grew and shrank by tens of pixels as they came in)
+    const shown = card.capW ||= Math.min(CAP, Math.floor(w / Math.max(1, window.devicePixelRatio || 1)));
     card.shot.style.maxWidth = shown + 'px';
     card.el.style.setProperty('--act-w', shown + 'px'); // (the whole card is as wide as its preview: step-ui.css)
   }
@@ -696,7 +706,63 @@
     card.shot2.hidden = false;
     if (!card.img2.alt) card.img2.alt = tr('card.thumb.alt2');
   }
-  // The tab the AI works in: "Reading <name>" with the tab's icon (a click goes to the tab), never a picture of it. The name follows the tab.
+  // [live preview] The tab the AI works in, live: the newest frame main sent (a stream while the card is on screen and working, then the run's last
+  // frame, which stays). Its name and icon sit on the picture. Main sends none of a tab that is in front of the user (the page is right there) nor of
+  // Lumen's own pages: those cards show the tab's name row instead (setTabRow). A picture that comes in while the card is on screen opens smoothly.
+  function setFrame(card, src, event = {}) {
+    if (!src) return;
+    const was = card.shot.hidden ? 0 : card.shot.getBoundingClientRect().height;
+    const fresh = card.shot.dataset.mode !== 'frame';
+    card.siteMode = false;
+    card.shot.dataset.mode = 'frame';
+    if (card.img.getAttribute('src') !== src) swapFrame(card, src);
+    card.shot.hidden = false;
+    card.img.alt = tr('card.thumb.alt');
+    let name = event.title || '';
+    if (!name && event.url) { try { name = new URL(event.url).host; } catch { /* none */ } }
+    if (name) card.siteName.textContent = name;
+    const icon = typeof event.favicon === 'string' ? event.favicon : '';
+    if (icon || card.shownTab !== event.tabId) { card.siteIco.hidden = !icon; if (icon) card.siteIco.src = icon; else card.siteIco.removeAttribute('src'); }
+    card.shownTab = event.tabId ?? card.shownTab;
+    if (fresh && was && card.el.isConnected && !still() && card.shot.animate) { const now = card.shot.getBoundingClientRect().height; if (now > was + 1) card.shot.animate([{ height: `${was}px`, overflow: 'hidden' }, { height: `${now}px`, overflow: 'hidden' }], { duration: 180, easing: 'ease-out' }); }
+  }
+  // A new frame is decoded off to the side and swapped in when it is ready, so a live stream (up to 15 a second) never makes the card or the chat wait
+  // on a decode; frames that arrive while one decodes are dropped but the newest. The first picture (nothing shown yet) goes in at once.
+  function swapFrame(card, src) {
+    if (!card.img.getAttribute('src') || typeof Image !== 'function') { card.img.src = src; return; }
+    card.nextSrc = src;
+    if (card.decoding) return;
+    const next = () => {
+      const want = card.nextSrc;
+      card.nextSrc = null;
+      if (!want) { card.decoding = false; return; }
+      card.decoding = true;
+      const g = card.frameGen || 0;
+      const pic = new Image();
+      pic.src = want;
+      Promise.resolve(pic.decode?.()).catch(() => {}).then(() => {
+        if ((card.frameGen || 0) === g && card.img.getAttribute('src') !== want) card.img.src = want;
+        next();
+      });
+    };
+    next();
+  }
+  // The AI moved to another tab: the old picture must not stay under the new tab's name. A card showing a picture keeps its place (the new tab's
+  // name on it) until the new tab's frame comes; a card showing a name row shows the new name.
+  function setPending(card, event) {
+    if (card.shot.dataset.mode !== 'frame' && card.shot.dataset.mode !== 'pending') { setTabRow(card, event); return; }
+    card.siteMode = false;
+    card.shot.dataset.mode = 'pending';
+    dropFrames(card);
+    card.img.removeAttribute('src');
+    let name = event.title || '';
+    if (!name && event.url) { try { name = new URL(event.url).host; } catch { /* none */ } }
+    card.siteName.textContent = name ? tr('card.site.reading', { site: name }) : '';
+    card.siteIco.hidden = true;
+    card.siteIco.removeAttribute('src');
+    card.shownTab = event.tabId;
+  }
+  // The tab the AI works in, when no picture of it is shown: "Reading <name>" with the tab's icon (a click goes to the tab). The name follows the tab.
   function setTabRow(card, event) {
     card.siteMode = false;
     let name = event.title || '';
@@ -803,7 +869,7 @@
       }
       if (card.ended && !opts.late) { card.ended = false; card.stopped = false; card.t1 = 0; } // (a late step, a helper's, does not undo the Done of the reply that started it) // (a step after the card said Done: it works again, and says Done at the turn's real end)
       setSurface(card, surface, event.name);
-      if (surface === 'browser' && !card.browserInit) { card.browserInit = true; card.task = SL().taskName(opts.task || ''); if (turn.lastThumb && !card.tab) { card.tab = turn.lastThumb.tab; setTabRow(card, turn.lastThumb.tab); } }
+      if (surface === 'browser' && !card.browserInit) { card.browserInit = true; card.task = SL().taskName(opts.task || ''); if (turn.lastThumb && !card.tab) { card.tab = turn.lastThumb.tab; if (turn.lastThumb.src) { setFrame(card, turn.lastThumb.src, turn.lastThumb.tab); card.goodTab = turn.lastThumb.tab.tabId; } else setTabRow(card, turn.lastThumb.tab); } }
       markRow(row, surface, event.name);
       if (opts.runId != null && card.runId == null) card.runId = opts.runId;
       if (!card.first) card.first = label;
@@ -1081,7 +1147,11 @@
     if (Number.isInteger(event.tabId)) touchTabs(card, [event.tabId], { [event.tabId]: { t: tab.title, u: tab.url, f: typeof event.favicon === 'string' ? event.favicon : '' } });
     if (Number.isFinite(event.aiTabs)) card.aiTabs = event.aiTabs;
     tabsCount(card);
-    if (kind === 'site') setSite(card, event); else setTabRow(card, event); // (no frame of the tab: a still picture beside the live page read as a frozen copy of it)
+    if (kind === 'site') setSite(card, event);
+    else if (kind === 'frame' && src) { setFrame(card, src, event); card.goodTab = tab.tabId; }
+    else if (kind === 'pending') setPending(card, event);
+    else if (kind === 'blank' && !event.front && card.shot.dataset.mode === 'frame' && card.img.getAttribute('src') && card.goodTab === tab.tabId) { /* only blank frames of the tab shown: its last good picture stays */ }
+    else setTabRow(card, event); // (a tab in front of the user, one of Lumen's own pages, or no picture yet: its name)
     refreshCard(turn, card);
   }
   // A file the AI made: the card offers it (Open file / Show in folder) and, for a picture, shows it as its preview.
