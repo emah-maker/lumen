@@ -40,7 +40,7 @@ function sizeOf(entry) {
 function lineOf(entry) {
   const name = entry.name || path.basename(entry.path || '') || 'a file';
   if (entry.state === 'completed' && entry.path) return `Downloaded: ${name} (${sizeText(sizeOf(entry))}) at ${entry.path}`;
-  if (entry.awaitingOk && entry.held === 'agent') return `Download not finished: ${name} waits for the user's OK (a file an outside agent's page downloads never reaches their disk without it). wait_for download:true reports it once they answer.`; // [browser control] the true reason, not "a program"
+  if (entry.awaitingOk && entry.heldFor === 'agent') return `Download not finished: ${name} waits for the user's OK (a file an outside agent's page downloads never reaches their disk without it). wait_for download:true reports it once they answer.`; // [browser control] the true reason, not "a program"
   if (entry.awaitingOk) return `Download not finished: ${name} is a program or script, so Lumen is asking the user before it saves it.`;
   if (entry.state === 'cancelled') return `Download cancelled: ${name}.`;
   if (entry.state === 'interrupted') return `Download failed: ${name}.`;
@@ -76,8 +76,11 @@ async function settle(entries, { timeoutMs = WAIT_MS, signal = null, sleep = (ms
 async function afterAction(list, key, t0, opts = {}) {
   // A download starts when the response headers arrive, a moment after the click: look a little longer before saying nothing started.
   const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-  for (let waited = 0; !startedSince(list, t0).length && waited < (opts.graceMs ?? 0); waited += 50) await sleep(50);
-  const started = startedSince(list, t0);
+  // (One this chat or agent was told of already is not this action's: a fast outside agent's next call, a moment later, is not credited with it.)
+  const known = key && typeof key === 'object' ? toldOf(key) : new Set();
+  const fresh = () => startedSince(list, t0).filter((d) => !known.has(d.id));
+  for (let waited = 0; !fresh().length && waited < (opts.graceMs ?? 0); waited += 50) await sleep(50);
+  const started = fresh();
   if (!started.length) return [];
   for (const d of started) { ownOf(key).add(d.id); toldOf(key).add(d.id); }
   await settle(started, opts);

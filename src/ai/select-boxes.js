@@ -103,7 +103,7 @@ const SELECT_HELPERS = `
     let opts = [...list.querySelectorAll(OPTION_SEL)];
     if (!opts.length) opts = [...list.querySelectorAll('li')];
     // (not a status row: “Loading…”, “No results found”)
-    return opts.filter((o) => { const t = norm(o.innerText || o.textContent); return shown(o) && t && !/^(loading|searching|no (results|options|matches)|please wait)/i.test(t); });
+    return opts.filter((o) => { const t = norm(o.innerText || o.textContent); return shown(o) && t && !/^(loading|searching|no (results|options|matches)|please wait)\\b/i.test(t); });
   };
   const scrollerOf = (list) => {
     const can = (n) => { const s = n.ownerDocument.defaultView.getComputedStyle(n); return /(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 2; };

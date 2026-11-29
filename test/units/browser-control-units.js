@@ -1,10 +1,14 @@
 // Plain Node: the [browser control] checks that need no page.
-//  - agent.js MONEY_CLICK / moneyGate: a click on a control that buys, pays, places an order or donates asks the user every time, from the
-//    sidebar's loop, its engines and outside agents (with their no-ask setting on too); a refusal stops the click with a plain error; a click
-//    another tool makes (no ensureAllowed context) and a background task's (it asks itself) are not asked twice.
+//  - agent.js MONEY_CLICK / moneyRisk / moneyGate: an act that would press a control that buys, pays, places an order, books or donates
+//    (by its name, a price it names, or a card form it submits) asks the user every time, from the sidebar's loop, its engines and outside
+//    agents (with their no-ask setting on too), on every route (click, click_at, press_key Enter, fill_form submit, type_text press_enter); a
+//    refusal stops the act with a plain error; an act another tool makes (no ensureAllowed context) is not asked, and a call a background
+//    task's own card answered is not asked twice.
+//  - features/downloads.js: an outside agent's download waits for the user's OK, paused; a yes resumes it (it is not "finished" from the
+//    paused temporary file), and its line says why it waits.
 // The page side (what a click changed, what a hover showed, a virtualized list searched by halves) is covered by test/e2e/browser-control-bench.js.
 // No Electron, no network, no model.
-const { Agent, MONEY_CLICK } = require('../../src/ai/agent');
+const { Agent, MONEY_CLICK, moneyRisk } = require('../../src/ai/agent');
 
 let failures = 0;
 const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${detail}`}`); };
@@ -12,8 +16,15 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
 function wordUnits() {
   const asks = ['Place order', 'Buy now', 'Buy it now', 'Pay $12.00', 'Pay with PayPal', 'Complete purchase', 'Complete your order', 'Confirm payment', 'Confirm order', 'Order now', 'Donate', 'Purchase', 'place my order'];
   const quiet = ['Add to cart', 'Proceed to checkout', 'Payment methods', 'Save', 'Subscribe to newsletter', 'Choose Pro', 'Order history', 'Apply coupon', 'Paypal settings', 'Buyer protection'];
+  asks.push('Pay now', 'Submit order', 'Start free trial', 'Start my subscription', 'Upgrade to Pro', 'Book now', 'Confirm booking', 'Reserve now', 'Place bid', 'Send money', 'Jetzt kaufen', 'Zahlungspflichtig bestellen', 'Comprar', 'Acheter', 'Payer');
+  quiet.push('Pay attention to the details', 'Upgrade guide', 'Booking history', 'Send message');
   for (const a of asks) check(`money words: "${a}" asks`, MONEY_CLICK.test(a));
   for (const q of quiet) check(`money words: "${q}" does not`, !MONEY_CLICK.test(q));
+  check('money context: the submit of a form that takes card details asks, whatever it is called', moneyRisk({ label: 'Continue', card: true, submits: true }));
+  check('money context: another button in that form does not', !moneyRisk({ label: 'Apply coupon', card: true, submits: false }));
+  check('money context: a button that names a price and goes on asks ("Continue: $12.00")', moneyRisk({ label: 'Continue: $12.00', price: true }));
+  check('money context: a price alone does not ("Pro $12.00 a month" as a plan button)', !moneyRisk({ label: 'Pro $12.00 a month', price: true }));
+  check('money context: a plain name still counts', moneyRisk('Place order') && !moneyRisk('Save') && !moneyRisk(null));
 }
 
 async function gateUnits() {
@@ -64,16 +75,81 @@ async function gateUnits() {
   await agent.moneyGate(tab.webContents, { text: 'Place order' }, 'Place order');
   check('gate: a click another tool makes (no ensureAllowed for it) is not asked', agent.asked.length === 0, JSON.stringify(agent.asked));
 
-  agent = make(); agent.riskyStepsAsk = true;
+  agent = make();
   input = { text: 'Place order' };
   await allow(agent, input);
+  agent.markRiskAsked(input);
   await agent.moneyGate(tab.webContents, input, 'Place order');
-  check('gate: a background task (which asks for these itself) gets no second card', agent.asked.length === 0, JSON.stringify(agent.asked));
+  check("gate: a call a background task's own card answered gets no second card", agent.asked.length === 0, JSON.stringify(agent.asked));
+
+  // Every route that can press it: the same check, and the card says what the act is.
+  const routes = [
+    ['click_at', { x: 10, y: 20 }, 'click', /wants to click “Place order”/],
+    ['press_key', { key: 'Enter' }, 'key', /wants to press Enter on “Place order”/],
+    ['fill_form', { fields: [{ label: 'Card number', value: '4242' }], submit: true }, 'submit', /wants to submit a form \(its button: “Place order”\)/],
+    ['type_text', { element_id: 3, text: '4242', press_enter: true }, 'submit', /wants to submit a form/],
+  ];
+  for (const [name, inp, how, re] of routes) {
+    agent = make();
+    await agent.ensureAllowed(name, () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input: inp });
+    err = null;
+    try { await agent.moneyGate(tab.webContents, inp, { label: 'Place order', card: false, submits: true }, how); } catch (e) { err = e; }
+    check(`gate: ${name} asks too, and a refusal stops it ("Nothing was pressed")`, agent.asked.length === 1 && re.test(agent.asked[0].title) && err && /Nothing was pressed/.test(err.message), JSON.stringify(agent.asked) + (err?.message || ''));
+  }
+  agent = make();
+  input = { fields: [{ label: 'Name', value: 'Ada' }], submit: false };
+  await agent.ensureAllowed('fill_form', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  await agent.moneyGate(tab.webContents, input, { label: 'Place order', submits: true }, 'submit');
+  check('gate: fill_form without submit never asks (nothing is pressed)', agent.asked.length === 0, JSON.stringify(agent.asked));
+  agent = make();
+  input = { fields: [{ label: 'Card number', value: '4242' }], submit: true };
+  await agent.ensureAllowed('fill_form', () => {}, new AbortController().signal, { hosts: new Set(['shop.test']), who: 'Claude', input });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Continue', card: true, submits: true }, 'submit'); } catch (e) { err = e; }
+  check('gate: a card form sent by its plain "Continue" asks, saying it takes card details', agent.asked.length === 1 && /card details/.test(agent.asked[0].args) && err, JSON.stringify(agent.asked));
+}
+
+async function agentDownloadUnits() {
+  const fsx = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { createDownloads } = require('../../src/features/downloads');
+  const aiDownloads = require('../../src/features/ai-downloads');
+  const dir = fsx.mkdtempSync(path.join(os.tmpdir(), 'lumen-bc-dl-'));
+  let handler = null;
+  let answer = null;
+  const downloads = createDownloads({
+    app: { getPath: () => dir, getFileIcon: () => Promise.reject(new Error('no icon')) },
+    shell: { openPath: () => Promise.resolve('') },
+    session: { defaultSession: { on: (ev, fn) => { if (ev === 'will-download') handler = fn; } } },
+    dialog: { showMessageBox: () => new Promise((resolve) => { answer = resolve; }) },
+    win: () => ({ isDestroyed: () => false, isFocused: () => true, flashFrame() {} }), userWin: () => ({ isDestroyed: () => false }),
+    ui: () => null, panel: () => null, downloadDir: () => dir, askWhereToSave: () => false, agentOf: () => 'Claude Code',
+  });
+  downloads.setup?.();
+  if (!handler) { check('agent download: the will-download hook is set up', false, 'no handler'); return; }
+  const calls = [];
+  const events = {};
+  const item = {
+    getFilename: () => 'report.csv', getURL: () => 'https://shop.test/report.csv', getURLChain: () => ['https://shop.test/report.csv'], getTotalBytes: () => 40, getReceivedBytes: () => 0,
+    setSavePath: (p) => { item.savePath = p; calls.push('setSavePath'); }, getSavePath: () => item.savePath, pause: () => calls.push('pause'), resume: () => calls.push('resume'), cancel: () => calls.push('cancel'),
+    getState: () => 'progressing', isPaused: () => calls.at(-1) === 'pause', on: (ev, fn) => { events[ev] = fn; }, once: (ev, fn) => { events[ev] = fn; }, setSaveDialogOptions() {},
+  };
+  handler({ preventDefault() {} }, item, {});
+  const entry = downloads.list[0] || null;
+  check('agent download: it waits paused in a temporary folder, not in Downloads', calls.includes('pause') && !String(item.savePath).startsWith(path.join(dir, 'report')), JSON.stringify(calls) + ' ' + item.savePath);
+  if (entry) check("agent download: its line says it waits for the user's OK (the true reason)", /waits for the user's OK/.test(aiDownloads.lineOf(entry)), aiDownloads.lineOf(entry));
+  for (let i = 0; i < 20 && !answer; i++) await new Promise((r) => setTimeout(r, 5));
+  answer?.({ response: 1 });
+  await new Promise((r) => setTimeout(r, 20));
+  check('agent download: a yes resumes the paused download (it is not finished from the empty temporary file)', calls.includes('resume'), JSON.stringify(calls));
+  fsx.rmSync(dir, { recursive: true, force: true });
 }
 
 (async () => {
   wordUnits();
   await gateUnits();
+  await agentDownloadUnits();
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
