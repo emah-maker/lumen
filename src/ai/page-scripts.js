@@ -164,6 +164,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
         const now = e && !e.gone ? fresh.get(e.el) : null;
         if (now) { fresh.delete(e.el); return now; }
         if (e && e.pinned && !e.gone && e.el.isConnected) return e; // [browser control] an element find or a text click gave an id to (no control): kept while it is on the page
+        if (e && !e.gone && e.el !== goneEl && e.el.isConnected) return { ...e, hidden: true }; // [browser control] still in the page, only hidden now (a closed tab, section or menu): its id stays, for when it shows again
         return { el: goneEl, chain: [], label: '', gone: true };
       });
       for (const e of fresh.values()) merged.push(e);
@@ -177,7 +178,7 @@ function readPage(textOffset, elementOffset, { frames = true, list = true } = {}
     const elements = page.map((entry, i) => {
       const { el, chain } = entry;
       const id = ${elementOffset} + i + 1;
-      if (entry.gone) return null;
+      if (entry.gone || entry.hidden) return null;
       const label = accessibleName(el).slice(0, 80);
       entry.label = label;
       if (!listing) return null;
@@ -269,7 +270,7 @@ function locate(id) {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches; // (no fade: it stays a moment, then goes)
     if (!still) requestAnimationFrame(() => { ring.style.opacity = '0'; });
     setTimeout(() => ring.remove(), still ? 600 : 900);
-    return { x: Math.round(x), y: Math.round(y), covered, disabled, tag: el.tagName.toLowerCase(), label: entry.label || accessibleName(el) };
+    return { x: Math.round(x), y: Math.round(y), covered, disabled, hidden: !isVisible(el), tag: el.tagName.toLowerCase(), label: entry.label || accessibleName(el) };
   })()`;
 }
 
@@ -664,6 +665,7 @@ function findTarget(text, mode) {
     const groupOf = (el) => clean(el.closest('fieldset')?.querySelector('legend')?.innerText || el.closest('[role=group][aria-label], [role=radiogroup][aria-label], [role=region][aria-label]')?.getAttribute('aria-label') || '');
     registry.forEach((entry, index) => {
       if (!entry.el.isConnected) return;
+      if (entry.hidden && !isVisible(entry.el)) return; // (kept for its id while hidden: not a target until it shows)
       if (${JSON.stringify(mode)} === 'field' && !isField(entry.el)) return;
       const legend = ['radio', 'checkbox'].includes(entry.el.type) ? entry.el.closest('fieldset')?.querySelector('legend')?.innerText : null;
       const own = entry.label ?? accessibleName(entry.el);
@@ -1112,7 +1114,9 @@ const CHANGE_WATCH_ARM = `(() => { try {
   if (window[key] || !document.documentElement) return;
   const w = window[key] = { last: performance.now(), armedAt: performance.now() };
   const ours = (n) => Boolean(n && n.nodeType === 1 && (n.id === '__lumen-agent-cursors' || n.hasAttribute('data-lumen-ui')));
-  new MutationObserver((rs) => { if (rs.some((r) => !ours(r.target) && ![...r.addedNodes, ...r.removedNodes].every(ours))) w.last = performance.now(); })
+  // (an attribute or text change counts as itself: a tab panel shown, aria-selected flipped. Only a node added or removed that is all Lumen's
+  // own (the agent cursor) does not count.)
+  new MutationObserver((rs) => { if (rs.some((r) => !ours(r.target) && (r.type !== 'childList' || ![...r.addedNodes, ...r.removedNodes].every(ours)))) w.last = performance.now(); })
     .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
 } catch {} })();`;
 // Is the page still changing? { quietMs (since its last change), busy (a visible loading marker: aria-busy, a progressbar, a spinner),
@@ -1248,7 +1252,9 @@ function clickEffect(id, phase) {
     const now = sent();
     const visible = w.last > b.at || scrollX !== b.x || scrollY !== b.y || focusMoved || state() !== b.state || sel() !== b.sel;
     const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
-    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view }; // (sent only: a request went out and nothing on screen changed)
+    // (a toggle's state in words: checked, on, pressed, expanded, the option shown)
+    const word = (() => { if (!el) return ''; const role = el.getAttribute('role'); if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? (el.type === 'radio' ? 'selected' : 'checked') : (el.type === 'radio' ? 'not selected' : 'unchecked'); if (role === 'switch' || role === 'checkbox' || role === 'menuitemcheckbox') return el.getAttribute('aria-checked') === 'true' ? (role === 'switch' ? 'on' : 'checked') : (role === 'switch' ? 'off' : 'unchecked'); if (role === 'radio' || role === 'tab' || role === 'option') return el.getAttribute(role === 'radio' ? 'aria-checked' : 'aria-selected') === 'true' ? 'selected' : 'not selected'; if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true' ? 'pressed' : 'not pressed'; if (el.hasAttribute('aria-expanded')) return el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed'; if (el.tagName === 'SELECT') return 'showing "' + clean(el.selectedOptions?.[0]?.text || '') + '"'; return ''; })();
+    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }
 

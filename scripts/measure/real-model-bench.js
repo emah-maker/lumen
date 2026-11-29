@@ -142,7 +142,7 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
       let ids = [];
       for (let i = 0; i < 60 && !ids.includes(MODEL); i++) { await sleep(500); ids = await ui.$$eval('#model option', (os) => os.map((o) => o.value)).catch(() => []); }
       if (!ids.includes(MODEL)) throw new Error(`the picker has no ${MODEL} (is the engine installed and signed in?): ${ids.join(', ')}`);
-      await ui.evaluate(() => { window.__rb = []; window.assistant.onEvent((e) => window.__rb.push({ type: e.type, name: e.name, text: e.text, error: e.error, ok: e.ok, label: e.label })); });
+      await ui.evaluate(() => { window.__rb = []; window.assistant.onEvent((e) => window.__rb.push({ type: e.type, id: e.id, name: e.name, text: e.text, error: e.error, ok: e.ok, label: e.label, t: Date.now() })); });
     }
     const tasks = [...(PATTERN_RUN ? bench.TASKS : []), ...(EVERYDAY_RUN ? everyday.EVERYDAY.map((t) => ({ ...t, area: t.cat, everyday: true })) : [])].filter((t) => !ONLY.length || ONLY.includes(t.id));
     for (const task of tasks) {
@@ -165,9 +165,9 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
         if (!done) { await ui.click('#send').catch(() => {}); await sleep(2000); }
         const events = await ui.evaluate(() => window.__rb.slice());
         const lastTool = events.map((e) => e.type).lastIndexOf('tool_done');
-        const said = (from) => events.slice(from).filter((e) => e.type === 'text').map((e) => e.text).join('').trim();
+        const said = (from) => events.slice(from).filter((e) => e.type === 'text' || e.type === 'text_block').map((e) => (e.type === 'text_block' ? '\n\n' : e.text)).join('').trim(); // (a new text block is a new paragraph, as on screen)
         reply = said(lastTool + 1) || said(0); // (the final answer: what came after the last tool call)
-        tools = events.filter((e) => e.type === 'tool').map((e) => ({ name: e.name, label: e.label || '' }));
+        tools = events.filter((e) => e.type === 'tool').map((e) => { const end = events.find((d) => d.type === 'tool_done' && d.id === e.id); return { name: e.name, label: e.label || '', ms: end ? end.t - e.t : null }; }); // (each step's own time: where a slow task's time went)
         toolErrors = events.filter((e) => e.type === 'tool_done' && e.ok === false).map((e) => String(e.error || '').slice(0, 200));
       }
       const ms = Date.now() - t0;
@@ -299,8 +299,8 @@ async function outsideRun(o, goal) {
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       let m; try { m = JSON.parse(line); } catch { continue; }
-      if (m.type === 'assistant') for (const b of m.message?.content || []) { if (b.type === 'tool_use') tools.push({ id: b.id, name: String(b.name).replace(/^mcp__lumen__/, ''), label: '', input: JSON.stringify(b.input || {}).slice(0, 200) }); }
-      if (m.type === 'user') for (const b of m.message?.content || []) { if (b.type === 'tool_result') { const text = String(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join(' ') : b.content || ''); const t = tools.find((x) => x.id === b.tool_use_id); if (t) t.result = text.replace(/\s+/g, ' ').slice(0, 400); } if (b.type === 'tool_result' && b.is_error) toolErrors.push(String(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join(' ') : b.content || '').slice(0, 200)); }
+      if (m.type === 'assistant') for (const b of m.message?.content || []) { if (b.type === 'tool_use') tools.push({ id: b.id, name: String(b.name).replace(/^mcp__lumen__/, ''), label: '', input: JSON.stringify(b.input || {}).slice(0, 200), t0: Date.now() }); }
+      if (m.type === 'user') for (const b of m.message?.content || []) { if (b.type === 'tool_result') { const text = String(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join(' ') : b.content || ''); const t = tools.find((x) => x.id === b.tool_use_id); if (t) { t.result = text.replace(/\s+/g, ' ').slice(0, 400); t.ms = Date.now() - t.t0; } } if (b.type === 'tool_result' && b.is_error) toolErrors.push(String(Array.isArray(b.content) ? b.content.map((x) => x.text || '').join(' ') : b.content || '').slice(0, 200)); }
       if (m.type === 'result') { reply = String(m.result || ''); done = true; }
     }
   });
