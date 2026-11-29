@@ -154,7 +154,8 @@ const path = require('path');
   await ui.waitForFunction(() => document.querySelectorAll('.msg.user').length === 3 && !document.getElementById('send').classList.contains('stop'), null, { timeout: 10000 });
   sent = await lastSent();
   check('a sleeping tab: only its address, and the model is told it is asleep', /asleep/.test(sent) && !sent.includes('marker-beta') && /127\.0\.0\.1:\d+\/beta/.test(sent), sent.slice(0, 400));
-  const bubble3 = await ui.evaluate(() => [...document.querySelectorAll('.msg.user .msg-tabs')].pop()?.textContent || '');
+  await ui.waitForFunction(() => /1 not read/.test([...document.querySelectorAll('.msg.user')].pop()?.querySelector('.msg-tabs')?.textContent || ''), null, { timeout: 5000 }).catch(() => {}); // (main's final tabs_attached rewrites the line, and can land after the run's end)
+  const bubble3 = await tabsLine();
   check('and the bubble does not count it as read', /0 tabs attached/.test(bubble3) && /1 not read/.test(bubble3), bubble3);
   await app.evaluate((_e, id) => global.__agent.browser.switchTab(id), gamma); // wakes nothing else; beta wakes when used
   await app.evaluate((_e, id) => global.__agent.browser.switchTab(id), beta);
