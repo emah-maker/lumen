@@ -1260,7 +1260,10 @@ function clickEffect(id, phase) {
     // resource timing buffer is the page's own: a full one is not read as "nothing sent".)
     const sent = () => { try { const n = performance.getEntriesByType('resource').length; return n >= 250 ? -1 : n; } catch { return -1; } };
     const view = (() => { try { return ${viewState}; } catch { return ''; } })(); // (the page's tabs and pages: the click says if it moved them)
-    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent() }; return { changed: false, view }; }
+    // (the fields in view: a click that opens a tab, section or step lists the ones it showed, with ids, so the next act needs no read)
+    const FIELDS = 'input:not([type=hidden]), select, textarea, [role=checkbox], [role=switch], [role=radio], [role=combobox], [role=textbox], [role=slider]';
+    const fields = () => [...document.querySelectorAll(FIELDS)].filter((f) => f !== el && !f.hasAttribute('data-lumen-ui') && isVisible(f));
+    if (${JSON.stringify(phase)} === 'before') { window[key] = { at: performance.now(), x: scrollX, y: scrollY, focus: document.activeElement, state: state(), sel: sel(), sent: sent(), fields: new WeakSet(fields()) }; return { changed: false, view }; }
     const b = window[key];
     window[key] = null;
     if (!b || !w) return null;
@@ -1273,7 +1276,24 @@ function clickEffect(id, phase) {
     const sentOne = b.sent >= 0 && now >= 0 && now !== b.sent;
     // (a toggle's state in words: checked, on, pressed, expanded, the option shown)
     const word = (() => { if (!el) return ''; const role = el.getAttribute('role'); if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? (el.type === 'radio' ? 'selected' : 'checked') : (el.type === 'radio' ? 'not selected' : 'unchecked'); if (role === 'switch' || role === 'checkbox' || role === 'menuitemcheckbox') return el.getAttribute('aria-checked') === 'true' ? (role === 'switch' ? 'on' : 'checked') : (role === 'switch' ? 'off' : 'unchecked'); if (role === 'radio' || role === 'tab' || role === 'option') return el.getAttribute(role === 'radio' ? 'aria-checked' : 'aria-selected') === 'true' ? 'selected' : 'not selected'; if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true' ? 'pressed' : 'not pressed'; if (el.hasAttribute('aria-expanded')) return el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed'; if (el.tagName === 'SELECT') return 'showing "' + clean(el.selectedOptions?.[0]?.text || '') + '"'; return ''; })();
-    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state }; // (sent only: a request went out and nothing on screen changed)
+    const shown = [];
+    let shownMore = false;
+    if (visible) {
+      const reg = window.__claudeEls;
+      for (const f of fields()) {
+        if (b.fields.has(f)) continue;
+        if (shown.length >= 6) { shownMore = true; break; }
+        let i = reg ? reg.findIndex((e) => e && e.el === f) : -1;
+        const label = clean(accessibleName(f) || f.getAttribute('placeholder') || f.name || '').slice(0, 60);
+        if (reg && i < 0) { reg.push({ el: f, chain: [], label, pinned: true }); i = reg.length - 1; }
+        if (i < 0) continue;
+        const role = f.getAttribute('role');
+        const kind = role || (f.tagName === 'SELECT' ? 'dropdown' : f.tagName === 'TEXTAREA' ? 'textbox' : ['checkbox', 'radio', 'range', 'date', 'file'].includes(f.type) ? f.type : 'textbox');
+        const st = f.type === 'checkbox' || f.type === 'radio' ? (f.checked ? 'checked' : 'unchecked') : role && f.hasAttribute('aria-checked') ? (f.getAttribute('aria-checked') === 'true' ? 'on' : 'off') : f.tagName === 'SELECT' ? clean(f.selectedOptions?.[0]?.text || '') : !secretField(f) && f.value ? clean(f.value).slice(0, 40) : '';
+        shown.push({ id: i + 1, kind, label, state: st });
+      }
+    }
+    return { changed: visible || b.sent < 0 || now < 0 || sentOne, visible, sent: sentOne, view, word, stateChanged: state() !== b.state, shown, shownMore }; // (sent only: a request went out and nothing on screen changed)
   })()`;
 }
 

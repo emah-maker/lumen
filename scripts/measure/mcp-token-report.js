@@ -179,7 +179,7 @@ async function liveReport(out) {
     await call('fill_form', 'fill_form', { fields: [{ label: 'Email', value: 'ada@example.com' }, { label: 'City', value: 'London' }, { label: 'Subscribe', value: 'true' }] });
     await call('batch form (4 steps + diff)', 'batch', { steps: [
       { do: 'type', ref: r(/\[(\d+)\] textbox "Phone"/), text: '555' },
-      { do: 'select', ref: r(/\[(\d+)\] select "Country"/), text: 'France' },
+      { do: 'select', ref: r(/\[(\d+)\] dropdown "Country"/), text: 'France' },
       { do: 'click', ref: r(/\[(\d+)\] checkbox "Terms"/) },
       { do: 'click', text: 'Create account' },
     ] });

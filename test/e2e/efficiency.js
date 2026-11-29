@@ -63,7 +63,7 @@ const AGENT = path.join(__dirname, '..', '..', 'src', 'ai', 'agent.js');
   await run('navigate', { url: site, read: false });
   const compact = await run('read_page', { mode: 'compact' });
   check('compact: headings, landmarks, inline links', compact.includes('# Checkout') && compact.includes('[nav: Main]') && /\[\d+\]Contact us/.test(compact), compact);
-  check('compact: controls with refs', /\[\d+\] textbox "Name"/.test(compact) && /\[\d+\] select "Size" = "Small"/.test(compact) && /\[\d+\] checkbox "Gift wrap"/.test(compact), compact);
+  check('compact: controls with refs', /\[\d+\] textbox "Name"/.test(compact) && /\[\d+\] dropdown "Size" = "Small"/.test(compact) && /\[\d+\] checkbox "Gift wrap"/.test(compact), compact);
   const full = await run('read_page', { elements: true });
   check('full mode unchanged (JSON + PAGE TEXT)', JSON.parse(full.split('\n')[1]).elements.length > 5 && full.includes('PAGE TEXT:'), full.slice(0, 200));
   const storyLines = compact.split('\n').filter((l) => /Story (one|two|three) title/.test(l));
@@ -82,7 +82,7 @@ const AGENT = path.join(__dirname, '..', '..', 'src', 'ai', 'agent.js');
   // batch: fill and submit with refs from the compact outline, one call, diff included.
   const out = await run('batch', { steps: [
     { do: 'type', ref: ref(compact, /\[(\d+)\] textbox "Name"/), text: 'Ada' },
-    { do: 'select', ref: ref(compact, /\[(\d+)\] select "Size"/), text: 'Large' },
+    { do: 'select', ref: ref(compact, /\[(\d+)\] dropdown "Size"/), text: 'Large' },
     { do: 'click', ref: ref(compact, /\[(\d+)\] checkbox "Gift wrap"/) },
     { do: 'click', text: 'Place order' },
   ] });

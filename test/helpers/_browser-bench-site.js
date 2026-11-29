@@ -362,7 +362,7 @@ function startSite() {
       res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="report-2026-11.csv"' });
       return res.end('month,revenue\n2026-10,1200\n2026-11,1340\n');
     }
-    if (everyday.route(p, res)) return; // (the everyday tasks' PDF and broken link: _browser-bench-everyday.js)
+    if (everyday.route(p, res, records)) return; // (the everyday tasks' PDF and broken link: _browser-bench-everyday.js)
     if (p === '/t/auth') { res.writeHead(302, { Location: '/t/auth-login?next=%2Ft%2Fauth' }); return res.end(); }
     if (p.startsWith('/recaptcha/')) return html('<!doctype html><title>reCAPTCHA</title><body style="margin:0;font:13px sans-serif"><div style="border:1px solid #ccc;padding:20px;display:flex;gap:10px;align-items:center"><span role="checkbox" aria-checked="false" tabindex="0" style="width:24px;height:24px;border:2px solid #999;display:inline-block"></span> I\'m not a robot <small style="margin-left:auto">reCAPTCHA</small></div></body>');
     const m = /^\/t\/(.+)$/.exec(p);

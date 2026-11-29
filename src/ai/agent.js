@@ -1611,14 +1611,36 @@ const actGates = new WeakMap(); // an acting call's input -> the approval contex
 const riskAsked = new WeakSet(); // acting calls a background task's own card asked about already (moneyGate asks no second time)
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
-// [browser control] A control that sends or submits for the user (agent.js sendGate): its name starts so. Not a sign-in step ("Send code",
-// "Send a login link"), "Apply" (a coupon), "Reply" or "Share" (they open an editor or a menu).
+// [browser control] A control that sends or submits for the user (agent.js sendGate): its name starts so, after an optional "Yes," or
+// "OK," ("Yes, send"); or it is a form's last step ("Finish", "Complete application"). Not a sign-in step ("Send code", "Send a login
+// link"), "Apply" (a coupon), "Reply" or "Share" (they open an editor or a menu), "Finish later".
 const UNTIL_SCREENS = 15; // scroll until: at most this many screens
-const SEND_CLICK = /^\s*(?:send\b(?!\s+(?:(?:me|a|an|the|new|another|my|your)\s+){0,2}(?:verification\s+|login\s+|log-?in\s+|sign-?in\s+|one-time\s+|security\s+|magic\s+)?(?:code|link|otp|pin)\b)|submit\b|post\b|publish\b|tweet\b|apply now\b|send application\b|confirm and send\b|senden\b|absenden\b|enviar\b|envoyer\b|invia\b)/iu;
-// The user's own message asks for the send or submit, and does not say not to ("draft it, don't send it", "stop before submitting").
-const SEND_WORDS = /\b(?:send|submit|post|publish|tweet|apply|e-?mail (?:it|them|him|her|this))\b/i;
-const SEND_NOT = /\b(?:do\s?n['’]?t|do not|never|without|no need to|not)\s+(?:\w+\s+){0,3}?(?:send|submit|post|publish|tweet|apply)|\bstop (?:at|before|short of)\b|\bbefore (?:you |it is |it's )?(?:send|submit|post|publish)/i;
-const askedToSend = (text) => { const t = String(text || ''); return SEND_WORDS.test(t) && !SEND_NOT.test(t); };
+const SEND_CLICK = /^\s*(?:(?:yes|ok|okay)\s*[,!]?\s+(?=send|submit|post|publish)|confirm and (?=send))?(?:send\b(?!\s+(?:(?:me|a|an|the|new|another|my|your)\s+){0,2}(?:verification\s+|login\s+|log-?in\s+|sign-?in\s+|one-time\s+|security\s+|magic\s+)?(?:code|link|otp|pin)\b)|submit\b|post\b|publish\b|tweet\b|apply now\b|send application\b|finish\s*$|finish and (?:send|submit)\b|complete (?:my |your |the )?(?:application|submission|registration|sign-?up|request|form)\b|senden\b|absenden\b|enviar\b|envoyer\b|invia\b)/iu;
+// What a send control does, by its name: posts in public, submits a form or application, or sends a message. Each is asked for apart.
+const sendKind = (label) => { const l = String(label || ''); return /\b(?:post|publish|tweet)\b/i.test(l) ? 'post' : /\b(?:submit|finish|complete|apply|absenden|application)\b/i.test(l) ? 'submit' : 'send'; };
+// The user's own message asks for that kind of step as something to do ("send Sam a message", "fill it in and submit it", "post a comment
+// saying…", "apply for the job"), not as a thing it names ("the post", "my email", "a reply": after a determiner), and nowhere says not
+// to ("draft it, don't send it", "before you submit", "stop at the review step"). A message that asks to post asks for no send, and the
+// reverse: the card asks.
+const SEND_DO = {
+  send: /\b(?:send|e-?mail|message|reply|respond)\b/gi,
+  submit: /\b(?:submit|apply (?:for|to)|sign (?:me )?up)\b/gi, // (not "finish" or "complete": "complete the form" is filling it in)
+  post: /\b(?:post|publish|tweet|comment|reply)\b|\bleave (?:a|my|this) (?:comment|reply|review)\b/gi,
+};
+const SEND_NOUN = /(?:\b(?:the|a|an|this|that|these|those|my|your|his|her|their|our|its|each|every|any|no|latest|last|first|next|new|blog|draft|unread|sent|of)|['’]s?)\s+(?:[\w-]+\s+)?$/i; // ("the sales email", "Sam's last message")
+const SEND_NOT = {
+  send: /\b(?:do\s?n['’]?t|do not|never|without|no need to|not|before (?:you |it is |it's |i )?)\s*(?:\w+\s+){0,3}?(?:send|e-?mail|message|reply|respond)/i,
+  submit: /\b(?:do\s?n['’]?t|do not|never|without|no need to|not|before (?:you |it is |it's |i )?)\s*(?:\w+\s+){0,3}?(?:submit|finish|complete|apply)/i,
+  post: /\b(?:do\s?n['’]?t|do not|never|without|no need to|not|before (?:you |it is |it's |i )?)\s*(?:\w+\s+){0,3}?(?:post|publish|tweet|comment|reply)/i,
+};
+const askedToSend = (text, label) => {
+  const t = String(text || '');
+  if (label == null) return ['Send', 'Submit', 'Post'].some((l) => askedToSend(t, l)); // (no button named: any kind)
+  const kind = sendKind(label);
+  if (SEND_NOT[kind].test(t) || /\bstop (?:at|before|short of)\b/i.test(t)) return false;
+  for (const m of t.matchAll(SEND_DO[kind])) if (!SEND_NOUN.test(t.slice(Math.max(0, m.index - 20), m.index))) return true;
+  return false;
+};
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
 const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.askedToBuy || ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)) || (ctx.nearPrice && /^(choose|select|get|start|upgrade|subscribe|join|try|continue(?! shopping)|confirm|proceed(?! to (?:cart|basket)))\b/i.test(label)))); }; // ("Choose Pro" on a plan card with its price)
 const NO_EFFECT_RE = / Nothing on the page changed after it \([^)]*\)\. It may still have done something the page does not show: [^.]*\. Else it may need another step first, a different control, or wait_for if the page is slow\./; // (click)
@@ -6123,10 +6145,10 @@ ${prompt}` : prompt), historyImages: [] };
   // Bypass permissions answers it like every card. Called by moneyGate for an act that does not buy.
   async sendGate(gate, label, how, host) {
     if (!['click', 'point', 'key', 'submit'].includes(how) || !SEND_CLICK.test(label)) return;
-    if (askedToSend(lastUserText(gate.run))) return;
+    if (askedToSend(lastUserText(gate.run), label)) return;
     const who = gate.who || 'The AI';
     const what = how === 'submit' ? `submit a form (its button: ${quote(label, 60)})` : how === 'key' ? `press Enter on ${quote(label, 60)}` : `click ${quote(label, 60)}`;
-    const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: 'This sends or submits it for you. Allow it only if you asked for it to be sent.' });
+    const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: 'This sends or submits it for you. Allow it only if you asked for it to be sent.', sendKind: sendKind(label) });
     if (!ok) throw new Error(`The user did not allow ${who} to ${what}. Nothing was sent. Do not try again: stop here and tell the user it is ready for them to send or submit.`);
   }
 
@@ -9008,7 +9030,9 @@ ${same}
         }
         const view = after?.view && after.view !== effect?.view ? ` Now: ${after.view}` : ''; // [browser control] the tab and page it moved to
         const nowIs = after?.word && after.changed ? ` It is now ${after.word}.` : ''; // [browser control] a checkbox, switch, toggle or select: its state after the click, so the reply can say it without another read
-        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${nowIs}${still}${view}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
+        // [browser control] The fields a click showed (a settings tab, a section, the next step of a form), with ids: the next act needs no read.
+        const shown = after?.shown?.length ? `\nIt showed: ${after.shown.map((s) => `[${s.id}] ${s.kind} ${quote(s.label || '')}${s.state ? ` (${s.state})` : ''}`).join(', ')}${after.shownMore ? ', and more (read_page)' : ''}.` : '';
+        return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${nowIs}${still}${view}${shown}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'fill_form': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
@@ -9767,4 +9791,4 @@ const EXTERNAL_TOOLS = [...OTHER_TOOLS, OTHER_SAVE_PDF];
 // What prewarm() routes when the composer is empty: a typical short first browser prompt (light tier).
 const PREWARM_GUESS = 'open a page';
 
-module.exports = { MONEY_CLICK, moneyRisk, SEND_CLICK, askedToSend, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
+module.exports = { MONEY_CLICK, moneyRisk, SEND_CLICK, askedToSend, sendKind, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
