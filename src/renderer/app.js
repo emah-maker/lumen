@@ -3429,7 +3429,7 @@ window.assistant.onMcpEvent?.((event) => {
       const vars = { client: event.clientName, host: event.host, file: event.host, query: event.query };
       const uploading = event.action === 'upload' || event.action === 'upload-pick'; // [uploads]
       if (title && uploading) title.textContent = t(event.action === 'upload' ? 'mcp.approval.upload' : 'mcp.approval.uploadPick', { ...vars, names: (event.upload?.files || []).map((x) => x.name).join(', ') });
-      else if (title) title.textContent = t(event.query !== undefined ? 'mcp.approval.search' : event.action === 'open' ? 'mcp.approval.open' : event.action === 'pdf' ? 'mcp.approval.pdf' : event.action === 'script' ? 'mcp.approval.script' : 'mcp.approval.interact', vars);
+      else if (title) title.textContent = t(event.query !== undefined ? 'mcp.approval.search' : event.action === 'open' ? 'mcp.approval.open' : event.action === 'pdf' ? 'mcp.approval.pdf' : event.action === 'script' ? 'mcp.approval.script' : event.note === 'save-pdf' ? 'mcp.approval.savePdf' : 'mcp.approval.interact', vars); // ([save as pdf] what is saved, and where)
       card?.querySelector('.approval-always')?.remove(); // auto-allow is for the sidebar's AI only
       if (event.action === 'open' && event.query === undefined) { const detail = card?.querySelector('.approval-detail'); if (detail) detail.textContent = t('mcp.approval.detail.open'); }
       card?.setAttribute('aria-label', title?.textContent || '');
