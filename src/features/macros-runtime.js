@@ -185,6 +185,7 @@ function create(deps) {
         resolve: (locator) => agent.macroResolve(locator),
         tabs: async () => JSON.parse(await agent.execute('list_tabs', {})).filter((t) => t.url).map((t) => ({ id: t.id, url: t.url, title: t.title || '', active: Boolean(t.active) })),
         action: async (name, args) => {
+          agent.aiOffCheck('click', {}); // [browser control] a site the user turned the AI off for (a step may have navigated there)
           agent.handsOffCheck('click', {}); // an action changes the user's tab like a click does
           agent.offTabCheck('click', {});
           return runAction(name, args, agent.taskTab());
