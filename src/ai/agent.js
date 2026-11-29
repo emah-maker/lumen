@@ -7669,7 +7669,12 @@ ${out.text}${note}
   uploadResult(files, facts, host, report, how = '') {
     const names = files.map((f) => `${f.name} (${uploadFiles.sizeText(f.size)})`).join(', ');
     const into = facts.label ? `the field ${quote(facts.label)}` : 'the file field';
-    const lines = how
+    // ([browser control] A form's field that now holds the file is done: nothing is uploading, and saying "progress" made a real model wait
+    // minutes for an upload that was not happening. Only a page that took the files some other way may still be uploading.)
+    const held = Boolean(report?.files?.length);
+    const lines = how && held
+      ? [`Gave ${files.length} file${files.length === 1 ? '' : 's'} to ${host} ${how}: ${names}. Nothing was submitted: ${into} holds ${files.length === 1 ? 'it' : 'them'} now, so there is nothing to wait for unless the page shows its own upload progress; a form still needs its own submit.`]
+      : how
       ? [`Gave ${files.length} file${files.length === 1 ? '' : 's'} to ${host} ${how}: ${names}. Nothing was submitted. A page that uploads on its own (a drive, a gallery) starts now: read_page or screenshot to see its progress and confirm each file arrived.`]
       : [`Put ${names} into ${into} on ${host}. Nothing was submitted: the page now has the file selected, and the form still needs its own submit.`];
     if (report?.files) {
