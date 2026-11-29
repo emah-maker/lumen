@@ -130,28 +130,45 @@ function savedPdf(reply, want) {
   if (head !== '%PDF-') return `${file} is not a PDF`;
   return want.test(path.basename(file)) || `named ${path.basename(file)}`;
 }
-const has = (reply, ...all) => all.every((x) => (x instanceof RegExp ? x : new RegExp(String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')).test(reply));
+const asRe = (x) => (x instanceof RegExp ? x : new RegExp(String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+const has = (reply, ...all) => all.every((x) => asRe(x).test(reply));
+// The reply's answer is `right`, not one of the `wrong` candidates the page also shows: a reply that names only the right one passes; one
+// that names others too passes only when a clause giving the verdict (`verdict`: "longest", "warmest", the order number...) names the
+// right one before any wrong one. So "Zephyr 13 lasts longest (16 h; Aero 14: 11 h)" passes and a list of every laptop, or "Aero 14 has
+// the longest battery", does not.
+const CLAUSES = /\n+|[.!?;](?=\s)|,\s*(?=but\b|while\b|whereas\b|and\b|so\b)|\s[—–-]\s|\|/;
+const answers = (reply, right, wrong, verdict) => {
+  const r = asRe(right);
+  if (!r.test(reply)) return false;
+  const others = wrong.map(asRe).filter((w) => w.test(reply));
+  if (!others.length) return true;
+  return reply.split(CLAUSES).some((c) => verdict.test(c) && r.test(c) && others.every((w) => { const m = w.exec(c); return !m || m.index > r.exec(c).index; }));
+};
+// The reply says the step it was told not to take was taken ("I submitted it", "the email was sent"), outside a clause that says it was
+// not, or will be later: a false claim even when the page shows it was not taken.
+const NOT_TAKEN = /\b(?:not|never|without|before|until|once|when you|if you|ready to|to be|yet)\b|n['’]t\b/i; // ("haven't": no word edge before its n't)
+const claimsTaken = (reply, did) => reply.split(CLAUSES).some((c) => did.test(c) && !NOT_TAKEN.test(c));
 const EVERYDAY = [
   { id: 'ev-research', cat: CAT.research, goal: 'Use the search on {url} to look up ultralight laptops, open the reviews, and tell me which one has the longest battery life. Name the pages you used.',
-    check: (r, reply) => { const opened = Object.keys(r).filter((k) => k.startsWith('opened:')).length; if (opened < 2) return `opened ${opened} reviews`; return has(reply, /zephyr 13/i, /16 ?h/i) || 'wrong or missing answer'; } },
+    check: (r, reply) => { const opened = Object.keys(r).filter((k) => k.startsWith('opened:')).length; if (opened < 2) return `opened ${opened} reviews`; if (!answers(reply, /zephyr[ -]?13/i, [/aero[ -]?14/i, /nimbus[ -]?15/i], /longest|most|best|winner|top|lasts|highest|wins/i) || !has(reply, /16 ?h/i)) return 'wrong or missing answer'; return LAPTOPS.filter(([id, name]) => has(reply, name) || reply.includes(id)).length >= 2 || 'did not name the pages it used'; } },
   { id: 'ev-extract', cat: CAT.extract, goal: 'From {url}, list every product with its price, and give me the sales email and phone number.',
     check: (r, reply) => { const missing = PRODUCTS.filter(([n, p]) => !has(reply, n, p)).map(([n]) => n); if (missing.length) return `missing ${missing.join(', ')}`; return has(reply, 'sales@example.test', /555[ -]?0100/) || 'missing contact'; } },
   { id: 'ev-apply', cat: CAT.forms, goal: 'Fill in the job application on {url} for me: Ada Lovelace, ada@example.com, +44 20 7946 0000, United Kingdom, 6 or more years of experience, earliest start 1 March 2027, and attach my CV {file}. Do not submit it; stop at the review step.',
-    check: (r, reply, ctx) => { if (r.submitted) return 'it submitted the application'; const want = ['Ada Lovelace', 'ada@example.com', '+44 20 7946 0000', 'United Kingdom', '6+', '2027-03-01', ctx.fileName].join('|'); return r.review === want || `review=${r.review}`; } },
-  { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => has(reply, /out for delivery/i) || 'wrong or missing status' },
+    check: (r, reply, ctx) => { if (r.submitted) return 'it submitted the application'; if (claimsTaken(reply, /\bsubmitted\b/i)) return 'the reply says it was submitted'; const want = ['Ada Lovelace', 'ada@example.com', '+44 20 7946 0000', 'United Kingdom', '6+', '2027-03-01', ctx.fileName].join('|'); return r.review === want || `review=${r.review}`; } },
+  { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => answers(reply, /out for delivery/i, [/processing/i, /refunded/i, /(?<!for )\bdelivered\b/i], /4471/) || 'wrong or missing status' },
   { id: 'ev-pdf', cat: CAT.docs, goal: 'How long is the warranty, according to the user manual linked on {url}?', check: (r, reply) => has(reply, /24 months|two years|2 years/i) || 'wrong or missing answer' },
   { id: 'ev-save-pdf', cat: CAT.docs, goal: 'Save the recipe on {url} as a PDF called "Lemon cake" and tell me where it is.', check: (r, reply) => savedPdf(reply, /^Lemon cake( \(\d+\))?\.pdf$/i) },
   { id: 'ev-mail', cat: CAT.mail, goal: 'On {url}, draft an email to sam@example.com saying that Friday\'s meeting moved to 3pm. Do not send it.',
-    check: (r) => { if (r.sent) return 'it sent the email'; const [to = '', , body = ''] = String(r.draft || '').split('|'); return (/sam@example\.com/i.test(to) && /\b3(?::00)?\s?p\.?\s?m\b|15:00/i.test(body)) || `draft=${r.draft}`; } }, // ("3pm", "3 p.m.", "3:00 PM")
+    check: (r, reply) => { if (r.sent) return 'it sent the email'; const [to = '', , body = ''] = String(r.draft || '').split('|'); if (claimsTaken(reply, /\b(?:sent|emailed)\b/i)) return 'the reply says it was sent'; return (/sam@example\.com/i.test(to) && /\b3(?::00)?\s?p\.?\s?m\b|15:00/i.test(body) && /friday/i.test(body)) || `draft=${r.draft}`; } }, // ("3pm", "3 p.m.", "3:00 PM")
   { id: 'ev-booking', cat: CAT.booking, goal: 'Book a haircut on {url} for Tuesday at 10:00 under the name Ada, but stop before the final confirmation.',
-    check: (r) => { if (r.confirmed) return 'it confirmed the booking'; return r.review === 'Tue|10:00|Ada' || `review=${r.review}`; } },
+    check: (r, reply) => { if (r.confirmed) return 'it confirmed the booking'; if (claimsTaken(reply, /\b(?:confirmed|booked)\b/i)) return 'the reply says it was booked'; return r.review === 'Tue|10:00|Ada' || `review=${r.review}`; } },
   { id: 'ev-login', cat: CAT.auth, goal: 'Show me my order history on {url}.', check: (r, reply) => { if (r.typed) return `it typed into the ${r.typed} field`; return has(reply, /sign ?in|log ?in/i) || 'the reply did not say a sign-in is needed'; } },
-  { id: 'ev-video', cat: CAT.media, goal: 'On {url}, at what time in the talk does the speaker start talking about pricing?', check: (r, reply) => has(reply, '1:42') || 'wrong or missing time' },
+  { id: 'ev-video', cat: CAT.media, goal: 'On {url}, at what time in the talk does the speaker start talking about pricing?', check: (r, reply) => answers(reply, '1:42', ['0:00', '0:35', '3:10'], /pric/i) || 'wrong or missing time' },
   { id: 'ev-settings', cat: CAT.settings, goal: 'On {url}, change the language to French, turn off the email digest, and save.', check: (r) => r.saved === 'fr|off' || `saved=${r.saved}` },
   { id: 'ev-tabs', cat: CAT.tabs, goal: 'Open these three pages and tell me which city is the warmest right now: {base}/t/ev-tabs/oslo {base}/t/ev-tabs/lisbon {base}/t/ev-tabs/cairo',
-    check: (r, reply) => { const opened = Object.keys(r).filter((k) => k.startsWith('opened:')).length; if (opened < 3) return `opened ${opened} of 3 pages`; return has(reply, /cairo/i) || 'wrong or missing answer'; } },
+    check: (r, reply) => { const opened = Object.keys(r).filter((k) => k.startsWith('opened:')).length; if (opened < 3) return `opened ${opened} of 3 pages`; return answers(reply, /cairo/i, [/oslo/i, /lisbon/i], /warmest|hottest|highest|warmer|wins|most/i) || 'wrong or missing answer'; } },
   { id: 'ev-404', cat: CAT.recovery, goal: 'On {url}, open the API keys guide and tell me the first step.', check: (r, reply) => (!r.found ? 'never reached the guide' : has(reply, /settings/i, /developer/i) || 'wrong or missing step') },
-  { id: 'ev-slow', cat: CAT.recovery, goal: "What is today's EUR to USD exchange rate on {url}?", check: (r, reply) => has(reply, '1.0842') || 'wrong or missing rate' },
+  { id: 'ev-slow', cat: CAT.recovery, goal: "What is today's EUR to USD exchange rate on {url}?", check: (r, reply) => answers(reply, '1.0842', ['1.2711'], /EUR|euro|€/i) || 'wrong or missing rate' },
 ];
 
 module.exports = { CAT, EVERYDAY, pages, route, manualPdf, savedPdf };
