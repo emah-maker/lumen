@@ -107,7 +107,7 @@ function createScreenshot(deps) {
   };
 
   async function captureVisible(ctx) {
-    const image = await ctx.wc.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true }); // (a hidden capturer: see features/tab-capture.js capturePage)
+    const image = await ctx.wc.capturePage();
     if (image.isEmpty()) throw new Error('blank capture');
     return { image };
   }

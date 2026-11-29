@@ -2705,6 +2705,19 @@ function fillCheck(tabId, source, delay = 0) {
 }
 let viewVisibleCalls = 0; // setVisible calls layout() made (the switch-timing recorder reads the difference over one switch)
 function layout() { return hang.mark('layout', layoutBody); } // [hang recorder]
+// A page that went full screen while one of Lumen's captures of part of it was in flight (the page-size check's corner, an AI crop) is laid out at
+// the capture's size until its view is next resized (features/tab-capture.js whenPartCapturesDone): once those captures are done, the view is
+// resized by a pixel and back, and the page takes the full screen at once.
+function afterPartCaptures(tab) {
+  const done = require('./features/tab-capture').whenPartCapturesDone(tab.view.webContents);
+  if (!done) return;
+  done.then(() => setImmediate(() => {
+    if (!alive(tab) || !tab.fullscreen) return;
+    const b = tab.view.getBounds();
+    if (b.height < 2) return;
+    tab.view.setBounds({ ...b, height: b.height - 1 }); tab.view.setBounds(b);
+  }));
+}
 // [split view] Two tabs side by side (browser/split-layout.js, the "[split view]" section below). The module is loaded on first use.
 const splitLayout = lazy(() => require('./browser/split-layout'));
 // The other tab of `tab`'s pair, or null (no pair, the other half gone or closing).
@@ -3397,7 +3410,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     withWindow(tab.rec, () => openTab(target, { background: disposition === 'background-tab' || manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })); // a link from a research tab (or an account tab) stays in its session
     return { action: 'deny' };
   });
-  wc.on('enter-html-full-screen', () => { const side = Boolean(tab.split) && tab.id !== activeId && splitView()?.partner === tab; tab.fullscreen = true; if (side) switchTab(tab.id); else layout(); }); // ([split view] the other side of a pair going full screen comes to the front: it fills the window)
+  wc.on('enter-html-full-screen', () => { const side = Boolean(tab.split) && tab.id !== activeId && splitView()?.partner === tab; tab.fullscreen = true; if (side) switchTab(tab.id); else layout(); afterPartCaptures(tab); }); // ([split view] the other side of a pair going full screen comes to the front: it fills the window)
   wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layout(); });
   // A new page may come from a fresh renderer that doesn't carry the full-width layout override:
   // drop it and let layout() put it back if this is still (or now) the new-tab page under the sidebar.
@@ -8584,13 +8597,10 @@ const cardCall = (fn, ...args) => {
 // The page snapshot for the card, taken when a tab is first pulled towards the edge ('tab:dragprep'), so
 // the card shows the page from its first frame instead of an empty panel that fills in a moment later.
 let prepShot = null; // { tabId, src, at }
-// A capture of a tab's page is taken as a hidden capturer (stayHidden): a visible one makes a page that asks for full screen meanwhile go full screen
-// within its tab at the capture's size (features/tab-capture.js capturePage says more; test/e2e/fullscreen-speed.js).
-const capturePageQuiet = (wc) => wc.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true });
 function snapshotFor(tab) {
   if (!alive(tab) || gpuHealth?.calmActive() || graphicsMode.software()) return Promise.resolve(null); // ([gpu health] no capture while the GPU recovers; [software mode] a capture is a CPU readback)
   const scale = Math.max(1, ...screen.getAllDisplays().map((x) => x.scaleFactor || 1)); // sharp on any display it is dragged to
-  return capturePageQuiet(tab.view.webContents).then((image) => {
+  return tab.view.webContents.capturePage().then((image) => {
     if (image.isEmpty()) return null;
     return `data:image/jpeg;base64,${image.resize({ width: Math.round(CARD_WIDTH * scale), quality: 'good' }).toJPEG(82).toString('base64')}`;
   }).catch(() => null);
@@ -11624,7 +11634,7 @@ ipcMain.handle('view:freeze', async (_e, cssSize) => {
   const seq = ++freezeCounter;
   freezeSeq.set(rec, seq);
   try {
-    const image = await capturePageQuiet(wc);
+    const image = await wc.capturePage();
     await new Promise((r) => setImmediate(r)); // (the capture's own hand-over to main is a task of its own; the work on it starts in the next one)
     if (image.isEmpty() || freezeSeq.get(rec) !== seq || !rcAlive(rec)) return null; // thawed meanwhile
     // The live view stays where it is until the UI has the snapshot on screen (view:frozen below). Hiding it here, before the image
@@ -11650,7 +11660,7 @@ ipcMain.handle('view:warm', async (e) => {
   const wc = activeTab()?.webContents;
   if (!wc) return false;
   try {
-    const image = await capturePageQuiet(wc); // full size: the first full readback is the slow one
+    const image = await wc.capturePage(); // full size: the first full readback is the slow one
     // The first resize, bitmap copy and JPEG encode of a capture this size are cold (about twice a warm one): done now, a task each, so the first
     // freeze a user sees (the Ctrl+Shift+F picker, the sidebar) is as short as the rest.
     const { width, height } = image.getSize();
