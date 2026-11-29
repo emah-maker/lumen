@@ -1354,7 +1354,7 @@ function validateInput(name, input) {
     if (problem) return problem;
   }
   for (const group of ONE_OF[name] || []) {
-    if (!group.some((key) => key in input)) return `Provide one of: ${group.join(', ')}`;
+    if (!group.some((key) => key in input)) return `Provide one of: ${group.join(', ')} (for ${name}; for example {"${group[0]}": ...})`; // [browser control] the shape, so the retry is right
   }
   return null;
 }
@@ -1556,8 +1556,8 @@ const riskAsked = new WeakSet(); // acting calls a background task's own card as
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
 const MONEY_CLICK = /\b(buy|purchase|pay(?! attention)|pay now|place (?:your |my |the )?order|order now|submit (?:my |your |the )?(?:order|payment)|complete (?:my |your |the )?(?:order|purchase|payment|booking)|confirm (?:my |your |the )?(?:order|purchase|payment|booking|reservation)|checkout now|start (?:my |your |a )?(?:free )?(?:trial|subscription)|subscribe now|upgrade (?:now|to \w+)|book now|reserve now|place bid|send money|transfer (?:money|funds)|donate|jetzt kaufen|kaufen|zahlungspflichtig bestellen|kostenpflichtig bestellen|comprar|pagar|finalizar compra|acheter|payer|commander|acquista|paga ora)\b/iu; // (moneyGate)
 // Goes on to pay: its name says so, it names a price and goes on ("Continue: $12.00"), or it submits a form that takes card details.
-const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)))); };
-const NO_EFFECT_RE =/ Nothing on the page changed after it \([^)]*\)\. If something should have happened, it may need another step first \(read_page\), a different control, or wait_for if the page is slow\./; // (click)
+const moneyRisk = (ctx) => { const label = String((typeof ctx === 'string' ? ctx : ctx?.label) || ''); return MONEY_CLICK.test(label) || Boolean(ctx && typeof ctx === 'object' && (ctx.paymentFrame || (ctx.card && ctx.submits) || (ctx.price && /\b(continue|confirm|submit|complete|next|proceed|go)\b/i.test(label)) || (ctx.nearPrice && /^(choose|select|get|start|upgrade|subscribe|join|try|continue(?! shopping)|confirm|proceed(?! to (?:cart|basket)))\b/i.test(label)))); }; // ("Choose Pro" on a plan card with its price)
+const NO_EFFECT_RE = / Nothing on the page changed after it \([^)]*\)\. It may still have done something the page does not show: [^.]*\. Else it may need another step first, a different control, or wait_for if the page is slow\./; // (click)
 const TARGET_WAIT_MS = 3000;
 const TARGET_QUIET_MS = 600;
 const COVER_WAIT_MS = 1500;
@@ -5889,7 +5889,9 @@ ${prompt}` : prompt), historyImages: [] };
     const named = (n) => `[${n.id}] ${quote(n.label)}`;
     if (Array.isArray(near) && near.length && near[0].score) return `Nothing on the page matches ${quote(text)}. Closest ${kind}: ${near.map(named).join(', ')}. Use one of those (by text or id), or read_page mode:"compact" / find to see what is there.`;
     // (No name like it: what the page does have, and where else it may be: a tab the page opened, or after another step.)
-    const there = Array.isArray(near) && near.length ? ` The ${kind} on it: ${near.map(named).join(', ')}.` : ` It has no ${kind} in view.`;
+    // (A page with no controls that draws on a big canvas (a game, a design tool, a chart app): its buttons are pixels.)
+    const canvas = !(Array.isArray(near) && near.length) && await runScript(wc, '[...document.querySelectorAll("canvas")].some((c) => c.getBoundingClientRect().width * c.getBoundingClientRect().height > 40000)', 1500).catch(() => false);
+    const there = Array.isArray(near) && near.length ? ` The ${kind} on it: ${near.map(named).join(', ')}.` : canvas ? ` It has no ${kind}: it draws on a canvas, so its buttons are pixels. Take a screenshot and click_at the point (screenshot pixels).` : ` It has no ${kind} in view.`;
     let tabs = '';
     try { if (agentTabList(this.browser.listTabs()).length > 1) tabs = ' If it is in another tab, list_tabs shows them.'; } catch { /* no tab list */ }
     return `Nothing on the page (${agentUrl(wc.getURL()) || 'this tab'}) is named like ${quote(text)}.${there}${tabs} Otherwise it may appear after another step (open a menu, scroll), or read_page shows what is there.`;
@@ -5963,7 +5965,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (READING_TOOLS.has(name) || (name === 'reading_list' && input?.action === 'list') || ((name === 'navigate' || name === 'open_tab') && input?.read !== false)) this.markTainted(run); // navigate/open_tab return the page's head (read:false: nothing)
     if (!ACTING_TOOLS.has(name)) return;
     if (name === 'close_tab') return; // closing a tab never asks (hands-off mode refused it above; unsaved text is left open in execute), and is not "interacting with" the site
-    if (input && typeof input === 'object' && (name === 'click' || name === 'click_at' || name === 'press_key' || (name === 'fill_form' && input.submit) || (name === 'type_text' && input.press_enter) || name === 'run_script' || (name === 'handle_dialog' && input.accept === true))) actGates.set(input, gate); // [browser control] for moneyGate, once the act knows its target
+    if (input && typeof input === 'object' && (name === 'click' || name === 'click_at' || name === 'press_key' || (name === 'fill_form' && input.submit) || (name === 'type_text' && input.press_enter) || name === 'run_script' || name === 'drag' || (name === 'handle_dialog' && input.accept === true))) actGates.set(input, gate); // [browser control] for moneyGate, once the act knows its target
     const siteOf = () => {
       const tab = name === 'close_tab' || (name === 'handle_dialog' && input.tab_id !== undefined) ? this.browser.tabById?.(input.tab_id) : this.taskTab();
       const raw = tab?.webContents.getURL() || '';
@@ -6019,7 +6021,7 @@ ${prompt}` : prompt), historyImages: [] };
     const unknown = !label && !(ctx && typeof ctx === 'object' && (ctx.card || ctx.paymentFrame)) && how !== 'click' && /\/(checkout|pay|payment|purchase|billing|order|cart|basket)(?:[/?#._-]|$)/i.test(where);
     if (!moneyRisk(ctx) && !unknown) return;
     const who = gate.who || 'The AI';
-    const what = how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'script' ? `run a script that can click or send on a page with ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
+    const what = how === 'drag' ? `drag ${label ? quote(label, 60) : 'a control'} (a slide to pay or confirm)` : how === 'submit' ? `submit a form${label ? ` (its button: ${quote(label, 60)})` : ''}` : how === 'key' ? `press Enter on ${label ? quote(label, 60) : 'a payment form'}` : how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'script' ? `run a script that can click or send on a page with ${label ? quote(label, 60) : 'a payment form'}` : `click ${label ? quote(label, 60) : 'a payment form button'}`;
     const why = unknown && !moneyRisk(ctx) ? `This is a checkout page (${where}) and Lumen could not tell what it would press.` : ctx && typeof ctx === 'object' && ctx.paymentFrame ? 'This is inside a payment frame.' : ctx && typeof ctx === 'object' && ctx.card && !MONEY_CLICK.test(label) ? 'This sends a form that takes card details.' : 'This looks like it buys or pays for something.';
     const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: `${why} Allow it only if you asked for this purchase.` });
     if (!ok) throw new Error(`The user did not allow ${who} to ${what} (${why.replace(/^This /, 'it ').replace(/.$/, '')}). Nothing was pressed. Do not try again: stop here and tell the user this step needs them.`);
@@ -7904,6 +7906,7 @@ ${CLI_DESKTOP_RULE}`;
     const wc = this.requireTab();
     const from = await this.dragPoint(wc, input, 'from');
     const to = await this.dragPoint(wc, input, 'to');
+    if (this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { x: Math.round(from.x), y: Math.round(from.y) }), 'drag'); // [browser control] a "slide to pay" handle
     this.stopCheck(); // Stop while the points were being found: the mouse never goes down
     const dbg = wc.debugger;
     let attachedHere = false;
@@ -8766,7 +8769,7 @@ ${same}
         let still = '';
         if (effect && !moved && (this.tabIds()?.size ?? 0) === (tabsBefore?.size ?? 0)) {
           const after = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
-          if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change in ${((Date.now() - since) / 1000).toFixed(1)} s). If something should have happened, it may need another step first (read_page), a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
+          if (after && !after.changed) still = ` Nothing on the page changed after it (no new content, navigation, tab, focus or state change, and no request in ${((Date.now() - since) / 1000).toFixed(1)} s). It may still have done something the page does not show: check (read_page) before saying it did or did not, and if it buys or sends, do not click again. Else it may need another step first, a different control, or wait_for if the page is slow.`; // (NO_EFFECT_RE takes it out again when a download follows)
         }
         return `Clicked element ${id} (${target.tag} ${quote(target.label || '')}).${ready.note}${moved}${still}${await this.afterAct(wc, urlBefore, { tabsBefore })}${await this.landedHead(wc, urlBefore, input)}`;
       }
@@ -8910,9 +8913,9 @@ ${same}
         // [passwords] A script could read a password the user filled from Lumen's saved passwords
         // (features/passwords.js): not on that site in that tab. read_page and find never show password values.
         if (this.browser.passwordFilled?.(wc)) throw new Error('run_script is not available on this page: the user filled in a saved password on this site in this tab. Use read_page, find, click or type_text instead.');
-        // [browser control] A script that can press or send (click(), submit(), a dispatched event, a request) on a page that has a control that
-        // buys or pays, or a card form: the money check, as for a click.
-        if (this.gatedAct(input) && /\.(?:click|submit|requestSubmit)\s*\(|dispatchEvent\s*\(|\bfetch\s*\(|XMLHttpRequest|sendBeacon/.test(String(input.code || ''))) {
+        // [browser control] A script on a page that has a control that buys or pays, or a card form, or on a checkout-like address: the money
+        // check, as for a click (a script can press or send anything there).
+        if (this.gatedAct(input)) { // (any script: what it can do is not read from its code, which is easy to word around)
           const mc = await runScript(wc, scripts.moneyControls, 3000).catch(() => null);
           const hit = (mc?.labels || []).find((l) => MONEY_CLICK.test(l));
           await this.moneyGate(wc, input, mc ? { label: hit || '', card: Boolean(mc.card), submits: true } : null, 'script');
@@ -8933,7 +8936,7 @@ ${same}
         pageDebugShared.watch(wc);
         if (input.accept === true && this.gatedAct(input)) { // [browser control] accepting "Place order?" or "You will be charged $12. Continue?" is buying
           const message = String(pageDebugShared.captureOf(wc)?.dialog?.message || '');
-          if (message) await this.moneyGate(wc, input, { label: message.slice(0, 200), price: /[$€£¥₹]\s?\d|\d\s?(?:USD|EUR|GBP)/i.test(message) }, 'dialog');
+          await this.moneyGate(wc, input, message ? { label: message.slice(0, 200), price: /[$€£¥₹]\s?\d|\d\s?(?:USD|EUR|GBP)/i.test(message) } : null, 'dialog'); // (no message: unknown, and on a checkout page that asks)
         }
         return pageDebugShared.handleDialog(wc, input);
       }
@@ -9012,7 +9015,7 @@ ${same}
         // (Not the macOS edit commands pressKey runs itself: those act on the focused frame already.)
         const macCommand = process.platform === 'darwin' && [...input.key].length === 1 && (modifiers.includes('control') || modifiers.includes('meta'));
         const inFrame = !macCommand && await this.focusInFrame(wc);
-        if (/^(Enter|Space| )$/.test(input.key) && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'key'); // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
+        if (/^(Enter|Space| |\n|\r)$/.test(input.key) && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'key'); // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
         const urlBefore = wc.getURL();
         const since = Date.now();
         const keyEffect = input.key === 'Enter' && !inFrame ? await runScript(wc, scripts.clickEffect(0, 'before'), 1500).catch(() => null) : null; // [browser control] did Enter do anything
@@ -9038,7 +9041,7 @@ ${same}
           await settleAfterAction(wc);
           return `Clicked at (${input.x}, ${input.y}) in the PDF viewer (sent; a click there only follows a link or selects text, and nothing confirms it landed). ${pdfInput.READ_PDF_HINT}`;
         }
-        if (this.gatedAct(input)) { const z = wc.getZoomFactor(); await this.moneyGate(wc, input, await this.moneyContextOf(wc, { x: Math.round(input.x * ratio / z), y: Math.round(input.y * ratio / z) })); } // [browser control] what is at the point buys or pays: the user's OK
+        if (this.gatedAct(input)) { const z = wc.getZoomFactor(); await this.moneyGate(wc, input, await this.moneyContextOf(wc, { x: Math.round(input.x * ratio / z), y: Math.round(input.y * ratio / z) }), 'point'); } // [browser control] what is at the point buys or pays: the user's OK
         let seen = null; // the focus the click gave (read before the user's own focus is put back)
         const since = Date.now();
         await this.keepUserFocus(wc, async () => {
@@ -9050,7 +9053,8 @@ ${same}
           seen = await this.glance(wc);
         });
         await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
-        return `Clicked at (${input.x}, ${input.y}).${await this.afterClick(wc, before, urlBefore, seen)}${await this.landedHead(wc, urlBefore, input)}`;
+        const zf = wc.getZoomFactor(); // (the point in the page too: a page that states its own coordinates means these, not the screenshot's)
+        return `Clicked at (${input.x}, ${input.y}) of the screenshot (page point ${Math.round(input.x * ratio / zf)},${Math.round(input.y * ratio / zf)} in CSS px).${await this.afterClick(wc, before, urlBefore, seen)}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'hover': {
         const wc = this.requireTab();
