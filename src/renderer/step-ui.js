@@ -748,9 +748,13 @@
     next();
   }
   // The AI moved to another tab: the old picture must not stay under the new tab's name. A card showing a picture keeps its place (the new tab's
-  // name on it) until the new tab's frame comes; a card showing a name row shows the new name.
-  function setPending(card, event) {
-    if (card.shot.dataset.mode !== 'frame' && card.shot.dataset.mode !== 'pending') { setTabRow(card, event); return; }
+  // name on it) until the new tab's frame comes; a card showing a name row shows the new name. reserve: a picture of this tab is on its way
+  // (main says soon: a page loading behind the user's tab), so the card takes the picture's place now, not a row that grows into it later.
+  function setPending(card, event, reserve = false) {
+    if (!reserve && card.shot.dataset.mode !== 'frame' && card.shot.dataset.mode !== 'pending') { setTabRow(card, event); return; }
+    card.shot.hidden = false;
+    // (the place at the size the picture will have: a small one (a number: its pixels) at that over the display scale, as capSize, else full)
+    if (reserve && !card.capW && typeof event.soon === 'number') { const w = Math.min(CAP, Math.floor(event.soon / Math.max(1, window.devicePixelRatio || 1))); card.shot.style.maxWidth = w + 'px'; card.el.style.setProperty('--act-w', w + 'px'); }
     card.siteMode = false;
     card.shot.dataset.mode = 'pending';
     dropFrames(card);
@@ -870,6 +874,8 @@
       if (card.ended && !opts.late) { card.ended = false; card.stopped = false; card.t1 = 0; } // (a late step, a helper's, does not undo the Done of the reply that started it) // (a step after the card said Done: it works again, and says Done at the turn's real end)
       setSurface(card, surface, event.name);
       if (surface === 'browser' && !card.browserInit) { card.browserInit = true; card.task = SL().taskName(opts.task || ''); if (turn.lastThumb && !card.tab) { card.tab = turn.lastThumb.tab; if (turn.lastThumb.src) { setFrame(card, turn.lastThumb.src, turn.lastThumb.tab); card.goodTab = turn.lastThumb.tab.tabId; } else setTabRow(card, turn.lastThumb.tab); } }
+      // [live preview] a step that opens a web page behind the user's tab (main says thumbSoon): its picture's place is kept from now on
+      if (surface === 'browser' && event.thumbSoon && card.shot.dataset.mode !== 'pending') { const url = String(event.input?.url || ''); let host = ''; try { host = new URL(url).host.replace(/^www\./, ''); } catch { /* none */ } setPending(card, { url, title: host, tabId: null, soon: event.thumbSoon }, true); }
       markRow(row, surface, event.name);
       if (opts.runId != null && card.runId == null) card.runId = opts.runId;
       if (!card.first) card.first = label;
@@ -1149,8 +1155,9 @@
     tabsCount(card);
     if (kind === 'site') setSite(card, event);
     else if (kind === 'frame' && src) { setFrame(card, src, event); card.goodTab = tab.tabId; }
-    else if (kind === 'pending') setPending(card, event);
+    else if (kind === 'pending') setPending(card, event, Boolean(event.soon)); // (soon: its picture is coming, the place is kept)
     else if (kind === 'blank' && !event.front && card.shot.dataset.mode === 'frame' && card.img.getAttribute('src') && card.goodTab === tab.tabId) { /* only blank frames of the tab shown: its last good picture stays */ }
+    else if (kind === 'blank' && event.soon && !event.front) { if (card.shot.dataset.mode !== 'pending' || card.shownTab !== event.tabId) setPending(card, event, true); } // (its picture is coming: the place is kept)
     else setTabRow(card, event); // (a tab in front of the user, one of Lumen's own pages, or no picture yet: its name)
     refreshCard(turn, card);
   }

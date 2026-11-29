@@ -39,8 +39,9 @@ function createThumbs({ capture, probe = null, send, light = () => false, visibl
   const wantStream = () => Boolean(stream) && running && !stopped && !light() && visible();
   const deliver = (shot) => {
     if (shot && shot.blank) { // (only blank frames: the card shows the tab's name; the last good picture stays when it is the same tab. front: the tab is in front of the user, the card names it)
-      const key = (shot.front ? 'front:' : 'blank:') + (shot.tabId ?? '');
-      if (key !== lastData) { lastData = key; send({ type: 'thumb', kind: 'blank', data: '', url: shot.url || '', title: shot.title || '', tabId: shot.tabId ?? null, favicon: shot.favicon || null, ...(shot.front ? { front: true } : {}) }); }
+      // (soon: a picture is on its way, so the card keeps its place: main.js captureRunThumb)
+      const key = (shot.front ? 'front:' : shot.soon ? 'soon:' : 'blank:') + (shot.tabId ?? '');
+      if (key !== lastData) { lastData = key; send({ type: 'thumb', kind: 'blank', data: '', url: shot.url || '', title: shot.title || '', tabId: shot.tabId ?? null, favicon: shot.favicon || null, ...(shot.front ? { front: true } : shot.soon ? { soon: shot.soon } : {}) }); }
     } else if (shot && shot.data && shot.data !== lastData) { lastData = shot.data; lastUrl = shot.url || ''; lastFrameAt = now(); send({ type: 'thumb', data: shot.data, url: shot.url || '', title: shot.title || '', tabId: shot.tabId ?? null, ...(shot.small ? { small: true } : {}) }); }
   };
   const stopStream = () => { const h = streamH; streamH = null; try { h?.stop(); } catch { /* gone */ } };
