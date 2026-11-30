@@ -1254,7 +1254,7 @@ const DROP_CHUNK = 3 * 1024 * 1024;
 
 // Eager input streaming skips server-side validation, so check inputs against the schema here.
 // Inputs where at least one of the listed fields must be present (kept out of the JSON schema).
-const ONE_OF = { annotate: [['marks', 'clear']], click: [['element_id', 'text']], wait_for: [['text', 'url', 'gone', 'network_idle']], drag: [['from_id', 'from_x'], ['to_id', 'to_x']] };
+const ONE_OF = { annotate: [['marks', 'clear']], click: [['element_id', 'text']], wait_for: [['text', 'url', 'gone', 'network_idle', 'download']], drag: [['from_id', 'from_x'], ['to_id', 'to_x']] };
 // Tools that change a page; the first use per site per chat needs the user's OK.
 // (handle_dialog: accepting a page's confirm is part of the interaction the user allowed on that site, so it asks like a click does.)
 const ACTING_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'run_script', 'hover', 'close_tab', 'upload_file', 'handle_dialog', 'document', ...snapshot.ACTING]);
@@ -1388,13 +1388,21 @@ function coerceCommonSlips(name, input, schema) {
     const list = schema.properties?.[`${key}s`];
     if (!schema.properties?.[key] && list?.type === 'array' && !(`${key}s` in input) && input[key] != null && input[key] !== '') { input[`${key}s`] = Array.isArray(input[key]) ? input[key] : [input[key]]; delete input[key]; }
   }
+  // (a wait_for that names no condition (models sent {} and {"seconds": 5}): until the page's network is quiet)
+  if (name === 'wait_for' && !['text', 'url', 'gone', 'network_idle', 'download'].some((k) => k in input)) input.network_idle = true;
   const stepKinds = schema.properties?.steps?.items?.properties?.do?.enum;
   if (name === 'batch' && Array.isArray(input.steps) && stepKinds) {
-    for (const step of input.steps) {
-      if (!step || typeof step !== 'object' || 'do' in step) continue;
-      const kind = [step.action, step.op, step.kind, step.type].find((k) => typeof k === 'string' && stepKinds.includes(k));
-      if (kind) { step.do = kind; for (const k of ['action', 'op', 'kind']) if (step[k] === kind) delete step[k]; if (step.type === kind) delete step.type; }
-    }
+    const kindOf = (k) => (k === 'select' && stepKinds.includes('pick') ? 'pick' : k); // ("select" is "pick")
+    input.steps = input.steps.map((step) => {
+      if (!step || typeof step !== 'object') return step;
+      if ('do' in step) { if (typeof step.do === 'string') step.do = kindOf(step.do); return step; }
+      // ({"click": {"ref": 1}}: the step's kind as its one key, its fields inside)
+      const keys = Object.keys(step);
+      if (keys.length === 1 && stepKinds.includes(kindOf(keys[0])) && step[keys[0]] && typeof step[keys[0]] === 'object' && !Array.isArray(step[keys[0]])) return { do: kindOf(keys[0]), ...step[keys[0]] };
+      const named = ['action', 'op', 'kind', 'type', 'tool', 'name', 'act', 'step'].find((k) => typeof step[k] === 'string' && stepKinds.includes(kindOf(step[k])));
+      if (named) { const kind = kindOf(step[named]); const out = { ...step, do: kind }; delete out[named]; return out; }
+      return step;
+    });
   }
 }
 
@@ -1628,6 +1636,7 @@ const runKey = (scope, agent) => scope?.chat || scope?.heldOwner || scope || age
 const actEnded = new WeakMap(); // run (runKey) -> when its last acting call ended: resolveTarget waits for a late target only right after one
 // The text of a sidebar chat's last user message (the run's messages), or ''.
 const lastUserText = (run) => { try { const msgs = Array.isArray(run?.chat) ? run.chat : Array.isArray(run) ? run : null; const m = msgs && [...msgs].reverse().find((x) => x && x.role === 'user'); const c = m?.content; return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : ''; } catch { return ''; } };
+const lastClicks = new WeakMap(); // [browser control] a tab -> the last click in it ({ id, label }): handle_dialog's report
 const actGates = new WeakMap(); // an acting call's input -> the approval context ensureAllowed had for it (moneyGate)
 const riskAsked = new WeakSet(); // acting calls a background task's own card asked about already (moneyGate asks no second time)
 // A control that buys or pays, by its name (several languages). Not "Pay attention", "Payment methods", "Add to cart", "Proceed to checkout".
@@ -6024,6 +6033,12 @@ ${prompt}` : prompt), historyImages: [] };
 
   // [browser control] What to tell the model when nothing matches: a matching control that is disabled, else the closest names there are.
   async missMessage(wc, text, mode) {
+    // [browser control] A field by that name that is on the page but hidden (a settings tab not open, a closed section): where it is and what
+    // opens it, so the next step opens it (models read the page again, or failed the field and moved on).
+    if (mode === 'field') {
+      const hid = await runScript(wc, scripts.hiddenField(String(text || '')), 2000).catch(() => null);
+      if (hid && hid.label) return `${quote(hid.label)} is on the page but hidden${hid.section ? `, in the ${quote(hid.section)} section` : ''}, which is closed now. ${hid.opener ? `Open it first (click ${quote(hid.opener)}), then fill it.` : 'Open its tab or section first, then fill it.'}`;
+    }
     const near = await runScript(wc, scripts.nearTargets(text, mode), 3000).catch(() => []);
     const kind = mode === 'field' ? 'fields' : 'controls';
     const named = (n) => `[${n.id}] ${quote(n.label)}`;
@@ -6177,10 +6192,12 @@ ${prompt}` : prompt), historyImages: [] };
   // in and submit it", not "draft it, don't send it"). An outside agent's request is not known here, so its sends always ask. No "Always";
   // Bypass permissions answers it like every card. Called by moneyGate for an act that does not buy.
   async sendGate(gate, label, how, host) {
-    if (!['click', 'point', 'key', 'submit'].includes(how) || !SEND_CLICK.test(label)) return;
+    // (and a page's own dialog whose accept sends: "Send this message to Sam?", "Submit your application?", "Post your reply?")
+    const dialogSends = how === 'dialog' && /\b(?:send|submit|post|publish|tweet)\b/i.test(label) && !/\b(?:code|link|otp|pin)\b/i.test(label);
+    if (!dialogSends && (!['click', 'point', 'key', 'submit'].includes(how) || !SEND_CLICK.test(label))) return;
     if (askedToSend(lastUserText(gate.run), label)) return;
     const who = gate.who || 'The AI';
-    const what = how === 'submit' ? `submit a form (its button: ${quote(label, 60)})` : how === 'key' ? `press Enter on ${quote(label, 60)}` : `click ${quote(label, 60)}`;
+    const what = how === 'dialog' ? `accept the dialog ${quote(label, 80)}` : how === 'submit' ? `submit a form (its button: ${quote(label, 60)})` : how === 'key' ? `press Enter on ${quote(label, 60)}` : `click ${quote(label, 60)}`;
     const ok = await this.askApproval(host, gate.emit, gate.signal, { action: 'tool', who, noAlways: true, title: `${who} wants to ${what} on ${host}`, args: 'This sends or submits it for you. Allow it only if you asked for it to be sent.', sendKind: sendKind(label) });
     if (!ok) throw new Error(`The user did not allow ${who} to ${what}. Nothing was sent. Do not try again: stop here and tell the user it is ready for them to send or submit.`);
   }
@@ -8538,7 +8555,9 @@ ${CLI_DESKTOP_RULE}`;
     } finally {
       if (cap) { cap.busy--; cap.lastAiAt = cap.now(); cap.lastScope = heldOwnerOf(taskScope.getStore()) || cap.lastScope; }
     }
-    if (result && typeof result === 'object' && !Array.isArray(result) && result.dialog) return blocked(); // (the abandoned call settles on its own)
+    // (this call opened the dialog: what it did ran, and the page now asks about it. Told "not run… repeat what you were doing", models
+    // clicked again and accepted a second time: a second delete.)
+    if (result && typeof result === 'object' && !Array.isArray(result) && result.dialog) return `${dbg.headerFor(wc)}"${name}" ran and opened this dialog, which waits for your answer: handle_dialog (accept: true or false). Do not repeat "${name}": answering the dialog finishes what it started.`; // (the abandoned call settles on its own)
     const head = dbg.headerFor(wc);
     if (!head) return result;
     return Array.isArray(result) ? [{ type: 'text', text: head.trimEnd() }, ...result] : typeof result === 'string' ? `${head}${result}` : result;
@@ -9044,6 +9063,7 @@ ${same}
         const zoom = wc.getZoomFactor(); // page coordinates are CSS pixels; input events are view pixels
         const x = Math.round(target.x * zoom), y = Math.round(target.y * zoom);
         const effect = await this.elementRun(wc, id, (k) => scripts.clickEffect(k, 'before'), { timeoutMs: 1500 }).catch(() => null); // [browser control] did it do anything
+        lastClicks.set(wc, { id, label: target.label || String(input.text || '') }); // [browser control] a dialog this click opens: handle_dialog says what the page did after it
         const since = Date.now(); // [fewer waits] what the click may have changed is counted from here (settleAfterAction)
         // The task's tab is behind another one (the user switched away): mouse events need a tab on
         // screen, so it gets a click through the tab's own protocol session, else a DOM click. In an embedded frame the mouse goes
@@ -9243,7 +9263,23 @@ ${same}
           const message = String(pageDebugShared.captureOf(wc)?.dialog?.message || '');
           await this.moneyGate(wc, input, message ? { label: message.slice(0, 200), price: /[$€£¥₹]\s?\d|\d\s?(?:USD|EUR|GBP)/i.test(message) } : null, 'dialog'); // (no message: unknown, and on a checkout page that asks)
         }
-        return pageDebugShared.handleDialog(wc, input);
+        const answered = await pageDebugShared.handleDialog(wc, input);
+        // [browser control] What the page did once the dialog was answered: the click that opened it was cut short at the dialog, so its
+        // report (what changed) is read now, from the moment before that click. Models that heard only "Accepted" clicked and accepted again.
+        const last = lastClicks.get(wc);
+        lastClicks.delete(wc);
+        if (!last || wc.isDestroyed()) return answered;
+        await settleAfterAction(wc, 3000).catch(() => {});
+        if (wc.isDestroyed()) return answered;
+        const after = await this.elementRun(wc, last.id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null);
+        // (the button's words now, from the page: the registry keeps the name it had when the ids were read)
+        const now = { label: await this.elementRun(wc, last.id, (k) => `(() => { ${scripts.HELPERS} const el = entryFor(${Number(k)})?.el; return el ? clean(el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0, 80) : ''; })()`, { timeoutMs: 1500 }).catch(() => '') };
+        const bits = [];
+        const label = String(now?.label || '').trim();
+        if (label && last.label && label !== last.label.trim()) bits.push(`The button it came from now reads ${quote(label, 60)}.`);
+        if (after?.says?.length) bits.push(`It now says: ${after.says.map((t) => quote(t, 120)).join('; ')}.`);
+        if (!bits.length && after?.changed === false) bits.push('Nothing on the page changed after it: check (read_page) before doing it again.');
+        return bits.length ? `${answered} ${bits.join(' ')}` : answered;
       }
       case 'type_text': {
         this.noteAiTyped(); // [close guard] what the AI types into its own tab is not the user's unsaved work
@@ -9348,6 +9384,8 @@ ${same}
         }
         if (this.gatedAct(input)) { const z = wc.getZoomFactor(); await this.moneyGate(wc, input, await this.moneyContextOf(wc, { x: Math.round(input.x * ratio / z), y: Math.round(input.y * ratio / z) }), 'point'); } // [browser control] what is at the point buys or pays: the user's OK
         let seen = null; // the focus the click gave (read before the user's own focus is put back)
+        const at = { x: Math.round(input.x * ratio / wc.getZoomFactor()), y: Math.round(input.y * ratio / wc.getZoomFactor()) };
+        const patch = await this.canvasPatch(wc, at.x, at.y); // [browser control] a canvas: did the click draw anything there
         const since = Date.now();
         await this.keepUserFocus(wc, async () => {
           const zoom = wc.getZoomFactor();
@@ -9359,7 +9397,9 @@ ${same}
         });
         await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
         const zf = wc.getZoomFactor(); // (the point in the page too: a page that states its own coordinates means these, not the screenshot's)
-        return `Clicked at (${input.x}, ${input.y}) of the screenshot (page point ${Math.round(input.x * ratio / zf)},${Math.round(input.y * ratio / zf)} in CSS px).${await this.afterClick(wc, before, urlBefore, seen)}${await this.landedHead(wc, urlBefore, input)}`;
+        let drawn = '';
+        if (patch && wc.getURL() === urlBefore) { const later = await this.canvasPatch(wc, at.x, at.y); if (later) drawn = later !== patch ? ' The canvas around that point changed after the click (it drew something: check what with a screenshot).' : ' Nothing in the canvas around that point changed after the click. A canvas app may not show a click: check what it did (the page text, or a screenshot) before clicking again, as a second click may do it twice.'; }
+        return `Clicked at (${input.x}, ${input.y}) of the screenshot (page point ${Math.round(input.x * ratio / zf)},${Math.round(input.y * ratio / zf)} in CSS px).${drawn}${await this.afterClick(wc, before, urlBefore, seen)}${await this.landedHead(wc, urlBefore, input)}`;
       }
       case 'hover': {
         const wc = this.requireTab();
@@ -9676,6 +9716,23 @@ ${same}
     } catch { return false; } finally {
       if (attached) { try { dbg.detach(); } catch {} }
     }
+  }
+
+  // [browser control] A small picture of a canvas around a point (CSS px), as PNG bytes in base64, or null when the point is not on a canvas or
+  // no picture can be taken. click_at compares one from before the click with one after it: a canvas draws its own buttons, and a click on one
+  // changes nothing else a tool can see (models pressed a canvas button twice).
+  async canvasPatch(wc, x, y) {
+    const onCanvas = await runScript(wc, `(() => { const el = document.elementFromPoint(${Number(x)}, ${Number(y)}); return Boolean(el && el.tagName === 'CANVAS'); })()`, 1500).catch(() => false);
+    if (!onCanvas) return null;
+    const dbg = wc.debugger;
+    let attached = false;
+    try {
+      if (!dbg.isAttached()) { dbg.attach('1.3'); attached = true; }
+      const tc = require('../features/tab-capture');
+      const clip = await tc.viewClip(dbg, { x: Math.max(0, x - 120), y: Math.max(0, y - 70), width: 240, height: 140 });
+      const shot = await Promise.race([tc.shoot(wc, dbg, { format: 'png', clip }), sleep(2500).then(() => null)]).catch(() => null);
+      return shot?.data || null;
+    } catch { return null; } finally { if (attached) { try { dbg.detach(); } catch { /* gone */ } } }
   }
 
   // [browser control] Draws a few frames of a tab that is not on screen (the DevTools protocol's capture paints the page; capturePage may
