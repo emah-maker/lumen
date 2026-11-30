@@ -157,13 +157,32 @@ function list(node, ctx) {
   return items.join('\n');
 }
 
+// A JSON value, laid out to be read: an object one key per line; a list of records (objects or lists) one record per line, each numbered
+// from 1 in a comment ("/* 5 */ {…}"); a list of plain values (tags) on one line. The values are JSON.stringify's, unchanged.
+function layoutJson(value, indent = '') {
+  if (Array.isArray(value)) {
+    if (!value.some((x) => x && typeof x === 'object')) return JSON.stringify(value);
+    return `[\n${value.map((x, i) => `${indent} /* ${i + 1} */ ${JSON.stringify(x)}`).join(',\n')}\n${indent}]`;
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (!keys.length) return '{}';
+    return `{\n${keys.map((k) => `${indent} ${JSON.stringify(k)}: ${layoutJson(value[k], `${indent} `)}`).join(',\n')}\n${indent}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function codeBlock(node) {
   const inner = node.children.find((c) => tagOf(c) === 'code');
   const lang = /\b(?:language|lang)-([\w+#-]+)/.exec((inner || node).className)?.[1] || '';
-  const text = (inner || node).textContent.replace(/^\n+|\s+$/g, '');
+  let text = (inner || node).textContent.replace(/^\n+|\s+$/g, '');
   if (!text) return '';
+  // A JSON document on one long line (an API's answer, which Chromium shows in a pre): laid out (layoutJson), so a model counting items
+  // in a list reads them one by one, numbered (a round-13 model read a feed's 15th quote off one line and got the wrong one).
+  const json = /^\s*[[{]/.test(text) && !text.includes('\n') && text.length > 200 && text.length < 400000 ? (() => { try { return JSON.parse(text); } catch { return undefined; } })() : undefined;
+  if (json && typeof json === 'object') text = layoutJson(json);
   const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return `${fence}${lang}\n${text}\n${fence}`;
+  return `${fence}${lang || (json && typeof json === 'object' ? 'json' : '')}\n${text}\n${fence}`;
 }
 
 // An element's content as an array of block strings (paragraphs, headings, lists, ...).

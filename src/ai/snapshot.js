@@ -587,7 +587,7 @@ const NEW_TOOLS = [
   },
   {
     name: 'batch',
-    description: 'In order; stops at a failure: type{ref|label,text,enter?} click{ref|text} pick{ref|label,text} press{key,modifiers?} wait_for{text|url|gone|network_idle} scroll{direction} hover{ref}.',
+    description: 'In order; stops at a failure: type{ref|label,text,enter?; a <select>: its option} click{ref|text} press{key,modifiers?} wait_for{text|url|gone|network_idle} scroll{direction} hover{ref}.',
     input_schema: {
       type: 'object',
       properties: {
@@ -596,9 +596,9 @@ const NEW_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              do: { type: 'string', enum: ['type', 'click', 'pick', 'press', 'wait_for', 'scroll', 'hover'] }, // (pick, not select: models took "select" for a tool and called it)
+              do: { type: 'string', enum: ['type', 'click', 'press', 'wait_for', 'scroll', 'hover'] }, // (no select or pick kind: models took each for a tool and called it; a dropdown is a type step, as with type_text)
               ref: { type: 'integer' },
-              label: { type: 'string' }, // type / pick: the field by its label, as fill_form finds it (instead of ref)
+              label: { type: 'string' }, // type: the field by its label, as fill_form finds it (instead of ref)
               text: { type: 'string' },
               url: { type: 'string' },
               gone: { type: 'string' },

@@ -1392,7 +1392,7 @@ function coerceCommonSlips(name, input, schema) {
   if (name === 'wait_for' && !['text', 'url', 'gone', 'network_idle', 'download'].some((k) => k in input)) input.network_idle = true;
   const stepKinds = schema.properties?.steps?.items?.properties?.do?.enum;
   if (name === 'batch' && Array.isArray(input.steps) && stepKinds) {
-    const kindOf = (k) => (k === 'select' && stepKinds.includes('pick') ? 'pick' : k); // ("select" is "pick")
+    const kindOf = (k) => ((k === 'select' || k === 'pick') && !stepKinds.includes(k) ? 'type' : k); // (a select or pick step is a type step: a dropdown's option, as with type_text)
     input.steps = input.steps.map((step) => {
       if (!step || typeof step !== 'object') return step;
       if ('do' in step) { if (typeof step.do === 'string') step.do = kindOf(step.do); return step; }

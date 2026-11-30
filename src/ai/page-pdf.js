@@ -107,7 +107,10 @@ async function savePagePdf(wc, { dir, input = {}, uploads = null, chatId = null,
   }
   try { onSaved(file); } catch { /* listing it is a nicety */ }
   const pages = pageCount(data);
-  const lines = [`Saved ${url} as a PDF${pages ? ` (${pages} page${pages === 1 ? '' : 's'})` : ''}: ${file}`];
+  const lines = [`Saved ${url} as a PDF${pages ? ` (${pages} page${pages === 1 ? '' : 's'})` : ''}: ${file}`, `File name: ${path.basename(file)}`];
+  // (what the name came from, so a model does not save again to rename it: a round-13 run saved twice and left a stray PDF)
+  if (!requestedName(input.filename)) lines.push(`No filename was given, so it is named after the page's title. If the user wanted another name, tell them this one: saving again would make a second file. Pass filename the first time.`);
+  if (path.basename(file) !== name) lines.push(`A file named ${name} was already there, so this one is ${path.basename(file)}.`);
   if (uploads && chatId != null) {
     try {
       const stashed = uploads.stash({ name: path.basename(file), type: 'application/pdf', data });
