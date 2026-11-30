@@ -323,6 +323,17 @@ const req = (id, over = {}) => ({ id, method: 'GET', url: 'https://api.test/v1/i
     // {"seconds": 5}; and download is one of the conditions, as the tool's description says: {"download": true} was refused)
     { const bare = { seconds: 1 }; check('wait_for: a call naming no condition waits for the network to go quiet', validateInput('wait_for', bare) === null && bare.network_idle === true, JSON.stringify(bare)); }
     check('wait_for: download alone is a condition', validateInput('wait_for', { download: true }) === null);
+    // (batch has no select or pick kind to mistake for a tool: round 13's "pick" was called as a tool on every outside try of a settings
+    // page. A dropdown is a type step, as with type_text; select and pick steps still work, as type steps.)
+    {
+      const { TOOLS: SNAP_TOOLS } = { TOOLS: require('../../src/ai/snapshot').NEW_TOOLS };
+      const batchDef = (Array.isArray(SNAP_TOOLS) ? SNAP_TOOLS : Object.values(SNAP_TOOLS || {})).find((t) => t && t.name === 'batch');
+      check('batch: its step kinds name no select or pick, and its description says a type step takes a <select> option', Boolean(batchDef) && !/\b(?:pick|select)\{/.test(batchDef.description) && !batchDef.input_schema.properties.steps.items.properties.do.enum.some((k) => /^(?:pick|select)$/.test(k)) && /type\{[^}]*<select>/.test(batchDef.description), batchDef && batchDef.description);
+      const steps = [{ do: 'pick', ref: 3, text: 'French' }, { do: 'select', label: 'Language', text: 'French' }, { pick: { ref: 4, text: 'Off' } }];
+      const input = { steps };
+      check('batch: pick, select and {pick: {...}} steps are type steps', validateInput('batch', input) === null && input.steps.every((s) => s.do === 'type'), JSON.stringify(input.steps));
+    }
+    check('the MCP instructions name the dropdown route (type_text with the option)', /A dropdown: type_text with the label of the option\./.test(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'automation', 'mcp.js'), 'utf8')));
     wc.url = 'https://shop.test/checkout?step=2';
     check('wait_for: url (substring)', /[Tt]he page is at https:\/\/shop\.test\/checkout/.test(await waitFor({ url: 'checkout' })));
     check('wait_for: url that never matches times out with the address', /URL https:\/\/shop\.test\/checkout\?step=2 does not match "\/done\*"/.test((await refused(() => waitFor({ url: '/done*' }))) || ''));

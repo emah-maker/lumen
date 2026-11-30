@@ -64,6 +64,11 @@ const fakeWc = (over = {}) => {
     check('save: no chat, nothing attached', !/file ref/.test(out), out);
     const again = await savePagePdf(fakeWc(), { dir: downloads });
     check('save: a second save never overwrites the first', again.includes('Unofficial Transcript - Banner (2).pdf') && fs.readFileSync(file).equals(PDF), again);
+    // (the answer gives the file name, and with no filename passed says the name came from the title and that saving again makes a
+    // second file: a round-13 model saved twice to rename it and left a stray PDF)
+    check('save: the answer gives the file name on its own line', /\nFile name: Unofficial Transcript - Banner\.pdf(\n|$)/.test(out), out);
+    check('save: no filename passed: it says the name is the title, and a second save would make a second file', /No filename was given, so it is named after the page's title/.test(out) && /saving again would make a second file\. Pass filename the first time\./.test(out), out);
+    check('save: a name already taken: it says the new file got another name', /A file named Unofficial Transcript - Banner\.pdf was already there, so this one is Unofficial Transcript - Banner \(2\)\.pdf\./.test(again), again);
   }
   {
     fs.mkdirSync(downloads, { recursive: true });
@@ -72,6 +77,7 @@ const fakeWc = (over = {}) => {
     const wc = fakeWc();
     const out = await savePagePdf(wc, { dir: downloads, input: { filename: 'Lab report', landscape: true, paper: 'Letter', pages: '1' } });
     check('save: the model\'s file name, never over a file already there', out.includes(path.join(downloads, 'Lab report (2).pdf')) && fs.readFileSync(mine, 'utf8') === 'the user\'s own file', out);
+    check('save: a filename passed: no note about the name coming from the title', !/No filename was given/.test(out) && /\nFile name: Lab report \(2\)\.pdf\n/.test(out), out);
     check('save: the options reach printToPDF', wc.options.landscape === true && wc.options.pageSize === 'Letter' && wc.options.pageRanges === '1', JSON.stringify(wc.options));
     const before = fs.readdirSync(dir).sort().join('|');
     const evil = fakeWc();

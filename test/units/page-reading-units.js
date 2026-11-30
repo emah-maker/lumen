@@ -218,6 +218,22 @@ const long = (n) => 'lorem ipsum dolor sit amet '.repeat(Math.ceil(n / 27)).slic
     check('read_page outline: …and so does the outline', /Page: wall — sign-in/.test(outline), outline.slice(0, 200));
   }
 
+  // An API's JSON answer on one line (what Chromium shows for application/json, in a pre): laid out one value per line, so the items of a
+  // list are read one by one; a pre that is not JSON, or JSON already on several lines, is kept as it is.
+  {
+    const { htmlToMarkdown: md } = require('../../src/ai/page-markdown');
+    const feed = JSON.stringify({ page: 2, quotes: ['Marilyn Monroe', 'J.K. Rowling', 'Albert Einstein', 'Bob Marley', 'Dr. Seuss', 'Douglas Adams'].map((name) => ({ author: { name }, text: `A quote by ${name}, long enough.` })) });
+    const out = md(`<pre>${feed.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`);
+    check('json: a one-line JSON page is laid out in a json block, one key per line', out.startsWith('```json\n{\n "page": 2,\n "quotes": [\n'), out.slice(0, 200));
+    check('json: a list of records is one record per line, numbered from 1 (the 5th is /* 5 */)', /\n {2}\/\* 5 \*\/ \{"author":\{"name":"Dr\. Seuss"\},"text":"A quote by Dr\. Seuss, long enough\."\},\n/.test(out) && /\n {2}\/\* 1 \*\/ \{"author":\{"name":"Marilyn Monroe"/.test(out) && /\/\* 6 \*\/ [^\n]*Douglas Adams[^\n]*\}\n \]\n\}\n```$/.test(out), out);
+    check('json: the values are all there, unchanged (with the numbers taken out)', JSON.stringify(JSON.parse(out.replace(/^```json\n|\n```$/g, '').replace(/\/\* \d+ \*\/ /g, ''))) === feed);
+    const tags = md(`<pre>${JSON.stringify({ tags: ['a', 'b', 'c'], note: 'x'.repeat(220) })}</pre>`);
+    check('json: a list of plain values stays on one line', tags.includes('\n "tags": ["a","b","c"],\n'), tags);
+    const notJson = `{ not json ${'x'.repeat(300)} }`;
+    check('json: a pre that only looks like JSON is kept as it was', md(`<pre>${notJson}</pre>`) === `\`\`\`\n${notJson}\n\`\`\``);
+    check('json: a short or already laid-out JSON block is kept as it was', md('<pre>{"a": 1}</pre>') === '```\n{"a": 1}\n```' && md(`<pre>${JSON.stringify(JSON.parse(feed), null, 2)}</pre>`).startsWith('```\n{\n  "page"'));
+  }
+
   console.log(`${total - failed}/${total} passed`);
   process.exit(failed ? 1 : 0);
 })().catch((err) => { console.error(err); process.exit(1); });
