@@ -122,6 +122,18 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
   try {
     const ui = await app.firstWindow({ timeout: 90000 });
     await ui.waitForSelector('.tab');
+    // Hidden, and kept hidden: every half second, each window is checked. One that is shown and on a screen, or not see-through, is put back
+    // off screen and counted (the run reports it), and no window has a taskbar button. (A round-12 run's window sat on the user's taskbar,
+    // stuck, for half an hour.)
+    await app.evaluate(({ BrowserWindow, screen }) => {
+      global.__benchShown = [];
+      const tick = () => { for (const w of BrowserWindow.getAllWindows()) { try { if (w.isDestroyed()) continue; w.setSkipTaskbar(true); if (!w.isVisible()) continue; const b = w.getBounds(); const onScreen = screen.getAllDisplays().some((d) => b.x < d.bounds.x + d.bounds.width && b.x + b.width > d.bounds.x && b.y < d.bounds.y + d.bounds.height && b.y + b.height > d.bounds.y); if (onScreen || w.getOpacity() > 0) { global.__benchShown.push({ at: Date.now(), title: w.getTitle(), bounds: b, opacity: w.getOpacity() }); w.setOpacity(0); w.setIgnoreMouseEvents(true); w.setPosition(-5000, -5000); } } catch { /* gone */ } } };
+      tick();
+      setInterval(tick, 500).unref?.();
+      // (A question card (ask_user) gets no answer, as from a user who is away: the tool says so at once and the model ends its turn, instead of
+      // the card holding the run for minutes.)
+      global.__agent.askWaitMs = 1000;
+    });
     await app.evaluate((_e, [dir, approve, pdfUnanswered]) => {
       global.__agent.browser.autoApprove = () => true; // site approvals: yes (the benchmark's pages)
       global.__agent.browser.deviceAccess = () => true;
@@ -227,7 +239,12 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
     if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify({ model: OUTSIDE ? `outside:claude-code:${CLI_MODEL}` : MODEL, results }, null, 2));
   } finally {
     try { outsideDir && fs.rmSync(outsideDir, { recursive: true, force: true }); } catch { /* temp */ }
-    await app.close().catch(() => {});
+    // (closing has a time limit: a Lumen that did not quit kept its window, stuck, on the user's screen. Then its own process tree ends.)
+    const shown = await app.evaluate(() => global.__benchShown || []).catch(() => []);
+    if (shown.length) console.log(`WARNING  ${shown.length} time(s) a window was on screen or not see-through, put back: ${JSON.stringify(shown.slice(0, 3))}`);
+    const pid = app.process()?.pid;
+    const closed = await Promise.race([app.close().then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), 20000))]);
+    if (!closed && pid) { console.log(`NOTE  Lumen did not quit within 20 s; ending its process tree (${pid})`); try { require('child_process').execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { try { process.kill(pid); } catch { /* gone */ } } }
     site.close();
     for (const d of [profile, downloads, path.dirname(file)]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
