@@ -192,16 +192,16 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
         // is kept, and the run ends here, so the rest is run again rather than waited on.)
         const uiRead = (fn) => Promise.race([ui.evaluate(fn), new Promise((_r, no) => setTimeout(() => no(new Error('UI_HUNG')), 20000))]);
         let hung = null;
-        while (!done && !hung && Date.now() - t0 < TIMEOUT_S * 1000) { await sleep(1000); done = await uiRead(() => window.__rb.some((e) => e.type === 'done')).catch((e) => { if (e.message === 'UI_HUNG') hung = 'polling'; return false; }); }
+        while (!done && !hung && Date.now() - t0 < TIMEOUT_S * 1000) { await sleep(1000); done = await uiRead(() => window.__rb.some((e) => e.type === 'done')).catch((e) => { if (e.message === 'UI_HUNG') hung = 'polling'; else if (/closed|destroyed|crash/i.test(e.message)) hung = `polling (${String(e.message).slice(0, 160)})`; return false; }); }
         if (!done && !hung) { await ui.click('#send', { timeout: 10000 }).catch(() => {}); await sleep(2000); }
-        let events = hung ? null : await uiRead(() => window.__rb.slice()).catch((e) => { if (e.message === 'UI_HUNG') hung = 'reading'; return null; });
+        let events = hung ? null : await uiRead(() => window.__rb.slice()).catch((e) => { hung = e.message === 'UI_HUNG' ? 'reading' : `reading (${String(e.message).slice(0, 160)})`; return null; }); // (any failed read: kept with what main sees, never a crash on null)
         if (hung) {
           const diag = await Promise.race([app.evaluate(async ({ BrowserWindow }) => {
             const w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && /index\.html/.test(x.webContents.getURL()));
             const wc = w?.webContents;
             const answers = wc ? await Promise.race([wc.executeJavaScript('1').then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), 3000))]) : null;
             const tab = global.__agent?.browser?.activeTab?.();
-            return { uiAnswers: answers, uiCrashed: wc ? wc.isCrashed() : null, uiLoading: wc ? wc.isLoading() : null, tab: tab ? tab.webContents.getURL() : null, tabCrashed: tab ? tab.webContents.isCrashed() : null, running: global.__agent?.runs?.size ?? null };
+            return { uiUrl: wc ? wc.getURL().slice(0, 120) : null, windows: BrowserWindow.getAllWindows().length, uiAnswers: answers, uiCrashed: wc ? wc.isCrashed() : null, uiLoading: wc ? wc.isLoading() : null, tab: tab ? tab.webContents.getURL() : null, tabCrashed: tab ? tab.webContents.isCrashed() : null, running: global.__agent?.runs?.size ?? null };
           }), new Promise((r) => setTimeout(() => r({ main: 'did not answer in 10 s' }), 10000))]).catch((e) => ({ error: e.message }));
           console.log(`HUNG  ${task.id}: the sidebar page stopped answering while ${hung}, after ${Math.round((Date.now() - t0) / 1000)} s: ${JSON.stringify(diag)}`);
           results.push({ id: task.id, area: task.area, goal, ok: false, why: `harness: the sidebar page stopped answering (${hung})`, hung: diag, done: false, ms: Date.now() - t0, steps: 0, toolErrors: 0, moneyAsks: 0, sendAsks: 0, tools: [], errors: [], reply: '', record: site.records.get(task.id) || {} });

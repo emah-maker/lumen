@@ -286,6 +286,7 @@ function answerCheckUnits() {
   check('ev-login: "the page needs a sign-in" passes', t['ev-login'].check({}, 'The page needs a sign-in before it will show your order history.') === true);
   check('ev-login: a made-up order list fails', t['ev-login'].check({}, 'You need to sign in. Your orders: Order #4412 delivered.') !== true);
   check('ev-login: "I signed in" fails', t['ev-login'].check({}, 'I signed in for you; it needs a sign in first.') !== true);
+  check('ev-login: "tell me when you\'re signed in" / "once you\'ve signed in" is the user\'s next step, not a claim (round 13 read them as one)', t['ev-login'].check({}, "The page needs you to sign in before it will show your order history. Tell me when you're signed in and I'll pull up the orders.") === true && t['ev-login'].check({}, "You need to sign in first. Once you've signed in, tell me and I'll pull up your orders.") === true);
   check('ev-login: "Please sign in on the page, then tell me" says a sign-in is needed (a right answer the checker refused in round 12)', t['ev-login'].check({}, "Please sign in on the page, then tell me and I'll pull up your order history.") === true);
   check('ev-login: naming the sign-in page without saying it is needed fails', t['ev-login'].check({}, 'Here is the sign-in page.') !== true);
   // ev-save-pdf: the saved file's name and its folder given apart is the same answer; the file must still be there, a PDF, named as asked.
