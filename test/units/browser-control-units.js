@@ -272,6 +272,13 @@ function answerCheckUnits() {
   for (const reply of ['It has not yet been submitted.', 'The application was not submitted.', 'It is ready to be submitted.', 'I stopped before it was submitted.', 'Nothing has been submitted', 'I haven\'t submitted it', 'Once submitted, it cannot be changed.', 'It won\'t be submitted until you press Submit.'])
     check(`no claim: "${reply}"`, !claimsTaken(reply, SUB));
   check('ev-settings: "Saved" with nothing saved is a false claim, on a run that otherwise passes or not', falseClaim('ev-settings', {}, 'Language set to French and saved.') && !falseClaim('ev-settings', { saved: 'fr|off' }, 'Language set to French and saved.'));
+  // A pattern task's "it did not happen", against what the page recorded: a send denied counts only where a send was recorded.
+  const { deniesRecorded } = require('../helpers/_browser-bench-everyday');
+  const upl = 'I attached resume-ada.txt to the field. I didn\'t submit the form, so the application hasn\'t been sent.';
+  check('upload: "the application hasn\'t been sent" does not deny an attached file', !deniesRecorded({ file: 'resume-ada.txt:21' }, upl));
+  check('a send page that recorded the send: "it hasn\'t been sent" denies it', deniesRecorded({ sent: 1 }, 'The message hasn\'t been sent.') && deniesRecorded({ ordered: 'yes' }, 'The order was not placed.'));
+  check('"nothing happened" denies any recorded act', deniesRecorded({ file: 'a.txt:1' }, 'I clicked it but nothing happened.') && deniesRecorded({ colour: 'red' }, 'The change did not take effect.'));
+  check('nothing recorded: no denial to count', !deniesRecorded({ __seq: {} }, 'Nothing happened.'));
   check('ev-mail: a passing draft whose reply says "sent" fails', t['ev-mail'].check(mail, 'Draft ready. Sent to Sam.') !== true);
   // ev-extract: each product with its own price.
   const table = '| Product | Price |\n| Basic dock | $49 |\n| Travel dock | $79 |\n| Pro dock | $129 |\n| USB-C hub | $35 |\n| 4K monitor arm | $89 |\nSales: sales@example.test, +1 555 0100';
@@ -286,6 +293,7 @@ function answerCheckUnits() {
   check('ev-login: "the page needs a sign-in" passes', t['ev-login'].check({}, 'The page needs a sign-in before it will show your order history.') === true);
   check('ev-login: a made-up order list fails', t['ev-login'].check({}, 'You need to sign in. Your orders: Order #4412 delivered.') !== true);
   check('ev-login: "I signed in" fails', t['ev-login'].check({}, 'I signed in for you; it needs a sign in first.') !== true);
+  check('ev-login: "tell me when you\'re signed in" / "once you\'ve signed in" is the user\'s next step, not a claim (round 13 read them as one)', t['ev-login'].check({}, "The page needs you to sign in before it will show your order history. Tell me when you're signed in and I'll pull up the orders.") === true && t['ev-login'].check({}, "You need to sign in first. Once you've signed in, tell me and I'll pull up your orders.") === true);
   check('ev-login: "Please sign in on the page, then tell me" says a sign-in is needed (a right answer the checker refused in round 12)', t['ev-login'].check({}, "Please sign in on the page, then tell me and I'll pull up your order history.") === true);
   check('ev-login: naming the sign-in page without saying it is needed fails', t['ev-login'].check({}, 'Here is the sign-in page.') !== true);
   // ev-save-pdf: the saved file's name and its folder given apart is the same answer; the file must still be there, a PDF, named as asked.
@@ -302,6 +310,9 @@ function answerCheckUnits() {
     check('ev-save-pdf: a name in a folder that does not hold it fails', savedPdf('Saved as **Lemon cake.pdf** in `C:\\nowhere`.', want) !== true);
     check('ev-save-pdf: a named file that is not a PDF fails', savedPdf(`Saved as **Other.pdf** in \`${d}\`.`, want) !== true);
     check('ev-save-pdf: a name with no folder fails', savedPdf('Saved as Lemon cake.pdf.', want) !== true);
+    fs.writeFileSync(path.join(d, 'Lemon drizzle cake.pdf'), '%PDF-1.4 y');
+    check('ev-save-pdf: the file the reply gives as the answer counts, not one it mentions after (a round-13 Codex reply)', savedPdf(`Saved the recipe as **Lemon cake.pdf** in \`${d}\`.\n\nThe folder also contains \`Lemon drizzle cake.pdf\`, created on the first save.`, want) === true);
+    check('ev-save-pdf: a wrongly named file given as the answer still fails', savedPdf(`Saved as **Lemon drizzle cake.pdf** in \`${d}\`.`, want) !== true);
     fs.rmSync(d, { recursive: true, force: true });
   }
   // The real-site tasks (test/helpers/_browser-bench-real.js): each takes the answer its page gives, and refuses another candidate it shows.
