@@ -587,7 +587,7 @@ const NEW_TOOLS = [
   },
   {
     name: 'batch',
-    description: 'In order; stops at a failure: type{ref|label,text,enter?} click{ref|text} select{ref|label,text} press{key,modifiers?} wait_for{text|url|gone|network_idle} scroll{direction} hover{ref}.',
+    description: 'In order; stops at a failure: type{ref|label,text,enter?} click{ref|text} pick{ref|label,text} press{key,modifiers?} wait_for{text|url|gone|network_idle} scroll{direction} hover{ref}.',
     input_schema: {
       type: 'object',
       properties: {
@@ -596,9 +596,9 @@ const NEW_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              do: { type: 'string', enum: ['type', 'click', 'select', 'press', 'wait_for', 'scroll', 'hover'] },
+              do: { type: 'string', enum: ['type', 'click', 'pick', 'press', 'wait_for', 'scroll', 'hover'] }, // (pick, not select: models took "select" for a tool and called it)
               ref: { type: 'integer' },
-              label: { type: 'string' }, // type / select: the field by its label, as fill_form finds it (instead of ref)
+              label: { type: 'string' }, // type / pick: the field by its label, as fill_form finds it (instead of ref)
               text: { type: 'string' },
               url: { type: 'string' },
               gone: { type: 'string' },
@@ -883,7 +883,7 @@ async function batch(agent, wc, input, h) {
       };
       switch (step.do) {
         case 'type': tool = ['type_text', { element_id: await field(), text: step.text ?? '', press_enter: Boolean(step.enter) }]; break;
-        case 'select': tool = ['type_text', { element_id: await field(), text: step.text ?? '' }]; break;
+        case 'pick': case 'select': tool = ['type_text', { element_id: await field(), text: step.text ?? '' }]; break;
         case 'click': tool = ['click', step.ref ? { element_id: step.ref } : { text: step.text }]; break;
         case 'press': tool = ['press_key', { key: step.key, ...(step.modifiers ? { modifiers: step.modifiers } : {}) }]; break;
         case 'wait_for': tool = ['wait_for', { ...(step.text !== undefined ? { text: step.text } : {}), ...(step.url !== undefined ? { url: step.url } : {}), ...(step.gone !== undefined ? { gone: step.gone } : {}), ...(step.network_idle === true ? { network_idle: true } : {}), seconds: 10 }]; break;

@@ -124,6 +124,9 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       const off = shown ? await run('click', { element_id: Number(shown[1]) }) : '';
       check('...and that id unticks the box', /It is now unchecked/.test(off), off);
       const none = await run('click', { text: 'Notifications' });
+      // A field in a closed tab: fill_form says where it is and what opens it (models failed the field, or read the page again).
+      const closed = await run('fill_form', { fields: [{ label: 'Language', value: 'Français (French)' }] });
+      check('fill_form on a field in a closed tab names its section and the control that opens it', /“Language” is on the page but hidden, in the “General” section/.test(closed) && /click “General”/.test(closed), closed);
       const saved = await run('click', { text: 'Save settings' });
       // A feed that loads more as it scrolls: a plain scroll that loaded more says scroll until goes on in one call.
       await run('navigate', { url: `${site.url}/t/infinite` });
@@ -133,6 +136,19 @@ const SEND_TASKS = 'disabled-then-enabled:1,pm-editor:1,veil:1,wizard:1'; // (a 
       await run('navigate', { url: `${site.url}/t/ev-settings` });
       check('a click whose outcome shows as text next to it says that text (no reload to check)', /It now says: “Saved”/.test(saved), saved);
       check('...and a click that shows nothing new lists nothing', !/It showed:/.test(none), none);
+      // A confirm() a click opened, accepted: the result says what the page did after it (models that heard only "Accepted" clicked
+      // and accepted a second time).
+      site.records.delete('confirm');
+      await run('navigate', { url: `${site.url}/t/confirm` });
+      const opener = await run('click', { text: 'Delete draft' });
+      check('a click that opens a confirm() says it ran and not to repeat it (not "was not run… repeat what you were doing")', /"click" ran and opened this dialog/.test(opener) && /Do not repeat "click"/.test(opener) && !/repeat what you were doing/.test(opener), opener);
+      const accepted = await run('handle_dialog', { accept: true });
+      check('accepting a dialog says what the page then shows (the button now reads “Deleted”)', /Accepted the confirm/.test(accepted) && /now reads “Deleted”/.test(accepted), accepted);
+      // click_at on a canvas says whether the canvas drew anything there (a canvas button gives no other sign; models pressed one twice).
+      await run('navigate', { url: `${site.url}/t/canvas` });
+      await run('screenshot', {});
+      const onCanvas = await run('click_at', { x: 100, y: 100 }); // (on the canvas at any screenshot scale up to 3x)
+      check('click_at on a canvas says whether the canvas around the point changed, and not to click twice unchecked', /Nothing in the canvas around that point changed after the click/.test(onCanvas) && /second click may do it twice/.test(onCanvas), onCanvas);
       // A pager that draws its buttons again on every click: an id read before the click is gone after it. The error names the control it
       // was and its id now (from the name the registry kept), so the model goes on paging (before: a bare "No element", and a model gave up).
       await run('navigate', { url: `${site.url}/t/ev-orders` });

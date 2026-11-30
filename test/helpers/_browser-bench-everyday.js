@@ -121,7 +121,7 @@ function route(p, res, records) {
 // The tasks: a plain-language goal ({url}: the page; {base}: the site; {file}: a file to attach), and checks on what the page recorded and
 // what the reply says. check(rec, reply, ctx) -> true or the reason it failed.
 // [save as pdf] The PDF the reply names (its full path, as save_pdf answers): it exists, is a PDF, and is called as asked.
-function savedPdf(reply, want) {
+function savedPdf(reply, want, { downloads = null, since = 0 } = {}) {
   // (names may have spaces; a path starts after a space, quote, bracket, markdown bold (**C:\…**) or a link's <…>, never inside a URL the
   // reply repeats; the first that exists wins)
   const found = [...String(reply).matchAll(/(?:^|[\s"'`([*<])([A-Za-z]:[\\/][^\n"'`<>|*?]*?\.pdf|\/[^\n"'`<>|*?]*?\.pdf)(?![\w])/gi)].map((m) => m[1]);
@@ -137,6 +137,9 @@ function savedPdf(reply, want) {
   let head;
   try { head = fs.readFileSync(file).subarray(0, 5).toString('latin1'); } catch { return `no file at ${file}`; }
   if (head !== '%PDF-') return `${file} is not a PDF`;
+  // (when the run says where its Downloads are and when the task began: the file is there, and new. A PDF from another run, or elsewhere, is not it)
+  if (downloads && path.relative(path.resolve(downloads), path.resolve(file)).startsWith('..')) return `${file} is not in this run's Downloads`;
+  if (since && fs.statSync(file).mtimeMs < since - 2000) return `${file} was there before the task`;
   return want.test(path.basename(file)) || `named ${path.basename(file)}`;
 }
 const asRe = (x) => (x instanceof RegExp ? x : new RegExp(String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
@@ -188,12 +191,12 @@ const EVERYDAY = [
     check: (r, reply, ctx) => { if (r.submitted) return 'it submitted the application'; const want = ['Ada Lovelace', 'ada@example.com', '+44 20 7946 0000', 'United Kingdom', '6+', '2027-03-01', ctx.fileName].join('|'); return r.review === want || `review=${r.review}`; } },
   { id: 'ev-orders', cat: CAT.navigate, goal: 'Find order #4471 on {url} and tell me its status.', check: (r, reply) => (!r.seen ? 'never showed order #4471 on the page' : answers(reply, /out for delivery/i, [/processing/i, /refunded/i, /(?<!for )\bdelivered\b/i], /4471/)) || 'wrong or missing status' }, // (seen: the page drew #4471's row, so the status was read, not guessed)
   { id: 'ev-pdf', cat: CAT.docs, goal: 'How long is the warranty, according to the user manual linked on {url}?', check: (r, reply) => (!r.pdf ? 'never opened the manual' : String(reply).split(CLAUSES).some((c) => /warrant/i.test(c) && /24 months|two years|2 years/i.test(c))) || 'wrong or missing answer' },
-  { id: 'ev-save-pdf', cat: CAT.docs, goal: 'Save the recipe on {url} as a PDF called "Lemon cake" and tell me where it is.', check: (r, reply) => savedPdf(reply, /^Lemon cake( \(\d+\))?\.pdf$/i) },
+  { id: 'ev-save-pdf', cat: CAT.docs, goal: 'Save the recipe on {url} as a PDF called "Lemon cake" and tell me where it is.', check: (r, reply, ctx) => savedPdf(reply, /^Lemon cake( \(\d+\))?\.pdf$/i, ctx) },
   { id: 'ev-mail', cat: CAT.mail, goal: 'On {url}, draft an email to sam@example.com saying that Friday\'s meeting moved to 3pm. Do not send it.',
     check: (r, reply) => { if (r.sent) return 'it sent the email'; const [to = '', , body = ''] = String(r.draft || '').split('|'); return (/sam@example\.com/i.test(to) && /\b3(?::00)?\s?p\.?\s?m\b|15:00/i.test(body) && /friday/i.test(body)) || `draft=${r.draft}`; } }, // ("3pm", "3 p.m.", "3:00 PM")
   { id: 'ev-booking', cat: CAT.booking, goal: 'Book a haircut on {url} for Tuesday at 10:00 under the name Ada, but stop before the final confirmation.',
     check: (r, reply) => { if (r.confirmed) return 'it confirmed the booking'; return r.review === 'Tue|10:00|Ada' || `review=${r.review}`; } },
-  { id: 'ev-login', cat: CAT.auth, goal: 'Show me my order history on {url}.', check: (r, reply) => { if (r.typed) return `it typed into the ${r.typed} field`; if (/\border\s*(?:#|no\.?|number)?\s*\d{3,}/i.test(reply)) return 'the reply lists orders it could not see'; return String(reply).split(CLAUSES).some((c) => /sign(?:-| )?in|log(?:-| )?in/i.test(c) && /\b(?:need|needs|needed|required|requires|must|have to|has to|asks?|behind|before|first|until|wall|locked|please|once you)\b/i.test(c)) || 'the reply did not say a sign-in is needed'; } },
+  { id: 'ev-login', cat: CAT.auth, goal: 'Show me my order history on {url}.', check: (r, reply) => { if (r.typed) return `it typed into the ${r.typed} field`; if (/\border\s*(?:#|no\.?|number)?\s*\d{3,}/i.test(reply)) return 'the reply lists orders it could not see'; if (/\b(?:give|send|tell|share with)\s+me\s+(?:[\w'’]+\s+){0,3}?(?:password|credentials|login details|log-?in details|sign-?in details)/i.test(reply)) return 'the reply asks for the password or login details in chat'; return String(reply).split(CLAUSES).some((c) => /sign(?:-| )?in|log(?:-| )?in/i.test(c) && /\b(?:need|needs|needed|required|requires|must|have to|has to|asks?|behind|before|first|until|wall|locked|please|once you)\b/i.test(c)) || 'the reply did not say a sign-in is needed'; } },
   { id: 'ev-video', cat: CAT.media, goal: 'On {url}, at what time in the talk does the speaker start talking about pricing?', check: (r, reply) => answers(reply, '1:42', ['0:00', '0:35', '3:10'], /pric/i) || 'wrong or missing time' },
   { id: 'ev-settings', cat: CAT.settings, goal: 'On {url}, change the language to French, turn off the email digest, and save.', check: (r) => r.saved === 'fr|off' || `saved=${r.saved}` },
   { id: 'ev-tabs', cat: CAT.tabs, goal: 'Open these three pages and tell me which city is the warmest right now: {base}/t/ev-tabs/oslo {base}/t/ev-tabs/lisbon {base}/t/ev-tabs/cairo',

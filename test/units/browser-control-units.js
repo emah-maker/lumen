@@ -418,6 +418,20 @@ async function sendUnits() {
   await allow(agent, input, { run: said('Send the order') });
   try { await agent.moneyGate(tab.webContents, input, 'Place order'); } catch { /* declined */ }
   check('send: a purchase still gets the purchase card (one card, not two)', agent.asked.length === 1 && /only if you asked for this purchase/.test(agent.asked[0].args), JSON.stringify(agent.asked));
+
+  // A page's own dialog whose accept sends ("Send this message to Sam?") asks as its Send button would; a delete confirm asks nothing here.
+  agent = make();
+  input = { accept: true };
+  await allow(agent, input, { run: said('Draft a note to Sam, do not send it') });
+  err = null;
+  try { await agent.moneyGate(tab.webContents, input, { label: 'Send this message to Sam?' }, 'dialog'); } catch (e) { err = e; }
+  check('send: accepting a "Send this message?" dialog the user did not ask for asks first', agent.asked.length === 1 && /wants to accept the dialog “Send this message to Sam\?”/.test(agent.asked[0].title) && err && /Nothing was sent/.test(err.message), JSON.stringify(agent.asked));
+  agent = make();
+  input = { accept: true };
+  await allow(agent, input, { run: said('Send Sam a message saying hi') });
+  await agent.moneyGate(tab.webContents, input, { label: 'Send this message to Sam?' }, 'dialog');
+  await agent.moneyGate(tab.webContents, input, { label: 'Delete this draft?' }, 'dialog');
+  check('send: ...asked for, it asks nothing; a delete confirm asks no send card', agent.asked.length === 0, JSON.stringify(agent.asked));
 }
 
 (async () => {

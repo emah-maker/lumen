@@ -1072,6 +1072,31 @@ function disabledMatch(text) {
   })()`;
 }
 
+// [browser control] A form field named like `text` that is in the page but not shown (a closed tab or section): { label, section, opener }
+// or null. section: the heading or name of the closed box around it; opener: the shown control that names that box (its aria-controls, an
+// attribute naming the box's id, or its heading as its text).
+function hiddenField(text) {
+  return `(() => {
+    ${HELPERS}
+    const want = ${JSON.stringify(String(text).trim().toLowerCase())};
+    if (!want) return null;
+    const labelText = (l) => { const c = l.cloneNode(true); c.querySelectorAll('input, select, textarea, option, button').forEach((n) => n.remove()); return c.textContent || ''; }; // (a label around its field: its own words, not the field's options)
+    const nameOf = (f) => clean((f.labels && f.labels[0] && labelText(f.labels[0])) || f.getAttribute('aria-label') || f.getAttribute('placeholder') || f.name || '');
+    const field = [...document.querySelectorAll('input:not([type=hidden]), select, textarea, [role=checkbox], [role=switch], [role=combobox], [role=textbox]')]
+      .find((f) => !isVisible(f) && nameOf(f).toLowerCase().includes(want));
+    if (!field) return null;
+    let box = field; // (the outermost box around it that is not shown: its parent is)
+    while (box.parentElement && box.parentElement !== document.body && !isVisible(box.parentElement)) box = box.parentElement;
+    if (box === field) return { label: nameOf(field), section: '', opener: '' };
+    const section = clean(box.getAttribute('aria-label') || box.querySelector('h1, h2, h3, h4, legend, summary')?.innerText || '').slice(0, 60);
+    const controls = [...document.querySelectorAll('button, [role=tab], a[href], summary, [role=button]')].filter((c) => isVisible(c) && !box.contains(c));
+    const id = box.id;
+    const opener = controls.find((c) => id && (c.getAttribute('aria-controls') === id || [...c.attributes].some((a) => a.value === id || a.value === '#' + id)))
+      || controls.find((c) => section && clean(c.innerText || c.getAttribute('aria-label') || '').toLowerCase() === section.toLowerCase());
+    return { label: nameOf(field), section, opener: opener ? clean(opener.innerText || opener.getAttribute('aria-label') || '').slice(0, 60) : '' };
+  })()`;
+}
+
 // The registry entries whose names share the most words with `text` (a click or field that matched nothing): [{ id, label }], best first.
 function nearTargets(text, mode) {
   return `(() => {
@@ -1403,4 +1428,4 @@ const viewState = `(() => {
   return parts.join(' ');
 })()`;
 
-module.exports = { CHANGE_WATCH_ARM, viewState, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+module.exports = { CHANGE_WATCH_ARM, viewState, hiddenField, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
