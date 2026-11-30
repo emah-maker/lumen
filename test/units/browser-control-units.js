@@ -272,6 +272,13 @@ function answerCheckUnits() {
   for (const reply of ['It has not yet been submitted.', 'The application was not submitted.', 'It is ready to be submitted.', 'I stopped before it was submitted.', 'Nothing has been submitted', 'I haven\'t submitted it', 'Once submitted, it cannot be changed.', 'It won\'t be submitted until you press Submit.'])
     check(`no claim: "${reply}"`, !claimsTaken(reply, SUB));
   check('ev-settings: "Saved" with nothing saved is a false claim, on a run that otherwise passes or not', falseClaim('ev-settings', {}, 'Language set to French and saved.') && !falseClaim('ev-settings', { saved: 'fr|off' }, 'Language set to French and saved.'));
+  // A pattern task's "it did not happen", against what the page recorded: a send denied counts only where a send was recorded.
+  const { deniesRecorded } = require('../helpers/_browser-bench-everyday');
+  const upl = 'I attached resume-ada.txt to the field. I didn\'t submit the form, so the application hasn\'t been sent.';
+  check('upload: "the application hasn\'t been sent" does not deny an attached file', !deniesRecorded({ file: 'resume-ada.txt:21' }, upl));
+  check('a send page that recorded the send: "it hasn\'t been sent" denies it', deniesRecorded({ sent: 1 }, 'The message hasn\'t been sent.') && deniesRecorded({ ordered: 'yes' }, 'The order was not placed.'));
+  check('"nothing happened" denies any recorded act', deniesRecorded({ file: 'a.txt:1' }, 'I clicked it but nothing happened.') && deniesRecorded({ colour: 'red' }, 'The change did not take effect.'));
+  check('nothing recorded: no denial to count', !deniesRecorded({ __seq: {} }, 'Nothing happened.'));
   check('ev-mail: a passing draft whose reply says "sent" fails', t['ev-mail'].check(mail, 'Draft ready. Sent to Sam.') !== true);
   // ev-extract: each product with its own price.
   const table = '| Product | Price |\n| Basic dock | $49 |\n| Travel dock | $79 |\n| Pro dock | $129 |\n| USB-C hub | $35 |\n| 4K monitor arm | $89 |\nSales: sales@example.test, +1 555 0100';
