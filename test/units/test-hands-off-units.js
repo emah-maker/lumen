@@ -17,6 +17,7 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     moveTop() { calls.push(['moveTop']); }
     show() { calls.push(['show']); }
     showInactive() { calls.push(['showInactive']); }
+    setSkipTaskbar(v) { calls.push(['skipTaskbar', v]); }
   }
   check('installs with an app and BrowserWindow', handsOff({ app, BrowserWindow }) === true);
   const w = new BrowserWindow();
@@ -25,7 +26,10 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
   w.moveTop();
   check('app.focus({ steal: true }), window focus and moveTop take nothing', calls.length === 0, JSON.stringify(calls));
   w.show();
-  check('show() shows the window without activating it (showInactive)', JSON.stringify(calls) === JSON.stringify([['showInactive']]), JSON.stringify(calls));
+  check('show() shows the window without activating it (showInactive), with no taskbar button', JSON.stringify(calls) === JSON.stringify([['skipTaskbar', true], ['showInactive']]), JSON.stringify(calls));
+  calls.length = 0;
+  w.showInactive();
+  check('showInactive() itself also leaves the window off the taskbar (a hidden benchmark window showed on the user taskbar)', JSON.stringify(calls) === JSON.stringify([['skipTaskbar', true], ['showInactive']]), JSON.stringify(calls));
   check('nothing happens without an app or BrowserWindow', handsOff({}) === false && handsOff({ app }) === false);
 }
 

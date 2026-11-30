@@ -40,7 +40,7 @@ function standInWebStore() {
 // already opens off-screen without focus, but other paths still asked for it: focusApp (a routine opened, a connector sign-in ending)
 // called app.focus({ steal: true }), which on Windows forces the window in front and pulls the keyboard and mouse away. Rather than
 // guard every caller, the calls that activate a window are made harmless here: app.focus and BrowserWindow focus/moveTop do nothing,
-// and show() shows without activating (showInactive). In-window focus (webContents.focus) is left alone: it moves no OS focus.
+// and show() shows without activating (showInactive), with no taskbar button. In-window focus (webContents.focus) is left alone: it moves no OS focus.
 function handsOff({ app, BrowserWindow }) {
   if (!app || !BrowserWindow?.prototype) return false;
   app.focus = () => {};
@@ -48,6 +48,9 @@ function handsOff({ app, BrowserWindow }) {
   proto.focus = function focus() {};
   proto.moveTop = function moveTop() {};
   proto.show = function show() { this.showInactive(); };
+  // (and no taskbar button: a hidden benchmark window still showed one on the user's taskbar, as "Lumen", and a stuck one sat there)
+  const showInactive = proto.showInactive;
+  proto.showInactive = function showInactiveNoTaskbar(...a) { try { this.setSkipTaskbar(true); } catch { /* gone */ } return showInactive.apply(this, a); };
   return true;
 }
 
