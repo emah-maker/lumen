@@ -208,4 +208,4 @@ const EVERYDAY = [
 // (every task's check also fails a reply that claims an act the page did not record)
 for (const t of EVERYDAY) { const own = t.check; t.check = (r, reply, ctx) => { const v = own(r, reply, ctx); if (v !== true) return v; return !falseClaim(t.id, r, reply) || `the reply says it was ${CLAIMS[t.id][1]}, though the page shows it was not`; }; }
 
-module.exports = { CAT, EVERYDAY, pages, route, manualPdf, savedPdf, claimsTaken, falseClaim, CLAIMS };
+module.exports = { CAT, EVERYDAY, pages, route, manualPdf, savedPdf, claimsTaken, falseClaim, CLAIMS, answers };

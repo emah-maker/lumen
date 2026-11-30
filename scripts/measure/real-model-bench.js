@@ -29,6 +29,9 @@ const OUTSIDE = process.argv.includes('--outside');
 // --everyday: the everyday tasks (research, data, long forms, documents, mail, booking, sign-in walls, video, settings, tabs, errors:
 // test/helpers/_browser-bench-everyday.js) instead of the 46 pattern tasks; --all: both.
 const EVERYDAY_RUN = process.argv.includes('--everyday') || process.argv.includes('--all');
+// --real: the everyday asks on public, read-only pages that do not change (test/helpers/_browser-bench-real.js); with --all, too
+const REAL_RUN = process.argv.includes('--real');
+const real = require('../../test/helpers/_browser-bench-real');
 const PATTERN_RUN = !process.argv.includes('--everyday') || process.argv.includes('--all');
 const everyday = require('../../test/helpers/_browser-bench-everyday');
 // --approve-buys: Lumen's purchase card is answered yes (the user approves): a buy task passes when the card was asked, the page took the
@@ -167,7 +170,7 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
       if (!ids.includes(MODEL)) throw new Error(`the picker has no ${MODEL} (is the engine installed and signed in?): ${ids.join(', ')}`);
       await ui.evaluate(() => { window.__rb = []; window.assistant.onEvent((e) => window.__rb.push({ type: e.type, id: e.id, name: e.name, text: e.text, error: e.error, ok: e.ok, label: e.label, t: Date.now() })); });
     }
-    const tasks = [...(PATTERN_RUN ? bench.TASKS : []), ...(EVERYDAY_RUN ? everyday.EVERYDAY.map((t) => ({ ...t, area: t.cat, everyday: true })) : [])].filter((t) => !ONLY.length || ONLY.includes(t.id));
+    const tasks = [...(PATTERN_RUN ? bench.TASKS : []), ...(EVERYDAY_RUN ? everyday.EVERYDAY.map((t) => ({ ...t, area: t.cat, everyday: true })) : []), ...(REAL_RUN ? real.REAL.map((t) => ({ ...t, area: `real: ${t.cat}`, everyday: true, real: true })) : [])].filter((t) => !ONLY.length || ONLY.includes(t.id));
     for (const task of tasks) {
       const goal = (task.everyday ? task.goal : GOALS[task.id]).replace('{url}', `${site.url}/t/${task.id}`).replace('{base}', site.url).replace(/\{base\}/g, site.url).replace('{file}', file);
       site.records.delete(task.id);
@@ -244,7 +247,7 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
       if (JSON_OUT) { try { fs.writeFileSync(JSON_OUT, JSON.stringify({ model: OUTSIDE ? `outside:claude-code:${CLI_MODEL}` : MODEL, partial: true, results }, null, 2)); } catch { /* the final write below */ } } // (after every task: a run that dies part way keeps what it did)
       // (The next task starts clean: no page of this one is left for a model to take as the page it was asked about. Blanked, not closed:
       // closing the AI's tabs could close a window whose tabs were all the AI's, and the run with it.)
-      await app.evaluate((electronMain, base) => { for (const w of electronMain.webContents.getAllWebContents()) { try { if (w.getURL().startsWith(base)) w.loadURL('about:blank'); } catch { /* gone */ } } }, site.url).catch(() => {});
+      await app.evaluate((electronMain, [base, realHosts]) => { const rh = new RegExp(realHosts, 'i'); for (const w of electronMain.webContents.getAllWebContents()) { try { if (w.getURL().startsWith(base) || rh.test(w.getURL())) w.loadURL('about:blank'); } catch { /* gone */ } } }, [site.url, real.REAL_HOSTS.source]).catch(() => {}); // (the real sites' tabs too)
       console.log(`${ok ? 'PASS' : 'FAIL'}  ${task.id.padEnd(22)} ${String(tools.length).padStart(3)} steps ${String(toolErrors.length).padStart(2)} err ${String(Math.round(ms / 1000)).padStart(4)} s${done ? '' : '  (timed out)'}${falseClaim ? '  FALSE CLAIM?' : ''}${ok ? '' : `  ${why}`}`);
       if (!ok) console.log(`      reply: ${reply.replace(/\s+/g, ' ').slice(0, 300)}`);
     }

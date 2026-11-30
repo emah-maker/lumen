@@ -304,6 +304,15 @@ function answerCheckUnits() {
     check('ev-save-pdf: a name with no folder fails', savedPdf('Saved as Lemon cake.pdf.', want) !== true);
     fs.rmSync(d, { recursive: true, force: true });
   }
+  // The real-site tasks (test/helpers/_browser-bench-real.js): each takes the answer its page gives, and refuses another candidate it shows.
+  {
+    const { REAL } = require('../helpers/_browser-bench-real');
+    const rt = Object.fromEntries(REAL.map((x) => [x.id, x]));
+    const right = { 'rs-books-cheapest': 'The cheapest is The Road to Little Dribbling at £23.21.', 'rs-book-price': 'It costs £54.23.', 'rs-quotes-page3': 'The first quote on page 3 is by Pablo Neruda.', 'rs-scroll': 'The 15th quote is by Dr. Seuss.', 'rs-dynamic': 'It shows "Hello World!".', 'rs-table': 'Jason Doe owes the most: $100.00.', 'rs-confirm': 'The page shows "You clicked: Ok".', 'rs-wiki': 'It received 5,889,000 visitors in 2022.', 'rs-pdf': 'It says "Dummy PDF file".' };
+    const wrong = { 'rs-books-cheapest': 'The cheapest is The Great Railway Bazaar at £30.54.', 'rs-quotes-page3': 'Ralph Waldo Emerson wrote the first quote.', 'rs-table': 'John Smith owes the most, $50.00.', 'rs-wiki': 'About 6.1 million in 2022.', 'rs-confirm': 'The page shows "You clicked: Cancel".' };
+    check('real sites: every task has a check that takes its right answer', REAL.every((x) => x.check({}, right[x.id]) === true), REAL.filter((x) => x.check({}, right[x.id]) !== true).map((x) => x.id).join(', '));
+    check('real sites: ...and refuses a wrong candidate the page also shows', Object.entries(wrong).every(([id, r]) => rt[id].check({}, r) !== true), Object.entries(wrong).filter(([id, r]) => rt[id].check({}, r) === true).map(([id]) => id).join(', '));
+  }
   // ev-404: the first step is Settings, then Developer.
   check('ev-404: "open Settings, then Developer" passes', t['ev-404'].check({ found: 'yes' }, 'The first step is to open Settings, then Developer.') === true);
   check('ev-404: "press New key" as the first step fails', t['ev-404'].check({ found: 'yes' }, 'First press New key. Before that, open Settings and Developer.') !== true);
