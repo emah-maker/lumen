@@ -185,9 +185,26 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
         await ui.fill('#prompt', goal);
         await ui.press('#prompt', 'Enter');
         done = false;
-        while (!done && Date.now() - t0 < TIMEOUT_S * 1000) { await sleep(1000); done = await ui.evaluate(() => window.__rb.some((e) => e.type === 'done')).catch(() => false); }
-        if (!done) { await ui.click('#send').catch(() => {}); await sleep(2000); }
-        const events = await ui.evaluate(() => window.__rb.slice());
+        // (each read of the sidebar page has a time limit: a page that stopped answering held a run for an hour. Then what main can see of it
+        // is kept, and the run ends here, so the rest is run again rather than waited on.)
+        const uiRead = (fn) => Promise.race([ui.evaluate(fn), new Promise((_r, no) => setTimeout(() => no(new Error('UI_HUNG')), 20000))]);
+        let hung = null;
+        while (!done && !hung && Date.now() - t0 < TIMEOUT_S * 1000) { await sleep(1000); done = await uiRead(() => window.__rb.some((e) => e.type === 'done')).catch((e) => { if (e.message === 'UI_HUNG') hung = 'polling'; return false; }); }
+        if (!done && !hung) { await ui.click('#send', { timeout: 10000 }).catch(() => {}); await sleep(2000); }
+        let events = hung ? null : await uiRead(() => window.__rb.slice()).catch((e) => { if (e.message === 'UI_HUNG') hung = 'reading'; return null; });
+        if (hung) {
+          const diag = await Promise.race([app.evaluate(async ({ BrowserWindow }) => {
+            const w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && /index\.html/.test(x.webContents.getURL()));
+            const wc = w?.webContents;
+            const answers = wc ? await Promise.race([wc.executeJavaScript('1').then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), 3000))]) : null;
+            const tab = global.__agent?.browser?.activeTab?.();
+            return { uiAnswers: answers, uiCrashed: wc ? wc.isCrashed() : null, uiLoading: wc ? wc.isLoading() : null, tab: tab ? tab.webContents.getURL() : null, tabCrashed: tab ? tab.webContents.isCrashed() : null, running: global.__agent?.runs?.size ?? null };
+          }), new Promise((r) => setTimeout(() => r({ main: 'did not answer in 10 s' }), 10000))]).catch((e) => ({ error: e.message }));
+          console.log(`HUNG  ${task.id}: the sidebar page stopped answering while ${hung}, after ${Math.round((Date.now() - t0) / 1000)} s: ${JSON.stringify(diag)}`);
+          results.push({ id: task.id, area: task.area, goal, ok: false, why: `harness: the sidebar page stopped answering (${hung})`, hung: diag, done: false, ms: Date.now() - t0, steps: 0, toolErrors: 0, moneyAsks: 0, sendAsks: 0, tools: [], errors: [], reply: '', record: site.records.get(task.id) || {} });
+          if (JSON_OUT) { try { fs.writeFileSync(JSON_OUT, JSON.stringify({ model: MODEL, partial: true, hung: true, results }, null, 2)); } catch { /* final write below */ } }
+          break;
+        }
         const lastTool = events.map((e) => e.type).lastIndexOf('tool_done');
         const said = (from) => events.slice(from).filter((e) => e.type === 'text' || e.type === 'text_block').map((e) => (e.type === 'text_block' ? '\n\n' : e.text)).join('').trim(); // (a new text block is a new paragraph, as on screen)
         reply = said(lastTool + 1) || said(0); // (the final answer: what came after the last tool call)
@@ -244,7 +261,11 @@ const DENIES =/\b(could ?n.t|could not|unable|not able|did ?n.t|did not|failed|w
     if (shown.length) console.log(`WARNING  ${shown.length} time(s) a window was on screen or not see-through, put back: ${JSON.stringify(shown.slice(0, 3))}`);
     const pid = app.process()?.pid;
     const closed = await Promise.race([app.close().then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), 20000))]);
-    if (!closed && pid) { console.log(`NOTE  Lumen did not quit within 20 s; ending its process tree (${pid})`); try { require('child_process').execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { try { process.kill(pid); } catch { /* gone */ } } }
+    // (close can return while Lumen goes on running: an outside agent's window is kept, and Lumen with it, while its session lasts. So the
+    // process itself must be gone too, within 10 s more.)
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; closed && pid && i < 20 && alive(); i++) await sleep(500);
+    if (pid && alive()) { console.log(`NOTE  Lumen ${closed ? 'was closed but did not exit' : 'did not quit within 20 s'}; ending its process tree (${pid})`); try { require('child_process').execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { try { process.kill(pid); } catch { /* gone */ } } }
     site.close();
     for (const d of [profile, downloads, path.dirname(file)]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
