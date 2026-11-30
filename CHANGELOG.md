@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.123 (2026-11-30)
+
 - **Choosing from a dropdown no longer costs a failed step.** The `batch` tool listed a step kind named `pick` (before that, `select`), and models called it as a tool of its own: every outside agent run on a settings page got "No such tool". `batch` now lists no such kind; a dropdown is a `type` step with the option's label, as with `type_text`. `pick` and `select` steps still work. Outside agents are also told how to choose from a dropdown.
 - **A JSON page read with read_urls is laid out to be read.** An API's answer came back on one long line, and a model counting the items of a list miscounted it. Now each key is on its own line, and each record in a list is on its own line, numbered from 1 (`/* 5 */ {…}`).
 - **save_pdf says what the file is named and why.** Its answer gives the file name on its own line. With no `filename`, it says the name came from the page's title and that saving again would make a second file. A model had saved twice to rename a PDF and left a stray file. When the name was taken, it says the new file got a numbered name.
