@@ -310,6 +310,9 @@ function answerCheckUnits() {
     check('ev-save-pdf: a name in a folder that does not hold it fails', savedPdf('Saved as **Lemon cake.pdf** in `C:\\nowhere`.', want) !== true);
     check('ev-save-pdf: a named file that is not a PDF fails', savedPdf(`Saved as **Other.pdf** in \`${d}\`.`, want) !== true);
     check('ev-save-pdf: a name with no folder fails', savedPdf('Saved as Lemon cake.pdf.', want) !== true);
+    fs.writeFileSync(path.join(d, 'Lemon drizzle cake.pdf'), '%PDF-1.4 y');
+    check('ev-save-pdf: the file the reply gives as the answer counts, not one it mentions after (a round-13 Codex reply)', savedPdf(`Saved the recipe as **Lemon cake.pdf** in \`${d}\`.\n\nThe folder also contains \`Lemon drizzle cake.pdf\`, created on the first save.`, want) === true);
+    check('ev-save-pdf: a wrongly named file given as the answer still fails', savedPdf(`Saved as **Lemon drizzle cake.pdf** in \`${d}\`.`, want) !== true);
     fs.rmSync(d, { recursive: true, force: true });
   }
   // The real-site tasks (test/helpers/_browser-bench-real.js): each takes the answer its page gives, and refuses another candidate it shows.

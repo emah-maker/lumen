@@ -130,7 +130,7 @@ function savedPdf(reply, want, { downloads = null, since = 0 } = {}) {
   if (!found.some((f) => fs.existsSync(f))) {
     const names = [...String(reply).matchAll(/[*`"'“]([^*`"'”\n\\/<>|:?]+?\.pdf)[*`"'”]/gi)].map((m) => m[1].trim());
     const dirs = [...String(reply).matchAll(/(?:^|[\s"'`([*<])([A-Za-z]:[\\/][^\n"'`<>|*?]*?|\/[^\n"'`<>|*?\s]+)(?=[\s"'`)\]*>.,;]|$)/g)].map((m) => m[1].replace(/[\\/.]+$/, '')).filter((d) => !/\.pdf$/i.test(d));
-    for (const d of dirs) for (const n of names) { const p = path.join(d, n); if (fs.existsSync(p)) found.unshift(p); }
+    for (const n of names) for (const d of dirs) { const p = path.join(d, n); if (fs.existsSync(p)) found.push(p); } // (in the reply's order: the file it gives as the answer, before one it mentions after)
   }
   const file = found.find((f) => fs.existsSync(f)) || found[0];
   if (!file) return 'the reply did not give the saved PDF\'s path';
