@@ -79,7 +79,9 @@ async function afterAction(list, key, t0, opts = {}) {
   // (One this chat or agent was told of already is not this action's: a fast outside agent's next call, a moment later, is not credited with it.)
   const known = key && typeof key === 'object' ? toldOf(key) : new Set();
   const fresh = () => startedSince(list, t0).filter((d) => !known.has(d.id));
-  for (let waited = 0; !fresh().length && waited < (opts.graceMs ?? 0); waited += 50) await sleep(50);
+  // (Looked at every 50 ms; the last look waits only what is left of the grace, so 20 ms left is 20 ms, not another 50.)
+  const grace = opts.graceMs ?? 0;
+  for (let waited = 0, step; !fresh().length && waited < grace; waited += step) { step = Math.min(50, grace - waited); await sleep(step); }
   const started = fresh();
   if (!started.length) return [];
   for (const d of started) { ownOf(key).add(d.id); toldOf(key).add(d.id); }
