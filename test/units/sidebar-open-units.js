@@ -46,7 +46,7 @@ check('index.src.html loads sidebar-open.js before app.js', (() => { const h = r
 
 // Ask AI starts a new chat even over a working or unread one: main only keeps a run that waits for an OK, and the other entry points start new chats
 check('app.js asks main only about live runs (liveOnly): a chat working in the tab or waiting for an OK holds the button, one that finished unread does not', /sidebarTarget\?\.\(\{ liveOnly: true, remembered: true \}\)/.test(app) && /liveOnly === true\) return null/.test(read('src/main.js')) && /liveOnly: o\.liveOnly === true/.test(read('src/preload/preload.js')));
-check('[sidebar keeps its chat] the open asks for the chat this tab was closed on: preload passes "remembered", main answers it when no run holds the tab, closing remembers it', /remembered: o\.remembered === true/.test(read('src/preload/preload.js')) && /if \(!hit\) return opts\?\.remembered === true \? rememberedTarget\(wc, front\) : null;/.test(read('src/main.js')) && /if \(!open && tabAnywhere\(id\)\) rememberSidebarChat\(id, event\?\.sender\);/.test(read('src/main.js')));
+check('[sidebar keeps its chat] the open asks for the chat this tab was closed on: preload passes "remembered", main answers it when no run holds the tab, closing remembers it', /remembered: o\.remembered === true/.test(read('src/preload/preload.js')) && /if \(!hit\) return opts\?\.remembered === true \? (\(opener && openerTarget\(wc, front, opener\)\) \|\| )?rememberedTarget\(wc, front\) : null;/.test(read('src/main.js')) && /if \(!open && tabAnywhere\(id\)\) rememberSidebarChat\(id, event\?\.sender\);/.test(read('src/main.js')));
 check('[sidebar keeps its chat] app.js: a kept chat keeps the button, a chat deleted since starts over', /kept: target\?\.reason === 'kept'/.test(app) && /gone: target\?\.reason === 'gone'/.test(app));
 {
   const core = read('src/renderer/chat-core.js');
@@ -65,6 +65,22 @@ check('main.js picks the chat with chat-runs sidebarPick', /chatRunsLib\.sidebar
   check('sidebarPick: a run waiting for an OK outranks a later running one', sidebarPick([h('a', 'approval', 1), h('b', 'running', 9)]).id === 'a');
   check('sidebarPick: running outranks unread, whatever the order', sidebarPick([h('u', 'unread', 99), h('r', 'running', 1)]).id === 'r');
   check('sidebarPick: only unread: the first (the tab\'s own chat)', sidebarPick([h('own', 'unread', 1), h('x', 'unread', 5)]).id === 'own');
+}
+// [sidebar opens on the AI's chat] a tab the AI opened, never shown with a sidebar, opens on the chat that opened it
+{
+  const { openerChat } = require('../../src/features/chat-runs');
+  check('openerChat: a tab the AI opened, sidebar never opened there: the chat that opened it', openerChat({ fromChat: 'c1' }) === 'c1' && openerChat({ fromChat: 'c1', hadSidebar: false, agentWindow: false }) === 'c1');
+  check('openerChat: the sidebar was opened or closed there before: null (the tab keeps its own chat)', openerChat({ fromChat: 'c1', hadSidebar: true }) === null);
+  check('openerChat: a tab the user opened (no opener chat): null (today\'s behaviour)', openerChat({ fromChat: null }) === null && openerChat({}) === null && openerChat() === null && openerChat({ fromChat: '' }) === null && openerChat({ fromChat: 7 }) === null);
+  check('openerChat: an outside app\'s own window: null (no chats there)', openerChat({ fromChat: 'c1', agentWindow: true }) === null);
+  const main = read('src/main.js');
+  const handler = main.slice(main.indexOf("ipcMain.handle('chat:sidebar-target'"), main.indexOf('function rememberedTarget('));
+  check('main.js: the opener is only looked for on the AI button\'s open (remembered), and a qualifying tab drops the chat it only carries from the hits', /const opener = opts\?\.remembered === true \? aiTabOpener\(front\) : null;/.test(handler) && /\[opener \? null : chatBind\.chatOf\(front\), \.\.\.ownsFront\]/.test(handler));
+  check('main.js: a run working in the tab still wins; with none, the opener chat shows before the remembered one (a qualifying tab has none)', /if \(!hit\) return opts\?\.remembered === true \? \(opener && openerTarget\(wc, front, opener\)\) \|\| rememberedTarget\(wc, front\) : null;/.test(handler));
+  check('main.js: aiTabOpener reads the tab\'s fromChat, whether its sidebar was ever opened/closed (sidebarTabs has / chatOf), and its window', /function aiTabOpener\(front\) \{[\s\S]*?chatRunsLib\.openerChat\(\{ fromChat: hit\?\.t\.fromChat, hadSidebar: sidebarTabs\.has\(front\) \|\| sidebarTabs\.chatOf\(front\) != null, agentWindow: Boolean\(hit\?\.rec\?\.agent\) \}\)/.test(main));
+  check('main.js: openerTarget skips a deleted chat, shares the tab with the chat (its home stays), and answers reason "opener"', /function openerTarget\(wc, front, cid\) \{[\s\S]*?pendingDeletes\.has\(cid\)[\s\S]*?chatBind\.bind\(front, chatId, \{ share: true \}\)[\s\S]*?reason: 'opener'/.test(main));
+  check('app.js: any answer with a view other than "kept" keeps the chat (busy), so "opener" holds the button whatever the setting', /busy: Boolean\(target\?\.view\) && target\.reason !== 'kept'/.test(app) && sidebarOpenPlan({ setting: true, empty: false, busy: true }) === 'keep');
+  check('ai-manners: the opener chat is kept on the tab after the user takes it over (fromChat survives handOver)', (() => { const m = require('../../src/features/ai-manners'); const t = {}; m.markOpened(t, { chatId: 'c9', runId: 1 }); m.handOver(t); return t.fromChat === 'c9' && t.openedBy === null; })());
 }
 check('"Ask AI about this" and the command bar ask in a new chat unless the open one is empty (askInFreshChat)', /onAskSelection\(\(text\) => \{[\s\S]*?askInFreshChat\(/.test(app) && /cmdbar:ask'[\s\S]*?askInFreshChat\(text\)/.test(app) && /function askInFreshChat\(text\) \{\s*if \(!\$\('empty'\)\.hidden\) \$\('new-chat'\)\.click\(\);/.test(read('src/renderer/chat-core.js')));
 check('the new-tab page\'s Ask AI with nothing typed opens the chat page on a new chat (fresh)', /fresh: true/.test(read('src/features/chat-page.js')) && /first\?\.fresh/.test(read('src/renderer/chat-page.js')));

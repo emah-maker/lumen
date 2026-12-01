@@ -96,6 +96,15 @@ function sidebarPick(hits = []) {
   return latest(hits.filter((h) => h.reason === 'approval')) || latest(hits.filter((h) => h.reason === 'running')) || hits[0] || null;
 }
 
+// [sidebar opens on the AI's chat] The chat a tab the AI opened belongs to, for the sidebar's first open there: `fromChat` is the chat
+// whose run opened it (kept after the run ends and after the user takes the tab over), `hadSidebar` says the sidebar was ever opened
+// or closed on this tab (it then has a chat of its own, which it keeps), `agentWindow`: an outside app's window (no chats there).
+// The chat id, or null (a tab the user opened, or one that already had its sidebar: today's behaviour).
+function openerChat({ fromChat = null, hadSidebar = false, agentWindow = false } = {}) {
+  if (hadSidebar || agentWindow) return null;
+  return typeof fromChat === 'string' && fromChat ? fromChat : null;
+}
+
 // The mark on the sidebar's toolbar button: 'approval' (a run waits for an OK) outranks 'unread' (a
 // reply finished while the sidebar was closed or another chat was open), or null.
 function attention({ approvals = 0, unread = 0 } = {}) {
@@ -113,4 +122,4 @@ function chatBadge({ running = false, queued = false, approvals = 0, unread = fa
   return null;
 }
 
-module.exports = { sidebarPick, MAX_RUNS, canStart, firstLine, notifyText, outcome, inView, plan, notification, attention, chatBadge };
+module.exports = { sidebarPick, openerChat, MAX_RUNS, canStart, firstLine, notifyText, outcome, inView, plan, notification, attention, chatBadge };

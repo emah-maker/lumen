@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The sidebar on a tab the AI opened shows the chat that opened it.** Opening the sidebar (the AI button, `Ctrl+J` or the menu) on a tab an AI chat opened, or is working in right now, that has never had the sidebar open, now shows that chat, finished or still going, instead of a new empty chat, whatever **Sidebar button starts a new chat** says. If several chats touched the tab, one waiting for your OK comes first, then the one working in it that started last, then the chat that opened it. The chat that was open when you switched to the tab no longer counts as that tab's own. A tab that already had the sidebar open keeps its own chat, a tab you opened yourself works as before, and a deleted chat opens a new one. Tests: `test/units/sidebar-open-units.js`, `test/e2e/sidebar-ai-tab-chat.js`.
+
 ## 0.5.123 (2026-11-30)
 
 - **Choosing from a dropdown no longer costs a failed step.** The `batch` tool listed a step kind named `pick` (before that, `select`), and models called it as a tool of its own: every outside agent run on a settings page got "No such tool". `batch` now lists no such kind; a dropdown is a `type` step with the option's label, as with `type_text`. `pick` and `select` steps still work. Outside agents are also told how to choose from a dropdown.
