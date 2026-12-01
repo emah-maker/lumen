@@ -94,12 +94,12 @@ const fakeModel = (app, base) => app.evaluate((_e, b) => {
     // ---- 1. chat A opens three tabs and finishes; another chat is open when the user goes to one of them
     check('(set up) the sidebar opens on the user\'s tab', await open(), 'closed');
     await plan('A', 3);
-    await send('chat-A: open three');
+    await send('chat-A: open three pages in new tabs'); // ("new tabs": open_tab opens one each time instead of reusing the chat's own tab, features/open-tab-reuse.js)
     check('(set up) chat A finishes', Boolean(await waitFor(async () => /A done/.test(await bodyText()), 20000)), await bodyText());
     await idle();
     const chatA = await chatId();
     const aTabs = await waitFor(async () => { const x = await tabsOf(chatA); return x.length === 3 && x; });
-    check('(set up) chat A opened three tabs, each marked with chat A', Boolean(aTabs), JSON.stringify(await tabsOf(chatA)));
+    check('(set up) chat A opened three tabs, each marked with chat A', Boolean(aTabs), JSON.stringify(await app.evaluate(() => global.__windows.list().map((w) => w.tabs.map((t) => ({ id: t.id, url: t.url, from: global.__aiTabs.tab(t.id)?.fromChat, by: global.__aiTabs.tab(t.id)?.openedBy }))))) + ' A=' + chatA);
     const [t1, t2, t3] = aTabs || [];
     await ui.click('#new-chat');
     await waitFor(() => emptyShown());
@@ -114,7 +114,7 @@ const fakeModel = (app, base) => app.evaluate((_e, b) => {
     check('(1) chat A\'s tab starts with its sidebar closed (never opened there)', (await sidebarOf(t1)) === false && !(await pressed()), String(await sidebarOf(t1)));
     check('(1) the button opens the sidebar there', await open(), 'closed');
     check('(1) ...on chat A, the chat that opened the tab, not a new empty chat and not chat B', await waitFor(() => isChat(chatA)), `${await chatId()} ${await shown()} A=${chatA} B=${chatB}`);
-    check('(1) ...with chat A\'s messages', (await userMsgs()).some((t) => /chat-A: open three/.test(t)), JSON.stringify(await userMsgs()));
+    check('(1) ...with chat A\'s messages', (await userMsgs()).some((t) => /chat-A: open three pages/.test(t)), JSON.stringify(await userMsgs()));
     check('(1) the tab shows chat A from now on (bound to it)', (await boundTo(t1)) === chatA, String(await boundTo(t1)));
 
     // ---- 2. close and reopen on the same tab; Ctrl+J
