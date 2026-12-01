@@ -52,6 +52,13 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
   check('afterAction: waits for the file and returns its path', lines.length === 1 && lines[0].startsWith('Downloaded: Report.docx') && Date.now() - t0 >= 120, JSON.stringify(lines));
   check('afterAction: the file is the chat\'s own, and not repeated as news', dl.isOwn(chat2, running) && dl.news([running], chat2).length === 0);
   check('afterAction: nothing started, nothing returned, no waiting', (await dl.afterAction([entry({ started: t0 - 60000 })], chat2, t0)).length === 0);
+  {
+    const steps = [];
+    await dl.afterAction([], [], Date.now(), { graceMs: 20, sleep: async (ms) => { steps.push(ms); } });
+    const steps2 = [];
+    await dl.afterAction([], [], Date.now(), { graceMs: 120, sleep: async (ms) => { steps2.push(ms); } });
+    check('afterAction: the grace is looked at every 50 ms and the last look waits only what is left (20 ms left: 20, not 50)', JSON.stringify(steps) === '[20]' && JSON.stringify(steps2) === '[50,50,20]', JSON.stringify([steps, steps2]));
+  }
   const stuck = entry({ id: 10, state: 'progressing', endedAt: null, started: Date.now() + 5 });
   const slow = await dl.afterAction([stuck], [], Date.now(), { timeoutMs: 200 });
   check('afterAction: a download that does not finish in time is reported as still running', /not finished/.test(slow[0]), slow[0]);

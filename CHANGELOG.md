@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **A click that loads nothing no longer waits past its 100 ms download check.** After a click, the AI looks for a file the page made itself for 100 ms from the click, in 50 ms steps. The last step always waited a full 50 ms, even with only a few milliseconds left, so the check could run 60 ms over. It now waits only what is left. Test: `test/units/ai-downloads-units.js`.
+
 - **The sidebar on a tab the AI opened shows the chat that opened it.** Opening the sidebar (the AI button, `Ctrl+J` or the menu) on a tab an AI chat opened, or is working in right now, that has never had the sidebar open, now shows that chat, finished or still going, instead of a new empty chat, whatever **Sidebar button starts a new chat** says. If several chats touched the tab, one waiting for your OK comes first, then the one working in it that started last, then the chat that opened it. The chat that was open when you switched to the tab no longer counts as that tab's own. A tab that already had the sidebar open keeps its own chat, a tab you opened yourself works as before, and a deleted chat opens a new one. Tests: `test/units/sidebar-open-units.js`, `test/e2e/sidebar-ai-tab-chat.js`.
 
 ## 0.5.123 (2026-11-30)
