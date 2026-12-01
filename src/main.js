@@ -7355,11 +7355,15 @@ ipcMain.handle('chat:sidebar-target', (event, opts) => {
     return unreadChats.has(id) ? 'unread' : null;
   };
   const ownsFront = [...chatRuns.values()].filter((r) => runIsLive(r) && !r.queued && agent.runTabIdFor(r.messages) === front).map((r) => r.chatId);
-  const hits = [...new Set([chatBind.chatOf(front), ...ownsFront].filter(Boolean))].map((id) => ({ id, reason: reasonOf(id), startedAt: chatRuns.get(id)?.startedAt || 0 })).filter((h) => h.reason);
+  // [sidebar opens on the AI's chat] A tab the AI opened whose sidebar was never opened: the chat it only carries (the one that was open when
+  // it came to the front) is not its own. A run working in it now still wins (most recent first); else the chat that opened it shows.
+  const opener = opts?.remembered === true ? aiTabOpener(front) : null;
+  const hits = [...new Set([opener ? null : chatBind.chatOf(front), ...ownsFront].filter(Boolean))].map((id) => ({ id, reason: reasonOf(id), startedAt: chatRuns.get(id)?.startedAt || 0 })).filter((h) => h.reason);
   const hit = chatRunsLib.sidebarPick(hits); // (several runs touch this tab: the one waiting for an OK, else the latest started)
-  if (!hit) return opts?.remembered === true ? rememberedTarget(wc, front) : null;
+  if (!hit) return opts?.remembered === true ? (opener && openerTarget(wc, front, opener)) || rememberedTarget(wc, front) : null;
   if (hit.id !== chatId && !switchChat(hit.id, { ensure: true, quiet: true })) return null;
   if (chatBind.chatOf(front) == null) chatBind.bind(front, hit.id);
+  else if (opener && chatBind.chatOf(front) !== chatId) { chatBind.bind(front, chatId, { share: true }); refreshTabMarks(); } // (the AI's tab shows that chat from now on)
   shownChat.set(wc, chatId);
   const run = chatRuns.get(chatId);
   if (runIsLive(run)) run.sender = wc;
@@ -7381,6 +7385,24 @@ function rememberedTarget(wc, front) {
   if (runIsLive(run)) run.sender = wc;
   refreshTabMarks();
   return { id: chatId, reason: 'kept', view: chatView() };
+}
+// [sidebar opens on the AI's chat] The chat whose run opened tab `front` (running or finished; the tab may be the user's by now), when the
+// sidebar was never opened or closed on that tab; null otherwise (a tab the user opened, an outside app's window, a tab with a chat of its own).
+function aiTabOpener(front) {
+  const hit = tabAnywhere(front);
+  return chatRunsLib.openerChat({ fromChat: hit?.t.fromChat, hadSidebar: sidebarTabs.has(front) || sidebarTabs.chatOf(front) != null, agentWindow: Boolean(hit?.rec?.agent) });
+}
+// Shows that chat in the asking sidebar ('opener'; the button keeps it, whatever "Sidebar button starts a new chat" says). A chat deleted
+// since (or unreadable): null, and the sidebar opens as it would on any tab.
+function openerTarget(wc, front, cid) {
+  const alive = cid === chatId || (!chatRuns.get(cid)?.deleted && !pendingDeletes.has(cid) && chats().list().some((c) => c.id === cid));
+  if (!alive || (cid !== chatId && !switchChat(cid, { ensure: true, quiet: true }))) return null;
+  if (chatBind.chatOf(front) !== chatId) chatBind.bind(front, chatId, { share: true }); // (the tab shows this chat from now on; its home stays where it is)
+  shownChat.set(wc, chatId);
+  const run = chatRuns.get(chatId);
+  if (runIsLive(run)) run.sender = wc;
+  refreshTabMarks();
+  return { id: chatId, reason: 'opener', view: chatView() };
 }
 // Every other window's sidebar follows its own tab again (a chat moved away from a tab it was showing in).
 function refreshSidebars() {
