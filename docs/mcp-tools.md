@@ -9,6 +9,7 @@ A few things apply to every tool:
 - **Element ids.** `read_page` and `find` number the page's links, buttons and fields. `click`, `type_text`, `hover`, `upload_file`, `fill_form` and `batch` (`ref`) take those numbers. They stay valid until the page changes; read again after a navigation.
 - **Other apps.** Claude Desktop, Cursor, VS Code and Claude Code can connect with a token of their own; see [Let other apps use Lumen](external-apps.md). Their calls are paused or refused after Take over, Stop or Revoke, and show a toolbar pill.
 - **Approvals.** The first time an agent acts on a site in a chat, Lumen asks you in the sidebar. Once it has read page content, opening, fetching or searching a site not yet approved asks too. See [Asking before it acts](../README.md#asking-before-it-acts). A refused call returns an error that says so.
+- **Load notifications.** Lumen tells the agent when a page finishes loading in a tab it acted on or opened, so it does not need to sleep or poll: the next tool result ends with a line like `Loaded: tab 4 “Results” https://example.com/r` (or `(reloaded)`, `(the app changed page)`, `(the new tab is ready)`, `Load failed: …`), once per load, deduped per tab. The server also declares the `logging` capability and sends the same line as `notifications/message` (level `info`, logger `lumen.load`) the moment the load finishes; `logging/setLevel` above `info` turns these off. `wait_for` with `loaded: true` waits for the next one. A load that finishes while the agent's own call is acting on that tab is not repeated: that call's result already describes the page.
 - **Cheaper reads.** `read_page` with `mode: "compact"` or `since_last: true`, `find` and `batch` cost far fewer tokens than a full read. See [Token-efficient tools](../README.md#token-efficient-tools-all-ais).
 
 The sidebar's Claude models use Anthropic's server-side web search instead of `web_search`; every other engine and MCP client gets the tool below.
@@ -185,7 +186,7 @@ LAST RESORT: run JavaScript in the page (use return; async ok); result is JSON. 
 
 ### `wait_for`
 
-Wait until the active tab meets every condition given, up to a timeout. `url` is a substring of the tab's address, or a `*` glob that must match all of it. `gone` is text or a CSS selector (`#spinner`, `.loading`, `div.busy`) that must no longer be on the page. `network_idle` waits until nothing the page requested is still in flight for about 500 ms and the page has stopped loading; ad and tracker hosts, `data:` URLs, images, fonts and media still loading after 3 s, and requests open for over 10 s (long polls, streams) are ignored. A timeout says what is still pending, for example `Timed out after 10s; still pending: network busy: 3 requests in flight (api.example.com, cdn.example.com)`. The same options work in a `batch` `wait_for` step.
+Wait until the active tab meets every condition given, up to a timeout. Text and `gone` are checked again the moment the page changes. `loaded` waits for the next page load in the agent's tabs (a navigation, reload, single-page-app route change or a new tab it opened) and returns its `Loaded: tab N …` line; one that finished since the last tool result returns at once. `download` waits for the download in progress or the newest one and returns its path. `url` is a substring of the tab's address, or a `*` glob that must match all of it. `gone` is text or a CSS selector (`#spinner`, `.loading`, `div.busy`) that must no longer be on the page. `network_idle` waits until nothing the page requested is still in flight for about 500 ms and the page has stopped loading; ad and tracker hosts, `data:` URLs, images, fonts and media still loading after 3 s, and requests open for over 10 s (long polls, streams) are ignored. A timeout says what is still pending, for example `Timed out after 10s; still pending: network busy: 3 requests in flight (api.example.com, cdn.example.com)`. `text`, `url`, `gone` and `network_idle` also work in a `batch` `wait_for` step.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -193,9 +194,11 @@ Wait until the active tab meets every condition given, up to a timeout. `url` is
 | `url` | string |  | Substring or `*` glob the tab's address must match. |
 | `gone` | string |  | Text or CSS selector that must disappear. |
 | `network_idle` | boolean |  | No requests in flight for about 500 ms. |
-| `seconds` | number |  | Timeout, 1 to 30. Default 10. |
+| `loaded` | boolean |  | The next page load in the agent's tabs. |
+| `download` | boolean |  | A download finished; returns its path. |
+| `seconds` | number |  | Timeout, 1 to 30. Default 10 (15 for `loaded` and `download`). |
 
-At least one of `text`, `url`, `gone`, `network_idle` is needed.
+At least one of `text`, `url`, `gone`, `network_idle`, `loaded`, `download` is needed.
 
 ### `verify_changes`
 

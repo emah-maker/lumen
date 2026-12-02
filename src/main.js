@@ -3847,10 +3847,10 @@ const NO_ANSWER = Symbol('no answer');
 // 'yes' | 'no' | 'unknown': the page's own answer, or none (it hung, crashed or threw). Closing an AI tab tells these apart: a hung
 // page is not "holding text the user typed".
 // '' (nothing holds it), a reason from tabSleep.pageBusyScript ('input' | 'upload' | 'media' | 'streaming' | 'busy' | 'changing'), or 'unknown'
-async function pageHold(wc) {
+async function pageHold(wc, sampleMs = 1200) {
   try {
     const answer = await Promise.race([
-      wc.executeJavaScriptInIsolatedWorld(PAGE_TEXT_WORLD, [{ code: tabSleep.pageBusyScript(1200) }]),
+      wc.executeJavaScriptInIsolatedWorld(PAGE_TEXT_WORLD, [{ code: tabSleep.pageBusyScript(sampleMs) }]),
       new Promise((resolve) => setTimeout(() => resolve(NO_ANSWER), 5000)),
     ]);
     if (answer === NO_ANSWER) return 'unknown';
@@ -3859,8 +3859,8 @@ async function pageHold(wc) {
     return 'unknown';
   }
 }
-async function unsavedInputState(wc) {
-  const hold = await pageHold(wc);
+async function unsavedInputState(wc, sampleMs = 1200) {
+  const hold = await pageHold(wc, sampleMs);
   return hold === 'unknown' ? 'unknown' : hold ? 'yes' : 'no';
 }
 // Does the page listen for "beforeunload" (it asks "Leave site?")? Read from the page's own event listeners over the debugger (the session
@@ -9931,7 +9931,11 @@ const agentSaveState = async (id) => {
     return answer === 'saving' || answer === 'saved' ? answer : 'unknown';
   } catch { return 'unknown'; }
 };
-const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents) : Promise.resolve('no'); }; // [close guard] 'no' | 'yes' | 'unknown'
+// [close guard] 'no' | 'yes' | 'unknown'. [load events] The AI's close_tab samples "is the page's text still growing" (a reply streaming in with no
+// Stop button or busy mark, which are seen at once) for AI_CLOSE_SAMPLE_MS, not the 1.2 s a tab going to sleep gets: a stream adds text
+// every few tens of ms, and the AI's close waited 1.2 s on every tab.
+const AI_CLOSE_SAMPLE_MS = 400;
+const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents, AI_CLOSE_SAMPLE_MS) : Promise.resolve('no'); };
 const agentHasUnsavedInput = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? hasUnsavedInput(t.view.webContents) : false; };
 // How Claude is reached, so an expired sign-in isn't reported as a bad API key.
 const anthropicAuth = () => (anthropicKeyOn() ? (storedApiKey() ? 'key' : 'env') : cliAuth.profileState().signedIn ? 'cli' : null);

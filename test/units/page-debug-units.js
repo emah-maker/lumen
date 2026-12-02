@@ -318,7 +318,7 @@ const req = (id, over = {}) => ({ id, method: 'GET', url: 'https://api.test/v1/i
     page.text.add('Welcome');
     { let r; try { r = await waitFor({ text: 'Welcome' }); } catch (e) { r = 'ERR ' + e.message; } check('wait_for: text alone is as before', r === 'Found “Welcome” on the page.', r); }
     check('wait_for: text timeout still says it did not appear, now with the state', /^“Nope” did not appear within the timeout\. \(Timed out after 1s; still pending: text "Nope" not found/.test((await refused(() => waitFor({ text: 'Nope' }))) || ''));
-    check('wait_for: nothing to wait for is an error in the handler itself', /needs text, url, gone or network_idle/.test(await refused(() => waitFor({})) || ''));
+    check('wait_for: nothing to wait for is an error in the handler itself', /needs text, url, gone, network_idle/.test(await refused(() => waitFor({})) || ''));
     // (a model's wait_for that names no condition waits for the network to go quiet instead of failing the call: models sent {} and
     // {"seconds": 5}; and download is one of the conditions, as the tool's description says: {"download": true} was refused)
     { const bare = { seconds: 1 }; check('wait_for: a call naming no condition waits for the network to go quiet', validateInput('wait_for', bare) === null && bare.network_idle === true, JSON.stringify(bare)); }

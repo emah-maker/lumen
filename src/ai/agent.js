@@ -301,7 +301,7 @@ const TOOLS = [
   },
   {
     name: 'wait_for',
-    description: 'Wait (1-30 s) until all hold: text, url (part or * glob), gone (text/selector), network_idle, download (path).',
+    description: 'Wait 1-30 s for all given (url: part or * glob; gone: text/CSS; loaded: page load).', // ([load events] the conditions are the properties; the old list of them paid for `loaded`)
     input_schema: {
       type: 'object',
       properties: {
@@ -309,6 +309,7 @@ const TOOLS = [
         url: { type: 'string' },
         gone: { type: 'string' },
         network_idle: { type: 'boolean' },
+        loaded: { type: 'boolean' },
         download: { type: 'boolean' },
         seconds: { type: 'number' },
       },
@@ -1254,7 +1255,7 @@ const DROP_CHUNK = 3 * 1024 * 1024;
 
 // Eager input streaming skips server-side validation, so check inputs against the schema here.
 // Inputs where at least one of the listed fields must be present (kept out of the JSON schema).
-const ONE_OF = { annotate: [['marks', 'clear']], click: [['element_id', 'text']], wait_for: [['text', 'url', 'gone', 'network_idle', 'download']], drag: [['from_id', 'from_x'], ['to_id', 'to_x']] };
+const ONE_OF = { annotate: [['marks', 'clear']], click: [['element_id', 'text']], wait_for: [['text', 'url', 'gone', 'network_idle', 'loaded', 'download']], drag: [['from_id', 'from_x'], ['to_id', 'to_x']] };
 // Tools that change a page; the first use per site per chat needs the user's OK.
 // (handle_dialog: accepting a page's confirm is part of the interaction the user allowed on that site, so it asks like a click does.)
 const ACTING_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'run_script', 'hover', 'close_tab', 'upload_file', 'handle_dialog', 'document', ...snapshot.ACTING]);
@@ -1389,7 +1390,7 @@ function coerceCommonSlips(name, input, schema) {
     if (!schema.properties?.[key] && list?.type === 'array' && !(`${key}s` in input) && input[key] != null && input[key] !== '') { input[`${key}s`] = Array.isArray(input[key]) ? input[key] : [input[key]]; delete input[key]; }
   }
   // (a wait_for that names no condition (models sent {} and {"seconds": 5}): until the page's network is quiet)
-  if (name === 'wait_for' && !['text', 'url', 'gone', 'network_idle', 'download'].some((k) => k in input)) input.network_idle = true;
+  if (name === 'wait_for' && !['text', 'url', 'gone', 'network_idle', 'loaded', 'download'].some((k) => k in input)) input.network_idle = true;
   const stepKinds = schema.properties?.steps?.items?.properties?.do?.enum;
   if (name === 'batch' && Array.isArray(input.steps) && stepKinds) {
     const kindOf = (k) => ((k === 'select' || k === 'pick') && !stepKinds.includes(k) ? 'type' : k); // (a select or pick step is a type step: a dropdown's option, as with type_text)
@@ -1587,7 +1588,23 @@ async function quietWait(wc, quietMs = 100, capMs = 300, extendMs = 100) {
 // fixed 550 ms. (A tab behind another one has its timers throttled, so there it can take ~1 s.)
 // since + fetching: the time the action began and fetching(since), true when a request the page started since then is in flight (or that
 // can't be told): with both, a page that did not change at all is done at STILL_MS instead of a full quiet spell.
-async function settleAfterAction(wc, timeoutMs = 8000, { since = 0, fetching = null } = {}) {
+// inFlight(from, to) (optional, with since): the requests the page started between from and to that are still out. [load events] A
+// click that fetched what it shows (a "Load more", an app's next route) is waited for until those come back, at most FETCH_WAIT_MS, then
+// the page is given one more quiet spell to draw them: the result carries the new content, so no wait_for and no model turn is spent
+// on it. A request that started after the page first went quiet (a poll, a beacon) is not the click's and is not waited for.
+const FETCH_WAIT_MS = 3000;
+// [load events] In the page (Claude's isolated world, same DOM): resolves 1 at the page's next DOM change (not Lumen's own marks), 0 after ms.
+const domChangeScript = (ms) => `new Promise((resolve) => {
+  let o = null;
+  const ours = (n) => Boolean(n && n.nodeType === 1 && (n.id === '__lumen-agent-cursors' || n.hasAttribute('data-lumen-ui')));
+  const t = setTimeout(() => { o?.disconnect(); resolve(0); }, ${Math.max(0, Math.round(ms))});
+  try {
+    o = new MutationObserver((records) => { if (records.every((r) => ours(r.target))) return; clearTimeout(t); o.disconnect(); resolve(1); });
+    o.observe(document.documentElement || document, { subtree: true, childList: true, attributes: true, characterData: true });
+  } catch { /* no document yet: the timer ends it */ }
+})`;
+const NEW_TAB_WAIT_MS = 8000; // [load events] how long an action waits for a tab it opened to show its page (Agent.newTabReady)
+async function settleAfterAction(wc, timeoutMs = 8000, { since = 0, fetching = null, inFlight = null } = {}) {
   if (wc.isDestroyed()) throw new Error(TAB_CLOSED);
   let onStart = null;
   const started = new Promise((resolve) => {
@@ -1608,6 +1625,20 @@ async function settleAfterAction(wc, timeoutMs = 8000, { since = 0, fetching = n
     // Unchanged so far, but a request is out: its answer may still change the page, so the usual quiet spell is waited for.
     if (first === 'still' && !wc.isDestroyed() && !wc.isLoading() && (() => { try { return fetching(since) !== false; } catch { return true; } })()) first = await quiet(DOM_QUIET);
     if (first === 'navigation' || (!wc.isDestroyed() && wc.isLoading())) return await waitForLoad(wc, timeoutMs);
+    if (since && inFlight && first !== 'still' && !wc.isDestroyed()) {
+      const windowEnd = Date.now();
+      const out = () => { try { return inFlight(since, windowEnd); } catch { return 0; } };
+      if (out() > 0) {
+        const until = windowEnd + FETCH_WAIT_MS;
+        let next = 'quiet';
+        while (out() > 0 && Date.now() < until && !wc.isDestroyed()) {
+          next = await Promise.race([started, sleep(25).then(() => 'quiet')]);
+          if (next === 'navigation') break;
+        }
+        if (next === 'navigation' || (!wc.isDestroyed() && wc.isLoading())) return await waitForLoad(wc, timeoutMs);
+        if (!wc.isDestroyed()) await quiet(DOM_QUIET); // (what came back is drawn)
+      }
+    }
   } finally {
     if (!wc.isDestroyed() && typeof wc.removeListener === 'function') wc.removeListener('did-start-navigation', onStart);
   }
@@ -1634,6 +1665,78 @@ const twinNote = (found, label) => (!found?.twins ? '' : ` (${found.twins + 1} f
 // What one run is, across its calls: a sidebar or engine run's chat, an outside agent's session (each of its calls has a scope of its own).
 const runKey = (scope, agent) => scope?.chat || scope?.heldOwner || scope || agent;
 const actEnded = new WeakMap(); // run (runKey) -> when its last acting call ended: resolveTarget waits for a late target only right after one
+// ---- [load events] ai/load-events.js: a load that finishes in a tab the run acted on or opened is told to the AI (its next tool result,
+// wait_for {loaded:true}, wait, and an MCP notifications/message for an outside agent), so it never sleeps or polls to find out.
+// (Loaded on first use: agent.js is on the startup path.)
+let loadEventsLib = null;
+const loadEvents = () => (loadEventsLib ||= require('./load-events'));
+const loadWatches = new WeakMap(); // run (runKey) -> LoadWatch
+const ROUTE_QUIET_CAP_MS = 3000; // a route change is told once the tab's network is quiet, or after this
+function loadWatchOf(key) {
+  if (!key || typeof key !== 'object') return null;
+  let watch = loadWatches.get(key);
+  if (!watch) {
+    watch = new (loadEvents().LoadWatch)();
+    // An outside agent's MCP session (mcp.js createSession gives it notify): each kept event is also pushed as notifications/message,
+    // for clients that show or act on server messages; the next tool result still carries it, for those that don't.
+    if (typeof key.notify === 'function') watch.onKept = (e) => { try { key.notify('notifications/message', { level: 'info', logger: 'lumen.load', data: loadEvents().lineOf(e) }); } catch { /* the client went */ } };
+    loadWatches.set(key, watch);
+  }
+  return watch;
+}
+// One set of listeners per tab, shared by every run that watches it (hookLoads).
+const loadHooks = new WeakMap(); // webContents -> { watches: Set<LoadWatch>, opened: boolean }
+function hookLoads(tab, watch, { opened = false } = {}) {
+  const wc = tab?.webContents;
+  if (!wc || !watch || (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) || typeof wc.on !== 'function' || typeof wc.once !== 'function') return;
+  watch.watch(tab.id);
+  let hook = loadHooks.get(wc);
+  if (hook) { hook.watches.add(watch); if (opened) hook.opened = true; return; }
+  hook = { watches: new Set([watch]), opened, last: (() => { try { return wc.getURL(); } catch { return ''; } })() };
+  loadHooks.set(wc, hook);
+  const lib = loadEvents();
+  const emit = (event) => {
+    for (const w of [...hook.watches]) {
+      if (!w.watching(tab.id)) { hook.watches.delete(w); continue; }
+      if (w.record({ tabId: tab.id, ...event })) w.onKept?.({ tabId: tab.id, ...event });
+    }
+  };
+  const info = () => { let url = ''; let title = ''; try { url = wc.getURL(); title = wc.getTitle(); } catch { /* going away */ } return { url: agentUrl(url) || url, title, raw: url }; };
+  let routeTimer = null;
+  // did-finish-load: the main frame's document finished loading (once for a redirect chain, once for a reload). The address it had before
+  // (hook.last) tells a reload from a new page.
+  wc.on('did-finish-load', () => {
+    clearTimeout(routeTimer);
+    const now = info();
+    const kind = lib.kindOf({ prevUrl: hook.last, url: now.raw, opened: hook.opened });
+    hook.opened = false;
+    hook.last = now.raw;
+    emit({ kind, url: now.url, title: now.title });
+  });
+  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    if (isMainFrame === false || !lib.realFailure(code)) return;
+    hook.opened = false;
+    emit({ kind: 'failed', url: agentUrl(url) || url, error: desc || String(code) });
+  });
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const was = hook.last;
+    hook.last = url;
+    if (!lib.isRoute(was, url) || wc.isLoading?.()) return;
+    // A route change: told once the app has fetched what the new route shows (the tab's request tracker quiet), at most ROUTE_QUIET_CAP_MS.
+    clearTimeout(routeTimer);
+    const until = Date.now() + ROUTE_QUIET_CAP_MS;
+    const check = () => {
+      if (wc.isDestroyed()) return;
+      const tracker = pageDebugShared.captureOf(wc)?.tracker;
+      if (tracker && !tracker.idle(Date.now()) && Date.now() < until) { routeTimer = setTimeout(check, 50); return; }
+      const now = info();
+      emit({ kind: 'route', url: now.url, title: now.title });
+    };
+    routeTimer = setTimeout(check, 50);
+  });
+  wc.once('destroyed', () => { clearTimeout(routeTimer); for (const w of hook.watches) w.unwatch(tab.id); });
+}
 // The text of a sidebar chat's last user message (the run's messages), or ''.
 const lastUserText = (run) => { try { const msgs = Array.isArray(run?.chat) ? run.chat : Array.isArray(run) ? run : null; const m = msgs && [...msgs].reverse().find((x) => x && x.role === 'user'); const c = m?.content; return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : ''; } catch { return ''; } };
 const lastClicks = new WeakMap(); // [browser control] a tab -> the last click in it ({ id, label }): handle_dialog's report
@@ -5897,7 +6000,7 @@ ${prompt}` : prompt), historyImages: [] };
     ]);
     if (Array.isArray(problems) && problems.length) bits.push(`The page shows problems: ${problems.map((p) => (p.label ? `${quote(p.label)}: ${quote(p.message || 'invalid')}` : quote(p.message))).join('; ')}. Fix them and submit again.`);
     if (captcha) bits.push(captchaText(captcha));
-    const opened = this.openedTabs(tabsBefore);
+    const opened = await this.openedTabs(tabsBefore);
     if (opened) bits.push(opened);
     return bits.length ? `\n${bits.join('\n')}` : '';
   }
@@ -5981,11 +6084,26 @@ ${prompt}` : prompt), historyImages: [] };
 
   // [browser control] Tabs the page opened during an action (a target=_blank link, window.open): '' or a line naming them.
   tabIds() { try { return new Set(this.browser.listTabs().map((t) => t.id)); } catch { return null; } }
-  openedTabs(before) {
+  // [load events] A tab the AI's action opened is waited for until it shows its page (load-wait.js "interactive": parsed and showing text,
+  // else its load event), at most NEW_TAB_WAIT_MS: the result says it loaded, with its title, so the next call can read it at once instead
+  // of a wait_for. One still loading then is told when it is ready, with the next tool result (executeGuarded).
+  async newTabReady(id) {
+    const tab = this.browser.tabById?.(id);
+    const wc = tab?.webContents;
+    if (!wc || wc.isDestroyed()) return null;
+    if (wc.isLoading() || !wc.getURL() || wc.getURL() === 'about:blank') await loadPage(wc, wc.getURL(), DEFAULT_WAIT, NEW_TAB_WAIT_MS, { started: true, netIdle: () => pageDebugShared.captureOf(wc)?.tracker?.idle(Date.now()) }).catch(() => {});
+    if (wc.isDestroyed()) return null;
+    const url = agentUrl(wc.getURL()) || wc.getURL();
+    const title = wc.getTitle();
+    return `${title && title !== wc.getURL() ? `${quote(title, 80)} ` : ''}${url || 'about:blank'}, ${wc.isLoading() ? 'still loading (you are told when it is ready)' : 'loaded'}`;
+  }
+
+  async openedTabs(before) {
     if (!before) return '';
     let fresh;
     try { fresh = this.browser.listTabs().filter((t) => !before.has(t.id)); } catch { return ''; }
     if (!fresh.length) return '';
+    if (fresh.length === 1) { const ready = await this.newTabReady(fresh[0].id).catch(() => null); if (ready) fresh[0] = { ...fresh[0], ready }; }
     // One new tab (a link with target=_blank, a popup): the task goes on in it, as a person's would; the tab it came from is where it goes
     // back to (switch_tab, or by itself when the popup closes: closedItself). Several: named, for the model to pick.
     const sc = taskScope.getStore();
@@ -5996,7 +6114,7 @@ ${prompt}` : prompt), historyImages: [] };
         if (!this.browser.switchTab?.(fresh[0].id, { show: false })) throw new Error('not switched');
         this.pinTab(fresh[0].id);
         if (sc && from != null && from !== fresh[0].id) sc.prevTabId = from;
-        return `The page opened a new tab ${fresh[0].id}: ${agentUrl(fresh[0].url) || fresh[0].url || 'loading'}. Now working in it${from != null ? ` (switch_tab ${from} goes back)` : ''}.`;
+        return `The page opened a new tab ${fresh[0].id}: ${fresh[0].ready || agentUrl(fresh[0].url) || fresh[0].url || 'loading'}. Now working in it${from != null ? ` (switch_tab ${from} goes back)` : ''}.`;
       } catch { /* not pinned: named instead */ }
     }
     return fresh.map((t) => `The page opened a new tab ${t.id}: ${agentUrl(t.url) || t.url || 'loading'}. To work in it: switch_tab ${t.id}.`).join('\n');
@@ -7303,8 +7421,13 @@ ${rendered.text}
       if (!Object.keys(idle.waitConditions({ ...input, download: undefined })).length) return got;
       return `${got}\n${await this.waitFor(wc, { ...input, download: undefined })}`;
     }
+    if (input.loaded === true) { // [load events] the next page load in the run's tabs, the moment it finishes
+      const got = await this.waitForLoaded(wc, input);
+      if (!Object.keys(idle.waitConditions(input)).length) return got;
+      return `${got}\n${await this.waitFor(wc, { ...input, loaded: undefined })}`;
+    }
     const c = idle.waitConditions(input);
-    if (!Object.keys(c).length) throw new Error('wait_for needs text, url, gone or network_idle:true.');
+    if (!Object.keys(c).length) throw new Error('wait_for needs text, url, gone, network_idle:true, loaded:true or download:true.');
     const cap = pageDebugShared.watch(wc);
     const seconds = Math.min(Math.max(input.seconds || 10, 1), 30);
     const deadline = Date.now() + seconds * 1000;
@@ -7337,7 +7460,13 @@ ${rendered.text}
         return `${idle.successText(c, { url: wc.getURL() })}${busy ? ' The page still shows a loading indicator, though: wait_for the text you expect to see (it may still be filling in).' : ''}`;
       }
       if (Date.now() >= deadline || this.signalAborted()) break;
-      await sleep(300);
+      // [load events] Checked again the moment the page changes (text, gone: a DOM change in the page wakes the wait) instead of every
+      // 300 ms; never more often than every 40 ms (a page that changes all the time), and still at least every 300 ms (an embedded frame's
+      // text, the address, the network: no DOM change in the page to wake on). A wait for the network or the address alone looks every 100 ms.
+      const turn = Date.now();
+      if (textProbe || goneText) await runScript(wc, domChangeScript(Math.min(300, Math.max(0, deadline - Date.now()))), 1500).catch(() => sleep(50));
+      else await sleep(100);
+      if (Date.now() - turn < 40) await sleep(40 - (Date.now() - turn));
     }
     if (this.signalAborted()) throw new Error('Stopped by the user.');
     const detail = idle.timeoutText(c, state, { seconds, url: wc.getURL(), tracker: cap?.tracker, loading: wc.isLoading() });
@@ -8148,7 +8277,12 @@ ${CLI_DESKTOP_RULE}`;
   // request tracker, page-debug.js; a fetch that came back before the check may still be drawn) and none is out. No tracker: it can't be
   // told, so the usual wait.
   settleCheck(wc, since) {
-    return { since, fetching: (from) => { const tracker = pageDebugShared.captureOf(wc)?.tracker; return !tracker || tracker.lastActivity >= from - 5 || tracker.pending(Date.now()).some((r) => r.at >= from - 5); } };
+    return {
+      since,
+      fetching: (from) => { const tracker = pageDebugShared.captureOf(wc)?.tracker; return !tracker || tracker.lastActivity >= from - 5 || tracker.pending(Date.now()).some((r) => r.at >= from - 5); },
+      // [load events] the page's own fetches the action started (not images or fonts: those never hold the result)
+      inFlight: (from, to) => { const tracker = pageDebugShared.captureOf(wc)?.tracker; return tracker ? tracker.pending(Date.now()).filter((r) => r.at >= from - 5 && r.at <= to && !['image', 'font', 'media'].includes(r.type)).length : 0; },
+    };
   }
 
   async landedHead(wc, urlBefore, input) {
@@ -8703,7 +8837,46 @@ ${CLI_DESKTOP_RULE}`;
 
   // [ai downloads] A download an action starts is waited for and reported with that action's result ("Downloaded: <name> (<size>) at <path>"),
   // and one that finished meanwhile (the user's own too) is mentioned once in the next result, so the model never searches the disk for it.
+  // [load events] Around every call of a run (not the steps a fill_form or batch runs inside it): an acting call watches its tab and the
+  // tabs it opens, and loads that finish while it acts there are its own result's to report; any load that finished in a watched tab
+  // since the run last heard (between calls, during a read) is added to this result as "Loaded: tab N “title” <url>", once.
   async executeGuarded(name, input) {
+    const watch = innerCall.getStore() ? null : loadWatchOf(runKey(taskScope.getStore(), this));
+    if (!watch) return this.executeGuardedDownloads(name, input);
+    const acting = ACTING_TOOL_NAMES.has(name) || name === 'batch';
+    let endAct = null;
+    let before = null;
+    let tab = null;
+    if (acting) {
+      try { tab = this.taskTab(); } catch { tab = null; }
+      if (tab) hookLoads(tab, watch);
+      const named = Number.isInteger(input?.tab_id) ? input.tab_id : null;
+      if (named !== null) try { const t = this.browser.tabById?.(named); if (t) hookLoads(t, watch); } catch { /* gone */ }
+      endAct = watch.begin([tab?.id, named]);
+      before = this.tabIds();
+    }
+    let result;
+    try {
+      result = await this.executeGuardedDownloads(name, input);
+    } finally {
+      if (endAct) {
+        try {
+          // The tab the run works in now (open_tab, switch_tab moved it) and any tab the call opened are watched from here on; one still
+          // loading is told when it is ready ("the new tab is ready").
+          const now = this.taskTab();
+          if (now && now.id !== tab?.id) hookLoads(now, watch, { opened: Boolean(before) && !before.has(now.id) && now.webContents?.isLoading?.() });
+          if (before) for (const t of this.browser.listTabs()) if (!before.has(t.id) && t.id !== now?.id) { const full = this.browser.tabById?.(t.id); if (full) hookLoads(full, watch, { opened: Boolean(full.webContents?.isLoading?.()) }); }
+        } catch { /* no tab */ }
+        endAct();
+      }
+    }
+    if (typeof result !== 'string' && !Array.isArray(result)) return result; // (a dialog result and the like: told with the next one)
+    const lines = watch.lines();
+    if (!lines.length) return result;
+    return typeof result === 'string' ? `${result}\n${lines.join('\n')}` : [...result, { type: 'text', text: lines.join('\n') }];
+  }
+
+  async executeGuardedDownloads(name, input) {
     const list = this.browser.downloadList?.();
     if (!Array.isArray(list)) return this.executeGuardedCore(name, input);
     const scope = taskScope.getStore();
@@ -8740,6 +8913,39 @@ ${CLI_DESKTOP_RULE}`;
     if (typeof result === 'string') return `${result}\n${lines.join('\n')}`;
     if (Array.isArray(result)) return [...result, { type: 'text', text: lines.join('\n') }];
     return result;
+  }
+
+  // [load events] The tab a webContents belongs to (for its id), or null.
+  tabOfContents(wc) {
+    try {
+      const own = this.taskTab();
+      if (own?.webContents === wc) return own;
+      return this.browser.tabByContents?.(wc) || this.browser.listTabs().map((t) => this.browser.tabById?.(t.id)).find((t) => t?.webContents === wc) || null;
+    } catch { return null; }
+  }
+
+  // [load events] The next load event of this run, from `wc`'s tab or a tab the run opened (one that finished since the run last heard is
+  // returned at once), or null after timeoutMs or on Stop. Event-driven: nothing is polled.
+  async nextLoad(wc, timeoutMs, { anyTab = true, signal: stop = null } = {}) {
+    const scope = taskScope.getStore();
+    const watch = loadWatchOf(runKey(scope, this));
+    const tab = this.tabOfContents(wc);
+    if (!watch || !tab) return null;
+    hookLoads(tab, watch);
+    const done = new AbortController();
+    const signal = AbortSignal.any([done.signal, ...(scope?.signal ? [scope.signal] : []), ...(stop ? [stop] : [])]);
+    try { return await watch.next({ tabId: anyTab ? null : tab.id, timeoutMs, signal }); } finally { done.abort(); }
+  }
+
+  // wait_for {loaded:true}: "Loaded: tab N “title” <url>" when the next load finishes; throws (with what the tab shows) when none does.
+  async waitForLoaded(wc, input) {
+    const seconds = Math.min(Math.max(input.seconds || 15, 1), 30);
+    const e = await this.nextLoad(wc, seconds * 1000);
+    if (e) return loadEvents().lineOf(e);
+    if (this.signalAborted()) throw new Error('Stopped by the user.');
+    if (wc.isDestroyed()) throw new Error(TAB_CLOSED);
+    const url = agentUrl(wc.getURL()) || wc.getURL();
+    throw new Error(`No page load finished within ${seconds} s. The tab shows ${quote(wc.getTitle() || url, 80)} (${url})${wc.isLoading() ? ', still loading' : ', already loaded'}. If you expect new content without a page load, wait_for its text.`);
   }
 
   // wait_for {download:true}: the download running now, else the newest finished one lately, else the next one to start (up to `seconds`).
@@ -9612,9 +9818,19 @@ ${same}
         try { wc = this.taskTab()?.webContents || null; } catch { /* no tab */ }
         const busyNow = async () => (wc && !wc.isDestroyed() ? Boolean((await runScript(wc, scripts.changeWatch, 1000).catch(() => null))?.busy) : false);
         const wasBusy = await busyNow();
-        while (Date.now() < until && !this.signalAborted()) {
-          await sleep(Math.min(250, until - Date.now()));
-          if (wasBusy && !(await busyNow())) return `The page finished loading after ${((Date.now() - started) / 1000).toFixed(1)} s (wait_for the text you need does this by itself next time).`;
+        // [load events] A page load in this tab that finishes during the wait (one already under way, or one the page starts) ends it too.
+        let loadedLine = '';
+        const stopLoad = new AbortController();
+        const loadWait = wc && !wc.isDestroyed() ? this.nextLoad(wc, until - Date.now(), { anyTab: false, signal: stopLoad.signal }).then((e) => { if (e) loadedLine = loadEvents().lineOf(e); }) : null;
+        const tick = () => (loadWait ? Promise.race([sleep(Math.min(250, until - Date.now())), loadWait]) : sleep(Math.min(250, until - Date.now())));
+        try {
+          while (Date.now() < until && !this.signalAborted()) {
+            await tick();
+            if (loadedLine) return `The page finished loading after ${((Date.now() - started) / 1000).toFixed(1)} s. ${loadedLine}`;
+            if (wasBusy && !(await busyNow())) return `The page finished loading after ${((Date.now() - started) / 1000).toFixed(1)} s (wait_for the text you need does this by itself next time).`;
+          }
+        } finally {
+          stopLoad.abort(); // (a waiter left behind would swallow the next load, which the next result should tell)
         }
         return wasBusy ? 'Done waiting; the page still shows it is loading.' : 'Done waiting.';
       }
