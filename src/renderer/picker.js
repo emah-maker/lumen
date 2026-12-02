@@ -422,8 +422,10 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     menu.classList.toggle('up', up);
     // An ancestor with a backdrop-filter or a transform becomes the containing block of a fixed menu that is not in the top layer (a
     // page without popovers): its offsets then count from that box, not the window. Measure where the menu really landed and move it back.
+    // (Not needed in the top layer, where the window is always the containing block; measured there, the opening animation's scale
+    // and offset would read as a wrong position and move the menu a few px.)
+    if (menu.hidden || menu.matches(':popover-open')) return;
     const at = menu.getBoundingClientRect();
-    if (!at.width) return; // (not shown yet: nothing to measure)
     const dx = at.left - wantLeft;
     if (Math.abs(dx) > 0.5) menu.style.left = `${wantLeft - dx}px`;
     if (up) {

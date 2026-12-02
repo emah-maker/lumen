@@ -2828,6 +2828,24 @@ async function swapHelperRuns() {
   check('picker search: a version ends where its number does', !hit('2.5', f('Qwen3 235B A22B Instruct 2507', 'qwen/qwen3-235b-a22b-2507')) && !hit('2.5', f('Model 256K', 'x/model-256k')) && hit('2.5', f('Gemini 2.5 Pro', 'gemini-2.5-pro')) && !hit('4.1', f('GPT-4.15', 'gpt-4.15')), '');
   check('picker search: a group ranks first only when named outright', PM.score(f('MiniMax M2', 'minimax/m2', 'MiniMax'), 'mini') < PM.score(f('GPT-4o mini', 'openai/gpt-4o-mini', 'OpenAI'), 'mini'), '');
   check('picker search: the note line is searched too (free models)', PM.score({ name: 'DeepSeek R1', id: 'deepseek/r1:free', group: 'DeepSeek', badges: 'free', detail: '64K context · Free' }, 'free') > 0, '');
+  // [picker fit] Where the menu goes (picker-match.js place()): inside the sidebar and the window, its height capped to the room it has.
+  const btn = (left, top, h = 26) => ({ left, top, bottom: top + h });
+  const sidebar = { left: 508, right: 868, top: 82, bottom: 508 }; // a 150% 1280x720 screen: the window is 868x508, the sidebar starts under the toolbar
+  const fits = (p, b, vw, vh) => { const top = p.up ? vh - p.bottom - p.maxHeight : p.top; return top >= b.top + 8 - 0.5 && top + p.maxHeight <= b.bottom - 8 + 0.5 && p.left >= Math.max(0, b.left) + 8 - 0.5 && p.left + p.width <= Math.min(vw, b.right) - 8 + 0.5; };
+  const short = PM.place({ anchor: btn(560, 457), box: sidebar, vw: 868, vh: 508 });
+  check('picker fit: a short window opens the menu upward, inside the sidebar (never onto the toolbar), and shorter than 460', short.up && fits(short, sidebar, 868, 508) && short.maxHeight < 460 && short.maxHeight >= 300, JSON.stringify(short));
+  const tall = PM.place({ anchor: btn(560, 1000), box: { ...sidebar, bottom: 1060 }, vw: 868, vh: 1060 });
+  check('picker fit: with room, the menu is its full 460 px', tall.up && tall.maxHeight === 460 && fits(tall, { ...sidebar, bottom: 1060 }, 868, 1060), JSON.stringify(tall));
+  const down = PM.place({ anchor: btn(40, 120), box: { left: 0, right: 900, top: 0, bottom: 600 }, vw: 900, vh: 600 });
+  check('picker fit: a button near the top opens it downward, capped to the room below', !down.up && down.top === 152 && down.maxHeight === Math.min(460, 600 - 8 - 152) && fits(down, { left: 0, right: 900, top: 0, bottom: 600 }, 900, 600), JSON.stringify(down));
+  const right = PM.place({ anchor: btn(850, 457), box: sidebar, vw: 868, vh: 508, wide: true });
+  check('picker fit: a button at the right edge keeps the menu on screen and inside the sidebar', fits(right, sidebar, 868, 508) && right.width === 344, JSON.stringify(right));
+  const tiny = PM.place({ anchor: btn(10, 60), box: { left: 0, right: 400, top: 40, bottom: 120 }, vw: 400, vh: 500 });
+  check('picker fit: too little room in its box (under 120 px): the window is used, still inside it', tiny.maxHeight >= 120 && fits(tiny, { left: 0, right: 400, top: 0, bottom: 500 }, 400, 500), JSON.stringify(tiny));
+  const narrow = PM.place({ anchor: btn(5, 300), box: { left: 0, right: 200, top: 0, bottom: 500 }, vw: 200, vh: 500 });
+  check('picker fit: a window narrower than the menu: it shrinks to the window, 8 px in from each side', narrow.width === 184 && narrow.left === 8, JSON.stringify(narrow));
+  const none = PM.place({ anchor: btn(5, 4, 492), box: { left: 0, right: 400, top: 0, bottom: 500 }, vw: 400, vh: 500 });
+  check('picker fit: no room at all never gives a negative height', none.maxHeight >= 0 && none.width >= 0, JSON.stringify(none));
   check('picker search: no mid-word matches', !hit('mini', f('Gemini 2.5 Pro', 'gemini-2.5-pro')) && !hit('5', f('Gemini Pro', 'gemini-pro-15x')) && hit('mini', f('GPT-5.6 mini', 'gpt-5.6-mini')), '');
   check('picker search: a provider name puts its group first', PM.score(f('Opus 5.5', 'claude-opus-5-5', 'Claude'), 'claude') > PM.score(f('Claude Sonnet 5', 'anthropic/claude-sonnet-5', 'OpenRouter'), 'claude'), '');
   const MN = require('../../src/features/model-names');

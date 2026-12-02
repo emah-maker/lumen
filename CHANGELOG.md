@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The model picker works on small screens.** On a short window (a 1280x720 or 1366x768 screen at 125 to 175% display scale) the model menu opened upward past the sidebar, under the sidebar's header and onto the tab strip and toolbar, where clicks drag the window and the system's window buttons cover it: it showed but nothing in it could be picked. It now stays inside the sidebar (or the window, for the chat page and Settings), opens on whichever side has room, is only as tall as that room and scrolls inside, and draws above every other layer. Mouse and keyboard picks both work.
+
 ## 0.5.124 (2026-12-01)
 
 - **A click that loads nothing no longer waits past its 100 ms download check.** After a click, the AI looks for a file the page made itself for 100 ms from the click, in 50 ms steps. The last step always waited a full 50 ms, even with only a few milliseconds left, so the check could run 60 ms over. It now waits only what is left. Test: `test/units/ai-downloads-units.js`.

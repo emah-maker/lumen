@@ -6,6 +6,7 @@
 //   - the menu lies inside the window (and inside the sidebar for the sidebar's picker), its height capped to the room it has
 //   - every model row, scrolled to in the list, lies inside the window and the list, and is the topmost element at its centre
 //   - a real mouse click on a row picks that model; the keyboard (Down, Enter) picks one too
+/* global enterFull, exitFull -- renderer/app.js globals (the full-page chat), called inside ui.evaluate() */
 require('../helpers/_app-reaper');
 const { _electron: electron } = require('playwright-core');
 const path = require('path'); const fs = require('fs'); const os = require('os');
@@ -31,6 +32,8 @@ const MEASURE = (inSidebar) => `(async () => {
   if (!inside(mr, win)) out.bad.push('menu outside the window');
   if (${inSidebar} && sb && !inside(mr, sb)) out.bad.push('menu outside the sidebar ' + JSON.stringify(R(sb)));
   if (mr.height < 120) out.bad.push('menu too short to use: ' + Math.round(mr.height));
+  const br = m.parentElement.querySelector('.picker-button').getBoundingClientRect();
+  if (mr.bottom > br.top + 0.5 && mr.top < br.bottom - 0.5 && mr.right > br.left + 0.5 && mr.left < br.right - 0.5) out.bad.push('menu covers its own button ' + JSON.stringify(R(br)));
   const search = m.querySelector('.picker-search');
   if (search && !search.hidden) { const s = search.getBoundingClientRect(); const e = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2); if (e !== search) out.bad.push('search field covered by ' + (e && (e.id || e.className))); }
   const list = m.querySelector('.picker-list');
@@ -71,6 +74,13 @@ const TARGET = `(async () => {
   return { x: q.left + q.width / 2, y: q.top + Math.min(q.height / 2, 14), value: pick.value, name: pick.name, before: select.value };
 })()`;
 
+// In the page: wait until the picker's button stops moving (a page still laying out moves it after the menu has opened).
+const SETTLE = `(async () => {
+  const pos = () => { const b = [...document.querySelectorAll('.picker-button')].find((x) => x.offsetParent); const r = b && b.getBoundingClientRect(); return r ? Math.round(r.left) + ',' + Math.round(r.top) : ''; };
+  let last = pos(); let same = 0;
+  for (let i = 0; i < 60 && same < 3; i++) { await new Promise((r) => setTimeout(r, 100)); const now = pos(); same = now === last ? same + 1 : 0; last = now; }
+})()`;
+
 async function runScale(scale) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-pickerfit-'));
   const noCli = path.join(os.tmpdir(), 'lumen-pickerfit-no-such-cli');
@@ -108,6 +118,7 @@ async function runScale(scale) {
 
     // One case: open the menu, measure it, click a row, then pick one by keyboard. open/close: code run in the page.
     async function trial(label, at, { open, close, value, inSidebar }) {
+      await run(at, SETTLE);
       await run(at, open);
       const g = await run(at, MEASURE(inSidebar));
       check(`${label}: the menu opens`, g && !g.error, JSON.stringify(g));

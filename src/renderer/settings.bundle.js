@@ -1264,8 +1264,10 @@ menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
 
 
+
+
+if (menu.hidden || menu.matches(':popover-open')) return;
 const at = menu.getBoundingClientRect();
-if (!at.width) return;
 const dx = at.left - wantLeft;
 if (Math.abs(dx) > 0.5) menu.style.left = `${wantLeft - dx}px`;
 if (up) {
