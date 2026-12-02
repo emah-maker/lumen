@@ -113,12 +113,44 @@
     mark.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5c.3 0 .5.2.6.5l.9 2.9c.2.7.8 1.3 1.5 1.5l2.9.9c.3.1.5.3.5.6s-.2.5-.5.6l-2.9.9c-.7.2-1.3.8-1.5 1.5l-.9 2.9c-.1.3-.3.5-.6.5s-.5-.2-.6-.5l-.9-2.9c-.2-.7-.8-1.3-1.5-1.5L2.1 8.6c-.3-.1-.5-.3-.5-.6s.2-.5.5-.6L5 6.5c.7-.2 1.3-.8 1.5-1.5L7.4 2c.1-.3.3-.5.6-.5z"/></svg>';
     head.append(mark, Object.assign(el('h3', 'offer-title', tr('offers.title')), { id: 'offer-title' }));
     card.append(head);
+    // [offers fit] On a short window (under 700 px: a small laptop at 125 to 175%) the floating composer covers most of the chat, and the
+    // open card (about 700 px) would come in under it, pushing the chat down by its full height. There it arrives folded, its heading and
+    // Show; Show unfolds it in place. A window that grows or shrinks folds or unfolds it until the user has chosen.
+    const body = el('div', 'offer-body');
+    body.id = 'offer-body';
+    const toggleBtn = button('', 'link-btn offer-toggle', () => { chose = true; fold(!folded); if (!folded) reveal(); });
+    toggleBtn.setAttribute('aria-controls', body.id);
+    head.append(toggleBtn);
+    const short = window.matchMedia('(max-height: 699.98px)');
+    let folded = false;
+    let chose = false;
+    let seenOnce = null; // (set below, once the card is placed)
+    const fold = (on) => {
+      folded = on;
+      body.hidden = on;
+      card.classList.toggle('folded', on);
+      toggleBtn.hidden = !on && !chose && !short.matches; // (a tall window's card is as it always was: open, no Show)
+      toggleBtn.textContent = on ? tr('offers.show', { n: list.items.length }) : tr('offers.hide');
+      toggleBtn.setAttribute('aria-expanded', String(!on));
+      if (!on) seenOnce?.();
+    };
+    // Unfolded: scrolled so its lines start above the composer, its top kept in view.
+    const reveal = () => {
+      const box = card.closest('.messages');
+      const composer = document.getElementById('composer');
+      if (!box || !composer) return;
+      const first = body.querySelector('.offer-row') || body;
+      const over = first.getBoundingClientRect().bottom - composer.getBoundingClientRect().top + 12;
+      const room = card.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+      if (over > 0) box.scrollTop += Math.min(over, Math.max(0, room));
+    };
+    short.addEventListener('change', () => { if (card && !chose) fold(short.matches); });
     const releases = [...new Set(list.items.map((i) => i.since))];
     for (const since of releases) {
-      card.append(el('h4', 'offer-release', tr('offers.release', { version: since })));
+      body.append(el('h4', 'offer-release', tr('offers.release', { version: since })));
       const ul = el('ul', 'offer-list');
       for (const item of list.items.filter((i) => i.since === since)) ul.append(row(item));
-      card.append(ul);
+      body.append(ul);
     }
     const foot = el('div', 'offer-foot');
     if (list.more > 0) foot.append(button(tr('offers.more', { n: list.more }), 'link-btn offer-more', () => openSettings(list.moreSection)));
@@ -131,13 +163,17 @@
     foot.append(
       button(tr('offers.notNow'), 'link-btn offer-later', () => dismiss()),
       button(tr('offers.never'), 'link-btn offer-never', () => dismiss('never')));
-    card.append(foot);
+    body.append(foot);
+    card.append(body);
     card.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); dismiss(); } }); // Esc = Not now
+    fold(short.matches); // (before it is first drawn: a short window never sees it open, then fold)
     (empty.querySelector('.chips') || empty).before(card);
-    // Counted as shown once it has really been on screen (the next launch doesn't show it again).
+    // Counted as shown once it has really been on screen, unfolded (the next launch doesn't show it again; a folded one comes back).
     const ids = list.items.map((i) => i.id);
-    const seenOnce = () => { if (card && card.offsetParent !== null && !document.hidden) { io.disconnect(); act('shown', ids); } };
-    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) seenOnce(); });
+    let counted = false;
+    let onScreen = false;
+    seenOnce = () => { if (!counted && onScreen && !folded && card && card.offsetParent !== null && !document.hidden) { counted = true; io.disconnect(); act('shown', ids); } };
+    const io = new IntersectionObserver((entries) => { onScreen = entries.some((e) => e.isIntersecting); seenOnce(); });
     io.observe(card);
   }
 

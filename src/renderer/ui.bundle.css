@@ -548,6 +548,8 @@ width:calc(var(--sidebar-width) - 1px);flex-shrink:0;
 .body{position:relative;}
 body.sidebar-moving:not(.chat-full) .sidebar{position:absolute;top:0;bottom:0;right:0;z-index:var(--z-float, 5);will-change:transform, opacity;}
 .sidebar > .messages{flex-shrink:1;min-height:0;}
+.sidebar::after{content:"";position:absolute;left:0;right:var(--scrollbar-thin);bottom:0;height:16px;z-index:var(--z-float);background:var(--bg);pointer-events:none;}
+body.chat-full .sidebar::after{left:50%;right:auto;width:calc(min(760px, 100%) - 2 * var(--scrollbar-thin));translate:-50% 0;}
 body.sidebar-hidden .sidebar.prewarm{visibility:visible;position:fixed;top:var(--chrome-h);bottom:0;right:0;width:var(--sidebar-width);}
 body.sidebar-hidden .sidebar{visibility:hidden;width:0;border-left-width:0;}
 .sidebar-resize{position:absolute;left:0;top:0;bottom:0;width:4px;z-index:var(--z-resize);cursor:col-resize;}
