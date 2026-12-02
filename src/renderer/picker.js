@@ -46,6 +46,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
   button.append(where, text, level, last);
   if (anchor) button.hidden = true;
   const menu = Object.assign(document.createElement('div'), { className: 'picker-menu', hidden: true });
+  if ('popover' in menu) menu.popover = 'manual'; // the top layer (see place()); it opens and closes only by this script
   const search = Object.assign(document.createElement('input'), { type: 'search', className: 'picker-search', autocomplete: 'off', spellcheck: false });
   search.setAttribute('role', 'combobox');
   search.setAttribute('aria-controls', `${uid}-list`);
@@ -408,25 +409,21 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     }
     return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
   }
+  // The menu is a popover in the page's top layer (picker.css): above the sidebar's header and any other layer, whatever stacking
+  // context the picker sits in (the composer's). Where it goes and how tall: picker-match.js place(), inside the clip box and the window.
   function place() {
     const b = (anchor || button).getBoundingClientRect();
-    const box = clipBox();
-    const left0 = Math.max(0, box.left) + 8;
-    const right0 = Math.min(window.innerWidth, box.right) - 8;
-    const width = Math.max(220, Math.min(wide ? 420 : 360, right0 - left0));
-    const below = window.innerHeight - b.bottom - 12;
-    const above = b.top - 12;
-    const up = below < 260 && above > below;
+    const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
     menu.style.width = `${width}px`;
-    const wantLeft = Math.max(left0, Math.min(b.left, right0 - width));
     menu.style.left = `${wantLeft}px`;
-    menu.style.maxHeight = `${Math.max(180, Math.min(460, up ? above : below))}px`;
-    menu.style.top = up ? '' : `${b.bottom + 6}px`;
-    menu.style.bottom = up ? `${window.innerHeight - b.top + 6}px` : '';
+    menu.style.maxHeight = `${maxHeight}px`;
+    menu.style.top = up ? '' : `${top}px`;
+    menu.style.bottom = up ? `${bottom}px` : '';
     menu.classList.toggle('up', up);
-    // An ancestor with a backdrop-filter or a transform (the composer, where the picker now sits) becomes the containing block of a
-    // fixed menu: its offsets then count from that box, not the window. Measure where the menu really landed and move it back.
+    // An ancestor with a backdrop-filter or a transform becomes the containing block of a fixed menu that is not in the top layer (a
+    // page without popovers): its offsets then count from that box, not the window. Measure where the menu really landed and move it back.
     const at = menu.getBoundingClientRect();
+    if (!at.width) return; // (not shown yet: nothing to measure)
     const dx = at.left - wantLeft;
     if (Math.abs(dx) > 0.5) menu.style.left = `${wantLeft - dx}px`;
     if (up) {
@@ -440,6 +437,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
   function close(refocus = true) {
     if (menu.hidden) return;
     menu.hidden = true;
+    if (menu.matches(':popover-open')) menu.hidePopover();
     button.setAttribute('aria-expanded', 'false');
     if (anchor) anchor.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
@@ -477,6 +475,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     search.setAttribute('aria-label', tr('picker.search', 'Search models'));
     place(); // (placed before it is shown: shown first, a wide menu at its unplaced spot widens the page and scrolls it sideways)
     menu.hidden = false;
+    if (menu.popover && !menu.matches(':popover-open')) menu.showPopover();
     button.setAttribute('aria-expanded', 'true');
     usageBars?.touch(); // the cached usage numbers, at most every few seconds; the list redraws if they changed
     place();

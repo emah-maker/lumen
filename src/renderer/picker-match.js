@@ -83,7 +83,28 @@
     return m[2] === 'k' ? [1000, 1024].some((k) => Math.abs(context - n * k) < k / 2) : [1e6, 1048576].some((k) => Math.abs(context - n * k) < k * 0.05);
   }
   const unitWord = (w) => /^\$\d*(\.\d*)?$|^\d+(\.\d+)?[km]$/i.test(w);
-  const api = { score, startsAt, wordStarts, unitMatches, unitWord, format: { money: moneyText, size: sizeText } };
+  // Where the picker's menu goes (renderer/picker.js): under the button, or above it when there's more room there, always inside `box`
+  // (the sidebar, or whatever clips the picker) and the window. Its height is capped to the room it has, so on a short window (a small
+  // Windows screen at 125 to 175%) it scrolls inside rather than running past the sidebar onto the tab strip and toolbar, where clicks
+  // drag the window and the system's window buttons cover it. Too little room in `box` (under 120 px): the whole window is used instead.
+  // anchor: the button's rect; box: { left, right, top, bottom }; vw, vh: the window. Returns { up, left, width, top, bottom, maxHeight }.
+  function place({ anchor: a, box, vw, vh, wide = false }, inWindow = false) {
+    const M = 8; const GAP = 6;
+    const b = inWindow ? { left: 0, right: vw, top: 0, bottom: vh } : box;
+    const top0 = Math.max(0, b.top) + M;
+    const bottom0 = Math.min(vh, b.bottom) - M;
+    const below = bottom0 - (a.bottom + GAP);
+    const above = a.top - GAP - top0;
+    const up = below < 260 && above > below;
+    const room = Math.max(0, up ? above : below);
+    if (room < 120 && !inWindow) return place({ anchor: a, box, vw, vh, wide }, true);
+    const left0 = Math.max(0, b.left) + M;
+    const right0 = Math.min(vw, b.right) - M;
+    const width = Math.max(0, Math.min(Math.max(220, right0 - left0), wide ? 420 : 360, vw - 2 * M));
+    const left = Math.max(M, Math.min(Math.max(left0, Math.min(a.left, right0 - width)), vw - M - width));
+    return { up, left, width, top: up ? null : a.bottom + GAP, bottom: up ? vh - (a.top - GAP) : null, maxHeight: Math.min(460, room) };
+  }
+  const api = { score, startsAt, wordStarts, unitMatches, unitWord, place, format: { money: moneyText, size: sizeText } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.pickerMatch = api; root.pickerFormat = api.format; }
 })(typeof window !== 'undefined' ? window : globalThis);
