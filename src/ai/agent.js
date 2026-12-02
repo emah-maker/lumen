@@ -8871,6 +8871,8 @@ ${CLI_DESKTOP_RULE}`;
       }
     }
     if (typeof result !== 'string' && !Array.isArray(result)) return result; // (a dialog result and the like: told with the next one)
+    // A JSON result stays JSON (list_tabs: a macro's tabs() and outside clients parse it): its loads wait for the next text result.
+    if (typeof result === 'string' && loadEvents().isJsonText(result)) return result;
     const lines = watch.lines();
     if (!lines.length) return result;
     return typeof result === 'string' ? `${result}\n${lines.join('\n')}` : [...result, { type: 'text', text: lines.join('\n') }];

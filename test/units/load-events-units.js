@@ -1,7 +1,7 @@
 // [load events] plain Node (no Electron): the per-run watch that tells the AI when something loads (src/ai/load-events.js), and the MCP
 // session's notifications/message push and logging/setLevel (src/automation/mcp.js createSession).
 require('../helpers/_tmp-cleanup');
-const { LoadWatch, lineOf, kindOf, isRoute, realFailure, MAX_LINES, WATCH_MS } = require('../../src/ai/load-events');
+const { LoadWatch, lineOf, kindOf, isRoute, realFailure, isJsonText, MAX_LINES, WATCH_MS } = require('../../src/ai/load-events');
 const { createSession } = require('../../src/automation/mcp');
 
 let failures = 0;
@@ -12,6 +12,7 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
   const now = () => clock;
 
   // ---- lines
+  check('a JSON result (list_tabs) is told apart from text, so no load line is added to it', isJsonText('[{"id":1,"url":"https://a.test"}]') && isJsonText('  {"ok":true}') && !isJsonText('Clicked the button.') && !isJsonText('[1,2] and more') && !isJsonText('{not json') && !isJsonText(''));
   check('a load names the tab, title and address', lineOf({ tabId: 4, kind: 'load', title: 'Results', url: 'https://a.test/r' }) === 'Loaded: tab 4 “Results” https://a.test/r.', lineOf({ tabId: 4, kind: 'load', title: 'Results', url: 'https://a.test/r' }));
   check('a reload, a route change and a new tab say which', /\(reloaded\)/.test(lineOf({ tabId: 1, kind: 'reload', url: 'u' })) && /app changed page/.test(lineOf({ tabId: 1, kind: 'route', url: 'u' })) && /new tab is ready/.test(lineOf({ tabId: 1, kind: 'tab', url: 'u' })));
   check('a failure says so, with the reason', lineOf({ tabId: 2, kind: 'failed', url: 'https://x.test', error: 'ERR_NAME_NOT_RESOLVED' }) === 'Load failed: tab 2 https://x.test (ERR_NAME_NOT_RESOLVED).');
