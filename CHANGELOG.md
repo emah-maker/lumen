@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.126 (2026-12-02)
+
 - **Error and certificate warning pages no longer turn into the new-tab page.** When a new-tab page was being refreshed (a new background, accent, layout or card) just as its tab left for a page, the refresh ran on the page that replaced it: an error page or a certificate warning had its address replaced by the new-tab page's, and the tab showed the new-tab page again with an empty address bar. The refresh now checks that it is still on the new-tab page, and a new tab filled in from the spare page no longer goes back to the new-tab page once it has left it. Test: `test/e2e/newtab-data-keeps-page.js`.
 - **Your tabs stay put while the AI opens lots of tabs.** The AI's tabs (each chat's folded **AI · <chat>** group, its **Kept from <chat>** results, and loose AI tabs with grouping off) now always sit after your own tabs. A tab you open while a chat works goes right after your other tabs instead of after the AI's groups, so your tabs and the AI's no longer interleave and your tabs keep their places however many tabs the AIs open. A tab you type in or asked the AI to open for you joins your tabs. With several chats at work, their labels are at most 120 px and shrink before your tabs do (three chats took 450 px and squeezed your tabs to half their width). Fixed: a chat's kept results jumped to the very start of the strip, before your tabs, when the rest of its tabs closed. Tests: `test/units/ai-tab-dock-units.js`, `test/e2e/ai-tabs-last.js`.
 
