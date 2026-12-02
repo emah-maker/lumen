@@ -153,6 +153,12 @@ const AMW = lazy(() => require('./features/apple-music-web')); // [widgets] the 
 
 const NEW_TAB_URL = pathToFileURL(path.join(__dirname, 'renderer', 'newtab.html')).href;
 const isNewTab = (url) => url.startsWith(NEW_TAB_URL);
+// The script that gives an open new-tab page its new data (`url`: newTabUrl()) by its hash, no reload. It checks in the page that it still is
+// the new-tab page: getURL() is the last page that committed, so a tab already on its way to a page still looked like one, and the script ran
+// on the page that replaced it. A page of Lumen's own (the error page, the certificate warning: file:// like the new-tab page) then had its
+// address replaced by the new-tab page's (test/e2e/spare-tab-keeps-page.js, security-ui.js). Resolves true when it ran, false when it did not.
+// (By its path's end, not the whole address: a file:// address in the page may differ from pathToFileURL's in a drive letter's case or encoding.)
+const newTabDataScript = (url) => `(() => { if (location.protocol !== 'file:' || !/\\/newtab\\.html$/i.test(location.pathname)) return false; history.replaceState(null, '', ${JSON.stringify(url)}); dispatchEvent(new HashChangeEvent('hashchange')); return true; })()`;
 const HISTORY_URL = pathToFileURL(path.join(__dirname, 'renderer', 'history.html')).href;
 const settingsPage = require('./settings/settings-backend'); // [settings] lumen://settings
 const permissionModes = require('./features/permission-mode'); // [bypass permissions] ask | auto | bypass
@@ -3314,8 +3320,11 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
   // A spare still loading finishes first (its page reads the data then).
   if (spare && !(spared.ready && wc.getURL() === url)) {
     tab.spareFilling = true;
-    const fill = () => wc.executeJavaScript(`history.replaceState(null, '', ${JSON.stringify(url)}); dispatchEvent(new HashChangeEvent('hashchange')); true`, true)
-      .catch(() => { if (!wc.isDestroyed()) wc.loadURL(url).catch(() => {}); });
+    // Only while the tab still shows the new-tab page (newTabDataScript checks in the page): one that went to a page meanwhile (an address
+    // typed at once, a page the AI loaded, its error page) keeps it, and the loadURL fallback never sends it back to the new-tab page.
+    const stillNewTab = () => !wc.isDestroyed() && String(wc.getURL()).split('#')[0] === NEW_TAB_URL;
+    const fill = () => (stillNewTab() ? wc.executeJavaScript(newTabDataScript(url), true) : Promise.resolve())
+      .catch(() => { if (stillNewTab()) wc.loadURL(url).catch(() => {}); });
     const loaded = spared.ready ? Promise.resolve() : new Promise((r) => { wc.once('did-finish-load', r); setTimeout(r, 1500); });
     const filled = loaded.then(() => (wc.isDestroyed() || wc.getURL() === url ? null : fill()));
     // (At most 100 ms past its load: an occluded or minimized window draws no frames, and the tab must not stay blank.)
@@ -11121,8 +11130,9 @@ function refreshNewTabs() {
   const open = allTabsEverywhere().filter((t) => alive(t) && isNewTab(t.view.webContents.getURL())); // every window's, not just the one in front
   if (!open.length) return;
   const url = newTabUrl();
-  for (const t of open) t.view.webContents.executeJavaScript(`history.replaceState(null, '', ${JSON.stringify(url)}); dispatchEvent(new HashChangeEvent('hashchange'))`).catch(() => {});
+  for (const t of open) t.view.webContents.executeJavaScript(newTabDataScript(url)).catch(() => {}); // (checks in the page that it still is the new-tab page)
 }
+if (TEST) global.__refreshNewTabs = () => refreshNewTabs(); // (test/e2e/spare-tab-keeps-page.js)
 // [widgets] What the AI status card is built from (features/aistatus-view.js shapes it): which providers have a key and which CLIs are
 // installed and signed in, the model in use, the models being left alone after a limit, the usage Lumen counted, the chats running, the
 // tabs the AI opened. Names, states and counts only: no key, token or address leaves this function.
