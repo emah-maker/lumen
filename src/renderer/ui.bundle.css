@@ -1125,6 +1125,10 @@ transition:background-color var(--t-fast) ease-out, transform var(--t-press) eas
 .group-label:not(.collapsed) .group-count{display:none;}
 .group-label.crowded{flex:none;min-width:36px;max-width:84px;padding:0 var(--sp-3);gap:var(--sp-2);font-size:12px;}
 .group-label.crowded .group-count{flex:none;}
+.group-label.ai{flex:0 6 auto;min-width:64px;max-width:120px;gap:var(--sp-2);}
+.group-label.ai .group-count{flex:none;}
+.group-label .group-prefix{display:none;}
+.group-label.ai::before{content:"";flex:none;width:9px;height:9px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0 6.2 3.8 10 5 6.2 6.2 5 10 3.8 6.2 0 5 3.8 3.8Z'/%3E%3C/svg%3E") center / contain no-repeat;}
 .group-label.dot{padding:0 var(--sp-3);}
 .group-label.dot .group-name{display:none;}
 .group-label.dot::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--group-color);}

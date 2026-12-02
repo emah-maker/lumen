@@ -116,7 +116,7 @@ const spotifyRedirectPort = () => require('./features/spotify-view').REDIRECT_PO
 // touches this; a session that only ever uses Claude Code, Grok, or another provider never loads it.
 let anthropicSdk_ = null;
 const anthropicSdk = () => (anthropicSdk_ ||= require('@anthropic-ai/sdk'));
-const { createTabGroups, siteName, pathWords, siteHint } = require('./browser/tab-groups');
+const { createTabGroups, dockLast, siteName, pathWords, siteHint } = require('./browser/tab-groups');
 const taskbarTasks = require('./features/taskbar-tasks'); // the taskbar's "Close tabs the AI opened" (Jump List task / Dock menu)
 const organizeAi = require('./features/organize-ai'); // Organize with AI: local first, the model refines
 const fileTabs = require('./features/file-tabs'); // tabs that show a file (a PDF, a deck, a file from disk): what Organize and the strip's icons know of them
@@ -3330,6 +3330,7 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
   if (openerId) tabGroups.joinOpener(tab, tabs.find((t) => t.id === openerId));
   else if (groupId) tabGroups.add(id, groupId);
   if (!groupId) joinAiGroup(tab); // [ai tabs] the folded "AI tabs" group (a tab given a group of its own, a research tab, keeps that one)
+  aiTabsLast(); // [ai tabs last] a tab the user opens goes before the AI's groups, one the AI opens after the user's tabs
 
   if (background) {
     // Adding or first loading the view may hand it the keyboard without an event we can see: look again as it settles.
@@ -4705,6 +4706,20 @@ function aiGroupsRename() {
 function leaveAiGroup(tab) {
   const group = tab?.groupId ? tabGroups.groups.get(tab.groupId) : null;
   if (group?.aiTabs) tabGroups.remove(tab.id, { byUser: true });
+  aiTabsLast(); // [ai tabs last] (a tab the user took over or asked for: with their tabs, before the AI's)
+}
+// [ai tabs last] However many tabs the AI opens, the user's own tabs keep their places at the start of the strip: the AI's tabs (each
+// chat's folded group, its "Kept from" group, loose ones with grouping off) sit after them, in the order they came, and a tab the user
+// opens goes before them (a new tab at the end used to land after the AI's groups, and the next chat's group after that). Run when a tab
+// opens, when one leaves an AI group and when a run's results are kept; never on a drag, so a tab the user places by hand stays there.
+// A tab the user asked for (forUser), took over (handOver), moved or pinned is theirs and stays with theirs; a split pair stays together.
+// Not in an agent's own window (nothing there is the user's).
+const aiDockTab = (x) => manners.isAiTab(x) && !manners.forUser(x) && !x.userMoved && !x.split;
+function aiTabsLast() {
+  if (curRec?.agent) return false;
+  const { list, moved } = dockLast(tabs, aiDockTab);
+  if (moved) tabs = list;
+  return moved;
 }
 // Research tabs and signed-in reads (below) are the AI's tabs too: with the setting on they join this one group instead of a purple
 // "AI: <site>" group each (a run that read one site fifteen times filled the strip with them: test/e2e/ai-tabs-hidden.js). Returns the
@@ -7696,6 +7711,7 @@ function aiTabsToKept(runId, chatId) {
       let group = [...tabGroups.groups.values()].find((g) => g.aiKept === chatId);
       for (const x of kept) { tabGroups.remove(x.id); if (group) tabGroups.add(x.id, group.id); }
       if (!group) { group = tabGroups.create(name, kept.map((x) => x.id), { color: 'gray' }); group.aiKept = chatId; group.collapsed = true; }
+      aiTabsLast(); // [ai tabs last] the results stay after the user's tabs
       sendTabs();
     });
   }
