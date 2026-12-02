@@ -127,4 +127,12 @@ function isRoute(prevUrl, url) {
 // Did a main-frame did-fail-load fail for real? -3 (ERR_ABORTED) is a load the page or the AI replaced or stopped.
 const realFailure = (code) => Number(code) !== -3 && Number(code) < 0;
 
-module.exports = { WATCH_MS, MAX_LINES, LoadWatch, lineOf, kindOf, isRoute, realFailure };
+// A tool result that is JSON (list_tabs, which a macro's tabs() and outside clients parse): agent.js adds no load lines to it, so it still
+// parses; they wait for the run's next text result.
+function isJsonText(s) {
+  const t = String(s || '').trimStart();
+  if (t[0] !== '[' && t[0] !== '{') return false;
+  try { JSON.parse(t); return true; } catch { return false; }
+}
+
+module.exports = { WATCH_MS, MAX_LINES, LoadWatch, lineOf, kindOf, isRoute, realFailure, isJsonText };

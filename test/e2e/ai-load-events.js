@@ -152,8 +152,12 @@ document.getElementById('later').onclick = () => { setTimeout(() => { location.h
     await run('navigate', { url: `${base}/` });
     await run('click', { text: 'Load later' });
     await new Promise((r) => setTimeout(r, 3200)); // (the model thinking: the load starts at 1.2 s and ends 1.5 s later)
+    // (list_tabs answers JSON, which a macro's tabs() parses: it stays JSON, and the load waits for the next text result)
     out = await run('list_tabs', {});
-    check('pushed: the next tool result carries the load that finished meanwhile', /Loaded: tab \d+ .*Slow page/.test(out), out);
+    let parsed = null; try { parsed = JSON.parse(out); } catch { /* not JSON */ }
+    check('pushed: a JSON result (list_tabs) stays JSON, with no load line added', Array.isArray(parsed) && !/Loaded: /.test(out), out);
+    out = await run('read_page', { mode: 'compact' });
+    check('pushed: the next text result carries the load that finished meanwhile', /Loaded: tab \d+ .*Slow page/.test(out), out);
 
     // ---- 7. reload and a slow navigate
     task = 'reload';
