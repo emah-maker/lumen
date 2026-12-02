@@ -667,6 +667,11 @@ body:has(#working-in:not([hidden])) .run-pill[data-side="bottom"] { bottom: calc
 .body { position: relative; }
 body.sidebar-moving:not(.chat-full) .sidebar { position: absolute; top: 0; bottom: 0; right: 0; z-index: var(--z-float, 5); will-change: transform, opacity; }
 .sidebar > .messages { flex-shrink: 1; min-height: 0; }
+/* [offers fit] The 16 px under the floating composer (bottom: 16px) is the sidebar's own background: the chat scrolls under the box but
+   never shows in the strip below it, at the window's edge (on a short window that strip was the one place lines showed past the box).
+   Over the chat, under the composer (whose shadow still falls on it); the scrollbar beside it stays clear, and clicks pass through. */
+.sidebar::after { content: ""; position: absolute; left: 0; right: var(--scrollbar-thin); bottom: 0; height: 16px; z-index: var(--z-float); background: var(--bg); pointer-events: none; }
+body.chat-full .sidebar::after { left: 50%; right: auto; width: calc(min(760px, 100%) - 2 * var(--scrollbar-thin)); translate: -50% 0; }
 /* Warm-up: painted once at idle in the real spot, under the live page (the native page view
    covers it), so the first real open has nothing left to build. */
 body.sidebar-hidden .sidebar.prewarm { visibility: visible; position: fixed; top: var(--chrome-h); bottom: 0; right: 0; width: var(--sidebar-width); }

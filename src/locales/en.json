@@ -3443,6 +3443,8 @@
   "offers.setUp": "Set up…",
   "offers.notNow": "Not now",
   "offers.never": "Don’t show again",
+  "offers.show": "Show {n}",
+  "offers.hide": "Hide",
   "offers.memory": "Remember things between chats",
   "offers.memory.desc": "Lumen keeps short notes about you so you don’t repeat yourself. You can read and delete them in Settings.",
   "offers.helpers": "Let helpers act in tabs",
