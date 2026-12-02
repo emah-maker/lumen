@@ -14,8 +14,7 @@
 .offer-mark svg { width: 14px; height: 14px; }
 .offer-title { margin: 0; color: var(--text); font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
 /* [offers fit] Folded (a short window, renderer/offer-card.js): the heading and Show at its end; the lines and footer come back with Show. */
-.offer-card .offer-toggle { margin-left: auto; color: var(--accent-text); }
-.offer-card .offer-toggle:hover { color: var(--accent-text); }
+.offer-card .offer-toggle { margin-left: auto; } /* (a quiet text button, like the footer's) */
 .offer-card .offer-toggle[hidden], .offer-body[hidden] { display: none; }
 .offer-card.folded { padding-bottom: var(--sp-5); }
 .offer-card.folded .offer-head { margin-bottom: 0; }

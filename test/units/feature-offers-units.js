@@ -65,7 +65,7 @@ const BEFORE_0_5_65 = new Set([
     check('the ad blocker is a choice of Lumen\'s own or uBlock Origin Lite, which asks first (it installs an extension)', J(FO.OFFERS.find((o) => o.key === 'adBlocker')) === J({ id: 'adBlocker', key: 'adBlocker', since: '0.5.88', kind: 'choice', choices: ['lumen', 'ublock'], confirm: 'ublock', section: 'privacy-adblock' }));
     check('0.5.88 brings the ad blocker, extension site access and account tabs', J(FO.OFFERS.filter((o) => o.since === '0.5.88').map((o) => o.id)) === '["adBlocker","extensionSites","accountTabs"]');
     const strings = (o) => [`offers.${o.id}`, `offers.${o.id}.desc`, ...(o.choices || []).map((v) => `offers.${o.id}.${v}`), ...(o.confirm !== undefined ? [`offers.${o.id}.${o.confirm}.confirm`] : [])];
-    const noString = FO.OFFERS.flatMap(strings).concat(['offers.title', 'offers.setUp', 'offers.notNow', 'offers.never', 'offers.release', 'offers.more', 'offers.useIt', 'offers.cancel']).filter((k) => !en[k]);
+    const noString = FO.OFFERS.flatMap(strings).concat(['offers.title', 'offers.setUp', 'offers.notNow', 'offers.never', 'offers.release', 'offers.more', 'offers.useIt', 'offers.cancel', 'offers.show', 'offers.hide']).filter((k) => !en[k]);
     check('every line, choice and the card have their strings', noString.length === 0, noString.join());
     check('every line is short', FO.OFFERS.every((o) => en[`offers.${o.id}.desc`].length < 200), FO.OFFERS.filter((o) => en[`offers.${o.id}.desc`]?.length >= 200).map((o) => o.id).join());
   }
