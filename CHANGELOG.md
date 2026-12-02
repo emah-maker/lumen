@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.125 (2026-12-02)
+
 - **`list_tabs` answers plain JSON again, so a macro's `tabs()` works after a page loads.** The new load notes ("Loaded: tab 4 …") were added after any tool's answer, so `list_tabs` came back as JSON with a line of text after it, which a macro's `tabs()` and outside clients could no longer read. A JSON answer now stays as it is, and its load notes go with the AI's next text answer instead. Tests: `test/units/load-events-units.js`, `test/e2e/ai-load-events.js`.
 
 - **The New in Lumen card no longer glitches on small screens.** On a short window (a 1280x720 or 1366x768 screen at 125 to 175% display scale) the card with an update's new settings, about 700 px tall, came in about half a second after the sidebar opened, pushed the chat's starters down by its full height and sat mostly under the floating message box, with its lines showing in the strip below the box. On a window under 700 px tall it now arrives folded to its heading and **Show** (which opens it in place, its first line above the box), and the strip under the message box is always the sidebar's background. Tall windows show the card open, as before. Folded, the card isn't counted as seen, so it comes back next time.
