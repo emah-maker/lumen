@@ -2292,6 +2292,27 @@ function sameTopicLater(A, B) {
 // group first, one pass (a merged group is not compared again), so merging can't ping-pong. By-site
 // groups are left alone. Groups the user made or named only merge with an exact twin, and then the
 // user's name and colour survive; otherwise the more specific name and the oldest group's colour do.
+// [ai tabs last] The AI's tabs after the user's: a stable split of the strip into blocks that are not `isDock` and blocks that are.
+// A block is a group (all its tabs, gathered at its first one) or a loose tab; a group is the AI's only when every tab in it is, so a
+// group never splits. Pinned tabs never move. The user's tabs keep their order and, when the AI's were already last, their places.
+// Returns { list, moved } (the same list when nothing moves). main.js aiTabsLast calls it.
+function dockLast(tabs, isDock) {
+  if (!Array.isArray(tabs) || typeof isDock !== 'function') return { list: Array.isArray(tabs) ? tabs : [], moved: false };
+  const blocks = [];
+  const byGroup = new Map();
+  for (const t of tabs) {
+    if (t?.groupId) {
+      let b = byGroup.get(t.groupId);
+      if (!b) { b = { tabs: [] }; byGroup.set(t.groupId, b); blocks.push(b); }
+      b.tabs.push(t);
+    } else blocks.push({ tabs: [t] });
+  }
+  for (const b of blocks) b.dock = b.tabs.every((t) => t && !t.pinned && isDock(t));
+  const list = [...blocks.filter((b) => !b.dock), ...blocks.filter((b) => b.dock)].flatMap((b) => b.tabs);
+  const moved = list.some((t, i) => t !== tabs[i]);
+  return { list: moved ? list : tabs, moved };
+}
+
 function mergeSimilarGroups(groups) {
   const list = groups.filter((g) => !g.domain && g.members.length).sort((a, b) => a.id - b.id);
   if (list.length < 2) return [];
@@ -2460,6 +2481,7 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
   }
 
   // Leaving a group puts the tab right after the group; `byUser` stops auto-grouping from pulling it back.
+  // The group's last tab stays where it is (there is no group left to follow: it used to jump to the start of the strip).
   function remove(tabId, { byUser = false } = {}) {
     const tab = tabById(tabId);
     if (!tab || !tab.groupId) return false;
@@ -2468,6 +2490,7 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
     if (byUser) tab.userRemoved = true;
     const list = getTabs().filter((t) => t !== tab);
     const lastIndex = list.map((t) => t.groupId).lastIndexOf(groupId);
+    if (lastIndex === -1) { cleanup(); return true; }
     list.splice(lastIndex + 1, 0, tab);
     setTabs(list);
     cleanup();
@@ -2864,7 +2887,7 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
   const state = () => {
     const order = [];
     for (const tab of getTabs()) if (tab.groupId && !order.includes(tab.groupId)) order.push(tab.groupId);
-    return order.map((id) => groups.get(id)).filter(Boolean).map(({ id, name, color, collapsed }) => ({ id, name, color, collapsed }));
+    return order.map((id) => groups.get(id)).filter(Boolean).map(({ id, name, color, collapsed, aiTabs, aiKept }) => ({ id, name, color, collapsed, ...(aiTabs || aiKept != null ? { ai: true } : {}) })); // (ai: a chat's AI tabs or its kept results, main.js: its label gives up its width first)
   };
 
   const snapshot = () => [...groups.values()].map(({ id, name, color, collapsed, domain, topic, auto, userNamed, colorLocked }) => ({ id, name, color, collapsed, domain, topic, auto, userNamed: Boolean(userNamed), colorLocked: Boolean(colorLocked) }));
@@ -2885,4 +2908,4 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
   };
 }
 
-module.exports = { _vectorize: vectorize, _cohere: cohere, createTabGroups, isTransientTitle, isAppOrSearch, tokens, stripSiteSegment, cleanGroupName, siteName, registrableDomain, siteKey, topicClusters, mergeSimilarGroups, nameSimilarity, placeTabs, sanitizeProposal, pathWords, siteHint, hintHost, GROUP_COLORS, MAX_AUTO_MOVES };
+module.exports = { _vectorize: vectorize, _cohere: cohere, createTabGroups, dockLast, isTransientTitle, isAppOrSearch, tokens, stripSiteSegment, cleanGroupName, siteName, registrableDomain, siteKey, topicClusters, mergeSimilarGroups, nameSimilarity, placeTabs, sanitizeProposal, pathWords, siteHint, hintHost, GROUP_COLORS, MAX_AUTO_MOVES };

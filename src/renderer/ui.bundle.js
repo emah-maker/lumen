@@ -10614,7 +10614,7 @@ label.addEventListener('pointerup', endTabDrag);
 label.addEventListener('pointercancel', endTabDrag);
 label.oncontextmenu = (e) => { e.preventDefault(); window.browser.groupMenu(group.id, { x: e.clientX, y: e.clientY }); };
 }
-label.className = 'group-label' + (group.collapsed ? ' collapsed' : '') + (crowded === 'dot' ? ' dot' : crowded ? ' crowded' : '') + (label.classList.contains('held') && heldTab ? ' held' : '')
+label.className = 'group-label' + (group.collapsed ? ' collapsed' : '') + (crowded === 'dot' ? ' dot' : crowded ? ' crowded' : '') + (group.ai ? ' ai' : '') + (label.classList.contains('held') && heldTab ? ' held' : '')
 + (drag?.handed && !drag.single && drag.groupId === group.id ? ' handed' : '')
 + (arriving.size && (lastTabState?.tabs || []).filter((t) => t.groupId === group.id).every((t) => arriving.has(t.id)) ? ' arriving' : '')
 + (group.collapsed && (lastTabState?.tabs || []).some((t) => t.groupId === group.id && t.aiActing) ? ' ai-acting' : '');
@@ -10622,7 +10622,11 @@ label.style.setProperty('--group-color', `var(--g-${group.color})`);
 label.setAttribute('aria-expanded', String(!group.collapsed));
 label.setAttribute('aria-label', t(count === 1 ? 'tabs.group.label.one' : 'tabs.group.label.other', { name: group.name, count }));
 label.title = t(group.collapsed ? 'tabs.group.title.expand' : 'tabs.group.title.collapse', { name: group.name });
-label.querySelector('.group-name').textContent = group.name;
+
+const aiPrefix = group.ai ? t('tabs.aiGroupFor', { task: '' }) : '';
+const nameEl = label.querySelector('.group-name');
+if (aiPrefix && group.name.startsWith(aiPrefix) && group.name.length > aiPrefix.length) nameEl.replaceChildren(Object.assign(document.createElement('span'), { className: 'group-prefix', textContent: aiPrefix }), group.name.slice(aiPrefix.length));
+else nameEl.textContent = group.name;
 label.querySelector('.group-count').textContent = String(count);
 return label;
 }

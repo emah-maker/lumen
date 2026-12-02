@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Your tabs stay put while the AI opens lots of tabs.** The AI's tabs (each chat's folded **AI · <chat>** group, its **Kept from <chat>** results, and loose AI tabs with grouping off) now always sit after your own tabs. A tab you open while a chat works goes right after your other tabs instead of after the AI's groups, so your tabs and the AI's no longer interleave and your tabs keep their places however many tabs the AIs open. A tab you type in or asked the AI to open for you joins your tabs. With several chats at work, their labels are at most 120 px and shrink before your tabs do (three chats took 450 px and squeezed your tabs to half their width). Fixed: a chat's kept results jumped to the very start of the strip, before your tabs, when the rest of its tabs closed. Tests: `test/units/ai-tab-dock-units.js`, `test/e2e/ai-tabs-last.js`.
+
 ## 0.5.125 (2026-12-02)
 
 - **`list_tabs` answers plain JSON again, so a macro's `tabs()` works after a page loads.** The new load notes ("Loaded: tab 4 …") were added after any tool's answer, so `list_tabs` came back as JSON with a line of text after it, which a macro's `tabs()` and outside clients could no longer read. A JSON answer now stays as it is, and its load notes go with the AI's next text answer instead. Tests: `test/units/load-events-units.js`, `test/e2e/ai-load-events.js`.
