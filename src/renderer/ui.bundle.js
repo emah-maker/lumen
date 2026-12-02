@@ -1288,7 +1288,28 @@ const n = Number(m[1]);
 return m[2] === 'k' ? [1000, 1024].some((k) => Math.abs(context - n * k) < k / 2) : [1e6, 1048576].some((k) => Math.abs(context - n * k) < k * 0.05);
 }
 const unitWord = (w) => /^\$\d*(\.\d*)?$|^\d+(\.\d+)?[km]$/i.test(w);
-const api = { score, startsAt, wordStarts, unitMatches, unitWord, format: { money: moneyText, size: sizeText } };
+
+
+
+
+
+function place({ anchor: a, box, vw, vh, wide = false }, inWindow = false) {
+const M = 8; const GAP = 6;
+const b = inWindow ? { left: 0, right: vw, top: 0, bottom: vh } : box;
+const top0 = Math.max(0, b.top) + M;
+const bottom0 = Math.min(vh, b.bottom) - M;
+const below = bottom0 - (a.bottom + GAP);
+const above = a.top - GAP - top0;
+const up = below < 260 && above > below;
+const room = Math.max(0, up ? above : below);
+if (room < 120 && !inWindow) return place({ anchor: a, box, vw, vh, wide }, true);
+const left0 = Math.max(0, b.left) + M;
+const right0 = Math.min(vw, b.right) - M;
+const width = Math.max(0, Math.min(Math.max(220, right0 - left0), wide ? 420 : 360, vw - 2 * M));
+const left = Math.max(M, Math.min(Math.max(left0, Math.min(a.left, right0 - width)), vw - M - width));
+return { up, left, width, top: up ? null : a.bottom + GAP, bottom: up ? vh - (a.top - GAP) : null, maxHeight: Math.min(460, room) };
+}
+const api = { score, startsAt, wordStarts, unitMatches, unitWord, place, format: { money: moneyText, size: sizeText } };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else { root.pickerMatch = api; root.pickerFormat = api.format; }
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1342,6 +1363,7 @@ const level = Object.assign(document.createElement('span'), { className: 'picker
 button.append(where, text, level, last);
 if (anchor) button.hidden = true;
 const menu = Object.assign(document.createElement('div'), { className: 'picker-menu', hidden: true });
+if ('popover' in menu) menu.popover = 'manual';
 const search = Object.assign(document.createElement('input'), { type: 'search', className: 'picker-search', autocomplete: 'off', spellcheck: false });
 search.setAttribute('role', 'combobox');
 search.setAttribute('aria-controls', `${uid}-list`);
@@ -1704,24 +1726,22 @@ if (cs.overflow !== 'visible' || cs.overflowX !== 'visible') return el.getBoundi
 }
 return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
 }
+
+
 function place() {
 const b = (anchor || button).getBoundingClientRect();
-const box = clipBox();
-const left0 = Math.max(0, box.left) + 8;
-const right0 = Math.min(window.innerWidth, box.right) - 8;
-const width = Math.max(220, Math.min(wide ? 420 : 360, right0 - left0));
-const below = window.innerHeight - b.bottom - 12;
-const above = b.top - 12;
-const up = below < 260 && above > below;
+const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
-const wantLeft = Math.max(left0, Math.min(b.left, right0 - width));
 menu.style.left = `${wantLeft}px`;
-menu.style.maxHeight = `${Math.max(180, Math.min(460, up ? above : below))}px`;
-menu.style.top = up ? '' : `${b.bottom + 6}px`;
-menu.style.bottom = up ? `${window.innerHeight - b.top + 6}px` : '';
+menu.style.maxHeight = `${maxHeight}px`;
+menu.style.top = up ? '' : `${top}px`;
+menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
 
 
+
+
+if (menu.hidden || menu.matches(':popover-open')) return;
 const at = menu.getBoundingClientRect();
 const dx = at.left - wantLeft;
 if (Math.abs(dx) > 0.5) menu.style.left = `${wantLeft - dx}px`;
@@ -1736,6 +1756,7 @@ if (Math.abs(dy) > 0.5) menu.style.top = `${b.bottom + 6 - dy}px`;
 function close(refocus = true) {
 if (menu.hidden) return;
 menu.hidden = true;
+if (menu.matches(':popover-open')) menu.hidePopover();
 button.setAttribute('aria-expanded', 'false');
 if (anchor) anchor.setAttribute('aria-expanded', 'false');
 document.removeEventListener('pointerdown', outside, true);
@@ -1773,6 +1794,7 @@ search.placeholder = placeholder || tr('picker.search', 'Search models');
 search.setAttribute('aria-label', tr('picker.search', 'Search models'));
 place();
 menu.hidden = false;
+if (menu.popover && !menu.matches(':popover-open')) menu.showPopover();
 button.setAttribute('aria-expanded', 'true');
 usageBars?.touch();
 place();
