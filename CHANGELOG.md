@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- The AI's `type_text` with Enter (a quiz answer, a search box, a chat field) now returns what changed on the page, so the next question is in the same result and no `read_page` turn follows each answer. `observe:false` opts out.
+
 ## 0.5.126 (2026-12-02)
 
 - **Error and certificate warning pages no longer turn into the new-tab page.** When a new-tab page was being refreshed (a new background, accent, layout or card) just as its tab left for a page, the refresh ran on the page that replaced it: an error page or a certificate warning had its address replaced by the new-tab page's, and the tab showed the new-tab page again with an empty address bar. The refresh now checks that it is still on the new-tab page, and a new tab filled in from the spare page no longer goes back to the new-tab page once it has left it. Test: `test/e2e/newtab-data-keeps-page.js`.

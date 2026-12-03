@@ -9494,6 +9494,9 @@ ${same}
         const wc = this.requireTab();
         const urlBefore = wc.getURL();
         if (input.element_id == null) return this.typeFocused(wc, input, urlBefore); // [browser control] the field that has the focus
+        // [fast typing] Text + Enter (a quiz answer, a search, a chat box) reports what changed by itself: the next question is in the result, so no read_page turn follows each answer. observe:false opts out; observe:true and batch steps do their own.
+        const autoSee = Boolean(input.press_enter) && input.observe !== false && !input[snapshot.QUIET_LANDING];
+        if (autoSee) await snapshot.observeBaseline(this, { runScript, scripts });
         await this.waitForUserTyping(wc, input.element_id); // [ai manners] the user is typing in this field: wait for a pause
         if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { formOf: input.element_id }), 'submit'); // [browser control] Enter sends a checkout form: the user's OK first
         this.pointAt(wc, input.element_id, 'type'); // [agent cursors]
@@ -9539,7 +9542,8 @@ ${same}
           await settleAfterAction(wc);
           const still = enterEffect && wc.getURL() === urlBefore ? await this.elementRun(wc, input.element_id, (k) => scripts.clickEffect(k, 'after'), { timeoutMs: 1500 }).catch(() => null) : null;
           const none = still && still.changed === false ? ` Nothing on the page changed after Enter (no navigation, new content or request in ${((Date.now() - enterAt) / 1000).toFixed(1)} s): this field may not submit on Enter; look for its button.` : '';
-          return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${none}${captchaNote(wc.getURL())}${await this.afterAct(wc, urlBefore)}${await this.landedHead(wc, urlBefore, input)}`;
+          const seen = autoSee && wc.getURL() === urlBefore ? await snapshot.observeDiff(this, { runScript, scripts }) : null; // (a page that navigated gets its landed head below)
+          return `Typed into element ${input.element_id} and pressed Enter. Page is ${wc.getURL()}.${none}${captchaNote(wc.getURL())}${await this.afterAct(wc, urlBefore)}${await this.landedHead(wc, urlBefore, input)}${seen ? `\n${seen}` : ''}`;
         }
         // [browser control] Did it stick? The field read back: one the page emptied again is a failure, one it reformatted (a phone mask, a
         // date picker's own format) says what it shows now.
