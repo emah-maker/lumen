@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.128 (2026-12-03)
+
 - Desktop apps: a click_at on an app that another window covers (you are working in something else) now goes through UI Automation inside the app's own window instead of giving up, so the app can be worked in the background.
 
 - Desktop apps: the AI no longer takes the keyboard, mouse or front from you. When the app is not in front, typing and key presses (Enter, Ctrl+S and the like) are sent to the app's own focused field in the background: nothing comes forward and your keyboard is not used. Only the real mouse (a last resort) and an app that is already in front wait up to 8 s for a pause in your typing; your window is put back in front afterward, and focus_app leaves the front alone while you type.
