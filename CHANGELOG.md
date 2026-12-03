@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- The "The AI is using ... / You took over ... Resume?" banner takes clicks again: Resume, Stop and "–" did nothing on setups where the window never saw the pointer move over it (it was click-through until it did). It is now always clickable.
+
 - The "Signing in to ...? Use another account" bar is laid out as one row again. Its styles lived in the translate bar's stylesheet, so the buttons stacked under the text unless a page had been translated.
 
 - The AI's `press_key` Enter on the page now returns what changed, like `type_text` with Enter does, so no `read_page` turn follows it. `observe:false` opts out.

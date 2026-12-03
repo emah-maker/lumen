@@ -1,5 +1,5 @@
 // [desktop apps] The "The AI is using Word · Stop" banner: a small always-on-top window near the top of the screen while the AI operates another
-// app. Frameless, see-through, never focused, and click-through except over the bar itself (so it never gets in the way of the app below).
+// app. Frameless, see-through, never focused, and just the size of the bar, so it takes every click on it (and hardly gets in the way of the app below).
 // It can be dragged anywhere by its text, and made small (the "–" button) into a pill with just the dot, the app's name and Stop; a click on
 // the pill makes it full size again. Where it was put and how big it is are kept until Lumen quits, so the next run shows it the same way.
 // Created on first use, hidden between runs. In a test run (LUMEN_TEST_BACKGROUND) it is never shown on screen; a test presses its buttons
@@ -116,7 +116,7 @@ function createBanner(deps) {
     ipcMain.on('desktop-banner:action', listener);
     ipcMain.on('desktop-banner:hover', (event, on) => {
       if (!own(event)) return;
-      win.setIgnoreMouseEvents(!on, { forward: true });
+      win.setIgnoreMouseEvents(false); // (it never goes click-through again: see ensure())
     });
     ipcMain.on('desktop-banner:drag', (event, phase, x, y) => {
       if (!own(event) || !Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -145,7 +145,9 @@ function createBanner(deps) {
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, spellcheck: false, backgroundThrottling: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
-    win.setIgnoreMouseEvents(true, { forward: true });
+    // (The window is the size of the bar, so it takes clicks everywhere. It was click-through until the pointer was seen over the bar, which
+    // relied on forwarded mouse moves reaching a window that cannot be focused: on some Windows setups they never came, so Resume, Stop and "–" did nothing.)
+    win.setIgnoreMouseEvents(false);
     BANNERS.add(win.webContents); // [ipc gate] main.js lets only these pages send desktop-banner:* (isBanner)
     win.on('closed', () => { win = null; loaded = null; grab = null; });
     loaded = win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML)}`).catch(() => {});
