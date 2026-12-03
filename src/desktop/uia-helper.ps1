@@ -65,6 +65,14 @@ public static class LumenNative {
   // The tick of the last keyboard / mouse input anywhere (also the helper's own), and the tick now: how long ago the person last touched the machine.
   public static long LastInput() { LII i = new LII(); i.cb = 8; return GetLastInputInfo(ref i) ? i.t : 0; }
   public static long TickNow() { return (uint)Environment.TickCount; }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public RECT rc; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GTI g);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  // The control that has the keyboard INSIDE a program, whichever window is in front (each program's input thread keeps its own focus). 0 when none.
+  public static long FocusOf(long hwnd) { uint p; uint tid = GetWindowThreadProcessId(new IntPtr(hwnd), out p); GTI g = new GTI(); g.cb = Marshal.SizeOf(typeof(GTI)); return GetGUIThreadInfo(tid, ref g) ? g.focus.ToInt64() : 0; }
+  public static bool IsPasswordEdit(long hwnd) { System.Text.StringBuilder sb = new System.Text.StringBuilder(64); GetClassName(new IntPtr(hwnd), sb, 64); return sb.ToString().IndexOf("Edit", StringComparison.OrdinalIgnoreCase) >= 0 && (GetWindowLongPtr(new IntPtr(hwnd), -16).ToInt64() & 0x20) != 0; }
+  // Characters posted to that control (WM_CHAR): nothing is brought forward and the person's keyboard is not used. Works for ordinary text controls.
+  public static bool PostText(long focus, string text) { bool ok = true; foreach (char c in text) ok &= PostMessage(new IntPtr(focus), 0x0102, (IntPtr)c, IntPtr.Zero); return ok; }
   public static bool Raise(long hwnd) { IntPtr h = new IntPtr(hwnd); if (IsIconic(h)) ShowWindow(h, 9); return SetForegroundWindow(h); }
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
@@ -453,6 +461,16 @@ function Wait-User {
     Start-Sleep -Milliseconds 250
   }
 }
+# While the person is typing, text goes to the app's own focused control without touching the front or their keyboard. $true when posted,
+# $false when this way does not fit (nobody is typing, no control with the focus, not the approved program's) and the usual way should run.
+function Try-PostText($req, $pids, [string]$text) {
+  if (-not (User-Busy)) { return $false }
+  $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
+  if (-not $f) { return $false }
+  if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
+  if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+  return [LumenNative]::PostText($f, $text)
+}
 # After a call that had to bring the app forward: the window the person was in goes back in front (unless they moved on, or it is the app's own).
 function Restore-Fg($req) {
   $p = $script:prevFg; $script:prevFg = 0
@@ -554,18 +572,26 @@ function Cmd-SetText($req) {
     $res = @{ method = $method }
   } else {
     if ($text.Length -gt 500) { throw 'This field has no way to be set directly, and typing key by key is limited to 500 characters. Type it in smaller parts.' }
-    Bring-Forward $req
-    $e.SetFocus(); Start-Sleep -Milliseconds 100
-    $r = Send-Guarded (Split-Text $text) $t.pids $req
-    Refuse-Partial $r
-    $method = 'keys'
-    $res = @{ method = $method; sink = $r.sink }
+    $posted = $false
+    if (User-Busy) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
+    if ($posted) { $method = 'post'; $res = @{ method = $method } }
+    else {
+      Bring-Forward $req
+      $e.SetFocus(); Start-Sleep -Milliseconds 100
+      $r = Send-Guarded (Split-Text $text) $t.pids $req
+      Refuse-Partial $r
+      $method = 'keys'
+      $res = @{ method = $method; sink = $r.sink }
+    }
   }
   if ($req['submit']) {
-    Bring-Forward $req
-    $e.SetFocus(); Start-Sleep -Milliseconds 60
-    $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req
-    Refuse-Partial $r2
+    if ((User-Busy) -and (Try-PostText $req $t.pids "`r")) { }
+    else {
+      Bring-Forward $req
+      $e.SetFocus(); Start-Sleep -Milliseconds 60
+      $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req
+      Refuse-Partial $r2
+    }
   }
   $res['fx'] = $at.fx; $res['fy'] = $at.fy
   return $res
@@ -597,6 +623,10 @@ function Cmd-TypeFocus($req) {
   $t = Get-Target $req
   $text = [string]$req['text']
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
+  if (Try-PostText $req $t.pids $text) {
+    if ($req['submit']) { [void](Try-PostText $req $t.pids "`r") }
+    return @{ method = 'post' }
+  }
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
   Refuse-Partial $r
