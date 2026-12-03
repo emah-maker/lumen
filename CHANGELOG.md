@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- Reading another app now names the program's other open windows. A box it opened (SolidWorks PDM's "not checked out, check it out? Yes / No / Cancel", a save prompt) is a window of its own that the AI never saw, so it could not answer it; it can now read that window and click No.
+
 - The "The AI is using ... / You took over ... Resume?" banner takes clicks again: Resume, Stop and "–" did nothing on setups where the window never saw the pointer move over it (it was click-through until it did). It is now always clickable.
 
 - The "Signing in to ...? Use another account" bar is laid out as one row again. Its styles lived in the translate bar's stylesheet, so the buttons stacked under the text unless a page had been translated.
