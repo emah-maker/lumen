@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- Desktop apps: the AI now sees dialogs a program opens on top of its main window (SolidWorks Save As and check-out prompts, Word's Find and Replace). They were nested under the main window and missing from the window list.
 - The chat page's footer no longer breaks into narrow columns: the key hint and "Lumen can make mistakes" stay on one line, and the hint is dropped when the bar is too narrow for both.
 
 ## 0.5.127 (2026-12-03)

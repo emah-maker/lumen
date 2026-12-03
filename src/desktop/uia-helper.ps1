@@ -222,6 +222,18 @@ function Cmd-Apps($req) {
       $min = $false
       try { $wp = $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); $min = ($wp.Current.WindowVisualState -eq 'Minimized') } catch { }
       [void]$list.Add(@{ hwnd = $h; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $c.Name; minimized = $min })
+      # Dialogs the program owns (Save As, Find and Replace, a check-out prompt) are not root windows in UI Automation: they sit under their owner.
+      try {
+        if (-not $min) {
+          $dlgs = $w.FindAll($TS::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
+          foreach ($d in $dlgs) {
+            $dc = $d.Current
+            $dh = [int64]$dc.NativeWindowHandle
+            if ($dh -eq 0 -or -not $dc.Name -or $dc.IsOffscreen) { continue }
+            [void]$list.Add(@{ hwnd = $dh; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $dc.Name; minimized = $false })
+          }
+        }
+      } catch { }
     } catch { }
   }
   return @{ apps = $list.ToArray() }

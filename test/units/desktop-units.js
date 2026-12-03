@@ -254,6 +254,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('read_app: another window of the same program (a dialog waiting for Yes / No / Cancel) is named with its id; blocked windows and other programs are not', /Other open windows of this program: w106 "Microsoft Word"/.test(out3) && /read_app it by its id/.test(out3) && !/w101|User Account/.test(out3), out3);
     const alone = await rig2.d.run({ action: 'read_app', args: { name: 'word' } }, rig2.ctx);
     check('read_app: a program with one window says nothing of others', !/Other open windows/.test(alone), alone);
+    const helperSrc = require('fs').readFileSync(require('path').join(__dirname, '../../src/desktop/uia-helper.ps1'), 'utf8');
+    check('list_apps also lists dialogs a program owns (UI Automation nests them under the owner window, not the desktop)', /function Cmd-Apps[\s\S]*ControlTypeProperty, \[System\.Windows\.Automation\.ControlType\]::Window[\s\S]*return @\{ apps/.test(helperSrc));
     const fresh = makeRig({ apps: [word], allowed: allowWord });
     await fresh.d.run({ action: 'read_app', args: { name: 'word' } }, fresh.ctx);
     check('a listed app is used without a card, in a new chat too', fresh.asked.length === 0 && fresh.calls.some(([c]) => c === 'tree'));
