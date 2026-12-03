@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- The chat page's footer no longer breaks into narrow columns: the key hint and "Lumen can make mistakes" stay on one line, and the hint is dropped when the bar is too narrow for both.
+
 ## 0.5.127 (2026-12-03)
 
 - Reading another app now names the program's other open windows. A box it opened (SolidWorks PDM's "not checked out, check it out? Yes / No / Cancel", a save prompt) is a window of its own that the AI never saw, so it could not answer it; it can now read that window and click No.

@@ -277,6 +277,11 @@ body.chat-page .error .btn { height: 30px; padding: 0 var(--sp-6); font-size: 13
 /* The composer's keys, said once under the box (not on a narrow window, where the on-screen keyboard has its own send). */
 body.chat-page .cp-hint::after { content: "\00a0\00b7\00a0"; }
 @media (max-width: 760px) { body.chat-page .cp-hint { display: none; } }
+/* Both sentences on one line, or just the disclaimer: as two flex columns they each wrapped to a few words with the "·" left hanging. The
+   bar's own width decides (the chat page sits beside the sidebar, so the window's width says little). */
+body.chat-page .cp-disclaimer { container-type: inline-size; }
+body.chat-page .cp-hint { white-space: nowrap; }
+@container (max-width: 860px) { body.chat-page .cp-hint { display: none; } }
 
 /* A message waiting in the line (chat-actions.css), in the column; and the running pill over the composer's edge, above the jump pill */
 body.chat-page .queued-bubble { width: fit-content; max-width: min(85%, 560px); margin: var(--cp-4) 0 var(--cp-4) auto; padding: var(--sp-5) var(--cp-3); border-radius: 20px; line-height: 1.5; }
