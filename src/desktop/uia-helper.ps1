@@ -758,11 +758,12 @@ function Mouse-Uia($req, $t, $pts, $button, $covered) {
   $op = [string]$req['op']
   if ($op -eq 'drag') { return @{ skip = 'a drag has no UI Automation pattern' } }
   if ($op -eq 'click' -and ($button -ne 'left' -or $req['double'])) { return @{ skip = 'only a single left click has a UI Automation pattern' } }
-  if (& $covered) { return @{ skip = 'another window covers the point' } }
   $p0 = $pts[0]
   $el = $null
   $pt = New-Object System.Windows.Point($p0[0], $p0[1])
-  try { $el = $A::FromPoint($pt) } catch { }
+  # Another window in front of the point (the person is working in it): the element is found inside the app's own window instead of at the screen
+  # point, so the app can be worked in the background.
+  if (& $covered) { $el = $t.el } else { try { $el = $A::FromPoint($pt) } catch { } }
   if ($el -eq $null) { return @{ skip = 'no element at the point' } }
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   # FromPoint can stop at a host pane (a WinUI island such as Windows 11 Notepad's tab strip): go down to the deepest child whose rectangle holds the point.
