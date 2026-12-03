@@ -60,6 +60,54 @@ public static class LumenNative {
   public static long ForegroundPid() { uint p; IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return 0; GetWindowThreadProcessId(h, out p); return p; }
   public static void Init() { try { SetProcessDPIAware(); } catch { } }
   public static long Foreground() { return GetForegroundWindow().ToInt64(); }
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint cb; public uint t; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+  // The tick of the last keyboard / mouse input anywhere (also the helper's own), and the tick now: how long ago the person last touched the machine.
+  public static long LastInput() { LII i = new LII(); i.cb = 8; return GetLastInputInfo(ref i) ? i.t : 0; }
+  public static long TickNow() { return (uint)Environment.TickCount; }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public RECT rc; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GTI g);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  // The control that has the keyboard INSIDE a program, whichever window is in front (each program's input thread keeps its own focus). 0 when none.
+  public static long FocusOf(long hwnd) { uint p; uint tid = GetWindowThreadProcessId(new IntPtr(hwnd), out p); GTI g = new GTI(); g.cb = Marshal.SizeOf(typeof(GTI)); return GetGUIThreadInfo(tid, ref g) ? g.focus.ToInt64() : 0; }
+  public static bool IsPasswordEdit(long hwnd) { System.Text.StringBuilder sb = new System.Text.StringBuilder(64); GetClassName(new IntPtr(hwnd), sb, 64); return sb.ToString().IndexOf("Edit", StringComparison.OrdinalIgnoreCase) >= 0 && (GetWindowLongPtr(new IntPtr(hwnd), -16).ToInt64() & 0x20) != 0; }
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char c);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  static int VkOf(string key) {
+    switch (key) {
+      case "enter": return 0x0D; case "tab": return 0x09; case "esc": return 0x1B; case "space": return 0x20; case "backspace": return 0x08; case "delete": return 0x2E;
+      case "up": return 0x26; case "down": return 0x28; case "left": return 0x25; case "right": return 0x27; case "home": return 0x24; case "end": return 0x23;
+      case "pageup": return 0x21; case "pagedown": return 0x22; case "insert": return 0x2D;
+    }
+    if (key.Length >= 2 && key[0] == 'f') { int n; if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 12) return 0x6F + n; }
+    if (key.Length == 1) { short v = VkKeyScan(key[0]); return v == -1 ? 0 : (v & 0xFF); }
+    return 0;
+  }
+  // One chord posted as real key messages (down, up) to the control that has the keyboard inside the program, whichever window is in front.
+  // The modifiers are set in the program's input state for the moment (this thread is joined to its input queue) so shortcuts see Ctrl / Alt / Shift held.
+  // The program's own message loop turns the key into a character or a menu / accelerator command. Nothing comes forward, the person's keys are not used.
+  public static bool PostChord(long hwnd, long focus, string key, bool ctrl, bool shift, bool alt) {
+    int vk = VkOf(key); if (vk == 0) return false;
+    IntPtr h = new IntPtr(focus != 0 ? focus : hwnd); uint p; uint tid = GetWindowThreadProcessId(new IntPtr(hwnd), out p); uint me = GetCurrentThreadId();
+    bool joined = tid != me && AttachThreadInput(me, tid, true);
+    byte[] saved = new byte[256]; byte[] st = new byte[256];
+    try {
+      if (joined) { GetKeyboardState(saved); Array.Copy(saved, st, 256); if (ctrl) st[0x11] = 0x80; if (shift) st[0x10] = 0x80; if (alt) st[0x12] = 0x80; SetKeyboardState(st); }
+      uint sc = MapVirtualKey((uint)vk, 0);
+      bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+      long down = 1 | ((long)sc << 16) | (ext ? (1L << 24) : 0) | (alt ? (1L << 29) : 0);
+      long up = down | (1L << 30) | (1L << 31);
+      bool ok = PostMessage(h, alt ? 0x104u : 0x100u, (IntPtr)vk, (IntPtr)down);
+      System.Threading.Thread.Sleep(40);
+      ok &= PostMessage(h, alt ? 0x105u : 0x101u, (IntPtr)vk, (IntPtr)up);
+      System.Threading.Thread.Sleep(60);
+      return ok;
+    } finally { if (joined) { SetKeyboardState(saved); AttachThreadInput(me, tid, false); } }
+  }
+  // Characters posted to that control (WM_CHAR): nothing is brought forward and the person's keyboard is not used. Works for ordinary text controls.
+  public static bool PostText(long focus, string text) { bool ok = true; foreach (char c in text) ok &= PostMessage(new IntPtr(focus), 0x0102, (IntPtr)c, IntPtr.Zero); return ok; }
   public static bool Raise(long hwnd) { IntPtr h = new IntPtr(hwnd); if (IsIconic(h)) ShowWindow(h, 9); return SetForegroundWindow(h); }
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
@@ -222,6 +270,18 @@ function Cmd-Apps($req) {
       $min = $false
       try { $wp = $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); $min = ($wp.Current.WindowVisualState -eq 'Minimized') } catch { }
       [void]$list.Add(@{ hwnd = $h; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $c.Name; minimized = $min })
+      # Dialogs the program owns (Save As, Find and Replace, a check-out prompt) are not root windows in UI Automation: they sit under their owner.
+      try {
+        if (-not $min) {
+          $dlgs = $w.FindAll($TS::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
+          foreach ($d in $dlgs) {
+            $dc = $d.Current
+            $dh = [int64]$dc.NativeWindowHandle
+            if ($dh -eq 0 -or -not $dc.Name -or $dc.IsOffscreen) { continue }
+            [void]$list.Add(@{ hwnd = $dh; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $dc.Name; minimized = $false })
+          }
+        }
+      } catch { }
     } catch { }
   }
   return @{ apps = $list.ToArray() }
@@ -245,8 +305,9 @@ function Cmd-Focus($req) {
   $t = Get-Target $req
   $e = $t.el
   try { $wp = $e.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); if ($wp.Current.WindowVisualState -eq 'Minimized') { $wp.SetWindowVisualState('Normal') } } catch { }
-  try { $e.SetFocus() } catch { }
-  if ($req['raise']) { Ensure-Native; [void][LumenNative]::Raise([int64]$req['hwnd']) }
+  # Someone typing or moving the mouse keeps the front: reading and clicking by item still work without it.
+  if ($req['raise']) { Ensure-Native; if (-not (User-Busy)) { try { $e.SetFocus() } catch { }; [void][LumenNative]::Raise([int64]$req['hwnd']) } }
+  else { try { $e.SetFocus() } catch { } }
   Start-Sleep -Milliseconds 80
   $fg = 0; if ($script:native) { $fg = [LumenNative]::Foreground() }
   return @{ foreground = ($fg -eq [int64]$req['hwnd']) }
@@ -407,10 +468,55 @@ function Bring-Forward($req) {
   if (-not $req['raise'] -or -not $req['hwnd']) { return }
   if ($TEST -and $req['test'] -and $req['test']['states']) { return }   # (a test's scripted foreground)
   Ensure-Native
+  Wait-User
   $h = [int64]$req['hwnd']
-  if ([LumenNative]::Foreground() -eq $h) { return }
+  $fg = [LumenNative]::Foreground()
+  if ($fg -eq $h) { return }
+  if (-not $script:prevFg) { $script:prevFg = $fg }   # (Handle puts the person's window back in front when the call is done)
   [void][LumenNative]::RaiseHard($h)
   Start-Sleep -Milliseconds 120
+}
+
+# The AI never takes the keyboard, the pointer or the front from someone who is using them. The last input the helper itself sent is not the
+# person's (it moves the last-input time too): only input after that counts. Busy = input in the last 1.5 s; Wait-User waits up to 8 s for a pause.
+$script:ownInput = 0
+$script:prevFg = 0
+function Note-Own { if ($script:native) { $script:ownInput = [LumenNative]::LastInput() } }
+function User-Busy {
+  if ($TEST) { return $false }
+  Ensure-Native
+  $t = [LumenNative]::LastInput()
+  if ($t -eq 0 -or $t -eq $script:ownInput) { return $false }
+  return ([Math]::Abs([LumenNative]::TickNow() - $t) -lt 1500)
+}
+function Wait-User {
+  $end = [DateTime]::UtcNow.AddSeconds(8)
+  while (User-Busy) {
+    if ([DateTime]::UtcNow -gt $end) { throw 'You are using the keyboard or the mouse right now, so nothing was sent to the app. Nothing was changed. Try again in a moment.' }
+    Start-Sleep -Milliseconds 250
+  }
+}
+# While the person is typing, text goes to the app's own focused control without touching the front or their keyboard. $true when posted,
+# $false when this way does not fit (nobody is typing, no control with the focus, not the approved program's) and the usual way should run.
+function Try-PostText($req, $pids, [string]$text) {
+  if (-not (User-Busy) -and -not (Test-Background $req $pids)) { return $false }
+  $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
+  if (-not $f) { return $false }
+  if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
+  if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+  return [LumenNative]::PostText($f, $text)
+}
+# After a call that had to bring the app forward: the window the person was in goes back in front (unless they moved on, or it is the app's own).
+function Restore-Fg($req) {
+  $p = $script:prevFg; $script:prevFg = 0
+  if (-not $p -or $TEST -or -not $req['hwnd']) { return }
+  try {
+    Ensure-Native
+    Start-Sleep -Milliseconds 60
+    if ([LumenNative]::Foreground() -ne [int64]$req['hwnd']) { return }
+    if ([LumenNative]::OwnerPid($p) -eq [LumenNative]::OwnerPid([int64]$req['hwnd'])) { return }
+    [void][LumenNative]::RaiseHard($p)
+  } catch { }
 }
 
 # Sends the pieces one at a time. Before EACH piece: the foreground window must belong to the approved program, the keyboard focus must be in it,
@@ -426,6 +532,7 @@ function Send-Guarded($pieces, $pids, $req) {
     if ($st.password) { $why = 'password'; break }
     if ($TEST -and $req['test'] -and $req['test']['sink']) { [void]$sink.Add($p.keys) } else { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
     $sent += $p.n
+    Note-Own
     if ($TEST -and $req['test'] -and $req['test']['delay']) { Start-Sleep -Milliseconds ([int]$req['test']['delay']) }
   }
   return @{ sent = $sent; total = $total; stopped = $why; sink = $sink.ToArray() }
@@ -500,25 +607,53 @@ function Cmd-SetText($req) {
     $res = @{ method = $method }
   } else {
     if ($text.Length -gt 500) { throw 'This field has no way to be set directly, and typing key by key is limited to 500 characters. Type it in smaller parts.' }
-    Bring-Forward $req
-    $e.SetFocus(); Start-Sleep -Milliseconds 100
-    $r = Send-Guarded (Split-Text $text) $t.pids $req
-    Refuse-Partial $r
-    $method = 'keys'
-    $res = @{ method = $method; sink = $r.sink }
+    $posted = $false
+    if ((User-Busy) -or (Test-Background $req $t.pids)) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
+    if ($posted) { $method = 'post'; $res = @{ method = $method } }
+    else {
+      Bring-Forward $req
+      $e.SetFocus(); Start-Sleep -Milliseconds 100
+      $r = Send-Guarded (Split-Text $text) $t.pids $req
+      Refuse-Partial $r
+      $method = 'keys'
+      $res = @{ method = $method; sink = $r.sink }
+    }
   }
   if ($req['submit']) {
-    Bring-Forward $req
-    $e.SetFocus(); Start-Sleep -Milliseconds 60
-    $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req
-    Refuse-Partial $r2
+    if (Try-PostText $req $t.pids "`r") { }
+    else {
+      Bring-Forward $req
+      $e.SetFocus(); Start-Sleep -Milliseconds 60
+      $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req
+      Refuse-Partial $r2
+    }
   }
   $res['fx'] = $at.fx; $res['fy'] = $at.fy
   return $res
 }
 
+# True when the approved program does not have the front: its keys then go to it in the background, so nothing is brought forward or taken from the person.
+function Test-Background($req, $pids) {
+  if ($TEST) { return $false }
+  Ensure-Native
+  return ($pids -notcontains [int][LumenNative]::ForegroundPid())
+}
+
 function Cmd-Keys($req) {
   $t = Get-Target $req
+  if ($req['specs'] -and (Test-Background $req $t.pids)) {
+    $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
+    if ($f -and ($t.pids -contains [int][LumenNative]::OwnerPid($f))) {
+      if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+      $n = 0
+      foreach ($s in $req['specs']) {
+        $mods = @($s['mods'])
+        [void][LumenNative]::PostChord([int64]$req['hwnd'], $f, [string]$s['key'], ($mods -contains 'ctrl'), ($mods -contains 'shift'), ($mods -contains 'alt'))
+        $n++
+      }
+      return @{ sent = $n; method = 'post' }
+    }
+  }
   Bring-Forward $req
   try { $t.el.SetFocus() } catch { }
   Start-Sleep -Milliseconds 120
@@ -543,6 +678,10 @@ function Cmd-TypeFocus($req) {
   $t = Get-Target $req
   $text = [string]$req['text']
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
+  if (Try-PostText $req $t.pids $text) {
+    if ($req['submit']) { [void](Try-PostText $req $t.pids "`r") }
+    return @{ method = 'post' }
+  }
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
   Refuse-Partial $r
@@ -582,9 +721,10 @@ function Cmd-Mouse($req) {
   $via = [string]$req['via']; if (@('uia', 'post', 'real') -notcontains $via) { $via = 'real' }
   if ($via -eq 'uia') { return Mouse-Uia $req $t $pts $button $covered }
   if ($via -eq 'post') { return Mouse-Post $req $t $pts $button $sink $sinking }
-  if (& $covered) { [void][LumenNative]::Raise($hwnd); Start-Sleep -Milliseconds 150 }
+  Wait-User   # (the real pointer is the person's: never while they are using it)
+  if (& $covered) { if (-not $script:prevFg) { $script:prevFg = [LumenNative]::Foreground() }; [void][LumenNative]::Raise($hwnd); Start-Sleep -Milliseconds 150 }
   if (& $covered) { throw 'Another window covers that point, so nothing was clicked. Use focus_app to bring the app forward, then take a new screenshot.' }
-  $do = { param($op, $a, $b) if ($sinking) { [void]$sink.Add("$op $a $b") } else { switch ($op) { 'move' { [LumenNative]::Move($a, $b) } 'down' { [LumenNative]::Button($a, $true) } 'up' { [LumenNative]::Button($a, $false) } 'wheel' { [LumenNative]::Wheel($a, $b) } } } }
+  $do = { param($op, $a, $b) if ($sinking) { [void]$sink.Add("$op $a $b") } else { switch ($op) { 'move' { [LumenNative]::Move($a, $b) } 'down' { [LumenNative]::Button($a, $true) } 'up' { [LumenNative]::Button($a, $false) } 'wheel' { [LumenNative]::Wheel($a, $b) } }; Note-Own } }
   switch ([string]$req['op']) {
     'click' {
       & $do 'move' $p0[0] $p0[1]; Start-Sleep -Milliseconds 40
@@ -768,6 +908,11 @@ function Cmd-Launch($req) {
 }
 
 function Handle($req) {
+  $script:prevFg = 0
+  try { return (Handle-Cmd $req) } finally { if ($script:prevFg -and @('keys', 'settext', 'invoke', 'typefocus', 'mouse') -contains [string]$req['cmd']) { Restore-Fg $req } else { $script:prevFg = 0 } }
+}
+
+function Handle-Cmd($req) {
   switch ([string]$req['cmd']) {
     'ping' { return @{ pong = $true } }
     'apps' { return Cmd-Apps $req }

@@ -49,23 +49,36 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta h
   let inside = false;
   bar.addEventListener('mouseenter', () => { inside = true; api.hover(true); });
   bar.addEventListener('mouseleave', () => { inside = false; if (!drag) api.hover(false); });
-  bar.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button')) return;
-    drag = { x: e.screenX, y: e.screenY, moved: false };
+  // A press anywhere on the bar can start a drag, the buttons included (Resume, Stop, the small button): on a button the drag starts only once the
+  // pointer has moved a few pixels, so a plain press is still a click; after a drag the click that follows is swallowed.
+  let press = null;
+  let swallow = false;
+  const begin = (e) => {
+    drag = press;
     bar.setPointerCapture(e.pointerId);
     bar.classList.add('dragging');
-    api.drag('start', e.screenX, e.screenY);
+    api.drag('start', press.x, press.y);
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    swallow = false;
+    press = { x: e.screenX, y: e.screenY, moved: false, onButton: Boolean(e.target.closest('button')) };
+    if (!press.onButton) begin(e);
   });
   bar.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    if (Math.abs(e.screenX - drag.x) + Math.abs(e.screenY - drag.y) >= ${DRAG_PX}) drag.moved = true;
-    if (drag.moved) api.drag('move', e.screenX, e.screenY);
+    if (!press) return;
+    if (Math.abs(e.screenX - press.x) + Math.abs(e.screenY - press.y) >= ${DRAG_PX}) press.moved = true;
+    if (press.moved && !drag) begin(e);
+    if (drag && drag.moved) api.drag('move', e.screenX, e.screenY);
   });
+  bar.addEventListener('click', (e) => { if (swallow) { swallow = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   const end = (e) => {
+    const was = press; press = null;
     if (!drag) return;
-    const was = drag; drag = null;
+    drag = null;
     bar.classList.remove('dragging');
     api.drag('end', e.screenX, e.screenY);
+    if (was.moved && was.onButton) { swallow = true; setTimeout(() => { swallow = false; }, 0); }
     if (!was.moved && bar.classList.contains('small')) api.size(false); // a click on the pill: full size again
     if (!inside) api.hover(false);
   };

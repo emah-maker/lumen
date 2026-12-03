@@ -254,6 +254,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('read_app: another window of the same program (a dialog waiting for Yes / No / Cancel) is named with its id; blocked windows and other programs are not', /Other open windows of this program: w106 "Microsoft Word"/.test(out3) && /read_app it by its id/.test(out3) && !/w101|User Account/.test(out3), out3);
     const alone = await rig2.d.run({ action: 'read_app', args: { name: 'word' } }, rig2.ctx);
     check('read_app: a program with one window says nothing of others', !/Other open windows/.test(alone), alone);
+    const helperSrc = require('fs').readFileSync(require('path').join(__dirname, '../../src/desktop/uia-helper.ps1'), 'utf8');
+    check('helper: waits while the person is typing or using the mouse, and puts their window back in front after bringing the app forward', /function Bring-Forward[\s\S]*?Wait-User[\s\S]*?prevFg/.test(helperSrc) && /function Restore-Fg/.test(helperSrc) && /Wait-User\s+#/.test(helperSrc) && /try \{ return \(Handle-Cmd \$req\) \} finally/.test(helperSrc));
+    check('list_apps also lists dialogs a program owns (UI Automation nests them under the owner window, not the desktop)', /function Cmd-Apps[\s\S]*ControlTypeProperty, \[System\.Windows\.Automation\.ControlType\]::Window[\s\S]*return @\{ apps/.test(helperSrc));
     const fresh = makeRig({ apps: [word], allowed: allowWord });
     await fresh.d.run({ action: 'read_app', args: { name: 'word' } }, fresh.ctx);
     check('a listed app is used without a card, in a new chat too', fresh.asked.length === 0 && fresh.calls.some(([c]) => c === 'tree'));
@@ -695,7 +698,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     b.press('big');
     check('banner: a click on the pill makes it full size again, still on the screen', !b.state().small && bw.b.width === BANNER_W && bw.b.x + BANNER_W <= 1920 && bw.b.x >= 0, J(bw.b));
     const page = require('../../src/desktop/banner').HTML;
-    check('banner page: the bar can be dragged; buttons are not drag handles; the pill has the app name and a make-smaller button', /setPointerCapture/.test(page) && page.includes("closest('button')") && /id="small"/.test(page) && /id="name"/.test(page));
+    check('banner page: the bar can be dragged, buttons too (a drag that starts on a button begins after a few pixels and swallows the click); the pill has the app name and a make-smaller button', /setPointerCapture/.test(page) && page.includes("onButton: Boolean(e.target.closest('button'))") && page.includes('swallow') && /id="small"/.test(page) && /id="name"/.test(page));
     b.hide();
     check('banner: hide() hides it', !b.visible());
     const quiet = createBanner({ electron, hidden: true, onAction: () => {} });
@@ -783,7 +786,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
     rig.store.mouseRoute = (a) => (a.via === 'real' ? { method: 'mouse' } : { skip: 'this app takes only real mouse input' });
     rig.store.mouseHook = async (a) => { if (a.via !== 'real') return; cur = { x: 400, y: 300 }; down = true; rig.d._poll(); cur = { x: 900, y: 700 }; rig.d._poll(); down = false; };
-    await rig.d.run({ action: 'drag', args: { x: 1, y: 2, to_x: 600, to_y: 450 } }, rig.ctx);
+    await rig.d.run({ action: 'drag', args: { x: 1, y: 2, to_x: 600, to_y: 450, real_mouse: true } }, rig.ctx);
     rig.d._poll();
     check('takeover: the AI\'s own drag (pointer moved, button down) does not pause the run', rig.d.paused() === false);
     await sleep(350);
@@ -819,11 +822,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const { rig, moves, vias, st } = routeRig({ route: (a) => (a.via === 'real' ? { method: 'mouse', at: [[700, 500]] } : { skip: a.via === 'uia' ? 'nothing scrollable through UI Automation at the point' : 'this app takes only real mouse input (Windows.UI.Core.CoreWindow)' }) });
     await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
     rig.store.mouseHook = async (a) => { if (a.via === 'real') st.cur = { x: 700, y: 500 }; }; // (the helper moved the real pointer to the point)
-    const out = await rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2 } }, rig.ctx);
-    check('route: both ways skip -> the real mouse, last; the pointer goes back where the person left it, and the reply says so (with why the others did not fit)', J(vias()) === J(['uia', 'post', 'real']) && J(moves) === J([[50, 60]]) && /with your mouse pointer, then put it back/.test(out) && /Your pointer was put back where it was/.test(out) && /uia: nothing scrollable/.test(out) && /post: this app takes only real mouse input/.test(out), J([vias(), moves, out]));
+    const refused = await rejects(() => rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2 } }, rig.ctx));
+    check('route: both ways skip -> nothing is clicked and the real mouse is never taken by itself; the AI is told why and how to ask for it', J(vias()) === J(['uia', 'post']) && moves.length === 0 && /Nothing was clicked/.test(refused) && /real_mouse: true/.test(refused) && /uia: nothing scrollable/.test(refused), J([vias(), refused]));
+    const out = await rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2, real_mouse: true } }, rig.ctx);
+    check('route: both ways skip -> the real mouse, last; the pointer goes back where the person left it, and the reply says so (with why the others did not fit)', J(vias().slice(-1)) === J(['real']) && J(moves) === J([[50, 60]]) && /with your mouse pointer, then put it back/.test(out) && /Your pointer was put back where it was/.test(out), J([vias(), moves, out]));
     rig.store.mouseHook = async (a) => { if (a.via === 'real') st.cur = { x: 1500, y: 20 }; }; // the person moved the mouse away while the AI had it
     st.cur = { x: 50, y: 60 }; moves.length = 0;
-    const out2 = await rig.d.run({ action: 'click_at', args: { x: 10, y: 20 } }, rig.ctx);
+    const out2 = await rig.d.run({ action: 'click_at', args: { x: 10, y: 20, real_mouse: true } }, rig.ctx);
     check('route: the pointer is NOT put back when the person moved it meanwhile (it is no longer where the AI left it)', moves.length === 0 && /left where you moved it/.test(out2), J([moves, out2]));
   }
   {

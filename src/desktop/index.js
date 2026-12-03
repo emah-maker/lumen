@@ -463,8 +463,8 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
-    await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, raise: true }, { timeoutMs: 15000 }));
-    return `Pressed ${parsed.shown} in ${win.name}.`;
+    const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
+    return `Pressed ${parsed.shown} in ${win.name}${r?.method === 'post' ? ' (in the background; if nothing changed, focus_app then press again)' : ''}.`;
   }
 
   async function screenshot(args, ctx) {
@@ -515,7 +515,7 @@ function createDesktop(deps = {}) {
     const frac = (p) => ({ fx: (p[0] + 0.5) / shot.w, fy: (p[1] + 0.5) / shot.h }); // (the helper maps a pixel onto the window through its middle the same way)
     pointAt(s, frac(points[0])); // the AI's cursor goes to the spot first; the ring shows when it presses
     // UI Automation first, then window messages; the system pointer only when the app takes neither (or real_mouse: the AI saw it ignore them).
-    const routes = args.real_mouse === true ? ['real'] : ROUTES;
+    const routes = args.real_mouse === true ? ['real'] : ROUTES.filter((v) => v !== 'real'); // the real pointer only when the AI asks for it: never taken by itself
     const skipped = [];
     let done = null;
     let restored = null;
@@ -542,6 +542,7 @@ function createDesktop(deps = {}) {
         }
       });
     } finally { if (s.pointing) setTimeout(() => { if (!s.busy) s.pointing = false; }, 300).unref?.(); } // (the button bits the AI set are cleared by the polls meanwhile)
+    if (!done) throw new Error(`${what} could not be done without taking your mouse (${skipped.join('; ') || 'no way fit'}). Nothing was clicked. Try a read_app item id with click, or pass real_mouse: true to use the real pointer (it waits until you stop using the mouse, then puts it back).`);
     list.at = 0;
     const via = done?.via || 'real';
     const last = points[points.length - 1];
