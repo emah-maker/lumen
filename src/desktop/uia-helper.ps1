@@ -60,6 +60,11 @@ public static class LumenNative {
   public static long ForegroundPid() { uint p; IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return 0; GetWindowThreadProcessId(h, out p); return p; }
   public static void Init() { try { SetProcessDPIAware(); } catch { } }
   public static long Foreground() { return GetForegroundWindow().ToInt64(); }
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint cb; public uint t; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+  // The tick of the last keyboard / mouse input anywhere (also the helper's own), and the tick now: how long ago the person last touched the machine.
+  public static long LastInput() { LII i = new LII(); i.cb = 8; return GetLastInputInfo(ref i) ? i.t : 0; }
+  public static long TickNow() { return (uint)Environment.TickCount; }
   public static bool Raise(long hwnd) { IntPtr h = new IntPtr(hwnd); if (IsIconic(h)) ShowWindow(h, 9); return SetForegroundWindow(h); }
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
@@ -257,8 +262,9 @@ function Cmd-Focus($req) {
   $t = Get-Target $req
   $e = $t.el
   try { $wp = $e.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); if ($wp.Current.WindowVisualState -eq 'Minimized') { $wp.SetWindowVisualState('Normal') } } catch { }
-  try { $e.SetFocus() } catch { }
-  if ($req['raise']) { Ensure-Native; [void][LumenNative]::Raise([int64]$req['hwnd']) }
+  # Someone typing or moving the mouse keeps the front: reading and clicking by item still work without it.
+  if ($req['raise']) { Ensure-Native; if (-not (User-Busy)) { try { $e.SetFocus() } catch { }; [void][LumenNative]::Raise([int64]$req['hwnd']) } }
+  else { try { $e.SetFocus() } catch { } }
   Start-Sleep -Milliseconds 80
   $fg = 0; if ($script:native) { $fg = [LumenNative]::Foreground() }
   return @{ foreground = ($fg -eq [int64]$req['hwnd']) }
@@ -419,10 +425,45 @@ function Bring-Forward($req) {
   if (-not $req['raise'] -or -not $req['hwnd']) { return }
   if ($TEST -and $req['test'] -and $req['test']['states']) { return }   # (a test's scripted foreground)
   Ensure-Native
+  Wait-User
   $h = [int64]$req['hwnd']
-  if ([LumenNative]::Foreground() -eq $h) { return }
+  $fg = [LumenNative]::Foreground()
+  if ($fg -eq $h) { return }
+  if (-not $script:prevFg) { $script:prevFg = $fg }   # (Handle puts the person's window back in front when the call is done)
   [void][LumenNative]::RaiseHard($h)
   Start-Sleep -Milliseconds 120
+}
+
+# The AI never takes the keyboard, the pointer or the front from someone who is using them. The last input the helper itself sent is not the
+# person's (it moves the last-input time too): only input after that counts. Busy = input in the last 1.5 s; Wait-User waits up to 8 s for a pause.
+$script:ownInput = 0
+$script:prevFg = 0
+function Note-Own { if ($script:native) { $script:ownInput = [LumenNative]::LastInput() } }
+function User-Busy {
+  if ($TEST) { return $false }
+  Ensure-Native
+  $t = [LumenNative]::LastInput()
+  if ($t -eq 0 -or $t -eq $script:ownInput) { return $false }
+  return ([Math]::Abs([LumenNative]::TickNow() - $t) -lt 1500)
+}
+function Wait-User {
+  $end = [DateTime]::UtcNow.AddSeconds(8)
+  while (User-Busy) {
+    if ([DateTime]::UtcNow -gt $end) { throw 'You are using the keyboard or the mouse right now, so nothing was sent to the app. Nothing was changed. Try again in a moment.' }
+    Start-Sleep -Milliseconds 250
+  }
+}
+# After a call that had to bring the app forward: the window the person was in goes back in front (unless they moved on, or it is the app's own).
+function Restore-Fg($req) {
+  $p = $script:prevFg; $script:prevFg = 0
+  if (-not $p -or $TEST -or -not $req['hwnd']) { return }
+  try {
+    Ensure-Native
+    Start-Sleep -Milliseconds 60
+    if ([LumenNative]::Foreground() -ne [int64]$req['hwnd']) { return }
+    if ([LumenNative]::OwnerPid($p) -eq [LumenNative]::OwnerPid([int64]$req['hwnd'])) { return }
+    [void][LumenNative]::RaiseHard($p)
+  } catch { }
 }
 
 # Sends the pieces one at a time. Before EACH piece: the foreground window must belong to the approved program, the keyboard focus must be in it,
@@ -438,6 +479,7 @@ function Send-Guarded($pieces, $pids, $req) {
     if ($st.password) { $why = 'password'; break }
     if ($TEST -and $req['test'] -and $req['test']['sink']) { [void]$sink.Add($p.keys) } else { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
     $sent += $p.n
+    Note-Own
     if ($TEST -and $req['test'] -and $req['test']['delay']) { Start-Sleep -Milliseconds ([int]$req['test']['delay']) }
   }
   return @{ sent = $sent; total = $total; stopped = $why; sink = $sink.ToArray() }
@@ -594,9 +636,10 @@ function Cmd-Mouse($req) {
   $via = [string]$req['via']; if (@('uia', 'post', 'real') -notcontains $via) { $via = 'real' }
   if ($via -eq 'uia') { return Mouse-Uia $req $t $pts $button $covered }
   if ($via -eq 'post') { return Mouse-Post $req $t $pts $button $sink $sinking }
-  if (& $covered) { [void][LumenNative]::Raise($hwnd); Start-Sleep -Milliseconds 150 }
+  Wait-User   # (the real pointer is the person's: never while they are using it)
+  if (& $covered) { if (-not $script:prevFg) { $script:prevFg = [LumenNative]::Foreground() }; [void][LumenNative]::Raise($hwnd); Start-Sleep -Milliseconds 150 }
   if (& $covered) { throw 'Another window covers that point, so nothing was clicked. Use focus_app to bring the app forward, then take a new screenshot.' }
-  $do = { param($op, $a, $b) if ($sinking) { [void]$sink.Add("$op $a $b") } else { switch ($op) { 'move' { [LumenNative]::Move($a, $b) } 'down' { [LumenNative]::Button($a, $true) } 'up' { [LumenNative]::Button($a, $false) } 'wheel' { [LumenNative]::Wheel($a, $b) } } } }
+  $do = { param($op, $a, $b) if ($sinking) { [void]$sink.Add("$op $a $b") } else { switch ($op) { 'move' { [LumenNative]::Move($a, $b) } 'down' { [LumenNative]::Button($a, $true) } 'up' { [LumenNative]::Button($a, $false) } 'wheel' { [LumenNative]::Wheel($a, $b) } }; Note-Own } }
   switch ([string]$req['op']) {
     'click' {
       & $do 'move' $p0[0] $p0[1]; Start-Sleep -Milliseconds 40
@@ -780,6 +823,11 @@ function Cmd-Launch($req) {
 }
 
 function Handle($req) {
+  $script:prevFg = 0
+  try { return (Handle-Cmd $req) } finally { if ($script:prevFg -and @('keys', 'settext', 'invoke', 'typefocus', 'mouse') -contains [string]$req['cmd']) { Restore-Fg $req } else { $script:prevFg = 0 } }
+}
+
+function Handle-Cmd($req) {
   switch ([string]$req['cmd']) {
     'ping' { return @{ pong = $true } }
     'apps' { return Cmd-Apps $req }

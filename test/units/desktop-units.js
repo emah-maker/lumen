@@ -255,6 +255,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const alone = await rig2.d.run({ action: 'read_app', args: { name: 'word' } }, rig2.ctx);
     check('read_app: a program with one window says nothing of others', !/Other open windows/.test(alone), alone);
     const helperSrc = require('fs').readFileSync(require('path').join(__dirname, '../../src/desktop/uia-helper.ps1'), 'utf8');
+    check('helper: waits while the person is typing or using the mouse, and puts their window back in front after bringing the app forward', /function Bring-Forward[\s\S]*?Wait-User[\s\S]*?prevFg/.test(helperSrc) && /function Restore-Fg/.test(helperSrc) && /Wait-User\s+#/.test(helperSrc) && /try \{ return \(Handle-Cmd \$req\) \} finally/.test(helperSrc));
     check('list_apps also lists dialogs a program owns (UI Automation nests them under the owner window, not the desktop)', /function Cmd-Apps[\s\S]*ControlTypeProperty, \[System\.Windows\.Automation\.ControlType\]::Window[\s\S]*return @\{ apps/.test(helperSrc));
     const fresh = makeRig({ apps: [word], allowed: allowWord });
     await fresh.d.run({ action: 'read_app', args: { name: 'word' } }, fresh.ctx);

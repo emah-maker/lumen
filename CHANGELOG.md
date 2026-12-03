@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- Desktop apps: the AI no longer takes over while you are using the computer. Before bringing an app forward, typing keys or using the real mouse it waits (up to 8 s) for a pause in your typing and mouse use, and stops with a message if you keep going. When it had to bring an app forward to type, your window is put back in front afterward, and focus_app leaves the front alone while you are typing.
+
 - Desktop apps: the AI now sees dialogs a program opens on top of its main window (SolidWorks Save As and check-out prompts, Word's Find and Replace). They were nested under the main window and missing from the window list.
 - The chat page's footer no longer breaks into narrow columns: the key hint and "Lumen can make mistakes" stay on one line, and the hint is dropped when the bar is too narrow for both.
 
