@@ -9570,6 +9570,9 @@ ${same}
         const inFrame = !macCommand && await this.focusInFrame(wc);
         if (/^(Enter|Space| |\n|\r)$/.test(input.key) && this.gatedAct(input)) { let ctx = inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }); if (ctx?.enterSends && !/^(Enter|\n|\r)$/.test(input.key)) ctx = null; /* (Space in a message box types a space: only Enter is its Send) */ await this.moneyGate(wc, input, ctx, 'key'); } // (Ctrl+Enter too; in a frame, that frame's focus) // [browser control] Enter or Space on a buy button, Enter in a checkout form
         const urlBefore = wc.getURL();
+        // [fast typing] A bare Enter on the page reports what changed too (as type_text + Enter does): no read_page turn after it. observe:false opts out.
+        const autoSee = input.key === 'Enter' && !modifiers.length && !inFrame && input.observe !== false && !input[snapshot.QUIET_LANDING];
+        if (autoSee) await snapshot.observeBaseline(this, { runScript, scripts });
         const since = Date.now();
         const keyEffect = input.key === 'Enter' && !inFrame ? await runScript(wc, scripts.clickEffect(0, 'before'), 1500).catch(() => null) : null; // [browser control] did Enter do anything
         if (inFrame) await manners.agentInputAsync(wc, () => frames.pressKey(wc, input.key, modifiers));
@@ -9577,7 +9580,7 @@ ${same}
         await settleAfterAction(wc, 8000, this.settleCheck(wc, since));
         const still = keyEffect && wc.getURL() === urlBefore ? await runScript(wc, scripts.clickEffect(0, 'after'), 1500).catch(() => null) : null;
         const none = still && still.changed === false ? ` Nothing on the page changed after it (no navigation, new content, focus change or request in ${((Date.now() - since) / 1000).toFixed(1)} s).` : '';
-        return `Pressed ${[...modifiers, input.key].join('+')}.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : ''}${none}${await this.landedHead(wc, urlBefore, input)}`;
+        return `Pressed ${[...modifiers, input.key].join('+')}.${wc.getURL() !== urlBefore ? ` Page is now ${wc.getURL()}.${captchaNote(wc.getURL())}` : ''}${none}${await this.landedHead(wc, urlBefore, input)}${autoSee && wc.getURL() === urlBefore ? await snapshot.observeDiff(this, { runScript, scripts }).then((d) => (d ? `\n${d}` : '')) : ''}`;
       }
       case 'click_at': {
         const wc = this.requireTab();
