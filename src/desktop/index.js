@@ -412,7 +412,16 @@ function createDesktop(deps = {}) {
     s.readHwnd = win.hwnd;
     s.ids = new Set(treeLib.prune(r.tree).ids);
     const text = treeLib.render({ title: win.title, proc: win.proc, name: win.name }, r.tree);
-    return unwrap(`${text}${r.truncated ? '\n(The window is large: only the first part was read.)' : ''}\nUse an id such as e3 with click or type.`, win.name);
+    return unwrap(`${text}${r.truncated ? '\n(The window is large: only the first part was read.)' : ''}${siblingNote(win, ctx)}\nUse an id such as e3 with click or type.`, win.name);
+  }
+
+  // [dialogs] A box the program opened (a "check it out? Yes / No / Cancel", a save prompt) is a window of its own: reading the main window never
+  // shows it, and the program waits for its answer. The program's other open windows are named so the AI reads that one (by its id) and answers it.
+  function siblingNote(win, ctx) {
+    const others = (list.apps || []).filter((w) => w.hwnd !== win.hwnd && w.app === win.app && !w.minimized && policy.decide(w, policyOpts(ctx)).status === 'allow').slice(0, 5);
+    if (!others.length) return '';
+    for (const w of others) noteRead(ctx, w); // (their titles are app text now in the chat)
+    return `\nOther open windows of this program: ${others.map((w) => `${w.id} "${treeLib.clip(w.title, 80)}"`).join(', ')}. A dialog waiting for an answer (Yes / No / Cancel, OK) is one of these and the main window may not respond until it is answered: read_app it by its id, then click the button.`;
   }
 
   async function elementCall(action, args, ctx, cmd, extra) {
