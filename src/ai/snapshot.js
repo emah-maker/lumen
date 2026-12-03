@@ -811,16 +811,23 @@ function baselineKnown(wc) {
 
 // Runs an acting tool and appends what changed on the page (the batch diff), so no read_page follows.
 async function observe(agent, run, h) {
-  const can = (wc) => !wc.isDestroyed() && !agent.browser.aiOff?.(wc.getURL());
-  const before = agent.requireTab();
-  if (can(before) && !baselineKnown(before)) await compact(agent, before, { mode: 'compact' }, h).catch(() => {}); // the baseline
+  await observeBaseline(agent, h);
   const result = await run();
   if (typeof result !== 'string') return result;
+  const diff = await observeDiff(agent, h);
+  return diff ? `${result}
+${diff}` : result;
+}
+// The two halves of observe, for a tool that appends the diff itself (type_text + Enter, [fast typing]).
+const canObserve = (agent, wc) => !wc.isDestroyed() && !agent.browser.aiOff?.(wc.getURL());
+async function observeBaseline(agent, h) {
+  const before = agent.requireTab();
+  if (canObserve(agent, before) && !baselineKnown(before)) await compact(agent, before, { mode: 'compact' }, h).catch(() => {}); // the baseline
+}
+async function observeDiff(agent, h) {
   const tab = agent.requireTab();
-  if (!can(tab)) return result;
-  const diff = await compact(agent, tab, { mode: 'compact', since_last: true, summary: true }, h).catch(() => '');
-  return `${result}
-${diff}`;
+  if (!canObserve(agent, tab)) return null;
+  return compact(agent, tab, { mode: 'compact', since_last: true, summary: true }, h).catch(() => '');
 }
 
 async function screenshot(agent, wc, input, h) {
@@ -974,4 +981,4 @@ ${json.length > 20000 ? `${json.slice(0, 20000)}
   return undefined;
 }
 
-module.exports = { QUIET_LANDING, OBSERVE_TOOLS, observe, outline, head, pageHead, extractData, extractTables, formatTables, reads, ReadCache, extendTools, execute, ACTING, NEW_TOOLS, compactOutline, findMatches, registryScript };
+module.exports = { QUIET_LANDING, OBSERVE_TOOLS, observe, observeBaseline, observeDiff, outline, head, pageHead, extractData, extractTables, formatTables, reads, ReadCache, extendTools, execute, ACTING, NEW_TOOLS, compactOutline, findMatches, registryScript };
