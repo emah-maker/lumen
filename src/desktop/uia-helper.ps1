@@ -71,6 +71,41 @@ public static class LumenNative {
   // The control that has the keyboard INSIDE a program, whichever window is in front (each program's input thread keeps its own focus). 0 when none.
   public static long FocusOf(long hwnd) { uint p; uint tid = GetWindowThreadProcessId(new IntPtr(hwnd), out p); GTI g = new GTI(); g.cb = Marshal.SizeOf(typeof(GTI)); return GetGUIThreadInfo(tid, ref g) ? g.focus.ToInt64() : 0; }
   public static bool IsPasswordEdit(long hwnd) { System.Text.StringBuilder sb = new System.Text.StringBuilder(64); GetClassName(new IntPtr(hwnd), sb, 64); return sb.ToString().IndexOf("Edit", StringComparison.OrdinalIgnoreCase) >= 0 && (GetWindowLongPtr(new IntPtr(hwnd), -16).ToInt64() & 0x20) != 0; }
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char c);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  static int VkOf(string key) {
+    switch (key) {
+      case "enter": return 0x0D; case "tab": return 0x09; case "esc": return 0x1B; case "space": return 0x20; case "backspace": return 0x08; case "delete": return 0x2E;
+      case "up": return 0x26; case "down": return 0x28; case "left": return 0x25; case "right": return 0x27; case "home": return 0x24; case "end": return 0x23;
+      case "pageup": return 0x21; case "pagedown": return 0x22; case "insert": return 0x2D;
+    }
+    if (key.Length >= 2 && key[0] == 'f') { int n; if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 12) return 0x6F + n; }
+    if (key.Length == 1) { short v = VkKeyScan(key[0]); return v == -1 ? 0 : (v & 0xFF); }
+    return 0;
+  }
+  // One chord posted as real key messages (down, up) to the control that has the keyboard inside the program, whichever window is in front.
+  // The modifiers are set in the program's input state for the moment (this thread is joined to its input queue) so shortcuts see Ctrl / Alt / Shift held.
+  // The program's own message loop turns the key into a character or a menu / accelerator command. Nothing comes forward, the person's keys are not used.
+  public static bool PostChord(long hwnd, long focus, string key, bool ctrl, bool shift, bool alt) {
+    int vk = VkOf(key); if (vk == 0) return false;
+    IntPtr h = new IntPtr(focus != 0 ? focus : hwnd); uint p; uint tid = GetWindowThreadProcessId(new IntPtr(hwnd), out p); uint me = GetCurrentThreadId();
+    bool joined = tid != me && AttachThreadInput(me, tid, true);
+    byte[] saved = new byte[256]; byte[] st = new byte[256];
+    try {
+      if (joined) { GetKeyboardState(saved); Array.Copy(saved, st, 256); if (ctrl) st[0x11] = 0x80; if (shift) st[0x10] = 0x80; if (alt) st[0x12] = 0x80; SetKeyboardState(st); }
+      uint sc = MapVirtualKey((uint)vk, 0);
+      bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+      long down = 1 | ((long)sc << 16) | (ext ? (1L << 24) : 0) | (alt ? (1L << 29) : 0);
+      long up = down | (1L << 30) | (1L << 31);
+      bool ok = PostMessage(h, alt ? 0x104u : 0x100u, (IntPtr)vk, (IntPtr)down);
+      System.Threading.Thread.Sleep(40);
+      ok &= PostMessage(h, alt ? 0x105u : 0x101u, (IntPtr)vk, (IntPtr)up);
+      System.Threading.Thread.Sleep(60);
+      return ok;
+    } finally { if (joined) { SetKeyboardState(saved); AttachThreadInput(me, tid, false); } }
+  }
   // Characters posted to that control (WM_CHAR): nothing is brought forward and the person's keyboard is not used. Works for ordinary text controls.
   public static bool PostText(long focus, string text) { bool ok = true; foreach (char c in text) ok &= PostMessage(new IntPtr(focus), 0x0102, (IntPtr)c, IntPtr.Zero); return ok; }
   public static bool Raise(long hwnd) { IntPtr h = new IntPtr(hwnd); if (IsIconic(h)) ShowWindow(h, 9); return SetForegroundWindow(h); }
@@ -464,7 +499,7 @@ function Wait-User {
 # While the person is typing, text goes to the app's own focused control without touching the front or their keyboard. $true when posted,
 # $false when this way does not fit (nobody is typing, no control with the focus, not the approved program's) and the usual way should run.
 function Try-PostText($req, $pids, [string]$text) {
-  if (-not (User-Busy)) { return $false }
+  if (-not (User-Busy) -and -not (Test-Background $req $pids)) { return $false }
   $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
   if (-not $f) { return $false }
   if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
@@ -573,7 +608,7 @@ function Cmd-SetText($req) {
   } else {
     if ($text.Length -gt 500) { throw 'This field has no way to be set directly, and typing key by key is limited to 500 characters. Type it in smaller parts.' }
     $posted = $false
-    if (User-Busy) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
+    if ((User-Busy) -or (Test-Background $req $t.pids)) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
     if ($posted) { $method = 'post'; $res = @{ method = $method } }
     else {
       Bring-Forward $req
@@ -585,7 +620,7 @@ function Cmd-SetText($req) {
     }
   }
   if ($req['submit']) {
-    if ((User-Busy) -and (Try-PostText $req $t.pids "`r")) { }
+    if (Try-PostText $req $t.pids "`r") { }
     else {
       Bring-Forward $req
       $e.SetFocus(); Start-Sleep -Milliseconds 60
@@ -597,8 +632,28 @@ function Cmd-SetText($req) {
   return $res
 }
 
+# True when the approved program does not have the front: its keys then go to it in the background, so nothing is brought forward or taken from the person.
+function Test-Background($req, $pids) {
+  if ($TEST) { return $false }
+  Ensure-Native
+  return ($pids -notcontains [int][LumenNative]::ForegroundPid())
+}
+
 function Cmd-Keys($req) {
   $t = Get-Target $req
+  if ($req['specs'] -and (Test-Background $req $t.pids)) {
+    $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
+    if ($f -and ($t.pids -contains [int][LumenNative]::OwnerPid($f))) {
+      if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+      $n = 0
+      foreach ($s in $req['specs']) {
+        $mods = @($s['mods'])
+        [void][LumenNative]::PostChord([int64]$req['hwnd'], $f, [string]$s['key'], ($mods -contains 'ctrl'), ($mods -contains 'shift'), ($mods -contains 'alt'))
+        $n++
+      }
+      return @{ sent = $n; method = 'post' }
+    }
+  }
   Bring-Forward $req
   try { $t.el.SetFocus() } catch { }
   Start-Sleep -Milliseconds 120

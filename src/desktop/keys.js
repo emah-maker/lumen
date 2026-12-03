@@ -74,7 +74,8 @@ function parseKeys(input) {
   const chords = joinPlus(text).split(/\s+/);
   if (chords.length > MAX_KEYS) throw new KeysError(`At most ${MAX_KEYS} keys at once.`);
   const parts = chords.map(chord); // one entry per chord: the helper sends them one at a time, checking the focus before each
-  return { seq: parts.join(''), chords: parts, shown: chords.join(' ') };
+  // specs: the same chords as { mods, key } for the background way (key messages posted to the app's focused control, no SendKeys).
+  return { seq: parts.join(''), chords: parts, specs: chords.map(splitChord), shown: chords.join(' ') };
 }
 
 // ---- macOS: the same "ctrl+s" style, sent through System Events (mac-helper.jxa) as key codes or characters plus modifiers. Cmd is the Mac's

@@ -4,7 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
-- Desktop apps: the AI no longer takes the keyboard, mouse or front from you. While you are typing, text goes straight to the app's own focused field (nothing comes forward, your keyboard is not used). Only when that does not fit (a key combination, the real mouse) does it wait up to 8 s for a pause, and your window is put back in front afterward; focus_app leaves the front alone while you type.
+- Desktop apps: the AI no longer takes the keyboard, mouse or front from you. When the app is not in front, typing and key presses (Enter, Ctrl+S and the like) are sent to the app's own focused field in the background: nothing comes forward and your keyboard is not used. Only the real mouse (a last resort) and an app that is already in front wait up to 8 s for a pause in your typing; your window is put back in front afterward, and focus_app leaves the front alone while you type.
+- The desktop banner (Resume, Stop, the small button, the pill) can now be dragged from its buttons too, not just its text.
 
 - Desktop apps: the AI now sees dialogs a program opens on top of its main window (SolidWorks Save As and check-out prompts, Word's Find and Replace). They were nested under the main window and missing from the window list.
 - The chat page's footer no longer breaks into narrow columns: the key hint and "Lumen can make mistakes" stay on one line, and the hint is dropped when the bar is too narrow for both.

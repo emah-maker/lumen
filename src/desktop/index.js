@@ -463,8 +463,8 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
-    await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, raise: true }, { timeoutMs: 15000 }));
-    return `Pressed ${parsed.shown} in ${win.name}.`;
+    const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
+    return `Pressed ${parsed.shown} in ${win.name}${r?.method === 'post' ? ' (in the background; if nothing changed, focus_app then press again)' : ''}.`;
   }
 
   async function screenshot(args, ctx) {

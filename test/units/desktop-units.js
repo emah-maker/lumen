@@ -698,7 +698,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     b.press('big');
     check('banner: a click on the pill makes it full size again, still on the screen', !b.state().small && bw.b.width === BANNER_W && bw.b.x + BANNER_W <= 1920 && bw.b.x >= 0, J(bw.b));
     const page = require('../../src/desktop/banner').HTML;
-    check('banner page: the bar can be dragged; buttons are not drag handles; the pill has the app name and a make-smaller button', /setPointerCapture/.test(page) && page.includes("closest('button')") && /id="small"/.test(page) && /id="name"/.test(page));
+    check('banner page: the bar can be dragged, buttons too (a drag that starts on a button begins after a few pixels and swallows the click); the pill has the app name and a make-smaller button', /setPointerCapture/.test(page) && page.includes("onButton: Boolean(e.target.closest('button'))") && page.includes('swallow') && /id="small"/.test(page) && /id="name"/.test(page));
     b.hide();
     check('banner: hide() hides it', !b.visible());
     const quiet = createBanner({ electron, hidden: true, onAction: () => {} });
