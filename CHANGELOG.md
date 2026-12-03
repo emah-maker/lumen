@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- The "Signing in to ...? Use another account" bar is laid out as one row again. Its styles lived in the translate bar's stylesheet, so the buttons stacked under the text unless a page had been translated.
+
 - The AI's `press_key` Enter on the page now returns what changed, like `type_text` with Enter does, so no `read_page` turn follows it. `observe:false` opts out.
 
 - The AI's `type_text` with Enter (a quiz answer, a search box, a chat field) now returns what changed on the page, so the next question is in the same result and no `read_page` turn follows each answer. `observe:false` opts out.
