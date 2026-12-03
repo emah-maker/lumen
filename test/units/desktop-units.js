@@ -786,7 +786,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
     rig.store.mouseRoute = (a) => (a.via === 'real' ? { method: 'mouse' } : { skip: 'this app takes only real mouse input' });
     rig.store.mouseHook = async (a) => { if (a.via !== 'real') return; cur = { x: 400, y: 300 }; down = true; rig.d._poll(); cur = { x: 900, y: 700 }; rig.d._poll(); down = false; };
-    await rig.d.run({ action: 'drag', args: { x: 1, y: 2, to_x: 600, to_y: 450 } }, rig.ctx);
+    await rig.d.run({ action: 'drag', args: { x: 1, y: 2, to_x: 600, to_y: 450, real_mouse: true } }, rig.ctx);
     rig.d._poll();
     check('takeover: the AI\'s own drag (pointer moved, button down) does not pause the run', rig.d.paused() === false);
     await sleep(350);
@@ -822,11 +822,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const { rig, moves, vias, st } = routeRig({ route: (a) => (a.via === 'real' ? { method: 'mouse', at: [[700, 500]] } : { skip: a.via === 'uia' ? 'nothing scrollable through UI Automation at the point' : 'this app takes only real mouse input (Windows.UI.Core.CoreWindow)' }) });
     await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
     rig.store.mouseHook = async (a) => { if (a.via === 'real') st.cur = { x: 700, y: 500 }; }; // (the helper moved the real pointer to the point)
-    const out = await rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2 } }, rig.ctx);
-    check('route: both ways skip -> the real mouse, last; the pointer goes back where the person left it, and the reply says so (with why the others did not fit)', J(vias()) === J(['uia', 'post', 'real']) && J(moves) === J([[50, 60]]) && /with your mouse pointer, then put it back/.test(out) && /Your pointer was put back where it was/.test(out) && /uia: nothing scrollable/.test(out) && /post: this app takes only real mouse input/.test(out), J([vias(), moves, out]));
+    const refused = await rejects(() => rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2 } }, rig.ctx));
+    check('route: both ways skip -> nothing is clicked and the real mouse is never taken by itself; the AI is told why and how to ask for it', J(vias()) === J(['uia', 'post']) && moves.length === 0 && /Nothing was clicked/.test(refused) && /real_mouse: true/.test(refused) && /uia: nothing scrollable/.test(refused), J([vias(), refused]));
+    const out = await rig.d.run({ action: 'scroll', args: { x: 10, y: 20, dy: 2, real_mouse: true } }, rig.ctx);
+    check('route: both ways skip -> the real mouse, last; the pointer goes back where the person left it, and the reply says so (with why the others did not fit)', J(vias().slice(-1)) === J(['real']) && J(moves) === J([[50, 60]]) && /with your mouse pointer, then put it back/.test(out) && /Your pointer was put back where it was/.test(out), J([vias(), moves, out]));
     rig.store.mouseHook = async (a) => { if (a.via === 'real') st.cur = { x: 1500, y: 20 }; }; // the person moved the mouse away while the AI had it
     st.cur = { x: 50, y: 60 }; moves.length = 0;
-    const out2 = await rig.d.run({ action: 'click_at', args: { x: 10, y: 20 } }, rig.ctx);
+    const out2 = await rig.d.run({ action: 'click_at', args: { x: 10, y: 20, real_mouse: true } }, rig.ctx);
     check('route: the pointer is NOT put back when the person moved it meanwhile (it is no longer where the AI left it)', moves.length === 0 && /left where you moved it/.test(out2), J([moves, out2]));
   }
   {
