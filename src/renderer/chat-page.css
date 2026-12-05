@@ -280,6 +280,8 @@ body.chat-page .cp-hint::after { content: "\00a0\00b7\00a0"; }
 /* Both sentences on one line, or just the disclaimer: as two flex columns they each wrapped to a few words with the "·" left hanging. The
    bar's own width decides (the chat page sits beside the sidebar, so the window's width says little). */
 body.chat-page .cp-disclaimer { container-type: inline-size; }
+/* the 16px cap the sidebar draws under its composer (styles.css) is painted in --bg; this page is --surface, so it showed as a grey box under the footer */
+body.chat-page .sidebar::after { background: var(--surface); }
 body.chat-page .cp-hint { white-space: nowrap; }
 @container (max-width: 860px) { body.chat-page .cp-hint { display: none; } }
 
