@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.130 (2026-12-05)
+
 - The chat page no longer shows a grey box under its footer text: the 16px cap the sidebar draws under its composer was painted in the sidebar's background, not the page's.
 
 ## 0.5.129 (2026-12-05)
