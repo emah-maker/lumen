@@ -15401,6 +15401,7 @@ app.whenReady().then(async () => {
   setupTaskbar();
   instance.ensureStartMenuShortcut(app, shell, APP_ID); // the shortcut a notification is named from (carries the app ID)
   setTimeout(() => instance.fixShortcutIcons(app, shell, undefined, APP_ID), 10000).unref?.(); // (~150 .lnk files read: never before the first window)
+  setInterval(() => instance.removeStrayElectronShortcut(app, shell), 60000).unref?.(); // (a toast makes a Start menu "Electron.lnk" that renames Lumen in the notification list)
   instance.fixAppName(app, APP_ID); // Explorer and notifications say Lumen, not Electron
   instance.fixAssociationIconsAtStartup(app); // PDF, HTML and SVG files show Lumen's icon, not Electron's (the exe's own)
   setTimeout(() => setup.repairRegistration().catch(() => {}), 8000).unref?.(); // the default-browser registration names this Lumen.exe (links, SSO sign-ins)

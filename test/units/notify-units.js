@@ -78,6 +78,15 @@ if (process.platform === 'win32') {
   fs.writeFileSync(path.join(programs, 'Electron.lnk'), '');
   fixShortcutIcons({ isPackaged: true, getPath: (n) => (n === 'desktop' ? desktop : dir) }, sweepShell, fs.existsSync, appId);
   check('shortcut: without Lumen.lnk the Electron.lnk stays (it is then the only Start menu entry)', fs.existsSync(path.join(programs, 'Electron.lnk')));
+  // the same stray one made again while Lumen runs (a toast makes it): the minute check removes it, only next to this install's own Lumen.lnk
+  const { removeStrayElectronShortcut } = require('../../src/features/instance');
+  const live = { isPackaged: true, getPath: () => dir };
+  check('shortcut: the minute check leaves the Electron.lnk when there is no Lumen.lnk', removeStrayElectronShortcut(live, sweepShell) === false && fs.existsSync(path.join(programs, 'Electron.lnk')));
+  fs.writeFileSync(path.join(programs, 'Lumen.lnk'), '');
+  check('shortcut: the minute check removes a stray Electron.lnk made while Lumen runs', removeStrayElectronShortcut(live, sweepShell) === true && !fs.existsSync(path.join(programs, 'Electron.lnk')) && fs.existsSync(path.join(programs, 'Lumen.lnk')));
+  fs.writeFileSync(path.join(programs, 'Electron.lnk'), '');
+  const other = { readShortcutLink: (f) => ({ target: /Electron/.test(f) ? 'C:\\Other\\Lumen.exe' : process.execPath }) };
+  check('shortcut: an Electron.lnk that points at another program is left alone', removeStrayElectronShortcut(live, other) === false && fs.existsSync(path.join(programs, 'Electron.lnk')));
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 }
 
