@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.129 (2026-12-05)
+
 - Notifications say "Lumen" again instead of "Electron": a stray Start menu "Electron.lnk" that a toast makes while Lumen runs (it renamed Lumen in the notification list) is now removed within a minute, not only at startup.
 
 ## 0.5.128 (2026-12-03)
