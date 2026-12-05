@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- Notifications say "Lumen" again instead of "Electron": a stray Start menu "Electron.lnk" that a toast makes while Lumen runs (it renamed Lumen in the notification list) is now removed within a minute, not only at startup.
+
 ## 0.5.128 (2026-12-03)
 
 - Desktop apps: a click_at on an app that another window covers (you are working in something else) now goes through UI Automation inside the app's own window instead of giving up, so the app can be worked in the background.

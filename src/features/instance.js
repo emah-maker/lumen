@@ -169,6 +169,24 @@ function fixShortcutIcons(app, shell, exists = fs.existsSync, appId = null) {
   }
 }
 
+// The Start menu "Electron.lnk" to this exe comes back while Lumen runs (Windows / Electron makes one when a notification is shown: it
+// appeared at the minute of a finished chat's toast), and with Lumen's app ID it names Lumen "Electron" in the notification list. fixShortcutIcons
+// removes it only once, at startup, so this one-file check runs again every minute. -> true when it removed it.
+function removeStrayElectronShortcut(app, shell, exists = fs.existsSync) {
+  if (process.platform !== 'win32' || !app.isPackaged || !isInstalledExe()) return false;
+  const dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const stray = path.join(dir, 'Electron.lnk');
+  const own = path.join(dir, 'Lumen.lnk');
+  try {
+    if (!exists(stray) || !exists(own)) return false;
+    const exe = path.resolve(process.execPath).toLowerCase();
+    const target = (f) => path.resolve(shell.readShortcutLink(f).target || '').toLowerCase();
+    if (target(stray) !== exe || target(own) !== exe) return false; // (another copy's shortcut, or one this install does not own: left alone)
+    fs.rmSync(stray, { force: true });
+    return true;
+  } catch { return false; }
+}
+
 // A toast is named and drawn from the Start menu shortcut that carries the same AppUserModelID as the process
 // (app.setAppUserModelId). Lumen.exe is Electron's unmodified binary, so with no such shortcut Windows falls back to
 // the exe's own description, "Electron" (and Electron's icon). The installer's shortcut can lack the ID (an older
@@ -325,4 +343,4 @@ function tellStuck() {
   try { require('electron').dialog.showErrorBox('Lumen did not start', message); } catch {}
 }
 
-module.exports = { isInstalledExe, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };
+module.exports = { isInstalledExe, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };
