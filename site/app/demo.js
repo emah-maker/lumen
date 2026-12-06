@@ -256,7 +256,7 @@
     const tabKey = (e) => {
       const ids = Object.keys(sheets);
       const i = ids.indexOf(tab);
-      let n = i;
+      let n;
       if (e.key === 'ArrowRight') n = (i + 1) % ids.length;
       else if (e.key === 'ArrowLeft') n = (i - 1 + ids.length) % ids.length;
       else if (e.key === 'Home') n = 0;
