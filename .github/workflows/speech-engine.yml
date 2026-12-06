@@ -146,6 +146,8 @@ jobs:
         env:
           GPU_OPTIONAL: ${{ matrix.gpu_optional }}
         run: |
+          # Not -e (the runner's default shell has it on): this step reads each check's status itself and fails at the end.
+          set +e
           set -uo pipefail
           bin="$PWD/stage/$ENGINE_NAME"
           model="$RUNNER_TEMP/model.bin"
@@ -156,8 +158,12 @@ jobs:
           heard() { tr -d '\r' | tr '[:upper:]' '[:lower:]' | tr -s ' ' | grep -q "$expect"; }
 
           # What a program said about itself: which backend (Metal or CPU), which CPU features, and where the time went.
-          details() { grep -E 'system_info|backend|Metal|GPU|load time|encode time|total time' "$1" | cut -c1-240 | head -n 12 | sed 's/^/     | /'; }
-          echo "machine: $(sysctl -n hw.ncpu) CPUs, $(sysctl -n machdep.cpu.brand_string)"
+          details() { grep -E 'system_info|backend|Metal|GPU|load time|encode time|total time' "$1" | cut -c1-240 | head -n 12 | sed 's/^/     | /'; return 0; }
+          ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+          echo "machine: $ncpu CPUs, $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+          # The app's own choice (threads in local-stt.js): half the cores, 2 to 8. More threads than cores makes ggml crawl.
+          threads=$((ncpu / 2)); [ "$threads" -lt 2 ] && threads=2; [ "$threads" -gt 8 ] && threads=8
+          echo "threads: $threads"
 
           # Both checks below return 0 (heard it), 1 (ran, but the words are wrong) or 2 (did not run or start).
 
@@ -165,7 +171,7 @@ jobs:
           one_shot() {
             local label="$1"; shift
             local start=$SECONDS rc=0
-            out="$("$bin/whisper-cli" -m "$model" -f "$jfk" -l en -t 4 -nt -np "$@" 2>"$RUNNER_TEMP/cli-$label.err")" || rc=2
+            out="$("$bin/whisper-cli" -m "$model" -f "$jfk" -l en -t "$threads" -nt -np "$@" 2>"$RUNNER_TEMP/cli-$label.err")" || rc=2
             if [ "$rc" = 0 ] && printf '%s' "$out" | heard; then
               echo "ok   whisper-cli $label ($((SECONDS - start)) s): $out"
               details "$RUNNER_TEMP/cli-$label.err"
@@ -180,7 +186,7 @@ jobs:
           served() {
             local label="$1"; shift
             local port=$((18000 + RANDOM % 1000)) start=$SECONDS ready=0 reply=''
-            "$bin/whisper-server" -m "$model" -l en -t 4 --host 127.0.0.1 --port "$port" -sns -nf -bo 1 "$@" >"$RUNNER_TEMP/server-$label.log" 2>&1 &
+            "$bin/whisper-server" -m "$model" -l en -t "$threads" --host 127.0.0.1 --port "$port" -sns -nf -bo 1 "$@" >"$RUNNER_TEMP/server-$label.log" 2>&1 &
             local pid=$!
             for _ in $(seq 1 120); do
               kill -0 "$pid" 2>/dev/null || break
