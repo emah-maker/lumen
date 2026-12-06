@@ -1,41 +1,14 @@
-// Lumen's website: the theme switch, the code tabs, and the latest release's version on the button.
+// Lumen's website, the parts that need no framework: the download buttons (the file for this computer, the
+// latest version) and the scroll reveals. The interactive example is in app/*.js.
 'use strict';
 
-(function theme() {
-  const root = document.documentElement;
-  let saved = null;
-  try { saved = localStorage.getItem('lumen-site-theme'); } catch (err) { console.warn('theme: storage unavailable', err); }
-  if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
-  const btn = document.querySelector('.theme-btn');
-  if (!btn) return;
-  btn.addEventListener('click', () => {
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('lumen-site-theme', root.dataset.theme); } catch (err) { console.warn('theme: not saved', err); }
-  });
-})();
-
-(function codeTabs() {
-  for (const list of document.querySelectorAll('[role="tablist"]')) {
-    const tabs = [...list.querySelectorAll('[role="tab"]')];
-    tabs.forEach((tab) => tab.addEventListener('click', () => {
-      for (const t of tabs) {
-        const on = t === tab;
-        t.setAttribute('aria-selected', String(on));
-        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
-      }
-    }));
-  }
-})();
-
-// The download buttons: the file for this computer, labelled with what it is. On a Mac the chip
-// matters (an Apple silicon build won't run on Intel and vice versa), so both Mac files get a button
-// that says which Mac it is for. When the chip is detected, its button is the primary one and says
-// "Recommended for your Mac"; when it can't be, the two are equal and a line says how to check.
+// The download buttons: the hero button is the file for this computer; the three cards below list every file.
+// On a Mac the chip matters (an Apple silicon build won't run on Intel and the other way round), so the hero says
+// which build it picked and links the other. Before any network call the buttons still point at the releases page.
 (async function download() {
-  const slot = document.querySelector('[data-latest]');
-  const btn = slot && slot.closest('a');
-  if (!slot || !btn) return;
+  const hero = document.querySelector('[data-dl-hero]');
+  const note = document.querySelector('[data-dl-note]');
+  if (!hero) return;
   const REL = 'https://github.com/emah-maker/lumen/releases';
   const tagOk = (t) => typeof t === 'string' && /^v?\d+\.\d+\.\d+$/.test(t);
   const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
@@ -67,37 +40,12 @@
     return { arch: 'arm64', sure: false }; // "Apple GPU" (Safari hides the chip) or nothing: a guess
   }
 
-  const MAC = {
-    arm64: { name: 'Mac with Apple silicon', hint: 'M1, M2, M3, M4…' },
-    x64: { name: 'Mac with Intel chip', hint: 'Intel Core i5, i7, i9…' },
-  };
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const fileOf = (url) => { try { return decodeURIComponent(new URL(url).pathname.split('/').pop()); } catch { return ''; } };
-
-  // Label first, before any network: the buttons say what they are even when the API can't be reached.
   const chip = os === 'mac' ? await macChip() : null;
-  if (os === 'win' && btn.firstChild && btn.firstChild.nodeType === 3) btn.firstChild.nodeValue = 'Download for Windows';
-  let macBtns = null;
-  if (os === 'mac') {
-    const first = chip.arch;
-    const second = first === 'arm64' ? 'x64' : 'arm64';
-    const inner = (arch, lead) => `<span class="dl-l">${lead && chip.sure ? '<small class="dl-rec">Recommended for your Mac</small>' : ''}<span class="dl-t">${lead ? 'Download for ' : ''}${MAC[arch].name}${lead ? '<span class="ver" data-latest></span>' : ''}</span><small class="dl-f">${MAC[arch].hint}</small></span>`;
-    btn.classList.add('dl-mac');
-    if (!chip.sure) btn.classList.replace('primary', 'choice');
-    btn.innerHTML = inner(first, true);
-    btn.insertAdjacentHTML('afterend', `<a class="btn ${chip.sure ? 'ghost' : 'choice'} dl-mac" href="${REL}/latest">${inner(second, false)}</a>`);
-    macBtns = { [first]: btn, [second]: btn.nextElementSibling };
-    const cta = btn.closest('.cta');
-    if (cta) {
-      cta.insertAdjacentHTML('afterend', chip.sure
-        ? `<p class="dl-help">To check: Apple menu → <b>About This Mac</b> shows a <b>Chip</b> (Apple M…) on Apple silicon, or a <b>Processor</b> (Intel…) on an Intel Mac.</p>`
-        : `<p class="dl-help"><b>Which Mac do you have?</b> Apple menu → <b>About This Mac</b>. If it lists a <b>Chip</b> (Apple M1, M2, M3, M4…), get Apple silicon. If it lists a <b>Processor</b> (Intel Core…), get Intel.</p>`);
-    }
-  }
-  const slotNow = () => btn.querySelector('[data-latest]');
 
-  // The release files: from the API when it answers; else the last version this browser saw, with the
-  // files named the way package.json names them; else the releases page stays as the link.
+  // The release files: from the API when it answers; else the last version this browser saw, with the files
+  // named the way package.json names them; else the releases page stays as the link.
   const byName = (v) => ({
     win: `${REL}/download/v${v}/Lumen-Setup-${v}.exe`,
     winzip: `${REL}/download/v${v}/Lumen-${v}-win-x64.zip`,
@@ -106,6 +54,36 @@
   });
   let tag = '';
   let links = null;
+  const dest = (k) => (links && links[k]) || `${REL}/latest`;
+
+  // One paint for everything that depends on the computer and the links; it runs before and after the network.
+  function paint() {
+    if (os === 'win') hero.href = dest('win');
+    else if (os === 'mac') hero.href = dest(chip.arch);
+    else hero.href = '#download';
+    if (note) {
+      const other = chip && chip.arch === 'arm64' ? 'x64' : 'arm64';
+      if (os === 'win') note.innerHTML = `The Windows installer, no admin prompt. If Smart App Control blocks it, <a href="${esc(dest('winzip'))}">use the zip</a>.`;
+      else if (os === 'mac' && chip.sure) note.innerHTML = `The build for ${chip.arch === 'arm64' ? 'Apple silicon' : 'Intel'} Macs. On ${chip.arch === 'arm64' ? 'an Intel' : 'an Apple silicon'} Mac? <a href="${esc(dest(other))}">Get that build</a>.`;
+      else if (os === 'mac') note.innerHTML = `The Apple silicon build, for Macs from late 2020. On an Intel Mac? <a href="${esc(dest('x64'))}">Get the Intel build</a>.`;
+      else note.innerHTML = 'Free and open source, for Windows and macOS. <a href="#download">Every download is below</a>.';
+    }
+    for (const a of document.querySelectorAll('[data-dl]')) a.href = dest(a.dataset.dl);
+    for (const el of document.querySelectorAll('[data-file-of]')) {
+      const name = links && fileOf(links[el.dataset.fileOf]);
+      if (name) el.textContent = name;
+    }
+    const mine = os === 'win' ? 'win' : os === 'mac' ? chip.arch : '';
+    for (const card of document.querySelectorAll('.dl-card')) {
+      const on = card.dataset.card === mine;
+      card.classList.toggle('rec', on);
+      const tag = card.querySelector('.rec-tag');
+      if (on && !tag) card.insertAdjacentHTML('afterbegin', `<span class="rec-tag">${os === 'mac' && !chip.sure ? 'Likely for this Mac' : 'For this computer'}</span>`);
+      if (!on && tag) tag.remove();
+    }
+  }
+  paint();
+
   try {
     const res = await fetch('https://api.github.com/repos/emah-maker/lumen/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
     if (res.ok) {
@@ -130,26 +108,31 @@
       console.warn('latest release: nothing remembered', err);
     }
   }
-  if (tag && slotNow()) slotNow().textContent = tag;
-  if (!links) return; // the button keeps linking to the latest release page
-
-  if (os === 'win') {
-    btn.href = links.win;
-    // the zip needs no installer: for PCs where Smart App Control blocks the setup
-    btn.insertAdjacentHTML('afterend', `<a class="btn ghost" href="${links.winzip}" title="A plain zip: unzip it and run Lumen.exe, no installer (for PCs where Smart App Control blocks the setup)">Zip, no installer</a>`);
+  if (tag) {
+    for (const el of document.querySelectorAll('[data-latest]')) el.textContent = ' ' + tag;
+    for (const el of document.querySelectorAll('[data-latest-in]')) el.textContent = ' (' + tag + ')';
   }
-  if (macBtns) {
-    for (const arch of ['arm64', 'x64']) {
-      const a = macBtns[arch];
-      a.href = links[arch];
-      const file = fileOf(links[arch]);
-      if (file) a.querySelector('.dl-f').textContent = `${MAC[arch].hint} · ${file}`;
-    }
-  }
+  if (links) paint(); // the buttons keep linking to the latest release page when nothing could be found
+})();
 
-  // The install table: the real file names, linked.
-  for (const el of document.querySelectorAll('[data-file]')) {
-    const url = links[el.dataset.file];
-    if (url) el.innerHTML = `<a href="${esc(url)}"><code>${esc(fileOf(url))}</code></a>`;
+// Reveals: what sits below the first screen rises in once as it arrives. Nothing is hidden unless script runs,
+// motion is allowed and the thing really is off screen.
+(function reveals() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return;
+  const groups = ['.q-head', '.acct > div', '.approve > *', '.rows a', '.docs-line', '.dl-card', '.dl-notes'];
+  document.documentElement.classList.add('js');
+  const seen = new Set();
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }
+  }, { rootMargin: '0px 0px -8% 0px' });
+  for (const sel of groups) {
+    document.querySelectorAll(sel).forEach((el, n) => {
+      if (seen.has(el) || el.closest('.hero, .demo-sec, .top')) return;
+      seen.add(el);
+      if (el.getBoundingClientRect().top < innerHeight) return; // already on the first screen
+      el.style.setProperty('--d', (n % 3) * 70 + 'ms');
+      el.classList.add('reveal');
+      io.observe(el);
+    });
   }
 })();
