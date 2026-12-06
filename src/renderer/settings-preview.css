@@ -69,14 +69,14 @@
 .ntp-search .q { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
 .ntp-mode { display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: 999px; background: var(--c); font-size: 13px; font-weight: 600; }
 .ntp-mode span { padding: var(--sp-2) var(--sp-6); border-radius: 999px; color: var(--m); }
-.ntp-mode .on { background: var(--accent-deep, #0051d5); color: var(--on-accent, #ffffff); text-shadow: none; }
+.ntp-mode .on { background: var(--accent-deep, #915e00); color: var(--on-accent, #ffffff); text-shadow: none; }
 
 /* Placeholder widget cards: the page's glass (Settings → New tab page → Widget cards) in this tone. */
 .ntp-cards { display: flex; gap: var(--sp-8); margin-top: auto; }
 .ntp-card { width: 236px; height: 112px; box-sizing: border-box; padding: var(--sp-6) var(--sp-8); border-radius: 20px; background: var(--c); box-shadow: 0 0 0 0.5px var(--bd); font-size: 14px; color: var(--t); overflow: hidden; }
 .ntp-card b { display: block; font-size: 13px; font-weight: 700; margin-bottom: var(--sp-4); }
 .ntp-card i { display: block; height: 8px; margin-top: var(--sp-4); border-radius: 4px; background: currentColor; opacity: 0.16; }
-.ntp-card i.hi { width: 46%; background: var(--accent, #007aff); opacity: 1; }
+.ntp-card i.hi { width: 46%; background: var(--accent, #c38000); opacity: 1; }
 .ntp-card em { font-style: normal; font-size: 30px; font-weight: 300; letter-spacing: -0.03em; }
 .tone-dark:not(.has-fx) .ntp-card, .tone-light:not(.has-fx) .ntp-card { backdrop-filter: blur(24px) saturate(1.5); }
 .has-fx.tone-dark .ntp-card { background: rgba(28, 28, 32, 0.68); }

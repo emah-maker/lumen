@@ -65,7 +65,7 @@
   background: var(--accent-soft); color: var(--accent-text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
   transition: background-color var(--t-fast) ease-out, transform var(--t-press) ease-out;
 }
-.offer-go:hover:not(:disabled) { background: rgb(var(--accent-rgb, 0 122 255) / 0.22); }
+.offer-go:hover:not(:disabled) { background: rgb(var(--accent-rgb, 195 128 0) / 0.22); }
 .offer-go:active:not(:disabled) { transform: scale(0.97); }
 .offer-go:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .offer-go:disabled { opacity: 0.45; cursor: default; }

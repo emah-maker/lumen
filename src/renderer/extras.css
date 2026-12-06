@@ -132,7 +132,7 @@
 .toolbar-end:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) #update-action[hidden] { display: none; }
 
 /* [ai controls] AI turned off on this tab's site (the chip), and "Undo tab changes" under a reply. */
-.page-context.ai-off { color: var(--text, inherit); background: var(--accent-soft, rgba(10, 132, 255, 0.12)); }
+.page-context.ai-off { color: var(--text, inherit); background: var(--accent-soft, rgba(249, 166, 15, 0.12)); }
 .page-context .pc-toggle[hidden] { display: none; }
 .run-undo { margin: var(--sp-2) 0 var(--sp-4); font-size: 12px; color: var(--muted); }
 .run-undo .btn { font-size: 12px; }

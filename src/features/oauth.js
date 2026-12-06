@@ -141,9 +141,10 @@ function decodeCreds(text) {
 }
 
 // ---- the loopback redirect ----
-const PAGE_CSS = ':root{color-scheme:light dark;--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--accent:#007aff}@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f5f5f7;--muted:#98989d;--accent:#0a84ff}}'
+const PAGE_CSS = ':root{color-scheme:light dark;--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--brand-tile:oklch(30% .115 12);--brand-door:oklch(96.8% .025 95);--brand-floor:oklch(79.5% .165 72)}@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f5f5f7;--muted:#98989d}}'
   + 'body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);max-width:30em;margin:18vh auto;padding:0 1.5em;text-align:center}'
-  + '.mark{width:44px;height:44px;margin:0 auto 18px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#5e5ce6);box-shadow:0 6px 18px -6px var(--accent)}h1{font-size:1.25em;margin:0 0 .4em}p{color:var(--muted);margin:0}';
+  + '.mark{position:relative;width:44px;height:44px;margin:0 auto 18px;border-radius:12px;overflow:hidden;background:var(--brand-tile)}.mark::before,.mark::after{content:"";position:absolute;inset:0}'
+  + '.mark::before{background:var(--brand-floor);clip-path:polygon(27.26% 72.46%,43.87% 63.6%,103.24% 87.12%,103.24% 102.98%,27.26% 102.98%)}.mark::after{background:var(--brand-door);clip-path:polygon(27.26% 28.9%,43.87% 20.72%,43.87% 63.6%,27.26% 72.46%)}h1{font-size:1.25em;margin:0 0 .4em}p{color:var(--muted);margin:0}';
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function resultPage(title, message) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style><div class="mark" aria-hidden="true"></div><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`;

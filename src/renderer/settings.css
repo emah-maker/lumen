@@ -10,9 +10,9 @@
   --muted: #636366;
   --faint: #8a8a8e; /* glyphs and dividers (3:1); text uses --muted */
   --hover: rgba(0, 0, 0, 0.05);
-  --accent: #007aff;
-  --accent-soft: rgba(0, 122, 255, 0.12);
-  --ring: rgba(0, 122, 255, 0.28); /* a soft tint (hover rings); focus uses --focus-ring */
+  --accent: #c38000;
+  --accent-soft: rgba(195, 128, 0, 0.12);
+  --ring: rgba(195, 128, 0, 0.28); /* a soft tint (hover rings); focus uses --focus-ring */
   --danger: #c80013; /* 4.4:1 or better under its own hover tint */
   --success: #1f7a35; /* 4.8:1 on a button or the page (the old #248a3d was 4.4:1 on white, 3.9:1 on a field) */
   --radius: var(--r-lg);
@@ -30,9 +30,9 @@
     --muted: #b4b4b8; /* 4.7:1 on a button or badge (the old #a1a1a6 was 3.8:1 on a --field chip) */
     --faint: #8e8e93;
     --hover: rgba(255, 255, 255, 0.07);
-    --accent: #0a84ff;
-    --accent-soft: rgba(10, 132, 255, 0.18);
-    --ring: rgba(10, 132, 255, 0.4);
+    --accent: #f9a60f;
+    --accent-soft: rgba(249, 166, 15, 0.18);
+    --ring: rgba(249, 166, 15, 0.4);
     --danger: #ff9a91; /* 4.8:1 on a button (the old #ff453a was 2.9:1) */
     --success: #30d158;
   }

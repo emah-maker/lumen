@@ -1224,7 +1224,7 @@ function buildLook(card) {
     const current = st.prefs.accentColor;
     for (const btn of swatches.querySelectorAll('button')) btn.setAttribute('aria-checked', String(btn.dataset.value === current));
     custom.classList.toggle('on', /^#/.test(current));
-    custom.value = /^#/.test(current) ? current : st.accent?.light || '#007aff';
+    custom.value = /^#/.test(current) ? current : st.accent?.light || TC.accentOf(TC.DEFAULT_ACCENT).light;
   };
   for (const id of TC.ACCENT_IDS) {
     const label = TC.ACCENT_LABELS[id];
