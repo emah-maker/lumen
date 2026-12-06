@@ -11,6 +11,13 @@ const path = require('path');
 // packaged run ignores test switches): only the real exe may write the user's registry, shortcuts and taskbar entries.
 const isInstalledExe = () => !/^electron(\.exe)?$/i.test(path.basename(process.execPath));
 
+// Windows toasts need a Start menu shortcut with the app ID AND a toast activator CLSID (Electron's notification docs). Electron makes up a new
+// random CLSID every run unless app.setToastActivatorCLSID is called, so no shortcut ever matched it: Electron wrote its own "Electron.lnk"
+// (named from the exe's description) carrying the app ID at each toast, Windows named the notification from that one, and Lumen's own shortcut
+// lost. main.js sets this fixed value before the first toast, and Lumen's Start menu shortcut carries it, so Electron finds the shortcut it needs.
+const TOAST_CLSID = '{B883D4CF-8E76-4B44-904B-3412666D7237}';
+const sameClsid = (a, b) => String(a || '').replace(/[{}]/g, '').toLowerCase() === String(b || '').replace(/[{}]/g, '').toLowerCase();
+
 function appIcon() {
   const own = path.join(__dirname, '..', 'assets', 'icon.ico');
   const installed = path.join(path.dirname(process.execPath), 'icon.ico');
@@ -114,7 +121,7 @@ const shortcutDirs = (app) => [
 // Start menu shortcuts carrying the app ID and icon, then exits.
 function installShortcuts(app, shell, appId) {
   const exe = process.execPath;
-  const options = { target: exe, cwd: path.dirname(exe), icon: appIcon(), iconIndex: 0, appUserModelId: appId, description: 'Lumen, the AI browser' };
+  const options = { target: exe, cwd: path.dirname(exe), icon: appIcon(), iconIndex: 0, appUserModelId: appId, toastActivatorClsid: TOAST_CLSID, description: 'Lumen, the AI browser' };
   for (const dir of shortcutDirs(app).filter((d) => !/User Pinned/i.test(d))) { // pinning is the user's choice
     shell.writeShortcutLink(path.join(dir, 'Lumen.lnk'), 'create', options);
     fs.rmSync(path.join(dir, 'Claude Browser.lnk'), { force: true }); // the shortcut from before the rename
@@ -196,14 +203,17 @@ function ensureStartMenuShortcut(app, shell, appId) {
   if (process.platform !== 'win32' || !app.isPackaged || !isInstalledExe()) return false;
   const exe = process.execPath;
   const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Lumen.lnk');
-  const want = { target: exe, cwd: path.dirname(exe), icon: appIcon(), iconIndex: 0, appUserModelId: appId, description: 'Lumen, the AI browser' };
+  const want = { target: exe, cwd: path.dirname(exe), icon: appIcon(), iconIndex: 0, appUserModelId: appId, toastActivatorClsid: TOAST_CLSID, description: 'Lumen, the AI browser' };
   try {
     let link = null;
     try { link = fs.existsSync(file) ? shell.readShortcutLink(file) : null; } catch { return false; }
     if (!link) { shell.writeShortcutLink(file, 'create', want); return true; }
     if (path.resolve(link.target || '').toLowerCase() !== path.resolve(exe).toLowerCase()) return false;
-    if (link.appUserModelId === appId) return false;
-    shell.writeShortcutLink(file, 'update', { appUserModelId: appId });
+    const fix = {};
+    if (link.appUserModelId !== appId) fix.appUserModelId = appId;
+    if (!sameClsid(link.toastActivatorClsid, TOAST_CLSID)) fix.toastActivatorClsid = TOAST_CLSID; // (without it Electron makes its own Electron.lnk at the next toast)
+    if (!Object.keys(fix).length) return false;
+    shell.writeShortcutLink(file, 'update', fix);
     return true;
   } catch { return false; }
 }
@@ -343,4 +353,4 @@ function tellStuck() {
   try { require('electron').dialog.showErrorBox('Lumen did not start', message); } catch {}
 }
 
-module.exports = { isInstalledExe, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };
+module.exports = { isInstalledExe, TOAST_CLSID, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };

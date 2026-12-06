@@ -274,6 +274,9 @@ if (!TEST && (app.isPackaged || process.env.LUMEN_DEV_REAL_PROFILE === '1')) {
 // would start electron.exe on a temp entry script the test has already deleted: "Error launching app" on the user's screen.)
 if (app.isPackaged && !instance.isInstalledExe()) app.relaunch = () => {};
 if (process.platform === 'win32') app.setAppUserModelId(TEST || !instance.isInstalledExe() ? `${APP_ID}.test` : APP_ID); // taskbar grouping, notifications
+// A fixed toast activator CLSID, the one on Lumen's Start menu shortcut (instance.js): with Electron's random one per run no shortcut matches and
+// Electron writes its own "Electron.lnk" at each toast, which is what names the notification "Electron". An installed run only.
+if (process.platform === 'win32' && !TEST && instance.isInstalledExe()) { try { app.setToastActivatorCLSID(instance.TOAST_CLSID); } catch { /* an Electron without it: Windows names the toast from the shortcut's app ID as before */ } }
 
 // (A test run's userData was set by the profile guard at the top: CLAUDE_BROWSER_PROFILE, else a temp folder, never the real profile.)
 
