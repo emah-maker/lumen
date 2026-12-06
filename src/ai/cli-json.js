@@ -22,8 +22,12 @@ const configure = (o = {}) => { if (typeof o.userSettings === 'function') userSe
 
 // ---------- Claude Code ----------
 
-// schema: null gets a plain-text answer (/btw) instead of JSON.
-function claudeArgs({ system, schema, model = 'haiku', userSettings = false }) {
+// A system prompt past this many characters rides in a file, not on the command line (Windows stops a command line at ~32,767
+// characters: Humanize's 33,000-character skill failed with ENAMETOOLONG).
+const SYSTEM_ARG_MAX = 20000;
+
+// schema: null gets a plain-text answer (/btw) instead of JSON. systemFile: a file holding the system prompt (a long one).
+function claudeArgs({ system, systemFile = null, schema, model = 'haiku', userSettings = false }) {
   return [
     '-p',
     '--output-format', 'json',
@@ -34,9 +38,17 @@ function claudeArgs({ system, schema, model = 'haiku', userSettings = false }) {
     '--no-session-persistence',
     ...(userSettings || userSettingsOn() ? [] : ['--setting-sources', 'project']), // [cc settings] Settings → AI: off, skip the user's CLAUDE.md, rules, memory and hooks
     ...(model !== 'default' && validModel(model) ? ['--model', model] : []),
-    '--system-prompt', system, // replaces Claude Code's own (coding) system prompt
+    ...(systemFile ? ['--system-prompt-file', systemFile] : ['--system-prompt', system]), // replaces Claude Code's own (coding) system prompt
     ...(schema ? ['--json-schema', JSON.stringify(schema)] : []),
   ];
+}
+
+// A long system prompt written into the run's own empty folder (removed with it) -> its path, or null for a short one.
+function systemFileIn(cwd, system) {
+  if (String(system).length <= SYSTEM_ARG_MAX) return null;
+  const file = path.join(cwd, 'system-prompt.txt');
+  fs.writeFileSync(file, String(system), { mode: 0o600 });
+  return file;
 }
 
 // ---------- Grok Build ----------
@@ -189,7 +201,7 @@ async function completeText({ bin, model = 'haiku', system, user, timeoutMs = TI
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   try {
-    return parseText(await run({ bin, argv: claudeArgs({ system, schema: null, model }), input: user, env, cwd, timeoutMs, signal }));
+    return parseText(await run({ bin, argv: claudeArgs({ system, systemFile: systemFileIn(cwd, system), schema: null, model }), input: user, env, cwd, timeoutMs, signal }));
   } catch (err) {
     throw err.output !== undefined ? new Error(describeFailure(err.output, err.code).text) : err;
   } finally {
@@ -214,7 +226,7 @@ async function completeJSON({ engine, bin, model, system, user, schema, userData
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
     try {
-      return parseResult(await run({ bin, argv: claudeArgs({ system, schema, model }), input: user, env, cwd, timeoutMs, signal }));
+      return parseResult(await run({ bin, argv: claudeArgs({ system, systemFile: systemFileIn(cwd, system), schema, model }), input: user, env, cwd, timeoutMs, signal }));
     } catch (err) {
       throw err.output !== undefined ? new Error(describeFailure(err.output, err.code).text) : err;
     } finally {
@@ -232,10 +244,12 @@ async function completeJSON({ engine, bin, model, system, user, schema, userData
     let authBefore = null;
     try { authBefore = gb.linkAuth(userHome, home); } catch {} // no login shared: the run reports "not signed in"
     const promptFile = path.join(cwd, `prompt-${process.pid}-${Date.now()}.json`);
-    fs.writeFileSync(promptFile, gb.promptBlocks(user), { mode: 0o600 });
+    const long = String(system).length > SYSTEM_ARG_MAX; // a long system prompt moves into the prompt file (the command line has a limit)
+    const shortSystem = long ? 'Follow the <lumen_instructions> at the top of the message.' : system;
+    fs.writeFileSync(promptFile, gb.promptBlocks(long ? `<lumen_instructions>\n${system}\n</lumen_instructions>\n\n${user}` : user), { mode: 0o600 });
     const env = { ...gb.buildEnv({ userData }), GROK_HOME: home, HOME: cwd, USERPROFILE: cwd, RUST_LOG: 'off' };
     try {
-      return parseResult(await run({ bin, argv: grokArgs({ system, schema, model, promptFile, cwd }), env, cwd, timeoutMs, signal }));
+      return parseResult(await run({ bin, argv: grokArgs({ system: shortSystem, schema, model, promptFile, cwd }), env, cwd, timeoutMs, signal }));
     } catch (err) {
       throw err.output !== undefined ? new Error(gb.describeFailure(err.output, err.code).text) : err;
     } finally {

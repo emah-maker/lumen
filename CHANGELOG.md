@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- Humanize works with your Claude Code humanizer skill on Windows: its ~33,000 characters went on the command line, which Windows stops at ~32,000 (the rewrite failed with "spawn ENAMETOOLONG"). A long skill now travels in a file, for Claude Code and Grok Build.
+
 ## 0.5.130 (2026-12-05)
 
 - The chat page no longer shows a grey box under its footer text: the 16px cap the sidebar draws under its composer was painted in the sidebar's background, not the page's.
