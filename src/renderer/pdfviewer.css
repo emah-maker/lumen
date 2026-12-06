@@ -33,7 +33,7 @@ button.primary { background: var(--accent-deep); color: var(--on-accent); }
 .pdfViewer .page .loadingIcon::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: calc(-22px / 2); border: 2px solid rgba(0, 0, 0, 0.15); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pdfViewer .page .loadingIcon::after { animation: none; } }
-.textLayer ::selection { background: rgba(10, 132, 255, 0.35); }
+.textLayer ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 #message { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 460px; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--hairline); box-shadow: var(--page-shadow); text-align: center; z-index: 4; }
 #message p { margin: 0; }
 #message .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-4); margin-top: var(--sp-8); }

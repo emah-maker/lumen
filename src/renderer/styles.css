@@ -12,12 +12,12 @@
   --faint: #8a8a8e; /* glyphs and dividers only, 3:1; text uses --muted */
   --hover: rgba(0, 0, 0, 0.05);
   --tab-idle: rgba(0, 0, 0, 0.035); /* a background tab's pill */
-  --accent: #007aff;
-  --accent-rgb: 0 122 255;
-  --accent-bright: #409cff;
-  --accent-deep: #0051d5;
-  --accent-text: #0062cc; /* accent used as text: 5.8:1 on white (the plain accent is 4.0) */
-  --accent-soft: rgba(0, 122, 255, 0.14);
+  --accent: #c38000;
+  --accent-rgb: 195 128 0;
+  --accent-bright: #d2a040;
+  --accent-deep: #915e00;
+  --accent-text: #8f5c00; /* accent used as text: 5.7:1 on white (the plain accent is 3.3) */
+  --accent-soft: rgba(195, 128, 0, 0.14);
   --on-accent: #ffffff;
   --danger: #d70015;
   --danger-soft: rgba(255, 59, 48, 0.1);
@@ -90,12 +90,12 @@
     --faint: #8e8e93;
     --hover: rgba(255, 255, 255, 0.07);
     --tab-idle: rgba(255, 255, 255, 0.05);
-    --accent: #0a84ff;
-    --accent-rgb: 10 132 255;
-    --accent-bright: #409cff;
-    --accent-deep: #0060df;
-    --accent-text: #62adff; /* 5.3:1 on --surface */
-    --accent-soft: rgba(10, 132, 255, 0.2);
+    --accent: #f9a60f;
+    --accent-rgb: 249 166 15;
+    --accent-bright: #fbbc4b;
+    --accent-deep: #905e00;
+    --accent-text: #f9a60f; /* 7.0:1 on --surface */
+    --accent-soft: rgba(249, 166, 15, 0.2);
     --on-accent: #ffffff;
     --danger: #ff453a;
     --danger-soft: rgba(255, 69, 58, 0.14);
@@ -1501,6 +1501,7 @@ body.agent-active .msg-user-actions, .msg.user[data-skill] + .msg-user-actions {
 /* First-run welcome (renderer/chat-core.js showWelcome): three steps, each can be skipped. */
 .empty.welcoming .empty-title, .empty.welcoming > .chips { display: none; }
 .welcome { text-align: left; margin: var(--sp-2) 0 var(--sp-4); }
+.welcome .brand-mark { margin-bottom: var(--sp-6); }
 .welcome-title { margin: 0 0 var(--sp-3); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; color: var(--text); }
 .welcome-lead { margin: 0 0 var(--sp-8); color: var(--muted); font-size: 13px; line-height: 1.5; }
 .welcome-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-6); }

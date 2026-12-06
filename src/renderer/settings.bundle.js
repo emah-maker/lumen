@@ -143,21 +143,40 @@ return null;
 const worst = (hex, bgs) => Math.min(...bgs.map((bg) => contrast(hex, bg)));
 
 
+function fitAccent(hex, mode) {
+const m = mode === 'dark' ? 'dark' : 'light';
+const base = isHex(hex) ? hex.toLowerCase() : '#007aff';
+return fit(base, m === 'dark' ? 1 : -1, (c) => worst(c, SURFACES[m]) >= 3) || (m === 'dark' ? '#ffffff' : '#000000');
+}
+
+const BUTTON_MIN = 4.5;
+const BUTTON_MIN_STRICT = 5.5;
+const STRICT_ACCENTS = new Set();
+
+
+
+const BLUE_SHADES = {
+light: { accent: '#007aff', accentBright: '#409cff', accentDeep: '#0051d5' },
+dark: { accent: '#0a84ff', accentBright: '#409cff', accentDeep: '#0060df', accentText: '#62adff' },
+};
+
+
 function tokensFor(hex, mode) {
 const m = mode === 'dark' ? 'dark' : 'light';
 const surfaces = SURFACES[m];
 const dir = m === 'dark' ? 1 : -1;
-const base = isHex(hex) ? hex.toLowerCase() : '#007aff';
-const accent = fit(base, dir, (c) => worst(c, surfaces) >= 3) || (m === 'dark' ? '#ffffff' : '#000000');
+const accent = fitAccent(hex, m);
 const tints = surfaces.map((s) => over(accent, SOFT[m], s));
 const text = fit(accent, dir, (c) => worst(c, surfaces) >= 4.5 && worst(c, tints) >= 4.5) || (m === 'dark' ? '#ffffff' : '#000000');
 
-const deep = fit(mix(accent, '#000000', 0.18), -1, (c) => contrast(WHITE, c) >= 4.5) || '#000000';
+const need = STRICT_ACCENTS.has(accent) ? BUTTON_MIN_STRICT : BUTTON_MIN;
+const deep = fit(mix(accent, '#000000', 0.18), -1, (c) => contrast(WHITE, c) >= need) || '#000000';
 const [r, g, b] = toRgb(accent);
-return {
+const tokens = {
 accent, accentRgb: `${r} ${g} ${b}`, accentBright: mix(accent, WHITE, 0.25), accentDeep: deep, accentText: text,
 accentSoft: `rgb(${r} ${g} ${b} / ${SOFT[m]})`, ring: `rgb(${r} ${g} ${b} / ${m === 'dark' ? 0.4 : 0.3})`, onAccent: WHITE,
 };
+return accent === BLUE_SHADES[m].accent ? { ...tokens, ...BLUE_SHADES[m] } : tokens;
 }
 
 
@@ -174,14 +193,18 @@ return `:root:root{${declarations(light)}}@media (prefers-color-scheme: dark){:r
 
 
 const oklchPair = (h, C) => [fromOklch(0.66, C, h), fromOklch(0.78, C, h)];
+
 const ACCENTS = {
+threshold: ['#f9a60f', '#f9a60f'],
 blue: ['#007aff', '#0a84ff'], indigo: ['#5856d6', '#5e5ce6'], purple: ['#af52de', '#bf5af2'], pink: ['#ff2d55', '#ff375f'],
 rose: oklchPair(2, 0.2), red: ['#ff3b30', '#ff453a'], orange: ['#ff9500', '#ff9f0a'], amber: oklchPair(82, 0.17),
 lime: oklchPair(128, 0.2), green: ['#28a745', '#30d158'], teal: ['#30b0c7', '#40c8e0'], cyan: oklchPair(220, 0.13), graphite: ['#8e8e93', '#98989d'],
 };
-const ACCENT_LABELS = { blue: 'Blue', indigo: 'Indigo', purple: 'Purple', pink: 'Pink', rose: 'Rose', red: 'Red', orange: 'Orange', amber: 'Amber', lime: 'Lime', green: 'Green', teal: 'Teal', cyan: 'Cyan', graphite: 'Graphite' };
+const ACCENT_LABELS = { threshold: 'Threshold', blue: 'Blue', indigo: 'Indigo', purple: 'Purple', pink: 'Pink', rose: 'Rose', red: 'Red', orange: 'Orange', amber: 'Amber', lime: 'Lime', green: 'Green', teal: 'Teal', cyan: 'Cyan', graphite: 'Graphite' };
 const ACCENT_IDS = Object.keys(ACCENTS);
+const DEFAULT_ACCENT = 'threshold';
 const MATCH_WALLPAPER = 'wallpaper';
+STRICT_ACCENTS.add(fitAccent(ACCENTS.threshold[0], 'light')).add(fitAccent(ACCENTS.threshold[1], 'dark'));
 
 
 function wallpaperAccent(hex) {
@@ -198,7 +221,7 @@ let pair;
 if (ACCENTS[value]) pair = ACCENTS[value];
 else if (value === MATCH_WALLPAPER) { const w = wallpaperAccent(wallpaperHex); pair = w ? [w, w] : ACCENTS.blue; }
 else if (isHex(value)) pair = [value.toLowerCase(), value.toLowerCase()];
-else pair = ACCENTS.blue;
+else pair = ACCENTS[DEFAULT_ACCENT];
 
 return { light: tokensFor(pair[0], 'light').accent, dark: tokensFor(pair[1], 'dark').accent };
 }
@@ -206,7 +229,7 @@ const isAccentValue = (v) => ACCENTS[v] !== undefined || v === MATCH_WALLPAPER |
 
 const api = {
 isHex, toOklch, fromOklch, contrast, mix, over, luminance, SURFACES, SOFT, tokensFor, varsOf, cssFor, fit,
-ACCENTS, ACCENT_LABELS, ACCENT_IDS, MATCH_WALLPAPER, wallpaperAccent, accentOf, isAccentValue,
+ACCENTS, ACCENT_LABELS, ACCENT_IDS, DEFAULT_ACCENT, BUTTON_MIN, BUTTON_MIN_STRICT, MATCH_WALLPAPER, wallpaperAccent, accentOf, isAccentValue,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else globalThis.ThemeColors = api;
@@ -5918,7 +5941,7 @@ const renderSwatches = () => {
 const current = st.prefs.accentColor;
 for (const btn of swatches.querySelectorAll('button')) btn.setAttribute('aria-checked', String(btn.dataset.value === current));
 custom.classList.toggle('on', /^#/.test(current));
-custom.value = /^#/.test(current) ? current : st.accent?.light || '#007aff';
+custom.value = /^#/.test(current) ? current : st.accent?.light || TC.accentOf(TC.DEFAULT_ACCENT).light;
 };
 for (const id of TC.ACCENT_IDS) {
 const label = TC.ACCENT_LABELS[id];

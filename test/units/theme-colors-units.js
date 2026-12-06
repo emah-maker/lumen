@@ -40,7 +40,7 @@ function rulesBroken(hex, mode) {
 
 // ---- every accent, light and dark ----
 {
-  check('thirteen accent choices (plus Match wallpaper and any colour)', TC.ACCENT_IDS.length === 13 && TC.ACCENT_IDS.every((id) => TC.ACCENT_LABELS[id]), TC.ACCENT_IDS.join());
+  check('fourteen accent choices, Threshold first (plus Match wallpaper and any colour)', TC.ACCENT_IDS.length === 14 && TC.ACCENT_IDS[0] === 'threshold' && TC.ACCENT_IDS.every((id) => TC.ACCENT_LABELS[id]), TC.ACCENT_IDS.join());
   check('the colours the app has always offered are unchanged', TC.ACCENTS.blue.join() === '#007aff,#0a84ff' && TC.ACCENTS.red.join() === '#ff3b30,#ff453a' && TC.ACCENTS.teal.join() === '#30b0c7,#40c8e0');
   for (const id of TC.ACCENT_IDS) {
     for (const [i, mode] of ['light', 'dark'].entries()) {
@@ -52,6 +52,42 @@ function rulesBroken(hex, mode) {
   const orange = TC.tokensFor('#ff9500', 'light');
   check('a colour that fails keeps its hue and only changes lightness (Orange on white goes deeper, still orange)', orange.accent !== '#ff9500' && Math.abs(TC.toOklch(orange.accent).h - TC.toOklch('#ff9500').h) < 6 && TC.toOklch(orange.accent).L < TC.toOklch('#ff9500').L, orange.accent);
   check('each token set names every property a page uses', Object.keys(TC.varsOf(TC.tokensFor('#12ab34', 'dark'))).join() === '--accent,--accent-rgb,--accent-bright,--accent-deep,--accent-text,--accent-soft,--ring,--on-accent');
+}
+
+// ---- Threshold, the default accent ----
+{
+  const thr = (mode) => TC.tokensFor(TC.ACCENTS.threshold[mode === 'light' ? 0 : 1], mode);
+  check('Threshold is the icon\'s amber (#f9a60f), the default accent of a profile that never chose one', TC.ACCENTS.threshold.join() === '#f9a60f,#f9a60f' && TC.DEFAULT_ACCENT === 'threshold' && SB.DEFAULTS.accentColor === 'threshold' && TC.ACCENT_LABELS.threshold === 'Threshold');
+  for (const mode of ['light', 'dark']) {
+    const t = thr(mode); const white = TC.contrast('#ffffff', t.accentDeep);
+    console.log(`     Threshold (${mode}): accent ${t.accent}, button ${t.accentDeep}, white on button ${white.toFixed(2)}:1, accent text ${t.accentText} ${worst(t.accentText, TC.SURFACES[mode]).toFixed(2)}:1`);
+    check(`Threshold (${mode}): --on-accent is white and the button fill gives it >= 5.5:1`, t.onAccent === '#ffffff' && white >= TC.BUTTON_MIN_STRICT, `${t.accentDeep} ${white.toFixed(2)}`);
+  }
+  check('Threshold: the icon amber itself on a dark page; on a light page the same hue moved darker until it reads (3:1 on white)', thr('dark').accent === '#f9a60f' && thr('light').accent === '#c38000' && Math.abs(TC.toOklch(thr('light').accent).h - TC.toOklch('#f9a60f').h) < 3);
+  check('Threshold: a stored Blue (or any other choice) is still accepted and still means itself; an unset or invalid value is the default', SB.validate('accentColor', 'blue') === 'blue' && SB.validate('accentColor', 'threshold') === 'threshold' && SB.validate('accentColor', 'bluish') === null && TC.accentOf('blue').light === '#007aff');
+  // Nobody who chose another accent sees a change: Blue keeps the shades its pages drew before, and the stricter button rule is Threshold's alone.
+  const b = TC.tokensFor('#007aff', 'light'); const bd = TC.tokensFor('#0a84ff', 'dark');
+  check('Blue keeps the shades the app has always drawn (buttons #0051d5 / #0060df, text #62adff on dark, hover #409cff; light text is #0061ce, two levels from the old #0062cc, so a chip passes 4.5:1)', b.accentDeep === '#0051d5' && b.accentText === '#0061ce' && b.accentBright === '#409cff' && bd.accentDeep === '#0060df' && bd.accentText === '#62adff' && bd.accentBright === '#409cff', JSON.stringify([b, bd]));
+  const pinned = [['orange', 0, 'light', '#ab6200'], ['amber', 1, 'dark', '#996f00'], ['teal', 0, 'light', '#008092'], ['green', 1, 'dark', '#008830'], ['purple', 1, 'dark', '#9d4ac6']];
+  check('the other accents\' button shades did not move (the 4.5:1 rule is still theirs)', TC.BUTTON_MIN === 4.5 && pinned.every(([id, i, mode, deep]) => TC.tokensFor(TC.ACCENTS[id][i], mode).accentDeep === deep), pinned.map(([id, i, mode]) => `${id} ${TC.tokensFor(TC.ACCENTS[id][i], mode).accentDeep}`).join(' '));
+}
+
+// ---- the pages' own CSS is the default accent ----
+{
+  const dir = path.join(__dirname, '..', '..', 'src', 'renderer');
+  const tl = TC.tokensFor(TC.ACCENTS.threshold[0], 'light'); const td = TC.tokensFor(TC.ACCENTS.threshold[1], 'dark');
+  const allowed = { '': [tl.accent, td.accent], '-deep': [tl.accentDeep, td.accentDeep], '-text': [tl.accentText, td.accentText] };
+  const bad = []; let seen = 0;
+  for (const f of fs.readdirSync(dir).filter((n) => /\.(css|html)$/.test(n))) {
+    for (const m of read(`src/renderer/${f}`).matchAll(/--accent(-deep|-text)?:\s*(#[0-9a-f]{6})/gi)) { seen++; const want = f === 'reader.html' && !m[1] ? allowed['-text'] : allowed[m[1] || '']; /* (the reader page's --accent colours its links: text) */ if (!want.includes(m[2].toLowerCase())) bad.push(`${f} ${m[0]}`); }
+  }
+  check(`every page's own --accent, --accent-deep and --accent-text (${seen} of them in src/renderer) is a Threshold shade, so the default injects no sheet`, seen > 40 && bad.length === 0, bad.join(' | '));
+  const styles = read('src/renderer/styles.css');
+  check('the main window\'s --accent-rgb, hover shade and tint are Threshold\'s too (light and dark)', styles.includes(`--accent-rgb: ${tl.accentRgb};`) && styles.includes(`--accent-rgb: ${td.accentRgb};`) && styles.includes(`--accent-bright: ${tl.accentBright};`) && styles.includes(`--accent-bright: ${td.accentBright};`) && styles.includes('--accent-soft: rgba(195, 128, 0, 0.14);') && styles.includes('--accent-soft: rgba(249, 166, 15, 0.2);'));
+  const tokens = read('src/renderer/tokens.css');
+  check('the brand mark (welcome card) is drawn from three brand tokens, the Threshold icon\'s oxblood, cream and amber, not from the accent', tokens.includes('--brand-tile: oklch(30% 0.115 12)') && tokens.includes('--brand-door: oklch(96.8% 0.025 95)') && tokens.includes('--brand-floor: oklch(79.5% 0.165 72)') && /\.brand-mark\s*\{[^}]*var\(--brand-tile\)/.test(tokens) && read('src/renderer/index.src.html').includes('class="brand-mark"'));
+  const oauth = require('../../src/features/oauth').resultPage('Signed in', 'You can close this tab.');
+  check('the sign-in result page shows the Threshold mark from brand tokens (no accent gradient)', oauth.includes('--brand-tile:oklch(30% .115 12)') && oauth.includes('var(--brand-floor)') && !oauth.includes('linear-gradient'));
 }
 
 // ---- any colour at all, 600 of them ----
@@ -77,7 +113,7 @@ function rulesBroken(hex, mode) {
   check('Match wallpaper: chroma is clamped (neon is toned down, a dull colour gets some life) and lightness is mid', neon.C <= 0.2 && dull.C >= 0.05 && neon.L >= 0.5 && neon.L <= 0.82, JSON.stringify({ neon, dull }));
   check('Match wallpaper: a grey picture gives a grey accent, a colourful one a colourful accent', TC.toOklch(TC.wallpaperAccent('#888888')).C < 0.02 && TC.toOklch(TC.wallpaperAccent('#d9577b')).C > 0.1);
   check('Match wallpaper: no colour to go by (Plain) falls back to Blue; the same colour always gives the same accent', TC.accentOf('wallpaper', null).light === TC.accentOf('blue').light && TC.accentOf('wallpaper', null).dark === TC.accentOf('blue').dark && TC.accentOf('wallpaper', '#2ed5aa').dark === TC.accentOf('wallpaper', '#2ed5aa').dark);
-  check('accentOf: a preset, a custom colour and nonsense', TC.accentOf('red').dark === '#ff453a' && TC.accentOf('#2060C0').light === '#2060c0' && TC.accentOf('#12AB34').dark === '#12ab34' && TC.accentOf('#12AB34').light === '#00a42d' && TC.accentOf('nonsense').light === '#007aff');
+  check('accentOf: a preset, a custom colour and nonsense', TC.accentOf('red').dark === '#ff453a' && TC.accentOf('#2060C0').light === '#2060c0' && TC.accentOf('#12AB34').dark === '#12ab34' && TC.accentOf('#12AB34').light === '#00a42d' && TC.accentOf('nonsense').light === TC.accentOf('threshold').light && TC.accentOf('nonsense').dark === TC.accentOf('threshold').dark);
 }
 
 // ---- the settings accept exactly these ----
@@ -136,12 +172,17 @@ function rulesBroken(hex, mode) {
   check('accent sheet: only Lumen\'s own pages (renderer/*.html, the PDF viewer) are touched, never a website or another file', inj.isOwnPage(pathToFileURL(path.join(root, 'settings.html')).href) && inj.isOwnPage('lumen-pdf://app/viewer.html?u=x') && !inj.isOwnPage('https://example.com/') && !inj.isOwnPage(pathToFileURL(path.join(root, '..', 'main.js')).href) && !inj.isOwnPage('file:///C:/Users/me/notes.html') && !inj.isOwnPage('lumen-pdf://evil/viewer.html'));
   const calls = [];
   const fake = (url) => ({ isDestroyed: () => false, getURL: () => url, insertCSS: async (c) => { calls.push(['insert', c]); return 'k1'; }, removeInsertedCSS: async (k) => { calls.push(['remove', k]); } });
-  let accent = { light: '#007aff', dark: '#0a84ff' };
+  let accent = TC.accentOf('threshold');
   const live = accentCss.create({ rendererDir: root, accent: () => accent, all: () => [] });
   const page = fake(pathToFileURL(path.join(root, 'history.html')).href);
   (async () => {
     await live.apply(page);
-    check('accent sheet: Blue, the default, injects nothing', calls.length === 0);
+    check('accent sheet: Threshold, the default, injects nothing (the own CSS of each page is Threshold)', calls.length === 0);
+    accent = TC.accentOf('blue'); await live.apply(page);
+    check('accent sheet: Blue, the accent before Threshold, is injected like any other and keeps its old shades', calls.length === 1 && calls[0][0] === 'insert' && calls[0][1].includes('--accent-deep:#0051d5') && calls[0][1].includes('--accent:#007aff'));
+    calls.length = 0; accent = TC.accentOf('threshold'); await live.apply(page);
+    check('accent sheet: going back to Threshold takes the Blue sheet off', calls.length === 1 && calls[0][0] === 'remove');
+    calls.length = 0;
     accent = TC.accentOf('red'); await live.apply(page);
     check('accent sheet: another accent injects its sheet', calls.length === 1 && calls[0][0] === 'insert' && calls[0][1].includes('#ff3b30'));
     await live.apply(page);
