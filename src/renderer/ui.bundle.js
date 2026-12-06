@@ -8924,6 +8924,10 @@ return li;
 
 
 
+
+
+
+
 (() => {
 const api = window.assistant?.dictation;
 const byId = (id) => document.getElementById(id);
@@ -8933,6 +8937,7 @@ const attach = byId('attach');
 if (!api || !box || !form || !attach || typeof MediaRecorder !== 'function') return;
 const tr = (key, vars) => (typeof window.t === 'function' ? window.t(key, vars) : key);
 const HOLD_MS = 400;
+const RATE = 16000;
 const MAC = /^Mac/.test(navigator.platform || '');
 
 const mic = Object.assign(document.createElement('button'), { type: 'button', className: 'mic-btn', id: 'mic-btn' });
@@ -8952,6 +8957,10 @@ let state = 'idle';
 let session = null;
 let pressAt = 0;
 let prep = '';
+
+
+const changed = () => box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertTranscription' }));
+let place = null;
 
 const label = () => ({
 idle: tr('dictation.start', { key: MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space' }),
@@ -8996,9 +9005,89 @@ session = null;
 if (!s) return;
 cancelAnimationFrame(s.raf);
 clearInterval(s.timer);
+try { if (s.proc) { s.proc.onaudioprocess = null; s.proc.disconnect(); } } catch {  }
 try { s.stream?.getTracks().forEach((track) => track.stop()); } catch {  }
 try { s.ctx?.close(); } catch {  }
+if (s.live) box.readOnly = s.readOnly;
 s.chunks = [];
+}
+
+
+
+function show(text) {
+if (!place) {
+if (!text) return true;
+const startAt = box.selectionStart ?? box.value.length;
+const endAt = box.selectionEnd ?? startAt;
+const before = box.value.slice(0, startAt);
+const after = box.value.slice(endAt);
+const original = box.value.slice(startAt, endAt);
+place = { start: startAt, end: endAt, shown: original, original, lead: before && !/\s$/.test(before) ? ' ' : '', trail: after && !/^\s/.test(after) ? ' ' : '' };
+} else if (box.value.slice(place.start, place.end) !== place.shown) {
+cancel();
+return false;
+}
+const next = text ? place.lead + text + place.trail : '';
+if (next !== place.shown) {
+box.setRangeText(next, place.start, place.end, 'end');
+place.end = place.start + next.length;
+place.shown = next;
+changed();
+}
+return true;
+}
+
+function takeBack() {
+const p = place;
+place = null;
+if (!p || box.value.slice(p.start, p.end) !== p.shown) return;
+box.setRangeText(p.original, p.start, p.end, 'end');
+changed();
+}
+
+api.live?.onText?.((msg) => {
+if (!session?.live || (state !== 'recording' && state !== 'sending')) return;
+if (msg?.error) { const m = msg.error; cancel(); note(m, Boolean(msg.settings)); return; }
+show(String(msg?.text || ''));
+});
+
+
+function resampler(inRate) {
+if (inRate === RATE) return (x) => x;
+const ratio = inRate / RATE;
+let pos = 0;
+let last = 0;
+return (x) => {
+const n = x.length;
+const out = new Float32Array(Math.ceil(n / ratio) + 1);
+let k = 0;
+while (pos < n - 1) { const i = Math.floor(pos); const f = pos - i; const a = i < 0 ? last : x[i]; out[k++] = a + (x[i + 1] - a) * f; pos += ratio; }
+pos -= n;
+last = x[n - 1];
+return out.subarray(0, k);
+};
+}
+function capture(s, stream) {
+try { s.ctx = new AudioContext({ sampleRate: RATE }); } catch { s.ctx = new AudioContext(); }
+const src = s.ctx.createMediaStreamSource(stream);
+const proc = s.ctx.createScriptProcessor(1024, 1, 1);
+const mute = s.ctx.createGain();
+mute.gain.value = 0;
+const resample = resampler(s.ctx.sampleRate);
+proc.onaudioprocess = (e) => {
+const input = e.inputBuffer.getChannelData(0);
+let sum = 0;
+for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(sum / input.length) * 4).toFixed(3)})`;
+const pcm = resample(input);
+const out = new Int16Array(pcm.length);
+for (let i = 0; i < pcm.length; i++) out[i] = Math.max(-1, Math.min(1, pcm[i])) * 0x7fff;
+if (out.length) api.live.audio(out.buffer);
+};
+src.connect(proc);
+proc.connect(mute);
+mute.connect(s.ctx.destination);
+s.proc = proc;
 }
 
 async function start() {
@@ -9013,6 +9102,7 @@ render();
 note(status?.message || tr('dictation.error.other', { provider: '', status: '?' }), true);
 return;
 }
+const live = Boolean(status.live && api.live);
 prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : '';
 let stream;
 try {
@@ -9024,10 +9114,19 @@ note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocke
 return;
 }
 if (state !== 'starting') { stream.getTracks().forEach((track) => track.stop()); return; }
+const s = { live, stream, recorder: null, chunks: [], ctx: null, proc: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false, readOnly: box.readOnly };
+session = s;
+place = null;
+if (live) {
+const begun = await api.live.start().catch((err) => ({ error: tr('dictation.error.localRun', { detail: String(err?.message || err).slice(0, 80) }) }));
+if (session !== s) { if (!begun?.error) api.live.cancel(); return; }
+if (begun?.error) { release(); state = 'idle'; render(); note(begun.error, Boolean(begun.settings)); return; }
+box.readOnly = true;
+try { capture(s, stream); } catch (err) { api.live.cancel(); release(); state = 'idle'; render(); note(tr('dictation.error.audioLocal', { detail: String(err?.message || err).slice(0, 80) })); return; }
+} else {
 const mime = ['audio/webm;codecs=opus', 'audio/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
 const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
-const s = { stream, recorder, chunks: [], ctx: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false };
-session = s;
+s.recorder = recorder;
 recorder.ondataavailable = (e) => { if (e.data?.size) s.chunks.push(e.data); };
 recorder.onstop = () => finish(s);
 recorder.start(1000);
@@ -9047,11 +9146,12 @@ s.raf = requestAnimationFrame(tick);
 };
 tick();
 } catch {  }
-const max = (status.maxSeconds || 120) * 1000;
+}
+const max = live ? 0 : (status.maxSeconds || 120) * 1000;
 const showTime = () => {
 const ms = performance.now() - s.startedAt;
-timeEl.textContent = `${clock(ms)} / ${clock(max)}`;
-if (ms >= max) stop();
+timeEl.textContent = max ? `${clock(ms)} / ${clock(max)}` : clock(ms);
+if (max && ms >= max) stop();
 };
 showTime();
 s.timer = setInterval(showTime, 250);
@@ -9066,18 +9166,44 @@ state = 'sending';
 render();
 clearInterval(session.timer);
 cancelAnimationFrame(session.raf);
+if (session.live) { finishLive(session); return; }
 try { session.recorder.stop(); } catch { finish(session); }
 }
 
-function cancel() {
+function cancel(discard = false) {
 if (state === 'idle') return;
 if (session) {
 session.cancelled = true;
-try { if (session.recorder.state !== 'inactive') session.recorder.stop(); } catch {  }
+if (session.live) api.live.cancel();
+else { try { if (session.recorder.state !== 'inactive') session.recorder.stop(); } catch {  } }
 }
+release();
+if (discard) takeBack();
+place = null;
+state = 'idle';
+render();
+}
+
+
+async function finishLive(s) {
+await new Promise((r) => setTimeout(r, 120));
+try { s.proc.onaudioprocess = null; s.proc.disconnect(); } catch {  }
+s.stream.getTracks().forEach((track) => track.stop());
+let result;
+try { result = await api.live.stop(); } catch (err) { result = { error: tr('dictation.error.localRun', { detail: String(err?.message || err).slice(0, 80) }) }; }
+if (s.cancelled || session !== s) return;
+const text = String(result?.text || '').trim();
+if (!result?.error && !show(text)) return;
+prep = '';
 release();
 state = 'idle';
 render();
+const placed = Boolean(place);
+place = null;
+if (result?.error) { note(result.error, Boolean(result.settings)); return; }
+if (!text && !placed) { note(tr('dictation.nothingHeard')); return; }
+if (result.autoSend && text) window.sendComposer();
+else box.focus();
 }
 
 async function finish(s) {
@@ -9115,12 +9241,11 @@ const after = box.value.slice(endAt);
 const lead = before && !/\s$/.test(before) ? ' ' : '';
 const trail = after && !/^\s/.test(after) ? ' ' : '';
 box.setRangeText(lead + text + trail, startAt, endAt, 'end');
-box.dispatchEvent(new Event('input', { bubbles: true }));
+changed();
 }
 
 
 async function toWav(blob) {
-const RATE = 16000;
 const ctx = new AudioContext();
 let decoded;
 try { decoded = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
@@ -9171,13 +9296,13 @@ document.addEventListener('keydown', (e) => {
 if (e.key !== 'Escape' || state === 'idle') return;
 e.preventDefault();
 e.stopImmediatePropagation();
-cancel();
+cancel(true);
 box.focus();
 }, true);
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
 new MutationObserver(() => { if (document.body.classList.contains('sidebar-hidden')) cancel(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-window.addEventListener('pagehide', cancel);
+window.addEventListener('pagehide', () => cancel());
 })();
 ;
 // ---- snapshot-arrival.js
@@ -15415,6 +15540,7 @@ if (core.ghost) render(core.ghost);
 };
 prompt.addEventListener('input', (e) => {
 if (inserting) return;
+if (e.inputType === 'insertTranscription') { core.dismiss(); return; }
 if (e.isComposing) { core.dismiss(); return; }
 core.input(prompt.value, { atEnd: atEnd(), blocked: shownMenu() });
 });

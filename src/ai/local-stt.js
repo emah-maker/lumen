@@ -7,8 +7,14 @@
 // Chromium's SpeechRecognition needs Google's key; a WASM Whisper (transformers.js) would add tens of MB to every install
 // and run several times slower. whisper.cpp's prebuilt Windows program is 9 MB, the base model 60 MB, and a 5-second
 // clip takes about a second on a laptop CPU. It runs as a child process only while it transcribes, so it costs nothing
-// at startup and holds no memory between recordings. Prebuilt programs exist for Windows (x64, arm64) only; elsewhere
+// at startup and holds no memory between recordings. Windows (x64, arm64) uses whisper.cpp's own release zips. whisper.cpp
+// publishes no macOS program, so a Mac uses a build Lumen makes from the same pinned commit (.github/workflows/speech-engine.yml,
+// a .tar.gz per CPU hosted as a prerelease asset: BUILDS says where, how big and its hash). Where BUILDS has no entry (Linux)
 // this engine reports itself unsupported and voice input uses an API key if there is one.
+//
+// Two ways to run it. transcribe() below runs the one-shot program on a finished recording (the Meeting helper's Listen pieces).
+// Live voice input (ai/live-stt.js) uses the server program from the same download instead (ai/stt-server.js, started from
+// serverFiles() here): the model stays loaded while the user dictates, so each phrase costs only the recognition.
 //
 // The program reads the recording from a file (its stdin mode prints nothing on Windows): the WAV goes into a private
 // temporary folder, is read once, and the folder is deleted as soon as the text is back (and any leftovers on next use).
@@ -30,7 +36,9 @@ const MODELS = {
   en: { name: 'ggml-base.en-q5_1.bin', size: 59721011, sha256: '4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f' },
   multi: { name: 'ggml-base-q5_1.bin', size: 59707625, sha256: '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898' },
 };
-const EXE = 'whisper-cli.exe';
+const CLI = 'whisper-cli';
+const SERVER = 'whisper-server'; // the same download holds it: ai/stt-server.js keeps it running while the user dictates
+const exeName = (base, platform = process.platform) => (platform === 'win32' ? `${base}.exe` : base);
 const RUN_TIMEOUT_MS = 90000; // two minutes of speech takes ~10 s on a laptop CPU
 const STALL_MS = 30000; // a download with no new bytes for this long is abandoned
 // Whisper invents words for silence ("you", "Thank you."), so a recording this quiet throughout is not transcribed: the
@@ -96,7 +104,7 @@ const short = (err) => String(err?.message || err || '').slice(0, 120);
 // deps: { dir, platform?, arch?, fetchImpl, spawnImpl?, tmpdir?, extract?(zip, into) -> Promise, cpus?, builds?, models? (tests: small files) }
 function createLocalStt({
   dir, platform = process.platform, arch = process.arch, fetchImpl, spawnImpl = (...a) => require('./cli-utils').spawn(...a), // (the hidden-spawn helper: no console window, no shell)
-  tmpdir = os.tmpdir(), extract = extractZip, cpus = () => os.cpus().length, stallMs = STALL_MS, runTimeoutMs = RUN_TIMEOUT_MS,
+  tmpdir = os.tmpdir(), extract = (archive, into) => extractArchive(archive, into, platform), cpus = () => os.cpus().length, stallMs = STALL_MS, runTimeoutMs = RUN_TIMEOUT_MS,
   builds = BUILDS, models = MODELS,
 }) {
   const build = builds[platformKey(platform, arch)] || null;
@@ -174,11 +182,12 @@ function createLocalStt({
     const zip = path.join(dir, build.name);
     const staging = `${binDir}.part-${process.pid}-${Date.now()}`;
     try {
-      await download(RELEASE + build.name, build, zip, 'bin');
+      await download(build.url || RELEASE + build.name, build, zip, 'bin'); // (a build Lumen made itself says where it is)
       fs.mkdirSync(staging, { recursive: true });
       await extract(zip, staging);
-      const found = findFile(staging, EXE);
-      if (!found) throw new Error(`${EXE} is not in the download`);
+      const found = findFile(staging, exeName(CLI, platform));
+      if (!found) throw new Error(`${exeName(CLI, platform)} is not in the download`);
+      if (platform !== 'win32') { for (const base of [CLI, SERVER]) { const p = findFile(staging, base); if (p) fs.chmodSync(p, 0o755); } } // (a program must be executable on macOS and Linux)
       fs.writeFileSync(path.join(staging, 'lumen-ok.json'), JSON.stringify({ exe: path.relative(staging, found), build: BUILD_TAG }));
       fs.rmSync(binDir, { recursive: true, force: true });
       fs.renameSync(staging, binDir);
@@ -261,13 +270,23 @@ function createLocalStt({
     if (!build) return;
     install(languageFor(locale).model).catch(() => { /* reported by transcribe */ });
   }
+  // What the resident server (ai/stt-server.js) starts from: its program (next to the one-shot one, in the same pinned download) and
+  // the model, both installed first. Rejects with err.key set when this build has no server program.
+  async function serverFiles(locale) {
+    const { model, lang } = languageFor(locale);
+    await install(model).catch((err) => { throw Object.assign(new Error(short(err)), { key: err?.message === 'unsupported' ? 'dictation.error.localUnsupported' : 'dictation.error.localDownload' }); });
+    const cli = exePath();
+    const exe = cli && path.join(path.dirname(cli), exeName(SERVER, platform));
+    if (!exe || !fs.existsSync(exe)) throw Object.assign(new Error(`${exeName(SERVER, platform)} is not in the download`), { key: 'dictation.error.localRun' });
+    return { exe, model: modelPath(model), lang, threads: Math.max(2, Math.min(8, Math.floor(cpus() / 2))) };
+  }
   const onProgress = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const status = (locale) => {
     const m = languageFor(locale).model;
     return { supported: Boolean(build), ready: installed(m), bytesNeeded: bytesNeeded(m), downloading: jobs.size > 0, progress };
   };
 
-  return { status, install: (locale) => install(languageFor(locale).model), prepare, transcribe, onProgress, dir };
+  return { status, install: (locale) => install(languageFor(locale).model), prepare, transcribe, serverFiles, onProgress, dir };
 }
 
 function findFile(root, name) {
@@ -285,14 +304,14 @@ function findFile(root, name) {
   return null;
 }
 
-// Windows 10 and 11 ship bsdtar, which reads zip files; the System32 copy is used so nothing on PATH stands in for it.
-function extractZip(zip, into) {
-  const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+// Windows 10 and 11 and macOS ship bsdtar, which reads both zip and tar.gz files; the system copy is used so nothing on PATH stands in for it.
+function extractArchive(zip, into, platform = process.platform) {
+  const tar = platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar';
   return new Promise((resolve, reject) => {
     const child = require('./cli-utils').spawn(tar, ['-xf', zip, '-C', into], { stdio: 'ignore' });
     child.on('error', reject);
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`unzip failed (${code})`))));
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`unpacking failed (${code})`))));
   });
 }
 
-module.exports = { createLocalStt, supported, platformKey, languageFor, wavLevel, cleanText, runArgs, findFile, BUILDS, MODELS, BUILD_TAG, RELEASE, MODEL_BASE, SILENCE_RMS };
+module.exports = { createLocalStt, supported, platformKey, languageFor, wavLevel, cleanText, runArgs, findFile, exeName, extractArchive, BUILDS, MODELS, BUILD_TAG, RELEASE, MODEL_BASE, SILENCE_RMS };

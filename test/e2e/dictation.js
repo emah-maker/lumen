@@ -24,7 +24,8 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-test-dictation-'));
   const env = { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_TEST_BACKGROUND: '1' };
   delete env.OPENAI_API_KEY; delete env.GEMINI_API_KEY;
-  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env });
+  // (the fake microphone: Chromium's own test device, which plays a beep, so no real microphone is opened)
+  const app = await electron.launch({ args: [path.join(__dirname, '..', '..'), '--use-fake-device-for-media-stream'], env });
   try {
     const ui = await app.firstWindow();
     await ui.waitForSelector('#prompt', { state: 'attached' });
@@ -53,6 +54,47 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
       check('no key where on-device cannot run: no provider, and the message names both keys', status.provider === null && /OpenAI or Google Gemini/.test(status.message) && !('key' in status), JSON.stringify(status));
       const refused = await ui.evaluate(() => window.assistant.dictation.transcribe(new Uint8Array([1, 2, 3]), 'webm'));
       check('no key: a transcription is refused before anything is sent', Boolean(refused.error) && refused.settings === true, JSON.stringify(refused));
+    }
+
+    // Live voice input (ai/live-stt.js): a stand-in recogniser takes the place of whisper.cpp (global.__sttLiveEngine, test mode only).
+    if (onDevice) {
+      check('on-device status is live, with no length limit and no key', status.live === true && status.maxSeconds === 0, JSON.stringify(status));
+      await app.evaluate(() => {
+        global.__live = { hold: 0, release: 0, warm: 0, asks: [] };
+        global.__sttLiveEngine = {
+          hold() { global.__live.hold++; }, release() { global.__live.release++; }, warm() { global.__live.warm++; return Promise.resolve(); },
+          transcribe: async (pcm, opts) => { global.__live.asks.push({ seconds: pcm.length / 32000, prompt: opts?.prompt || '' }); return { text: 'hello from the fake engine' }; },
+        };
+      });
+      const state = () => ui.evaluate(() => document.getElementById('mic-btn').dataset.state);
+      const box = () => ui.evaluate(() => document.getElementById('prompt').value);
+      await ui.evaluate(() => { document.body.classList.remove('sidebar-hidden'); document.getElementById('prompt').value = ''; document.getElementById('prompt').focus(); });
+      await ui.evaluate(() => document.getElementById('mic-btn').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true })));
+      check('mic click: recording starts (the fake microphone)', await waitFor(async () => (await state()) === 'recording', 8000));
+      const timeText = await ui.evaluate(() => document.querySelector('.dictation-time')?.textContent || '');
+      check('the clock counts up with no limit shown', /^\d+:\d\d$/.test(timeText), timeText);
+      check('the box is read-only while words are placed in it', await ui.evaluate(() => document.getElementById('prompt').readOnly === true));
+      const live = await waitFor(async () => (await box()).includes('hello from the fake engine'), 20000);
+      check('the words appear in the box while still recording', Boolean(live) && (await state()) === 'recording', `${await box()} / ${await state()}`);
+      const mid = await app.evaluate(() => ({ hold: global.__live.hold, release: global.__live.release, warm: global.__live.warm }));
+      check('the engine is held for the recording and warmed at the start', mid.hold === 1 && mid.release === 0 && mid.warm === 1, JSON.stringify(mid));
+      await ui.evaluate(() => document.getElementById('mic-btn').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true })));
+      check('second click: back to idle with the final text in the box, once', await waitFor(async () => (await state()) === 'idle', 8000) && (await box()) === 'hello from the fake engine', `${await box()} / ${await state()}`);
+      const end = await app.evaluate(() => ({ hold: global.__live.hold, release: global.__live.release, longest: Math.max(...global.__live.asks.map((a) => a.seconds)) }));
+      check('the engine is let go when the recording ends', end.hold === 1 && end.release === 1, JSON.stringify(end));
+      check('the box is editable again', await ui.evaluate(() => document.getElementById('prompt').readOnly === false));
+      // Esc takes the live words back out.
+      await ui.evaluate(() => { const p = document.getElementById('prompt'); p.value = 'Please '; p.focus(); p.setSelectionRange(7, 7); });
+      await ui.evaluate(() => document.getElementById('mic-btn').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true })));
+      check('Esc test: words placed after the existing text, with a space kept', await waitFor(async () => (await box()) === 'Please hello from the fake engine', 20000), await box());
+      await ui.keyboard.press('Escape');
+      check('Esc: the words are taken back out and recording stops', await waitFor(async () => (await state()) === 'idle' && (await box()) === 'Please ', 5000), `${await box()} / ${await state()}`);
+      const after = await app.evaluate(() => ({ hold: global.__live.hold, release: global.__live.release }));
+      check('…and the engine is let go again (every hold has a release)', after.hold === after.release && after.hold === 2, JSON.stringify(after));
+      // The page API itself: from the sidebar, with nothing recording, audio is ignored and stop says nothing was recorded.
+      const stray = await ui.evaluate(async () => { window.assistant.dictation.live.audio(new Int16Array(1600).buffer); return window.assistant.dictation.live.stop(); });
+      check('audio and stop with no recording are refused quietly', Boolean(stray.error) && !stray.text, JSON.stringify(stray));
+      await app.evaluate(() => { delete global.__sttLiveEngine; });
     }
 
     // Lumen's own page: the microphone is allowed (no prompt); the camera is not.

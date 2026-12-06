@@ -43,7 +43,8 @@ const audio = () => Buffer.from('fake-audio-bytes');
     check('settings choices', D.SETTINGS.join() === 'auto,local,openai,gemini,off');
     // On-device (ai/local-stt.js): no key needed, so voice input works out of the box where it can run.
     check('auto, no key, on-device runs here: on-device, nothing to set up', D.choose('auto', none, true).provider === 'local' && D.choose('auto', none, true).engines.join() === 'local');
-    check('auto with keys: the keys first, on-device last as the fallback', D.choose('auto', both, true).engines.join() === 'openai,gemini,local' && D.choose('auto', geminiOnly, true).engines.join() === 'gemini,local');
+    check('auto with keys set and on-device available: on-device only (no cloud unless picked in Settings)', D.choose('auto', both, true).engines.join() === 'local' && D.choose('auto', geminiOnly, true).engines.join() === 'local' && D.choose('auto', both, true).provider === 'local');
+    check('live voice input is the on-device engine\'s: a key engine takes a finished recording', D.isLive(['local']) === true && D.isLive(['openai', 'local']) === false && D.isLive(['gemini']) === false && D.isLive([]) === false && D.isLive(undefined) === false && D.isLive(D.choose('auto', both, true).engines) === true);
     check('auto without on-device: the keys only', D.choose('auto', both, false).engines.join() === 'openai,gemini');
     check('local chosen: on-device only, never a key engine', D.choose('local', both, true).engines.join() === 'local');
     check('local chosen where it cannot run: says so', D.choose('local', both, false).provider === null && D.choose('local', both, false).reason === 'local-unsupported');

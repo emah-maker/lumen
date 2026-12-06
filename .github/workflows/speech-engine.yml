@@ -1,0 +1,285 @@
+# Builds the on-device speech engine for macOS: whisper.cpp's one-shot program (whisper-cli) and server program (whisper-server),
+# the two Lumen runs for voice input, from the exact commit src/ai/local-stt.js pins, as one .tar.gz per Mac CPU. whisper.cpp
+# publishes no macOS program (its only macOS release file is a framework for Xcode projects), so Lumen builds and hosts its
+# own, once per whisper.cpp version, as a prerelease asset. The app downloads it on first use and checks its size and SHA-256
+# against the values pinned in local-stt.js (BUILDS), so a changed or replaced file is refused.
+#
+# Nothing here runs on a push or a tag (the app's release workflow only reacts to v* tags, and the updater reads latest.yml
+# from the newest non-prerelease). It runs
+#   - on a pull request that changes this file: build and smoke-test only, nothing is published;
+#   - by hand (Actions > Speech engine (macOS) > Run workflow): the same, and with "publish" ticked it also creates the
+#     speech-engine-<whisper.cpp tag> prerelease holding the two archives. That release is created once and never replaced:
+#     the pinned hashes name those exact files.
+#
+# Each build must transcribe samples/jfk.wav with the pinned model before it counts: through the one-shot program and through
+# the server, with the GPU (Apple silicon) and with -ng (CPU only, which is what the app retries with when the GPU fails to start).
+name: Speech engine (macOS)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/speech-engine.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Also publish the archives as the speech-engine-<tag> prerelease (once; it fails if that release exists)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WHISPER_TAG: b5454
+  WHISPER_COMMIT: d1be6fde11ac6e0407606b4e42fe72d34add8037 # what the tag points at (checked below)
+  MACOSX_DEPLOYMENT_TARGET: '12.0' # Monterey, the oldest macOS Lumen's Electron runs on
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple silicon: Metal on, the shader library embedded in the program (no .metallib file beside it).
+          # GitHub's virtual Apple-silicon machines may expose no GPU, so there the default run may fall back; -ng must always pass.
+          - name: arm64
+            runner: macos-15
+            arch: arm64
+            key: arm64
+            cmake_flags: -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON
+            gpu_optional: 'true'
+          # Intel: CPU only, AVX2 + FMA (every Intel Mac that runs macOS 12 except the 2013 Mac Pro), never the build machine's own extras.
+          - name: x64
+            runner: macos-15-intel
+            arch: x86_64
+            key: x64
+            cmake_flags: -DGGML_METAL=OFF -DGGML_AVX512=OFF
+            gpu_optional: 'false'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check the pins agree with the app
+        run: |
+          app_tag="$(node -p "require('./src/ai/local-stt').BUILD_TAG")"
+          if [ "$app_tag" != "$WHISPER_TAG" ]; then echo "::error::local-stt.js builds on $app_tag, this workflow on $WHISPER_TAG"; exit 1; fi
+
+      - name: Get whisper.cpp at the pinned commit
+        run: |
+          set -euo pipefail
+          git init --quiet "$RUNNER_TEMP/whisper.cpp"
+          cd "$RUNNER_TEMP/whisper.cpp"
+          git remote add origin https://github.com/ggml-org/whisper.cpp.git
+          git fetch --quiet --depth 1 origin "$WHISPER_COMMIT"
+          git checkout --quiet FETCH_HEAD
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$WHISPER_COMMIT" ]; then echo "::error::got $head, expected $WHISPER_COMMIT"; exit 1; fi
+          tagged="$(git ls-remote origin "refs/tags/$WHISPER_TAG" | awk '{print $1}')"
+          if [ "$tagged" != "$WHISPER_COMMIT" ]; then echo "::error::the tag $WHISPER_TAG points at '$tagged', not $WHISPER_COMMIT"; exit 1; fi
+          ls LICENSE samples/jfk.wav
+
+      # Static libraries (nothing but system frameworks to find at run time), no SDL (the microphone demo), only the two programs.
+      - name: Build
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/whisper.cpp" -B "$RUNNER_TEMP/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=OFF \
+            -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_SDL2=OFF \
+            ${{ matrix.cmake_flags }}
+          cmake --build "$RUNNER_TEMP/build" --config Release --parallel --target whisper-cli whisper-server
+          find "$RUNNER_TEMP/build" -type f \( -name whisper-cli -o -name whisper-server \) -print
+
+      - name: Check what was built
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          name="whisper-darwin-${{ matrix.key }}"
+          mkdir -p "stage/$name"
+          for f in whisper-cli whisper-server; do
+            src="$(find "$RUNNER_TEMP/build" -type f -name "$f" | head -n 1)"
+            if [ -z "$src" ]; then echo "::error::$f was not built"; exit 1; fi
+            cp "$src" "stage/$name/$f"
+            chmod 755 "stage/$name/$f"
+            codesign --force --sign - "stage/$name/$f"
+            codesign --verify --verbose=2 "stage/$name/$f"
+            archs="$(lipo -archs "stage/$name/$f")"
+            if [ "$archs" != '${{ matrix.arch }}' ]; then echo "::error::$f is $archs, expected ${{ matrix.arch }}"; exit 1; fi
+            minos="$(otool -l "stage/$name/$f" | awk '/LC_BUILD_VERSION/ {seen=1} seen && /minos/ {print $2; exit}')"
+            if [ "$minos" != "$MACOSX_DEPLOYMENT_TARGET" ]; then echo "::error::$f needs macOS $minos, expected $MACOSX_DEPLOYMENT_TARGET"; exit 1; fi
+            echo "== $f ($archs, macOS $minos and later)"
+            otool -L "stage/$name/$f"
+            stray="$(otool -L "stage/$name/$f" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)' || true)"
+            if [ -n "$stray" ]; then echo "::error::$f needs files that are not part of macOS: $stray"; exit 1; fi
+          done
+          cp "$RUNNER_TEMP/whisper.cpp/LICENSE" "stage/$name/LICENSE-whisper.cpp"
+          printf 'whisper.cpp %s (%s)\nbuilt by .github/workflows/speech-engine.yml\n' "$WHISPER_TAG" "$WHISPER_COMMIT" > "stage/$name/BUILD.txt"
+          echo "ENGINE_NAME=$name" >> "$GITHUB_ENV"
+
+      # The model the app itself downloads (the same pinned file, checked the same way).
+      - name: Get the model
+        run: |
+          set -euo pipefail
+          read -r model_name model_size model_sha < <(node -e "const m=require('./src/ai/local-stt').MODELS.en; console.log(m.name, m.size, m.sha256)")
+          base="$(node -p "require('./src/ai/local-stt').MODEL_BASE")"
+          curl --fail --location --silent --show-error --retry 3 --output "$RUNNER_TEMP/model.bin" "$base$model_name"
+          size="$(stat -f%z "$RUNNER_TEMP/model.bin")"
+          sha="$(shasum -a 256 "$RUNNER_TEMP/model.bin" | awk '{print $1}')"
+          if [ "$size" != "$model_size" ] || [ "$sha" != "$model_sha" ]; then echo "::error::the model is $size bytes, sha256 $sha"; exit 1; fi
+
+      - name: Smoke test
+        env:
+          GPU_OPTIONAL: ${{ matrix.gpu_optional }}
+        run: |
+          # Not -e (the runner's default shell has it on): this step reads each check's status itself and fails at the end.
+          set +e
+          set -uo pipefail
+          bin="$PWD/stage/$ENGINE_NAME"
+          model="$RUNNER_TEMP/model.bin"
+          jfk="$RUNNER_TEMP/whisper.cpp/samples/jfk.wav"
+          expect='ask not what your country can do for you'
+          failed=0
+
+          heard() { tr -d '\r' | tr '[:upper:]' '[:lower:]' | tr -s ' ' | grep -q "$expect"; }
+
+          # What a program said about itself: which backend (Metal or CPU), which CPU features, and where the time went.
+          details() { grep -E 'system_info|backend|Metal|GPU|load time|encode time|total time' "$1" | cut -c1-240 | head -n 12 | sed 's/^/     | /'; return 0; }
+          ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+          echo "machine: $ncpu CPUs, $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+          # The app's own choice (threads in local-stt.js): half the cores, 2 to 8. More threads than cores makes ggml crawl.
+          threads=$((ncpu / 2)); [ "$threads" -lt 2 ] && threads=2; [ "$threads" -gt 8 ] && threads=8
+          echo "threads: $threads"
+
+          # Both checks below return 0 (heard it), 1 (ran, but the words are wrong) or 2 (did not run or start).
+
+          # The one-shot program, called the way the app calls it (runArgs in local-stt.js).
+          one_shot() {
+            local label="$1"; shift
+            local start=$SECONDS rc=0
+            out="$("$bin/whisper-cli" -m "$model" -f "$jfk" -l en -t "$threads" -nt -np "$@" 2>"$RUNNER_TEMP/cli-$label.err")" || rc=2
+            if [ "$rc" = 0 ] && printf '%s' "$out" | heard; then
+              echo "ok   whisper-cli $label ($((SECONDS - start)) s): $out"
+              details "$RUNNER_TEMP/cli-$label.err"
+              return 0
+            fi
+            [ "$rc" = 0 ] && rc=1
+            echo "FAIL whisper-cli $label: ${out:-no text}"; tail -n 25 "$RUNNER_TEMP/cli-$label.err"
+            return "$rc"
+          }
+
+          # The server, started with the app's flags (stt-server.js): wait for /health, ask once, stop it.
+          served() {
+            local label="$1"; shift
+            local port=$((18000 + RANDOM % 1000)) start=$SECONDS ready=0 reply=''
+            "$bin/whisper-server" -m "$model" -l en -t "$threads" --host 127.0.0.1 --port "$port" -sns -nf -bo 1 "$@" >"$RUNNER_TEMP/server-$label.log" 2>&1 &
+            local pid=$!
+            for _ in $(seq 1 120); do
+              kill -0 "$pid" 2>/dev/null || break
+              if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health")" = 200 ]; then ready=1; break; fi
+              sleep 1
+            done
+            local up=$((SECONDS - start))
+            if [ "$ready" = 1 ]; then
+              reply="$(curl -s --max-time 60 -F "file=@$jfk" -F response_format=json -F temperature=0.0 -F temperature_inc=0.0 -F no_timestamps=true "http://127.0.0.1:$port/inference")"
+            fi
+            kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+            if [ "$ready" = 1 ] && printf '%s' "$reply" | heard; then
+              echo "ok   whisper-server $label (ready in $up s, answered in $((SECONDS - start - up)) s): $reply"
+              details "$RUNNER_TEMP/server-$label.log"
+              return 0
+            fi
+            echo "FAIL whisper-server $label (ready: $ready after $up s): ${reply:-no reply}"; tail -n 25 "$RUNNER_TEMP/server-$label.log"
+            [ "$ready" = 1 ] && return 1
+            return 2
+          }
+
+          # -ng (CPU only) is what the app retries with, so it must always work.
+          one_shot cpu -ng || failed=1
+          served cpu -ng || failed=1
+          # The default run uses the GPU on Apple silicon. A virtual machine with no GPU may refuse to start it, and only that is
+          # excused (with a warning): wrong words never are.
+          gpu_run() {
+            "$@"; local rc=$?
+            if [ "$rc" = 0 ]; then return 0; fi
+            if [ "$rc" = 2 ] && [ "$GPU_OPTIONAL" = true ]; then echo "::warning::$1 $2 did not start with the GPU on this runner (the app falls back to -ng)"; return 0; fi
+            failed=1
+          }
+          gpu_run one_shot default
+          gpu_run served default
+          exit "$failed"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # COPYFILE_DISABLE: no ._ files for extended attributes inside the archive.
+          COPYFILE_DISABLE=1 tar -czf "dist/$ENGINE_NAME.tar.gz" -C stage "$ENGINE_NAME"
+          size="$(stat -f%z "dist/$ENGINE_NAME.tar.gz")"
+          sha="$(shasum -a 256 "dist/$ENGINE_NAME.tar.gz" | awk '{print $1}')"
+          key="darwin-${{ matrix.key }}"
+          {
+            echo "### $ENGINE_NAME.tar.gz"
+            echo
+            echo "- size: $size bytes"
+            echo "- sha256: \`$sha\`"
+            echo
+            echo 'Pin in `BUILDS` (src/ai/local-stt.js):'
+            echo
+            echo '```js'
+            echo "'$key': { name: '$ENGINE_NAME.tar.gz', url: 'https://github.com/${{ github.repository }}/releases/download/speech-engine-$WHISPER_TAG/$ENGINE_NAME.tar.gz', size: $size, sha256: '$sha' },"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tar -tzf "dist/$ENGINE_NAME.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speech-engine-${{ matrix.name }}
+          if-no-files-found: error
+          path: dist/*.tar.gz
+
+  # By hand only, and only when asked: attaches both builds to one prerelease. Never replaces an existing one.
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: speech-engine-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="speech-engine-$WHISPER_TAG"
+          ls -l dist
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::the $tag release exists already; its files are pinned by hash, so it is never replaced"
+            exit 1
+          fi
+          gh release create "$tag" dist/*.tar.gz \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Speech engine for macOS (whisper.cpp $WHISPER_TAG)" \
+            --notes "whisper.cpp $WHISPER_TAG ($WHISPER_COMMIT) built for macOS (Apple silicon and Intel) by .github/workflows/speech-engine.yml. Lumen downloads these on first use of voice input and checks each against the SHA-256 pinned in its source. Not an app release: nothing to install from this page."

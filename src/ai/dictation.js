@@ -3,9 +3,10 @@
 // Google's private speech key; preload/permissions-preload.js hides it from sites for that reason), so the audio goes to the
 // engines chosen here and to nothing else.
 //
-// Automatic: the user's OpenAI key, then Gemini key (the more accurate engines, when a key exists), then on-device; each is
-// tried when the one before fails, and the message names what failed only when every one did. With no key at all the
-// on-device engine is used, with nothing to set up.
+// Automatic: on this computer (ai/local-stt.js, ai/live-stt.js, ai/stt-server.js) wherever it can run: no key, no cloud, the words
+// shown as they are spoken, no limit on how long. A key engine (OpenAI, Gemini) is used only when the user picks it in Settings,
+// and then on-device is its fallback. Where on-device can't run (not Windows yet), Automatic uses a key if there is one. The
+// message names what failed only when every engine in the chain did.
 //
 // Pure: main.js passes the key and the fetch, so test/units/dictation-units.js runs it without Electron.
 // Keys stay in the main process; the renderer only learns which engine is used.
@@ -13,7 +14,7 @@
 const PROVIDERS = ['openai', 'gemini']; // the key engines, in the order "auto" tries them (on-device comes after them)
 const SETTINGS = ['auto', 'local', 'openai', 'gemini', 'off'];
 const LABELS = { openai: 'OpenAI', gemini: 'Google Gemini', local: 'On-device' };
-const MAX_SECONDS = 120;
+const MAX_SECONDS = 120; // a key engine's one recording (the on-device engine is live and has no limit)
 const MAX_BYTES = 8 * 1024 * 1024; // 2 minutes of 16 kHz WAV is 3.8 MB; WebM/Opus far less
 // What each provider is sent: OpenAI takes the recorder's WebM/Opus as it is; Gemini's documented audio
 // types don't include WebM, so the page turns the recording into 16 kHz mono WAV first.
@@ -36,9 +37,13 @@ function choose(setting, has, localOk = false) {
   if (s === 'local') return localOk ? { provider: 'local', engines: ['local'] } : { provider: null, reason: 'local-unsupported', need: [] };
   // A key engine chosen by name: it, then on-device if it fails (the audio then stays on the computer).
   if (s !== 'auto') return has(s) ? { provider: s, engines: localOk ? [s, 'local'] : [s] } : { provider: null, reason: 'no-key', need: [s] };
-  const engines = [...PROVIDERS.filter((p) => has(p)), ...(localOk ? ['local'] : [])];
+  // Automatic: on this computer wherever it can run (no cloud, no key, and the words appear as they are spoken); the keyed engines only where it can't.
+  const engines = localOk ? ['local'] : PROVIDERS.filter((p) => has(p));
   return engines.length ? { provider: engines[0], engines } : { provider: null, reason: 'no-key', need: PROVIDERS, localUnsupported: true };
 }
+
+// Live voice input (ai/live-stt.js: the words appear while speaking, no length limit) is the on-device engine's; a key engine takes a finished recording.
+const isLive = (engines) => Array.isArray(engines) && engines[0] === 'local';
 
 // The recording's format for a chain of engines: WebM/Opus (smaller) only when OpenAI is the only one; else 16 kHz WAV.
 const formatFor = (engines) => (Array.isArray(engines) && engines.length && engines.every((e) => e === 'openai') ? 'webm' : 'wav');
@@ -178,4 +183,4 @@ function ownPageMic({ permission, mediaTypes, requestingUrl, pageUrl, isMainFram
   return Boolean(isOwnPage(requestingUrl) && isOwnPage(pageUrl));
 }
 
-module.exports = { ownPageMic, PROVIDERS, formatFor, combineFailures, needsSettings, SETTINGS, LABELS, FORMATS, MAX_SECONDS, MAX_BYTES, OPENAI_MODELS, PROMPT, cleanSetting, choose, unavailableMessage, geminiModel, buildRequest, parseResponse, mapError, transcribe };
+module.exports = { ownPageMic, isLive, PROVIDERS, formatFor, combineFailures, needsSettings, SETTINGS, LABELS, FORMATS, MAX_SECONDS, MAX_BYTES, OPENAI_MODELS, PROMPT, cleanSetting, choose, unavailableMessage, geminiModel, buildRequest, parseResponse, mapError, transcribe };

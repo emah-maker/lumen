@@ -73,7 +73,7 @@ const CHAT_IPC = new Set([
   'chatpage:palette-key', // (job dashboard look) the job dashboard claims Ctrl+K / ⌘K while it shows (claimsPaletteKey below; main.js)
   'skills:menu', 'skills:context', 'skills:prepare', 'skills:draft-from-chat', 'skills:offer-save', 'skills:offer-update', // the "/" menu and the save / update cards (features/skills.js)
   'chat:routine-preview', 'chat:routine-create', // "Schedule this" on the page: read a schedule phrase, save a routine (registerRoutines below)
-  'dictation:status', 'dictation:transcribe', // (dictation) voice input in the chat box (main.js; ai/dictation.js)
+  'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // (dictation) voice input in the chat box (main.js; ai/dictation.js, ai/live-stt.js)
   'offers:get', 'offers:act', // the "New in Lumen" card (main.js; features/feature-offers.js)
 ]);
 

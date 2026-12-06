@@ -1,14 +1,18 @@
 // Voice input in the chat box, in the sidebar (index.html) and the full-page chat (chat-page.html). Loaded after chat-core.js,
 // whose functions it uses (showAttachNote, sendComposer).
 //
-// Chromium's SpeechRecognition can't work in Electron (no Google speech key), so the page records the microphone itself
-// (getUserMedia + MediaRecorder) and main turns the recording into text: on this computer with no key (ai/local-stt.js,
-// downloaded on first use while the user speaks; the bar shows how far it is), or with the user's own OpenAI or Gemini key
-// (ai/dictation.js); the key never reaches this page. Nothing is saved: the recording lives in
-// memory until its text comes back. Lumen allows the microphone for its own sidebar and chat page only (main.js ownPageMic).
+// Chromium's SpeechRecognition can't work in Electron (no Google speech key), so the page records the microphone itself and main
+// turns it into text. Two ways, by the engine Settings picks:
+//   Live (on this computer, ai/live-stt.js: the default, no key): the microphone is streamed as 16 kHz PCM while the user speaks, and
+//   the words appear in the box as they are said, with no limit on how long. The first use downloads the speech engine while the
+//   user speaks; the bar shows how far it is.
+//   One recording (the user's own OpenAI or Gemini key, ai/dictation.js): recorded with MediaRecorder, sent when it stops, at most
+//   two minutes. The key never reaches this page.
+// Nothing is saved: audio lives in memory until its text is back (live: one phrase at a time). Lumen allows the microphone for its
+// own sidebar and chat page only (main.js ownPageMic).
 //
 // Click the mic to start and again to stop, or hold it (or Ctrl+Shift+Space / ⇧⌘Space in the box) and let go to stop.
-// Esc cancels. A recording stops by itself after two minutes. The text goes into the box to read over, or is sent at once
+// Esc cancels (live words already in the box are taken back out). The text goes into the box to read over, or is sent at once
 // when "Send voice messages at once" is on.
 (() => {
   const api = window.assistant?.dictation;
@@ -19,6 +23,7 @@
   if (!api || !box || !form || !attach || typeof MediaRecorder !== 'function') return;
   const tr = (key, vars) => (typeof window.t === 'function' ? window.t(key, vars) : key);
   const HOLD_MS = 400; // held at least this long: push to talk (let go to stop)
+  const RATE = 16000; // what the speech engine takes
   const MAC = /^Mac/.test(navigator.platform || '');
 
   const mic = Object.assign(document.createElement('button'), { type: 'button', className: 'mic-btn', id: 'mic-btn' });
@@ -35,9 +40,13 @@
   const hintEl = bar.querySelector('.dictation-hint');
 
   let state = 'idle'; // idle | starting | recording | sending
-  let session = null; // { stream, recorder, chunks, ctx, raf, timer, startedAt, status, cancelled }
+  let session = null; // { live, stream, recorder, chunks, ctx, proc, raf, timer, startedAt, status, cancelled, readOnly }
   let pressAt = 0; // when the press (pointer or shortcut) that started the recording began
   let prep = ''; // the on-device engine's first-use download, while it runs: shown in the bar
+  // The box changed: the draft, the Send button and the box's size follow. The event says it is a transcription, so the chat box's AI
+  // autocomplete (chat-autocomplete.js) does not ask a model about words that were spoken.
+  const changed = () => box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertTranscription' }));
+  let place = null; // live: where the spoken words are in the box: { start, end, shown, original, lead, trail }
 
   const label = () => ({
     idle: tr('dictation.start', { key: MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space' }),
@@ -82,9 +91,89 @@
     if (!s) return;
     cancelAnimationFrame(s.raf);
     clearInterval(s.timer);
+    try { if (s.proc) { s.proc.onaudioprocess = null; s.proc.disconnect(); } } catch { /* already disconnected */ }
     try { s.stream?.getTracks().forEach((track) => track.stop()); } catch { /* already stopped */ }
     try { s.ctx?.close(); } catch { /* already closed */ }
+    if (s.live) box.readOnly = s.readOnly;
     s.chunks = [];
+  }
+
+  // The spoken words, live: the box shows the text so far, in one place that grows (the box can't be typed in meanwhile). A word
+  // that Whisper hears differently once it has heard more is replaced in place.
+  function show(text) {
+    if (!place) {
+      if (!text) return true;
+      const startAt = box.selectionStart ?? box.value.length;
+      const endAt = box.selectionEnd ?? startAt;
+      const before = box.value.slice(0, startAt);
+      const after = box.value.slice(endAt);
+      const original = box.value.slice(startAt, endAt); // (replaced by the words, as typing over a selection does; Esc puts it back)
+      place = { start: startAt, end: endAt, shown: original, original, lead: before && !/\s$/.test(before) ? ' ' : '', trail: after && !/^\s/.test(after) ? ' ' : '' };
+    } else if (box.value.slice(place.start, place.end) !== place.shown) { // the box was changed some other way (sent, cleared): the recording stops
+      cancel();
+      return false;
+    }
+    const next = text ? place.lead + text + place.trail : '';
+    if (next !== place.shown) {
+      box.setRangeText(next, place.start, place.end, 'end');
+      place.end = place.start + next.length;
+      place.shown = next;
+      changed();
+    }
+    return true;
+  }
+  // Esc: the words put in the box while speaking are taken back out.
+  function takeBack() {
+    const p = place;
+    place = null;
+    if (!p || box.value.slice(p.start, p.end) !== p.shown) return;
+    box.setRangeText(p.original, p.start, p.end, 'end');
+    changed();
+  }
+
+  api.live?.onText?.((msg) => {
+    if (!session?.live || (state !== 'recording' && state !== 'sending')) return;
+    if (msg?.error) { const m = msg.error; cancel(); note(m, Boolean(msg.settings)); return; }
+    show(String(msg?.text || ''));
+  });
+
+  // The microphone as 16 kHz mono PCM: a script processor on an audio context at that rate (the browser resamples; if it can't, this does).
+  function resampler(inRate) {
+    if (inRate === RATE) return (x) => x;
+    const ratio = inRate / RATE;
+    let pos = 0;
+    let last = 0;
+    return (x) => {
+      const n = x.length;
+      const out = new Float32Array(Math.ceil(n / ratio) + 1);
+      let k = 0;
+      while (pos < n - 1) { const i = Math.floor(pos); const f = pos - i; const a = i < 0 ? last : x[i]; out[k++] = a + (x[i + 1] - a) * f; pos += ratio; }
+      pos -= n;
+      last = x[n - 1];
+      return out.subarray(0, k);
+    };
+  }
+  function capture(s, stream) {
+    try { s.ctx = new AudioContext({ sampleRate: RATE }); } catch { s.ctx = new AudioContext(); }
+    const src = s.ctx.createMediaStreamSource(stream);
+    const proc = s.ctx.createScriptProcessor(1024, 1, 1);
+    const mute = s.ctx.createGain();
+    mute.gain.value = 0; // (the processor must be connected to run; nothing is played)
+    const resample = resampler(s.ctx.sampleRate);
+    proc.onaudioprocess = (e) => {
+      const input = e.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(sum / input.length) * 4).toFixed(3)})`;
+      const pcm = resample(input);
+      const out = new Int16Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) out[i] = Math.max(-1, Math.min(1, pcm[i])) * 0x7fff;
+      if (out.length) api.live.audio(out.buffer);
+    };
+    src.connect(proc);
+    proc.connect(mute);
+    mute.connect(s.ctx.destination);
+    s.proc = proc;
   }
 
   async function start() {
@@ -99,6 +188,7 @@
       note(status?.message || tr('dictation.error.other', { provider: '', status: '?' }), true); // (Settings: add a key, or turn voice input back on)
       return;
     }
+    const live = Boolean(status.live && api.live);
     prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : '';
     let stream;
     try {
@@ -110,34 +200,44 @@
       return;
     }
     if (state !== 'starting') { stream.getTracks().forEach((track) => track.stop()); return; } // cancelled while asking
-    const mime = ['audio/webm;codecs=opus', 'audio/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
-    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
-    const s = { stream, recorder, chunks: [], ctx: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false };
+    const s = { live, stream, recorder: null, chunks: [], ctx: null, proc: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false, readOnly: box.readOnly };
     session = s;
-    recorder.ondataavailable = (e) => { if (e.data?.size) s.chunks.push(e.data); };
-    recorder.onstop = () => finish(s);
-    recorder.start(1000);
-    // The level meter: an analyser on the microphone, connected to nothing that plays.
-    try {
-      s.ctx = new AudioContext();
-      const analyser = s.ctx.createAnalyser();
-      analyser.fftSize = 512;
-      s.ctx.createMediaStreamSource(stream).connect(analyser);
-      const data = new Uint8Array(analyser.fftSize);
-      const tick = () => {
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (const v of data) sum += ((v - 128) / 128) ** 2;
-        meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(sum / data.length) * 4).toFixed(3)})`;
-        s.raf = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch { /* no meter: the recording still works */ }
-    const max = (status.maxSeconds || 120) * 1000;
+    place = null;
+    if (live) {
+      const begun = await api.live.start().catch((err) => ({ error: tr('dictation.error.localRun', { detail: String(err?.message || err).slice(0, 80) }) }));
+      if (session !== s) { if (!begun?.error) api.live.cancel(); return; } // cancelled while it started
+      if (begun?.error) { release(); state = 'idle'; render(); note(begun.error, Boolean(begun.settings)); return; }
+      box.readOnly = true; // (the words are placed by position: typing in the middle would move them)
+      try { capture(s, stream); } catch (err) { api.live.cancel(); release(); state = 'idle'; render(); note(tr('dictation.error.audioLocal', { detail: String(err?.message || err).slice(0, 80) })); return; }
+    } else {
+      const mime = ['audio/webm;codecs=opus', 'audio/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+      s.recorder = recorder;
+      recorder.ondataavailable = (e) => { if (e.data?.size) s.chunks.push(e.data); };
+      recorder.onstop = () => finish(s);
+      recorder.start(1000);
+      // The level meter: an analyser on the microphone, connected to nothing that plays.
+      try {
+        s.ctx = new AudioContext();
+        const analyser = s.ctx.createAnalyser();
+        analyser.fftSize = 512;
+        s.ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (const v of data) sum += ((v - 128) / 128) ** 2;
+          meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(sum / data.length) * 4).toFixed(3)})`;
+          s.raf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch { /* no meter: the recording still works */ }
+    }
+    const max = live ? 0 : (status.maxSeconds || 120) * 1000; // (live has no limit)
     const showTime = () => {
       const ms = performance.now() - s.startedAt;
-      timeEl.textContent = `${clock(ms)} / ${clock(max)}`;
-      if (ms >= max) stop();
+      timeEl.textContent = max ? `${clock(ms)} / ${clock(max)}` : clock(ms);
+      if (max && ms >= max) stop();
     };
     showTime();
     s.timer = setInterval(showTime, 250);
@@ -152,18 +252,44 @@
     render();
     clearInterval(session.timer);
     cancelAnimationFrame(session.raf);
+    if (session.live) { finishLive(session); return; }
     try { session.recorder.stop(); } catch { finish(session); }
   }
 
-  function cancel() {
+  function cancel(discard = false) {
     if (state === 'idle') return;
     if (session) {
       session.cancelled = true;
-      try { if (session.recorder.state !== 'inactive') session.recorder.stop(); } catch { /* stopped */ }
+      if (session.live) api.live.cancel();
+      else { try { if (session.recorder.state !== 'inactive') session.recorder.stop(); } catch { /* stopped */ } }
     }
+    release();
+    if (discard) takeBack();
+    place = null;
+    state = 'idle';
+    render();
+  }
+
+  // Live: the microphone stops, the last words are recognised, and the text in the box becomes the final one.
+  async function finishLive(s) {
+    await new Promise((r) => setTimeout(r, 120)); // (the last of the audio is still on its way from the microphone)
+    try { s.proc.onaudioprocess = null; s.proc.disconnect(); } catch { /* already disconnected */ }
+    s.stream.getTracks().forEach((track) => track.stop()); // the mic goes off as soon as the user stops
+    let result;
+    try { result = await api.live.stop(); } catch (err) { result = { error: tr('dictation.error.localRun', { detail: String(err?.message || err).slice(0, 80) }) }; }
+    if (s.cancelled || session !== s) return; // Esc while it finished
+    const text = String(result?.text || '').trim();
+    if (!result?.error && !show(text)) return; // (the box was changed meanwhile: cancel() ran)
+    prep = '';
     release();
     state = 'idle';
     render();
+    const placed = Boolean(place);
+    place = null;
+    if (result?.error) { note(result.error, Boolean(result.settings)); return; }
+    if (!text && !placed) { note(tr('dictation.nothingHeard')); return; }
+    if (result.autoSend && text) window.sendComposer();
+    else box.focus();
   }
 
   async function finish(s) {
@@ -201,12 +327,11 @@
     const lead = before && !/\s$/.test(before) ? ' ' : '';
     const trail = after && !/^\s/.test(after) ? ' ' : '';
     box.setRangeText(lead + text + trail, startAt, endAt, 'end');
-    box.dispatchEvent(new Event('input', { bubbles: true })); // (the draft, the Send button, the box's size)
+    changed();
   }
 
   // Gemini takes WAV, not WebM: decoded here and written as 16 kHz mono 16-bit PCM.
   async function toWav(blob) {
-    const RATE = 16000;
     const ctx = new AudioContext();
     let decoded;
     try { decoded = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
@@ -257,11 +382,11 @@
     if (e.key !== 'Escape' || state === 'idle') return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    cancel();
+    cancel(true);
     box.focus();
   }, true);
   // The view going away (the sidebar hidden, the page closed) ends a recording: no microphone left on behind the user's back.
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
   new MutationObserver(() => { if (document.body.classList.contains('sidebar-hidden')) cancel(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  window.addEventListener('pagehide', cancel);
+  window.addEventListener('pagehide', () => cancel());
 })();

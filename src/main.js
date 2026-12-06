@@ -373,7 +373,7 @@ const UI_ONLY_IPC = new Set([
   'files:list', 'files:pin', 'files:unpin', 'files:remove', 'files:clear', 'files:open-entry', 'files:show', 'files:find', 'files:relocate', 'files:search', 'files:attach', 'files:scan', 'files:restore', 'files:thumb', // [files] pinned and recent files, the picker (features/files.js; files:open is the dropped files above)
   ...require('./features/background-runner').CHANNELS, // background tasks
   'mission:open', // lumen://tasks from the Tasks panel and the More menu (the page itself is checked in its handlers)
-  'dictation:status', 'dictation:transcribe', // [dictation] voice input in the chat box (the chat page has them too: CHAT_IPC)
+  'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // [dictation] voice input in the chat box (the chat page has them too: CHAT_IPC)
   'offers:get', 'offers:act', // the "New in Lumen" card in the empty chat (the chat page has them too: CHAT_IPC)
   'meeting:state', 'meeting:context-get', 'meeting:context-save', 'meeting:prompt', 'meeting:live-start', 'meeting:live-stop', 'meeting:transcript-chunk', 'meeting:stealth', 'meeting:summarize', 'meeting:save-chat', // meeting helper (features/meeting.js CHANNELS; it loads on first use)
   'profile:info', 'profile:menu', // [profiles] the toolbar's profile button (features/profiles-ui.js)
@@ -10918,7 +10918,7 @@ function dictationState() {
   const local = choice.engines.includes('local') ? localStt().status(app.getLocale()) : null;
   return {
     provider: choice.provider, engines: choice.engines, label: lib.LABELS[choice.provider], format: lib.formatFor(choice.engines),
-    maxSeconds: lib.MAX_SECONDS, maxBytes: lib.MAX_BYTES, autoSend: s.dictationAutoSend === true,
+    live: lib.isLive(choice.engines), maxSeconds: lib.isLive(choice.engines) ? 0 : lib.MAX_SECONDS, maxBytes: lib.MAX_BYTES, autoSend: s.dictationAutoSend === true, // (live: the words appear as they are spoken, with no limit on the length: ai/live-stt.js)
     local: local && { ready: local.ready, bytesNeeded: local.bytesNeeded }, // (the first use downloads; the page says so)
   };
 }
@@ -10957,6 +10957,74 @@ ipcMain.handle('dictation:transcribe', async (event, bytes, format) => {
     audio.fill(0); // (the only copy in this process; the on-device engine's temporary file is already deleted)
   }
 });
+
+// [dictation] Live voice input (ai/live-stt.js) while the on-device engine is chosen: the page streams the microphone as 16 kHz PCM and
+// main answers with the text so far each time it changes ('dictation:live-text'). whisper.cpp stays loaded in a resident server
+// (ai/stt-server.js) while someone dictates and stops a little after; the audio is held in memory only, one phrase at a time.
+const liveSessions = new Map(); // webContents id -> { session, off }
+const liveHooked = new WeakSet(); // senders already watched for closing
+let sttServerInstance = null;
+function sttServer() {
+  if (TEST && global.__sttLiveEngine) return global.__sttLiveEngine; // (tests stand in for whisper.cpp)
+  if (!sttServerInstance) {
+    const inst = require('./ai/stt-server').createSttServer({
+      prepare: (locale) => localStt().serverFiles(locale),
+      pidFile: path.join(app.getPath('userData'), 'speech-to-text', 'whisper-server.pid'),
+    });
+    sttServerInstance = inst;
+    app.once('will-quit', () => inst.stop());
+    process.once('exit', () => inst.stop());
+  }
+  return sttServerInstance;
+}
+function endLive(id) {
+  const s = liveSessions.get(id);
+  if (!s) return null;
+  liveSessions.delete(id);
+  s.off?.();
+  try { sttServer().release(); } catch { /* the engine is gone */ }
+  return s;
+}
+ipcMain.handle('dictation:live-start', (event) => {
+  const state = dictationState();
+  if (!state.provider) return { error: state.message, settings: true };
+  if (!state.live) return { error: t('dictation.error.changed') };
+  const id = event.sender.id;
+  endLive(id)?.session.cancel(); // (one recording per window: an old one is dropped)
+  const lib = dictationLib();
+  const locale = app.getLocale();
+  const engine = sttServer();
+  engine.hold();
+  const send = (payload) => { if (!event.sender.isDestroyed()) event.sender.send('dictation:live-text', payload); };
+  const session = require('./ai/live-stt').createLiveSession({
+    engine: { transcribe: (pcm, opts) => engine.transcribe(pcm, opts) },
+    locale,
+    onText: (text) => send({ text }),
+    onError: (error) => send({ error: t(error.key, error.params), settings: lib.needsSettings([{ error }]) }),
+  });
+  const off = localStt().onProgress((p) => { if (!event.sender.isDestroyed()) event.sender.send('dictation:progress', p); });
+  liveSessions.set(id, { session, off });
+  if (!liveHooked.has(event.sender)) { liveHooked.add(event.sender); event.sender.once('destroyed', () => endLive(id)?.session.cancel()); }
+  Promise.resolve(engine.warm?.(locale)).catch(() => { /* the first phrase reports it */ }); // (the mic was pressed: the download and the model load run while the user speaks)
+  return { ok: true };
+});
+ipcMain.on('dictation:live-audio', (event, data) => {
+  const s = liveSessions.get(event.sender.id);
+  const view = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+  if (!s || !view || view.byteLength > (1 << 18)) return; // (a chunk is a fraction of a second)
+  s.session.feed(Buffer.from(view.buffer, view.byteOffset, view.byteLength));
+});
+ipcMain.handle('dictation:live-stop', async (event) => {
+  const id = event.sender.id;
+  const s = liveSessions.get(id);
+  if (!s) return { error: t('dictation.error.empty') };
+  try {
+    const res = await s.session.finish();
+    if (res.error) return { error: t(res.error.key, res.error.params), settings: dictationLib().needsSettings([{ error: res.error }]) };
+    return { text: res.text, autoSend: dictationState().autoSend === true };
+  } finally { endLive(id); }
+});
+ipcMain.on('dictation:live-cancel', (event) => { endLive(event.sender.id)?.session.cancel(); });
 
 ipcMain.handle('meeting:state', () => meetingHelper.getState());
 ipcMain.handle('meeting:context-get', () => meetingHelper.loadContext());
