@@ -3,10 +3,10 @@
 // and for dark, under prefers-color-scheme) is injected into each of them when its document is ready and swapped when the accent
 // changes, so no page needs a script of its own for it and a page added tomorrow follows too. insertCSS is not held back by a
 // page's CSP (the popups cannot link tokens.css), and a website is never touched: only file: pages inside renderer/ and the PDF
-// viewer's own scheme count. Blue, the default, needs nothing (the pages' own CSS is blue).
+// viewer's own scheme count. Threshold, the default, needs nothing (the pages' own CSS is Threshold); Blue, the accent before it, is injected like the rest.
 const path = require('path');
 const { fileURLToPath } = require('url');
-const { cssFor } = require('./theme-colors');
+const { cssFor, accentOf, DEFAULT_ACCENT } = require('./theme-colors');
 
 // deps: { rendererDir, accent: () => ({ light, dark }) | null, all: () => webContents[] }
 function create(deps) {
@@ -19,7 +19,8 @@ function create(deps) {
       return u.protocol === 'file:' && (path.resolve(fileURLToPath(u)).toLowerCase() + path.sep).startsWith(root);
     } catch { return false; }
   };
-  const isDefault = (a) => !a || (a.light === '#007aff' && a.dark === '#0a84ff');
+  const own = accentOf(DEFAULT_ACCENT); // what the pages' own CSS already draws: Threshold (nothing to inject for it)
+  const isDefault = (a) => !a || (a.light === own.light && a.dark === own.dark);
   async function run(contents) {
     try {
       if (!contents || contents.isDestroyed() || !isOwnPage(contents.getURL())) return;

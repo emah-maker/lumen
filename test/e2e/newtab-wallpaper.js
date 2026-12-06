@@ -238,7 +238,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await theme('dark');
     await applyBg('peach'); const pl = await home("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()");
     await applyBg('nebula'); const nd = await home("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()");
-    check(`the accent is the light shade over a light background (${pl}) and the dark shade over a dark one (${nd})`, pl === TC.accentOf('blue').light && nd === TC.accentOf('blue').dark, JSON.stringify({ pl, nd }));
+    check(`the accent is the light shade over a light background (${pl}) and the dark shade over a dark one (${nd})`, pl === TC.accentOf(TC.DEFAULT_ACCENT).light && nd === TC.accentOf(TC.DEFAULT_ACCENT).dark, JSON.stringify({ pl, nd }));
 
     // ---------- the animated effects over a dark and a light background ----------
     await theme('dark');

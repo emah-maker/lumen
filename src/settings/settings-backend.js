@@ -48,7 +48,7 @@ function parseSettingsInput(text) {
 // existing keys (searchEngine, adblock, adblockAllow, …).
 const DEFAULTS = {
   theme: 'system', // nativeTheme.themeSource: also what websites see as prefers-color-scheme
-  accentColor: 'blue', // [look] a preset from ACCENTS, or '#rrggbb'
+  accentColor: TC.DEFAULT_ACCENT, // [look] a preset from ACCENTS ('threshold' until one is picked), 'wallpaper', or '#rrggbb'
   newTabBackground: 'plain', // [look] plain | aurora | dusk | ocean | forest | sunset | graphite | image
   newTabShuffle: false, // [look] Shuffle daily: a new gradient background each day (Settings → Appearance → New tab page)
   newTabWidgetGlass: 'solid', // [look] the widget cards' background: solid | frosted (see-through, blurred) | clear (as transparent as it stays readable)
