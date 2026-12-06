@@ -155,6 +155,10 @@ jobs:
 
           heard() { tr -d '\r' | tr '[:upper:]' '[:lower:]' | tr -s ' ' | grep -q "$expect"; }
 
+          # What a program said about itself: which backend (Metal or CPU), which CPU features, and where the time went.
+          details() { grep -E 'system_info|backend|Metal|GPU|load time|encode time|total time' "$1" | cut -c1-240 | head -n 12 | sed 's/^/     | /'; }
+          echo "machine: $(sysctl -n hw.ncpu) CPUs, $(sysctl -n machdep.cpu.brand_string)"
+
           # Both checks below return 0 (heard it), 1 (ran, but the words are wrong) or 2 (did not run or start).
 
           # The one-shot program, called the way the app calls it (runArgs in local-stt.js).
@@ -164,6 +168,7 @@ jobs:
             out="$("$bin/whisper-cli" -m "$model" -f "$jfk" -l en -t 4 -nt -np "$@" 2>"$RUNNER_TEMP/cli-$label.err")" || rc=2
             if [ "$rc" = 0 ] && printf '%s' "$out" | heard; then
               echo "ok   whisper-cli $label ($((SECONDS - start)) s): $out"
+              details "$RUNNER_TEMP/cli-$label.err"
               return 0
             fi
             [ "$rc" = 0 ] && rc=1
@@ -188,7 +193,8 @@ jobs:
             fi
             kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
             if [ "$ready" = 1 ] && printf '%s' "$reply" | heard; then
-              echo "ok   whisper-server $label (ready in $up s): $reply"
+              echo "ok   whisper-server $label (ready in $up s, answered in $((SECONDS - start - up)) s): $reply"
+              details "$RUNNER_TEMP/server-$label.log"
               return 0
             fi
             echo "FAIL whisper-server $label (ready: $ready after $up s): ${reply:-no reply}"; tail -n 25 "$RUNNER_TEMP/server-$label.log"
