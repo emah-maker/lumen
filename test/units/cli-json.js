@@ -122,6 +122,15 @@ if (mode === 'hang') setInterval(() => {}, 1000);
   check('grok run: the user’s own auth.json is untouched', fs.readFileSync(path.join(process.env.GROK_HOME, 'auth.json'), 'utf8') === '{"t":1}', 'auth');
   if (savedGrokHome === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = savedGrokHome;
 
+  // A system prompt past the command-line limit (Humanize's 33,000-character skill) goes in a file, never in argv.
+  const bigSystem = 'X'.repeat(33000);
+  await cj.completeText({ bin: 'claude.exe', model: 'haiku', system: bigSystem, user: 'hi', run: fakeRun({ result: 'ok' }) });
+  const rBig = runs.at(-1);
+  const sysAt = rBig.argv.indexOf('--system-prompt-file');
+  check('claude run: a long system prompt goes in a file, not in argv', sysAt >= 0 && !rBig.argv.includes('--system-prompt') && !rBig.argv.some((a) => a.length > 5000) && rBig.files.includes('system-prompt.txt'), JSON.stringify(rBig.argv.map((a) => a.length)));
+  await cj.completeText({ bin: 'claude.exe', model: 'haiku', system: 'short', user: 'hi', run: fakeRun({ result: 'ok' }) });
+  check('claude run: a short system prompt stays on the command line', runs.at(-1).argv.includes('--system-prompt') && !runs.at(-1).argv.includes('--system-prompt-file'), 'short');
+
   const unknown = await cj.completeJSON({ engine: 'other', bin: 'x', system: 'S', user: 'x', schema: SCHEMA, userData: dir }).then(() => null, (e) => e);
   check('an unknown engine is refused', unknown && /No one-shot runner/.test(unknown.message), unknown && unknown.message);
 
