@@ -291,7 +291,7 @@ contextBridge.exposeInMainWorld('assistant', {
     onChanged: on('research:changed'),
   },
   offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) }, // the "New in Lumen" card (renderer/offer-card.js)
-  dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)) }, // [dictation] voice input (renderer/dictation.js): which provider, and the recording's text
+  dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } }, // [dictation] voice input (renderer/dictation.js): which provider, the recording's text, and live (the words as they are spoken: ai/live-stt.js)
   // Meeting helper (renderer/meeting.js; features/meeting.js): live prompting, context, stealth overlay, live listener.
   meeting: {
     getState: () => ipcRenderer.invoke('meeting:state'),

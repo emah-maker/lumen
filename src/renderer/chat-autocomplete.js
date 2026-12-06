@@ -131,6 +131,7 @@
   };
   prompt.addEventListener('input', (e) => {
     if (inserting) return;
+    if (e.inputType === 'insertTranscription') { core.dismiss(); return; } // (spoken words: voice input is on this computer and asks no model: renderer/dictation.js)
     if (e.isComposing) { core.dismiss(); return; }
     core.input(prompt.value, { atEnd: atEnd(), blocked: shownMenu() });
   });

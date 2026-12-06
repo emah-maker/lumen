@@ -62,7 +62,7 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
 (async () => {
   // ---- where it runs, and what it downloads
   check('Windows x64 and arm64 are supported', L.supported('win32', 'x64') && L.supported('win32', 'arm64'));
-  check('macOS and Linux are not (no prebuilt program): the key engines are used there', !L.supported('darwin', 'arm64') && !L.supported('linux', 'x64'));
+  check('Linux is not (no program): the key engines are used there', !L.supported('linux', 'x64') && !L.supported('linux', 'arm64'));
   const pinned = [...Object.values(L.BUILDS), ...Object.values(L.MODELS)];
   check('every download has a SHA-256 and a size', pinned.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.size > 1e6));
   check('the program comes from a fixed whisper.cpp release', /^https:\/\/github\.com\/ggml-org\/whisper\.cpp\/releases\/download\/b\d+\/$/.test(L.RELEASE));
@@ -94,7 +94,7 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
     const models = { en: { name: 'ggml-base.en-q5_1.bin', size: modelBytes.length, sha256: sha(modelBytes) }, multi: { name: 'ggml-base-q5_1.bin', size: 5, sha256: '0'.repeat(64) } };
     const urls = { [L.RELEASE + builds['win32-x64'].name]: zipBytes, [L.MODEL_BASE + models.en.name]: modelBytes };
     let extracts = 0;
-    const extract = async (zip, into) => { extracts++; if (!fs.readFileSync(zip).equals(zipBytes)) throw new Error('wrong zip'); fs.mkdirSync(path.join(into, 'Release'), { recursive: true }); fs.writeFileSync(path.join(into, 'Release', 'whisper-cli.exe'), 'exe'); };
+    const extract = async (zip, into) => { extracts++; if (!fs.readFileSync(zip).equals(zipBytes)) throw new Error('wrong zip'); fs.mkdirSync(path.join(into, 'Release'), { recursive: true }); fs.writeFileSync(path.join(into, 'Release', 'whisper-cli.exe'), 'exe'); fs.writeFileSync(path.join(into, 'Release', 'whisper-server.exe'), 'exe'); };
     const make = (over = {}) => L.createLocalStt({ dir: path.join(root, over.sub || 'a'), platform: 'win32', arch: 'x64', fetchImpl: over.fetch || fakeFetch(urls), spawnImpl: over.spawn || fakeSpawn({ out: ' Hello there.\r\n' }), tmpdir: tmp, extract, cpus: () => 16, builds, models, stallMs: 2000, runTimeoutMs: over.runTimeoutMs || 5000 });
 
     const fetchA = fakeFetch(urls);
@@ -114,6 +114,47 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
     check('the temporary recording is deleted after the run', !fs.readdirSync(tmp).some((n) => n.startsWith('lumen-stt-')), fs.readdirSync(tmp).join());
     await a.transcribe({ audio: wav(1, 0.2), locale: 'en-US' });
     check('next time: no download at all', fetchA.calls.length === 2 && extracts === 1);
+    const sf = await a.serverFiles('en-US');
+    check('server files (live voice input): the server program beside the one-shot one, the model, the language, 8 threads', sf.exe === path.join(root, 'a', `whisper-${L.BUILD_TAG}`, 'Release', 'whisper-server.exe') && sf.model === path.join(root, 'a', models.en.name) && sf.lang === 'en' && sf.threads === 8 && fetchA.calls.length === 2, JSON.stringify(sf));
+    const sfBad = await make({ sub: 'sfdl', fetch: fakeFetch({}) }).serverFiles('en').then(() => null, (e) => e);
+    check('server files: a failed download rejects with the download message key', sfBad?.key === 'dictation.error.localDownload', String(sfBad?.key));
+    const sfOff = await L.createLocalStt({ dir: path.join(root, 'sfu'), platform: 'linux', arch: 'x64', fetchImpl: fakeFetch({}) }).serverFiles('en').then(() => null, (e) => e);
+    check('server files: where there is no program (Linux) it rejects as unsupported', sfOff?.key === 'dictation.error.localUnsupported', String(sfOff?.key));
+
+    // macOS: Lumen's own build, a .tar.gz at its own address; the programs have no .exe and must be made executable
+    {
+      const macArchive = Buffer.from('fake mac archive '.repeat(400));
+      const macUrl = 'https://example.test/speech-engine/whisper-darwin-arm64.tar.gz';
+      const macBuilds = { 'darwin-arm64': { name: 'whisper-darwin-arm64.tar.gz', url: macUrl, size: macArchive.length, sha256: sha(macArchive) } };
+      const macFetch = fakeFetch({ [macUrl]: macArchive, [L.MODEL_BASE + models.en.name]: modelBytes });
+      const macSpawn = fakeSpawn({ out: ' Hello from a Mac.\n' });
+      const macExtract = async (archive, into) => {
+        if (!fs.readFileSync(archive).equals(macArchive)) throw new Error('wrong archive');
+        const inner = path.join(into, 'whisper-darwin-arm64');
+        fs.mkdirSync(inner, { recursive: true });
+        for (const name of ['whisper-cli', 'whisper-server', 'LICENSE']) fs.writeFileSync(path.join(inner, name), 'program', { mode: 0o644 });
+      };
+      const macStt = L.createLocalStt({ dir: path.join(root, 'macok'), platform: 'darwin', arch: 'arm64', fetchImpl: macFetch, spawnImpl: macSpawn, tmpdir: tmp, extract: macExtract, cpus: () => 8, builds: macBuilds, models, stallMs: 2000, runTimeoutMs: 5000 });
+      check('macOS: supported where a build is listed, with both files to download', macStt.status('en').supported && macStt.status('en').bytesNeeded === macArchive.length + modelBytes.length);
+      const rm = await macStt.transcribe({ audio: wav(1, 0.2), locale: 'en-US' });
+      check('macOS: the text comes back', rm.text === 'Hello from a Mac.', JSON.stringify(rm));
+      check('macOS: the archive is fetched from the build\'s own address, not the whisper.cpp release', macFetch.calls[0] === macUrl && macFetch.calls.every((u) => u === macUrl || u.startsWith(L.MODEL_BASE)), JSON.stringify(macFetch.calls));
+      const macExe = macSpawn.runs[0]?.exe || '';
+      check('macOS: the program is whisper-cli without .exe, from the unpacked archive', path.basename(macExe) === 'whisper-cli' && macExe.includes(`whisper-${L.BUILD_TAG}`), macExe);
+      const macSf = await macStt.serverFiles('en');
+      check('macOS: the server program is whisper-server without .exe, beside the one-shot one', path.basename(macSf.exe) === 'whisper-server' && path.dirname(macSf.exe) === path.dirname(macExe) && fs.existsSync(macSf.exe), JSON.stringify(macSf));
+      if (process.platform !== 'win32') {
+        check('macOS: both programs are made executable', ['whisper-cli', 'whisper-server'].every((n) => (fs.statSync(path.join(path.dirname(macExe), n)).mode & 0o111) === 0o111));
+      }
+      check('macOS: the archive is deleted after unpacking', !fs.readdirSync(path.join(root, 'macok')).some((n) => /\.tar\.gz$|\.part/.test(n)), fs.readdirSync(path.join(root, 'macok')).join());
+      const macBad = L.createLocalStt({ dir: path.join(root, 'macbad'), platform: 'darwin', arch: 'arm64', fetchImpl: fakeFetch({ [macUrl]: Buffer.from('X'.repeat(macArchive.length)), [L.MODEL_BASE + models.en.name]: modelBytes }), tmpdir: tmp, extract: macExtract, builds: macBuilds, models });
+      const rmBad = await macBad.transcribe({ audio: wav(1, 0.2), locale: 'en' });
+      check('macOS: an archive that does not match its hash is refused', rmBad.error?.key === 'dictation.error.localDownload' && /checksum/.test(rmBad.error.params.detail), JSON.stringify(rmBad));
+      const noProgram = L.createLocalStt({ dir: path.join(root, 'macnone'), platform: 'darwin', arch: 'arm64', fetchImpl: macFetch, tmpdir: tmp, extract: async (archive, into) => { fs.writeFileSync(path.join(into, 'README'), 'x'); }, builds: macBuilds, models });
+      const rNone = await noProgram.transcribe({ audio: wav(1, 0.2), locale: 'en' });
+      check('macOS: an archive without whisper-cli is refused, not installed', rNone.error?.key === 'dictation.error.localDownload' && /whisper-cli is not in the download/.test(rNone.error.params.detail) && !fs.existsSync(path.join(root, 'macnone', `whisper-${L.BUILD_TAG}`)), JSON.stringify(rNone));
+      check('names of the programs: .exe on Windows only', L.exeName('whisper-cli', 'win32') === 'whisper-cli.exe' && L.exeName('whisper-cli', 'darwin') === 'whisper-cli' && L.exeName('whisper-server', 'linux') === 'whisper-server');
+    }
 
     // silence: nothing runs, nothing downloads, nothing invented
     const fetchS = fakeFetch(urls);
@@ -156,8 +197,8 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
     // input it can't use, and computers it can't run on
     check('not a WAV: refused before anything runs', (await a.transcribe({ audio: Buffer.from('x'.repeat(100)), locale: 'en' })).error?.key === 'dictation.error.audioLocal');
     check('nothing recorded: empty error', (await a.transcribe({ audio: Buffer.alloc(0), locale: 'en' })).error?.key === 'dictation.error.empty');
-    const mac = L.createLocalStt({ dir: path.join(root, 'mac'), platform: 'darwin', arch: 'arm64', fetchImpl: fakeFetch({}), tmpdir: tmp });
-    check('macOS: unsupported, never downloads', mac.status('en').supported === false && (await mac.transcribe({ audio: wav(1, 0.2), locale: 'en' })).error?.key === 'dictation.error.localUnsupported');
+    const linux = L.createLocalStt({ dir: path.join(root, 'linux'), platform: 'linux', arch: 'x64', fetchImpl: fakeFetch({}), tmpdir: tmp });
+    check('Linux: unsupported, never downloads', linux.status('en').supported === false && (await linux.transcribe({ audio: wav(1, 0.2), locale: 'en' })).error?.key === 'dictation.error.localUnsupported');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
