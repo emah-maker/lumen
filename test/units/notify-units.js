@@ -30,7 +30,13 @@ const instanceSrc = read('src', 'features', 'instance.js');
 check('app ID: no other app ID string is written in the shortcut code', !/com\.lumen\.browser/.test(instanceSrc.replace(/function fixAppName\(app, appId = 'com\.lumen\.browser'\)/, '')), '');
 check('installer: Start menu and desktop shortcuts are created, named Lumen', pkg.build.nsis.createStartMenuShortcut === true && pkg.build.nsis.shortcutName === 'Lumen' && pkg.build.productName === 'Lumen', JSON.stringify(pkg.build.nsis));
 
-const { ensureStartMenuShortcut, fixShortcutIcons, appNameValues } = require('../../src/features/instance');
+// ---- 1b. the toast activator CLSID: Electron needs a Start menu shortcut with the app ID AND this CLSID, and makes its own "Electron.lnk" when none matches
+const { ensureStartMenuShortcut, fixShortcutIcons, appNameValues, TOAST_CLSID } = require('../../src/features/instance');
+check('toast CLSID: a braced GUID', /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/.test(TOAST_CLSID), TOAST_CLSID);
+const clsidAt = main.search(/app\.setToastActivatorCLSID\(/);
+check('toast CLSID: main.js sets it once, at the top level after the app ID and before the app is ready (before any toast)', (main.match(/setToastActivatorCLSID\(/g) || []).length === 1 && clsidAt > setAt && clsidAt < readyAt, `${setAt} ${clsidAt} ${readyAt}`);
+check('toast CLSID: main.js sets the shortcut\'s value, for an installed (never test) run on Windows only', /process\.platform === 'win32' && !TEST && instance\.isInstalledExe\(\)\) \{ try \{ app\.setToastActivatorCLSID\(instance\.TOAST_CLSID\)/.test(main), '');
+check('toast CLSID: the installer\'s shortcuts and the startup repair both write it', /toastActivatorClsid: TOAST_CLSID, description/.test(instanceSrc) && (instanceSrc.match(/toastActivatorClsid: TOAST_CLSID/g) || []).length === 2, String((instanceSrc.match(/toastActivatorClsid: TOAST_CLSID/g) || []).length));
 const rows = appNameValues('C:\\x\\Lumen.exe', appId, 'C:\\x\\icon.ico');
 check('registry: DisplayName and IconUri are written under the build config\'s appId', rows.some((r) => r[0] === `HKCU\\Software\\Classes\\AppUserModelId\\${appId}` && r[1] === 'DisplayName' && r[2] === 'Lumen') && rows.some((r) => r[0].endsWith(`AppUserModelId\\${appId}`) && r[1] === 'IconUri'), JSON.stringify(rows));
 
@@ -45,16 +51,24 @@ if (process.platform === 'win32') {
   const shell = { readShortcutLink: () => link, writeShortcutLink: (f, op, o) => { writes.push({ f, op, o }); return true; } };
   check('shortcut: an unpackaged (dev) run touches nothing', ensureStartMenuShortcut(app(false), shell, appId) === false && writes.length === 0, JSON.stringify(writes));
   ensureStartMenuShortcut(app(true), shell, appId);
-  check('shortcut: no Start menu Lumen.lnk -> it is created, with the app ID', writes.length === 1 && writes[0].op === 'create' && writes[0].o.appUserModelId === appId && writes[0].o.target === process.execPath && /\.ico$/.test(writes[0].o.icon), JSON.stringify(writes));
+  check('shortcut: no Start menu Lumen.lnk -> it is created, with the app ID and the toast CLSID', writes.length === 1 && writes[0].op === 'create' && writes[0].o.appUserModelId === appId && writes[0].o.toastActivatorClsid === TOAST_CLSID && writes[0].o.target === process.execPath && /\.ico$/.test(writes[0].o.icon), JSON.stringify(writes));
   fs.writeFileSync(lnk, '');
   writes.length = 0;
   link = { target: process.execPath, icon: 'x.ico', appUserModelId: '' };
   ensureStartMenuShortcut(app(true), shell, appId);
-  check('shortcut: the installed copy\'s shortcut without the ID (what was on the user\'s machine) is given it', writes.length === 1 && writes[0].op === 'update' && writes[0].o.appUserModelId === appId, JSON.stringify(writes));
+  check('shortcut: the installed copy\'s shortcut without the ID (what was on the user\'s machine) is given it, and the toast CLSID', writes.length === 1 && writes[0].op === 'update' && writes[0].o.appUserModelId === appId && writes[0].o.toastActivatorClsid === TOAST_CLSID, JSON.stringify(writes));
   writes.length = 0;
   link = { target: process.execPath, icon: 'x.ico', appUserModelId: appId };
   ensureStartMenuShortcut(app(true), shell, appId);
-  check('shortcut: one that has the ID is not rewritten', writes.length === 0, JSON.stringify(writes));
+  check('shortcut: one with the ID but no toast CLSID (every install before this fix) gets only the CLSID, so Electron stops making its own Electron.lnk', writes.length === 1 && writes[0].op === 'update' && writes[0].o.toastActivatorClsid === TOAST_CLSID && !('appUserModelId' in writes[0].o), JSON.stringify(writes));
+  writes.length = 0;
+  link = { target: process.execPath, icon: 'x.ico', appUserModelId: appId, toastActivatorClsid: TOAST_CLSID.toLowerCase().replace(/[{}]/g, '') }; // (read back lower-case, no braces)
+  ensureStartMenuShortcut(app(true), shell, appId);
+  check('shortcut: one that has the ID and the CLSID (in any spelling) is not rewritten', writes.length === 0, JSON.stringify(writes));
+  link = { target: process.execPath, icon: 'x.ico', appUserModelId: appId, toastActivatorClsid: '{00000000-0000-0000-0000-000000000001}' }; // (a random one Electron made up)
+  ensureStartMenuShortcut(app(true), shell, appId);
+  check('shortcut: a different CLSID is replaced', writes.length === 1 && writes[0].o.toastActivatorClsid === TOAST_CLSID, JSON.stringify(writes));
+  writes.length = 0;
   link = { target: 'C:\\Other\\Lumen.exe', icon: '', appUserModelId: '' };
   ensureStartMenuShortcut(app(true), shell, appId);
   check('shortcut: another install\'s shortcut is left alone', writes.length === 0, JSON.stringify(writes));
