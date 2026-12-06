@@ -236,7 +236,7 @@ async function agent() {
   await ui.evaluate(() => { window.__mediaEvents = []; window.assistant.onEvent((e) => window.__mediaEvents.push({ type: e.type, name: e.name, text: e.text })); });
   await sleep(1000);
 
-  const rec = record(ctx, 'agent-task.mp4', 15);
+  const rec = record(ctx, 'agent-task.mp4', 30);
   const t0 = Date.now();
   await sleep(1200);
   await ui.fill('#prompt', AGENT_PROMPT);

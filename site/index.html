@@ -3,283 +3,201 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lumen: every AI, one browser</title>
-  <meta name="description" content="Lumen is a fast, calm Chromium browser with an AI in the sidebar. Use your own Claude Code, Grok Build, Codex or Antigravity sign-in, or an API key for Anthropic, OpenAI, xAI, Gemini or OpenRouter. Any AI agent can also drive it over MCP. Windows and macOS.">
-  <meta property="og:title" content="Lumen: every AI, one browser">
-  <meta property="og:description" content="A Chromium browser with the AI you like built into the sidebar. It reads the page and acts on it, and asks before it does.">
-  <meta property="og:image" content="docs/media/sidebar-agent.png">
-  <link rel="icon" href="assets/icon.png">
+  <title>Lumen: start with Claude, pick up with Codex</title>
+  <meta name="description" content="Lumen is a desktop browser that lets you switch AI models mid-conversation. Get a second opinion while the pages, sources, and earlier replies are still in front of you. Free and open source for Windows and macOS.">
+  <meta property="og:title" content="Lumen: start with Claude, pick up with Codex">
+  <meta property="og:description" content="A desktop browser that lets you switch AI models mid-conversation, with the pages, sources and earlier replies still in front of you.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://emah-maker.github.io/lumen/">
+  <meta property="og:image" content="https://emah-maker.github.io/lumen/assets/threshold-512.png">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="assets/threshold.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/threshold-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="assets/threshold-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;700&family=Instrument+Serif&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="wrap">
-      <a class="brand" href="./"><img src="assets/icon.png" alt="">Lumen</a>
+      <a class="brand" href="./"><img src="assets/threshold.svg" alt="" width="30" height="30">Lumen</a>
       <nav aria-label="Main">
-        <a class="hide-sm" href="#features">Features</a>
-        <a class="hide-sm" href="#agents">For agents</a>
-        <a class="hide-sm" href="#install">Install</a>
+        <a class="hide-sm" href="#demo">Example</a>
+        <a class="hide-sm" href="#accounts">Accounts</a>
+        <a class="hide-sm" href="#approval">Approvals</a>
+        <a class="hide-sm" href="#download">Download</a>
         <a href="docs.html">Docs</a>
         <a href="https://github.com/emah-maker/lumen">GitHub</a>
-        <a class="hide-sm" href="#report">Report an issue</a>
-        <button class="theme-btn" type="button" aria-label="Switch light or dark theme" title="Theme">◐</button>
       </nav>
     </div>
   </header>
 
   <main>
-    <div class="hero wrap">
-      <span class="eyebrow">Free and open source · Windows and macOS</span>
-      <h1>Every AI, <span class="grad">one browser.</span></h1>
-      <p class="lede">Lumen is a fast, calm Chromium browser with an AI built into the sidebar. Sign in with the AI tools you already use (Claude Code, Grok Build, Codex, Antigravity) or add an API key, and let Lumen pick the right model for each message. Chats in different tabs run at the same time. Or let any AI agent drive the browser over MCP. It reads the page you're on and acts on it, and it asks before it does.</p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/emah-maker/lumen/releases/latest">Download Lumen<span class="ver" data-latest></span></a>
-        <a class="btn ghost" href="docs.html">Read the docs</a>
+    <div class="hero">
+      <div class="wrap hero-head">
+        <h1>Start with Claude. Pick up with Codex.</h1>
+        <div class="hero-side">
+          <p class="lede">Lumen is a desktop browser that lets you switch AI models mid-conversation. Get a second opinion while the pages, sources, and earlier replies are still in front of you.</p>
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/emah-maker/lumen/releases/latest" data-dl-hero>Download Lumen<span class="ver" data-latest></span></a>
+            <a class="btn" href="#demo" data-act="try">Try the handoff</a>
+          </div>
+          <p class="hero-note" data-dl-note>Free and open source, for Windows and macOS.</p>
+        </div>
       </div>
-      <p class="meta">GPL-3.0 · no telemetry · <a href="https://github.com/emah-maker/lumen">source on GitHub</a></p>
-
-      <figure class="frame" style="margin-bottom:0">
-        <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>Claude · your account (Claude Code) — “open Hacker News and list the top five stories”</span></div>
-        <img src="docs/media/agent-task.gif" width="980" height="560" alt="Lumen's sidebar, running Claude Code, opens Hacker News and lists the top five stories with their points">
-      </figure>
-      <p class="caption">A real, unedited run of about 18 seconds. The capture profile auto-allows actions, so the approval card you'd normally see before the AI first acts on a site isn't shown. <a href="docs/media/agent-task.mp4">MP4</a></p>
-
-      <ul class="models" aria-label="Supported AI">
-        <li><b>Claude Code</b> · your own sign-in</li>
-        <li><b>Grok Build</b> · your own sign-in</li>
-        <li><b>Codex</b> · your own sign-in</li>
-        <li><b>Antigravity</b> · your own sign-in</li>
-        <li><b>Anthropic</b> · API key</li>
-        <li><b>OpenAI</b> · API key</li>
-        <li><b>xAI Grok</b> · API key</li>
-        <li><b>Gemini</b> · API key</li>
-        <li><b>OpenRouter</b> · API key</li>
-      </ul>
     </div>
 
-    <section id="features">
+    <div class="demo-sec" id="demo">
       <div class="wrap">
-        <div class="sec-head">
-          <h2>An AI that does things, not just chats</h2>
-          <p>Every model gets the same browser tools, and every action goes through the same approvals. Use as many AIs as you have; Lumen only uses the ones you have connected.</p>
-        </div>
-
-        <div class="feature">
-          <div class="text">
-            <h3>Several chats at once, with the right model for each message</h3>
-            <ul>
-              <li><b>Parallel chats.</b> A chat in each tab, all working at the same time, Claude Code, Grok Build, Codex and Antigravity included. Each chat's tools act on its own tab.</li>
-              <li><b>History that stays.</b> A chat remembers the whole conversation, even after you switch models and back. Each earlier reply is labeled with the model that wrote it.</li>
-              <li><b>Send now.</b> Type while a reply is running and press <b>Send now</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>, <kbd>Cmd</kbd>+<kbd>Enter</kbd> on a Mac): the reply stops and your message goes next.</li>
-              <li><b>Auto.</b> Lumen picks the model for each message on your computer, with no extra model call: a quick question to a small, fast model, a hard one to a stronger one. Each connected AI also has its own <b>Auto</b>. Models that are out of usage are skipped, and each reply says which model answered and why. <a href="docs.html?p=auto-model">How Auto works</a></li>
-              <li><b>Usage bars.</b> A thin bar by each provider in the model menu shows how much of its 5-hour or weekly plan limit is used. You can turn them off in Settings.</li>
-              <li><b>The same settings for every AI.</b> Settings → AI → AI providers has a block per AI: version and signed-in account, whether it is offered in the model menu, full access where the CLI has it, whether Auto may use it, and <b>reasoning effort</b>, which is sent only to models that take it.</li>
-              <li><b>Usage and budgets per AI.</b> Settings → Usage shows each AI's plan or rate limits where the provider publishes them, what Lumen counted (today, 7 days, per day, per model), and an optional budget with alerts at 80% and 100%.</li>
-            </ul>
-          </div>
-          <div class="shot"><img src="docs/media/sidebar-agent.png" loading="lazy" alt="The Lumen sidebar after a task, listing each step the AI took"></div>
-        </div>
-
-        <div class="feature flip">
-          <div class="text">
-            <h3>It reads the page and operates the browser</h3>
-            <p><kbd>Ctrl</kbd>+<kbd>J</kbd> opens the sidebar. The page you're on goes with your message, whichever AI answers.</p>
-            <ul>
-              <li><b>Low-level actions:</b> click, type, keys, scroll, hover, tabs, back and forward.</li>
-              <li><b>High-level actions:</b> click by visible text, <code>fill_form</code> by field labels, and <code>read_urls</code> to read up to 6 pages in parallel.</li>
-              <li><b>Across tabs:</b> type <code>@</code> to attach open tabs to a message, or read several without switching.</li>
-              <li><b>PDFs, scripts and search:</b> <code>read_pdf</code> after you allow that file, <code>run_script</code> for bulk edits, and web search.</li>
-            </ul>
-          </div>
-          <div class="shot"><img src="docs/media/sidebar-agent.png" loading="lazy" alt="The sidebar agent after a task, showing each step it took"></div>
-        </div>
-
-        <div class="feature">
-          <div class="text">
-            <h3>It asks before it acts</h3>
-            <ul>
-              <li><b>New sites:</b> the first click, keypress or script on a site in a chat shows a card for you to allow it.</li>
-              <li><b>Your accounts:</b> pages are read signed out. Reading as you (“check my grades”) asks first: No, Just this once, or Always for that site.</li>
-              <li><b>Sensitive steps:</b> it stops before purchases, payments, messages or deleting data, and never types passwords or card numbers.</li>
-              <li><b>Untrusted content:</b> page text and search results reach the model marked as data, not instructions.</li>
-            </ul>
-          </div>
-          <div class="shot"><img src="docs/media/mcp-approval.png" loading="lazy" alt="An approval card in the sidebar: an external agent asks to interact with a site"></div>
-        </div>
-
-        <div class="feature flip">
-          <div class="text">
-            <h3>Tabs that organize themselves</h3>
-            <p>Organize Tabs groups by site or by topic and shows the groups at once. Topics are found on your computer from titles and addresses, like recipes, one trip, one news story or a project's docs. "Best laptops" roundups join their category, a trip's tabs stay with that place and different trips stay apart, and related words (coffee and caffeine) group together. With AI on, the model only refines the names and groups afterwards. Pinned tabs and groups you made yourself are left alone, and you can undo.</p>
-          </div>
-          <div class="shot"><img src="docs/media/tab-groups.gif" loading="lazy" alt="Tabs about several topics, grouped automatically into named, coloured groups"></div>
-        </div>
-
-        <div class="feature">
-          <div class="text">
-            <h3>A start page that's yours</h3>
-            <p>Widgets sit around the search box (and can be stacked into a Smart Stack that cycles through 2 to 10 of them): weather, world clock, calendar, Todoist, Gmail, Slack, GitHub, headlines, markets, a TradingView chart or watchlist synced from your account, notes, a countdown, a Pomodoro timer, and your own custom cards.</p>
-            <p>You can move, resize and edit them right on the page, and make them solid, frosted or clear. Search or ask the AI from the same box.</p>
-          </div>
-          <div class="pair">
-            <div class="shot"><img src="docs/media/newtab-light.png" loading="lazy" alt="Lumen's new-tab page in the light theme"></div>
-            <div class="shot"><img src="docs/media/newtab-dark.png" loading="lazy" alt="Lumen's new-tab page in the dark theme"></div>
-          </div>
+        <div id="demo-root" class="demo-root">
+          <figure class="demo-fallback">
+            <img src="docs/media/sidebar-agent.png" width="2160" height="1350" alt="Lumen with a page open and the AI sidebar listing each step it took">
+            <figcaption>The interactive example loads here. This is Lumen’s real sidebar after a task.</figcaption>
+          </figure>
         </div>
       </div>
-    </section>
+    </div>
 
-    <section class="alt">
+    <section class="q-sec" id="accounts" aria-labelledby="h-accounts">
       <div class="wrap">
-        <div class="sec-head">
-          <h2>A real browser underneath</h2>
-          <p>Chromium, with the parts you'd expect and a few you wouldn't.</p>
+        <div class="q-head">
+          <h2 id="h-accounts">Can I use the AI accounts I already have?</h2>
+          <p>Yes. Sign in with the apps you already use, paste an API key, or point Lumen at a model on your own computer. It only uses what you connect.</p>
         </div>
-        <div class="grid">
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg></div><h4>Pictures from any AI</h4><p>Ask for a picture on a model that can't draw and Lumen has another AI you have connected make it. It never uses one you haven't. Choose Automatic, one provider or Off. <a href="docs.html?p=image-generation">Details</a></p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></div><h4>Quicker, leaner AI</h4><p>Page actions wait only until the page settles: a simple page opens in about 0.2 s where it took 0.65 s. Page reads are shorter (table layouts like Hacker News become one line per story), older page text in long chats is trimmed to save tokens, and replies stop looking busy as soon as their text ends.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg></div><h4>Permissions like Chrome</h4><p>Sites see "ask" before you decide and hear your answer straight away, for location, notifications, camera, microphone and clipboard. Service workers register, so web apps (PWAs) and push notifications work.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/></svg></div><h4>Built-in ad blocker</h4><p>uBlock Origin–compatible lists, built into the browser rather than an extension. Toggle it per site. Lumen also does less work on each request, which helps request-heavy pages load sooner.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><path d="M4 4l16 16"/></svg></div><h4>Tracking protection, on by default</h4><p>Sites can't tell when you leave the tab or use split screen. Fingerprints change from site to site, WebRTC can't reveal your IP address, and tracking tags come off links before the page opens. <a href="docs.html?p=privacy-protections">What's covered</a>.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h4>Saved passwords and passkeys</h4><p>Saved passwords are off by default, encrypted with your OS keychain, filled only when you click, and never readable by the AI. On Windows, passkeys and Windows Hello work, and no AI tool can start a passkey prompt.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 3h6v4H9zM5 7h14v14H5z"/></svg></div><h4>Chrome extensions</h4><p>Install from the Chrome Web Store with <i>Add to Lumen</i>. Their buttons appear in the toolbar.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></div><h4>Private by default</h4><p>No telemetry. Background reading runs without your cookies, and the current chat is encrypted at rest.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3h9l3 3v15H6z"/><path d="M9 12h6M9 16h6"/></svg></div><h4>PDFs and local files</h4><p>Chromium's own PDF viewer, from the web or from disk. Open files with <kbd>Ctrl</kbd>+<kbd>O</kbd> or by dropping them on the window.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></div><h4>Downloads panel</h4><p>Speed and time left, pause and resume, and drag finished files straight into Finder or Explorer.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></div><h4>Usage at a glance</h4><p>Settings → Usage covers every AI: plan limits where the provider publishes them, what Lumen counted, estimated cost for API keys, and optional budgets. The composer meter and AI status card show tokens, limits and the effort chosen.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg></div><h4>Updates that explain themselves</h4><p>New releases install themselves, and a “What's new” card shows once afterwards. You can switch the card off.</p></div>
-          <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h18M3 12h18M3 17h12"/></svg></div><h4>Import in one step</h4><p>Bookmarks and history from Chrome, Edge, Brave, Vivaldi, Opera or Firefox. Passwords and cookies are never read.</p></div>
-        </div>
-        <figure class="frame" style="max-width:900px">
-          <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>lumen://settings</span></div>
-          <img src="docs/media/settings.png" loading="lazy" alt="Lumen's settings page">
-        </figure>
-      </div>
-    </section>
-
-    <section id="agents">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Drive it from any agent</h2>
-          <p>Lumen is an MCP server. Claude Code, Codex, Antigravity, Cursor or Claude Desktop get the same browser tools the sidebar uses, with the same approvals. Settings → AI has an <b>Add to Codex CLI</b> button that works however Codex was installed.</p>
-        </div>
-        <div class="two">
+        <div class="acct">
           <div>
-            <div class="tabs" role="tablist" aria-label="MCP client">
-              <button type="button" role="tab" aria-selected="true" aria-controls="c-mac" id="t-mac">Claude Code · macOS</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="c-win" id="t-win">Claude Code · Windows</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="c-pw" id="t-pw">Playwright (CDP)</button>
-            </div>
-            <pre id="c-mac" role="tabpanel" aria-labelledby="t-mac"><code>claude mcp add lumen --scope user -e ELECTRON_RUN_AS_NODE=1 -- \
-  /Applications/Lumen.app/Contents/MacOS/Lumen \
-  /Applications/Lumen.app/Contents/Resources/app/mcp.js</code></pre>
-            <pre id="c-win" role="tabpanel" aria-labelledby="t-win" hidden><code>claude.cmd mcp add lumen --scope user -e ELECTRON_RUN_AS_NODE=1 -- ^
-  "C:\Users\&lt;you&gt;\AppData\Local\Programs\Lumen\Lumen.exe" ^
-  "C:\Users\&lt;you&gt;\AppData\Local\Programs\Lumen\resources\app\mcp.js"</code></pre>
-            <pre id="c-pw" role="tabpanel" aria-labelledby="t-pw" hidden><code>// Settings → AI → Allow automation tools, then Copy address
-const browser = await chromium.connectOverCDP('http://127.0.0.1:9222/&lt;token&gt;');
-const page = browser.contexts()[0].pages()[0]; // your open tabs</code></pre>
-            <p class="note">Codex, Antigravity and the other clients: see <a href="docs.html?p=readme#use-lumen-from-claude-code-codex-antigravity">the guide</a>. Every tool and its parameters: <a href="docs.html?p=mcp-tools">MCP tool reference</a>.</p>
+            <h3>Sign in with an app you use</h3>
+            <ul class="names">
+              <li><b>Claude Code</b><span>Your own sign-in</span></li>
+              <li><b>Codex</b><span>Your own sign-in</span></li>
+              <li><b>Grok Build</b><span>Your own sign-in</span></li>
+              <li><b>Antigravity</b><span>Your own sign-in</span></li>
+            </ul>
           </div>
-          <ul class="checks">
-            <li><b>Authenticated local channel.</b> A per-user named pipe or Unix socket, with an HMAC challenge-response on a token in your profile.</li>
-            <li><b>Every new site still needs your OK.</b> Auto-allow never applies to outside agents.</li>
-            <li><b>You can see it working.</b> The toolbar says “Lumen is being driven by …”, each call shows as a step, and <b>Stop</b> disconnects it.</li>
-            <li><b>Token-efficient tools.</b> Compact page outlines, diffs, find and batched steps keep agent runs cheap.</li>
-            <li><b>Your own sign-ins.</b> The sidebar can run your own <code>claude</code>, Grok Build or Codex CLI headless, so Lumen never sees your login. Codex gets only Lumen's browser tools, with no shell and no file writes.</li>
+          <div>
+            <h3>Or paste an API key</h3>
+            <ul class="names">
+              <li><b>Anthropic</b><span>API key</span></li>
+              <li><b>OpenAI</b><span>API key</span></li>
+              <li><b>xAI Grok</b><span>API key</span></li>
+              <li><b>Gemini</b><span>API key</span></li>
+              <li><b>OpenRouter</b><span>API key, or sign in with OpenRouter</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Or run one on your computer</h3>
+            <ul class="names">
+              <li><b>Ollama</b><span>No key, and nothing leaves your computer</span></li>
+              <li><b>LM Studio</b><span>No key, and nothing leaves your computer</span></li>
+            </ul>
+          </div>
+        </div>
+        <p class="acct-note">Keys are stored encrypted with your operating system’s keychain. For Claude Code, Codex and Grok Build, Lumen runs the app you already installed, so it never sees your login. Every model in the picker works in the same chat. This is the list for the current release<span data-latest-in></span>, and <a href="docs.html?p=local-models">local models</a> are explained in the docs.</p>
+      </div>
+    </section>
+
+    <section class="q-sec alt" id="approval" aria-labelledby="h-approval">
+      <div class="wrap">
+        <div class="q-head">
+          <h2 id="h-approval">What happens before the AI acts?</h2>
+          <p>It asks. Before the first click, keypress or script on a site, Lumen shows a card and waits for you.</p>
+        </div>
+        <div class="approve">
+          <figure class="frame">
+            <div class="crop"><img src="docs/media/mcp-approval.png" width="2160" height="1350" loading="lazy" alt="Lumen’s toolbar says “Lumen is being driven by Claude Code” with a Stop button. In the sidebar a card reads: An external agent (Claude Code) wants to interact with en.wikipedia.org. It can click, type and fill in forms on this site until you start a new chat. The buttons are Don’t allow and Allow site for this chat."></div>
+            <figcaption>A real approval card, captured from Lumen. Claude Code, driving the browser from outside, asks before it touches en.wikipedia.org. The toolbar says who is driving, and Stop disconnects it.</figcaption>
+          </figure>
+          <ul class="rules">
+            <li><b>New sites</b>The first click, keypress or script on a site in a chat shows a card for you to allow it.</li>
+            <li><b>Your accounts</b>Pages are read signed out. Reading as you (“check my grades”) asks first: No, Just this once, or Always for that site.</li>
+            <li><b>Sensitive steps</b>It stops before purchases, payments, messages or deleting data, and never types passwords or card numbers.</li>
+            <li><b>Untrusted pages</b>Page text and search results reach the model marked as data, not instructions.</li>
           </ul>
         </div>
       </div>
     </section>
 
-    <section id="install" class="alt">
+    <section class="q-sec" id="trust" aria-labelledby="h-trust">
       <div class="wrap">
-        <div class="sec-head">
-          <h2>Install</h2>
-          <p>Download the latest build from <a href="https://github.com/emah-maker/lumen/releases/latest">GitHub Releases</a>.</p>
+        <div class="q-head">
+          <h2 id="h-trust">Can I trust this enough to try it?</h2>
+          <p>It is open source under GPL-3.0, it has no telemetry, and every installer is on GitHub Releases. Here is what I would check first.</p>
         </div>
-        <table class="dl">
-          <thead><tr><th>Computer</th><th>File</th></tr></thead>
-          <tbody>
-            <tr><td>Windows 10/11 (x64)</td><td><span data-file="win"><code>Lumen-Setup-&lt;version&gt;.exe</code></span>: double-click, no admin prompt (or <span data-file="winzip"><code>Lumen-&lt;version&gt;-win-x64.zip</code></span>, unzip and run)</td></tr>
-            <tr><td>Mac with Apple silicon<br><span class="sub">M1, M2, M3, M4…</span></td><td><span data-file="arm64"><code>Lumen-&lt;version&gt;-mac-arm64.dmg</code></span>: drag Lumen onto Applications</td></tr>
-            <tr><td>Mac with Intel chip<br><span class="sub">Intel Core i5, i7, i9…</span></td><td><span data-file="x64"><code>Lumen-&lt;version&gt;-mac-x64.dmg</code></span>: drag Lumen onto Applications</td></tr>
-          </tbody>
-        </table>
-        <p class="note"><b>Which Mac?</b> Apple menu → <i>About This Mac</i>. A <i>Chip</i> line (Apple M1, M2, M3, M4…) means Apple silicon; a <i>Processor</i> line (Intel Core…) means Intel. The wrong one won’t open.</p>
-        <p class="note"><b>Windows:</b> the builds aren't code-signed, so SmartScreen may warn you. Choose <i>More info → Run anyway</i>. With Smart App Control on, use the zip.</p>
-        <p class="note"><b>Mac:</b> Lumen 0.4.4 and later is signed with an Apple Developer ID and notarized by Apple, so it opens with no prompt and needs no <i>Open Anyway</i> step. Updating from an older version, macOS asks once to allow Lumen access to its Keychain item. Older versions need <i>Open Anyway</i> in <i>System Settings → Privacy &amp; Security</i> (or, on older macOS, right-click Lumen and choose <i>Open</i>); if one still won't open, run <code>xattr -dr com.apple.quarantine /Applications/Lumen.app</code> in Terminal. Updates download in the background and install with one <i>Restart to update</i>; there is never a new installer to run. More in the <a href="docs.html?p=readme#install">install guide</a>.</p>
+        <div class="rows">
+          <a href="https://github.com/emah-maker/lumen"><b>Source code</b><span>GPL-3.0, on GitHub.</span></a>
+          <a href="docs.html"><b>Docs</b><span>The user guide, settings, MCP tools and the changelog.</span></a>
+          <a href="https://github.com/emah-maker/lumen/releases"><b>Releases</b><span>Every version, with its notes and files.</span></a>
+          <a href="https://evanmah.com/projects/lumen/"><b>Evan’s project page</b><span>How it was built and what was measured.</span></a>
+          <a href="https://github.com/emah-maker/lumen/blob/main/PRIVACY.md"><b>Privacy</b><span>No telemetry, and what stays on your computer.</span></a>
+          <a href="https://github.com/emah-maker/lumen/blob/main/SECURITY.md"><b>Security</b><span>How to report a problem privately.</span></a>
+        </div>
+        <p class="docs-line">Start with the <a href="docs.html?p=readme">user guide</a>, <a href="docs.html?p=install">install and update</a>, <a href="docs.html?p=privacy-protections">privacy protections</a>, the <a href="docs.html?p=auto-model">Auto model</a>, <a href="docs.html?p=ai-document-tool">the AI and Google Docs</a> or the <a href="docs.html?p=mcp-tools">MCP tool reference</a>.</p>
       </div>
     </section>
 
-    <section id="docs">
+    <section class="dl-sec" id="download" aria-labelledby="h-download">
+      <span id="install"></span>
       <div class="wrap">
-        <div class="sec-head">
-          <h2>Documentation</h2>
-          <p>The same pages as the repository, rendered here.</p>
+        <div class="q-head">
+          <h2 id="h-download">Download Lumen</h2>
+          <p>Free, for Windows and macOS. Pick the file for your computer, or find every build on <a href="https://github.com/emah-maker/lumen/releases/latest">GitHub Releases</a>.</p>
         </div>
-        <div class="grid">
-          <a class="card" href="docs.html?p=readme"><h4>User guide</h4><p>Install, the AI sidebar, approvals, widgets, shortcuts, MCP and Playwright, privacy, and building from source.</p></a>
-          <a class="card" href="docs.html?p=architecture"><h4>Architecture</h4><p>Processes, the UI and tabs, the AI and its approvals, outside agents, and updates.</p></a>
-          <a class="card" href="docs.html?p=desktop-apps"><h4>The AI using other apps</h4><p>Word, File Explorer, Finder and more on Windows and macOS: per-app approval, what is never available, the banner and Stop.</p></a>
-          <a class="card" href="docs.html?p=mission-control"><h4>AI activity</h4><p>One page with everything the AI is doing, what waits for you, and what finished.</p></a>
-          <a class="card" href="docs.html?p=automations"><h4>Automations</h4><p>Repeat a job like applying to postings on a list of pages: filled from your profile, stopped at Submit for you to approve.</p></a>
-          <a class="card" href="docs.html?p=sync"><h4>Sync through a folder</h4><p>Keep bookmarks, history, chats and settings the same on your computers through a cloud-drive folder, encrypted, with no Lumen server.</p></a>
-          <a class="card" href="docs.html?p=profiles"><h4>Profiles</h4><p>Separate Lumens for work and home: each profile has its own cookies, history, passwords, chats, settings and extensions.</p></a>
-          <a class="card" href="docs.html?p=notes"><h4>Notes</h4><p>A sidebar notepad: Markdown, search, saved as you type, and one click to add an AI reply or selected text.</p></a>
-          <a class="card" href="docs.html?p=humanize"><h4>Humanize</h4><p>Run your humanizer skill on text on a page, in a text box or in a reply, with your own AI.</p></a>
-          <a class="card" href="docs.html?p=memory"><h4>Memory</h4><p>What the AI remembers about you between chats, and how to see and delete it.</p></a>
-          <a class="card" href="docs.html?p=auto-model"><h4>Auto model</h4><p>How Lumen picks a model for each message, and what it skips.</p></a>
-          <a class="card" href="docs.html?p=local-models"><h4>Local models</h4><p>Chat with Ollama or LM Studio models on your own computer: setup, what stays local, tools and plain chat.</p></a>
-          <a class="card" href="docs.html?p=image-generation"><h4>Image generation</h4><p>Which connected AI makes a picture, and what happens when one fails.</p></a>
-          <a class="card" href="docs.html?p=install"><h4>Install and update</h4><p>Which file to download for Windows or Mac, first launch, updates, and what to do when it won't open.</p></a>
-          <a class="card" href="docs.html?p=external-apps"><h4>Let other apps use Lumen</h4><p>Claude Desktop, Cursor, VS Code and Claude Code: a token each, a pill while they work, Stop and Revoke.</p></a>
-          <a class="card" href="docs.html?p=connectors"><h4>Connectors</h4><p>Let the AI use Canvas, Gmail, Google Drive, GitHub, Todoist and more, and what each can see.</p></a>
-          <a class="card" href="docs.html?p=mcp-tools"><h4>MCP tool reference</h4><p>Every tool an agent can call, with its parameters.</p></a>
-          <a class="card" href="docs.html?p=browser-control"><h4>How the AI controls the browser</h4><p>Shadow DOM, frames, custom widgets, popups and overlays, and how each action reports what really happened.</p></a>
-          <a class="card" href="docs.html?p=settings"><h4>Settings reference</h4><p>Every setting, its key in <code>settings.json</code>, and its default.</p></a>
-          <a class="card" href="docs.html?p=privacy-protections"><h4>Privacy protections</h4><p>What Lumen hides from websites, on by default, and what it doesn't.</p></a>
-          <a class="card" href="docs.html?p=meeting-helper"><h4>Meeting helper</h4><p>Live prompting with Mod+Enter, agenda/resume context, stealth mode, and post-call summaries.</p></a>
-          <a class="card" href="docs.html?p=screen-recording"><h4>Screen recording</h4><p>Record a tab, a screen or a window to a video file for demos and bug reports.</p></a>
-          <a class="card" href="docs.html?p=telegram"><h4>Phone (Telegram)</h4><p>Send requests to Lumen from your own Telegram bot and answer its questions with Allow and Deny.</p></a>
-          <a class="card" href="docs.html?p=phone-wifi"><h4>Receive from phone (Wi-Fi)</h4><p>Scan a QR code and send photos and files from your phone straight to Lumen, no app needed.</p></a>
-          <a class="card" href="docs.html?p=skills"><h4>Skills</h4><p>Saved instructions as / commands, SKILL.md import and export, Claude Code skills, and skills the AI uses on its own.</p></a>
-          <a class="card" href="docs.html?p=custom-widgets"><h4>Custom widgets</h4><p>The recipe format for your own new-tab cards, with examples.</p></a>
-          <a class="card" href="docs.html?p=ai-document-tool"><h4>The AI and Google Docs</h4><p>How the AI moves sections and restyles a Doc without retyping it, and checks nothing was lost.</p></a>
-          <a class="card" href="docs.html?p=ai-content-guard"><h4>The AI and your content</h4><p>How Lumen stops the AI wiping a document, puts it back, and reports what it really changed.</p></a>
-          <a class="card" href="docs.html?p=changelog"><h4>Changelog</h4><p>What changed in each release.</p></a>
+        <div class="dl-grid">
+          <article class="dl-card" data-card="win">
+            <h3>Windows</h3>
+            <p class="sub">Windows 10 and 11, x64</p>
+            <a class="btn primary" href="https://github.com/emah-maker/lumen/releases/latest" data-dl="win">Download for Windows<span class="ver" data-latest></span></a>
+            <p class="dl-file" data-file-of="win">Lumen-Setup-&lt;version&gt;.exe</p>
+            <p class="dl-alt">Or <a href="https://github.com/emah-maker/lumen/releases/latest" data-dl="winzip">the zip, with no installer</a>, for PCs where Smart App Control blocks the setup.</p>
+          </article>
+          <article class="dl-card" data-card="arm64">
+            <h3>Mac, Apple silicon</h3>
+            <p class="sub">M1 and later</p>
+            <a class="btn primary" href="https://github.com/emah-maker/lumen/releases/latest" data-dl="arm64">Download for Apple silicon<span class="ver" data-latest></span></a>
+            <p class="dl-file" data-file-of="arm64">Lumen-&lt;version&gt;-mac-arm64.dmg</p>
+            <p class="dl-alt">Drag Lumen onto Applications.</p>
+          </article>
+          <article class="dl-card" data-card="x64">
+            <h3>Mac, Intel</h3>
+            <p class="sub">Intel Core i5, i7, i9</p>
+            <a class="btn primary" href="https://github.com/emah-maker/lumen/releases/latest" data-dl="x64">Download for Intel<span class="ver" data-latest></span></a>
+            <p class="dl-file" data-file-of="x64">Lumen-&lt;version&gt;-mac-x64.dmg</p>
+            <p class="dl-alt">Drag Lumen onto Applications.</p>
+          </article>
         </div>
-      </div>
-    </section>
-
-    <section id="report" class="alt">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Report an issue</h2>
-          <p>Something broken, or something missing? Tell us on GitHub. Include your Lumen version (<i>Settings → Updates and about</i>) and your operating system.</p>
+        <div class="dl-notes">
+          <p class="note"><b>Which Mac?</b> Apple menu, then About This Mac. A <i>Chip</i> line (Apple M1, M2, M3, M4) means Apple silicon. A <i>Processor</i> line (Intel Core) means Intel. The wrong one won’t open.</p>
+          <p class="note"><b>Windows:</b> the builds aren’t code-signed, so SmartScreen may warn you. Choose <i>More info</i>, then <i>Run anyway</i>. With Smart App Control on, use the zip.</p>
+          <p class="note"><b>Mac:</b> Lumen 0.4.4 and later is signed with an Apple Developer ID and notarized by Apple, so it opens with no prompt. Updates install in the background. More in the <a href="docs.html?p=install">install guide</a>.</p>
         </div>
-        <div class="grid">
-          <a class="card" href="https://github.com/emah-maker/lumen/issues/new?template=bug_report.md"><h4>Report a bug</h4><p>Something doesn't work the way it should. Say what you did, what you expected, and what happened.</p></a>
-          <a class="card" href="https://github.com/emah-maker/lumen/issues/new?template=feature_request.md"><h4>Request a feature</h4><p>An idea for Lumen, or something another browser does that you miss.</p></a>
-          <a class="card" href="https://github.com/emah-maker/lumen/security/advisories/new"><h4>Report a security problem</h4><p>Report it privately through GitHub's security advisories, not in a public issue.</p></a>
-        </div>
-        <p class="note" style="text-align:center">Before you file, <a href="https://github.com/emah-maker/lumen/issues">search the open issues</a> in case someone already reported it.</p>
       </div>
     </section>
   </main>
 
-  <footer>
+  <footer id="report">
     <div class="wrap">
-      <span>Lumen · GPL-3.0</span>
+      <span><img src="assets/threshold.svg" alt="" width="28" height="28">Lumen</span>
+      <span class="sub">GPL-3.0</span>
       <div class="links">
         <a href="https://github.com/emah-maker/lumen">GitHub</a>
         <a href="https://github.com/emah-maker/lumen/releases">Releases</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://evanmah.com/projects/lumen/">Evan’s project page</a>
         <a href="https://github.com/emah-maker/lumen/blob/main/PRIVACY.md">Privacy</a>
         <a href="https://github.com/emah-maker/lumen/blob/main/SECURITY.md">Security</a>
         <a href="https://github.com/emah-maker/lumen/issues/new/choose">Report an issue</a>
       </div>
     </div>
   </footer>
-  <script src="site.js"></script>
+  <script defer src="site.js"></script>
+  <script defer src="vendor/react.production.min.js"></script>
+  <script defer src="vendor/react-dom.production.min.js"></script>
+  <script defer src="vendor/htm.js"></script>
+  <script defer src="app/data.js"></script>
+  <script defer src="app/mark.js"></script>
+  <script defer src="app/demo.js"></script>
+  <script defer src="app/main.js"></script>
 </body>
 </html>

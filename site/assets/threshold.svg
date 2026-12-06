@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1250 1250" width="1024" height="1024" role="img" aria-label="Lumen">
+  <title>Lumen</title>
+  <defs>
+    <clipPath id="tile"><rect x="38" y="42" width="1174" height="1173" rx="285"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="1250" height="1250" fill="#5a0a22"/>
+    <path d="M358 892L553 788L1250 1064V1250H358Z" fill="#f9a60f"/>
+    <path d="M358 381L553 285V788L358 892Z" fill="#faf4e2"/>
+  </g>
+</svg>
