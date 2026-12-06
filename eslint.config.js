@@ -4,7 +4,7 @@ const globals = require('globals');
 
 module.exports = [
   // src/preload/preload.bundle.js is generated from preload.js (scripts/build/bundle-preload.js); lint the source.
-  { ignores: ['node_modules/**', 'dist/**', 'out/**', '.claude/**', 'src/preload/preload.bundle.js', 'src/renderer/ui.bundle.js', 'src/vendor/**', 'src/renderer/vendor/**', '_site/**'] },
+  { ignores: ['node_modules/**', 'dist/**', 'out/**', '.claude/**', 'src/preload/preload.bundle.js', 'src/renderer/ui.bundle.js', 'src/vendor/**', 'src/renderer/vendor/**', 'site/vendor/**', '_site/**'] },
   js.configs.recommended,
   {
     languageOptions: { ecmaVersion: 'latest', sourceType: 'commonjs', globals: { ...globals.node } },
@@ -18,8 +18,9 @@ module.exports = [
   },
   // Preloads run with Node's require but inside a page.
   { files: ['**/*preload.js'], languageOptions: { globals: { ...globals.browser } } },
-  // The GitHub Pages site (site/, built by scripts/build/build-site.js): plain browser scripts; marked and DOMPurify come from cdnjs.
-  { files: ['site/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, marked: 'readonly', DOMPurify: 'readonly' } } },
+  // The GitHub Pages site (site/, built by scripts/build/build-site.js): plain browser scripts; marked and DOMPurify come from cdnjs,
+  // React, ReactDOM and htm from site/vendor (the example in site/app/*.js).
+  { files: ['site/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, marked: 'readonly', DOMPurify: 'readonly', React: 'readonly', ReactDOM: 'readonly', htm: 'readonly' } } },
   // Renderer pages load plain <script> files that share one global scope.
   {
     files: ['src/renderer/**/*.js'],
