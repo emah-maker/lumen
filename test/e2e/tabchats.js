@@ -514,6 +514,9 @@ const fakeModel = (app) => app.evaluate(() => {
   check('its run goes on in the moved tab', homeM.run?.tab === mover && homeM.bound, JSON.stringify(homeM));
   // The chat is shown in a tab of the first window too: that window's sidebar follows the run live as well.
   const idM = await chatIdOf('M');
+  // (Which tab of this window is in front once the mover has left depends on the strip's order, and its sidebar can be closed: open it, since the check is about what the sidebar shows.)
+  if (await ui.evaluate(() => document.body.classList.contains('sidebar-hidden'))) await ui.evaluate(() => document.getElementById('toggle-sidebar').click());
+  await waitFor(() => ui.evaluate(() => !document.body.classList.contains('sidebar-hidden')));
   await ui.evaluate(() => document.getElementById('chat-history').click());
   await waitFor(() => ui.evaluate((i) => Boolean(document.querySelector(`.chat-item[data-id="${i}"] .chat-act-share`)), idM));
   await ui.evaluate((i) => document.querySelector(`.chat-item[data-id="${i}"] .chat-act-share`).click(), idM);
