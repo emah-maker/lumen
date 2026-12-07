@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **A new icon now shows right after an update on Windows, without restarting Explorer.** Windows kept drawing the icons it had cached for Lumen's shortcuts, the taskbar and file types, so the old icon stayed until Explorer restarted. The first start of each new version now tells Windows its icons changed, once. Test: `test/units/assoc-icons-units.js`.
+
 ## 0.5.131 (2026-12-06)
 
 - **Lumen has a new icon, and amber is the new default accent color.** The icon is Threshold: an oxblood tile with a cream doorway and an amber floor. It replaces the blue snowflake on the taskbar, the window, shortcuts, the installer and the Mac Dock, and the welcome card and the sign-in result page show the same mark. If you never picked an accent, buttons, links, focus rings and the selected tab are now amber (**Settings → Appearance → Accent color → Threshold**, the first swatch; white on its buttons is at least 5.5:1 in light and dark). Light and dark keep their neutral surfaces, and an accent you chose, Blue included, stays exactly as you set it. Tests: `test/units/theme-colors-units.js` (the default, the contrast of Threshold, Blue and the other accents unchanged, every page's own CSS in step).

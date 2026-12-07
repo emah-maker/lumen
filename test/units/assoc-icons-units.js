@@ -94,6 +94,24 @@ const open = (exe) => `"${exe}" "%1"`;
   assert.strictEqual(ran.file, 'powershell.exe');
   assert.ok(/SHChangeNotify\(0x08000000,/.test(ran.script) && /shell32\.dll/.test(ran.script));
 
+  // After an update the first start refreshes the icon cache once per version (nobody restarts Explorer by hand).
+  {
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'lumen-shellicons-'));
+    let version = '0.5.131'; let calls = 0;
+    const app = { isPackaged: true, getVersion: () => version, getPath: () => dir };
+    const plat = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      assert.strictEqual(instance.refreshShellIconsAfterUpdate(app, () => { calls++; }), true, 'first start of a version notifies');
+      assert.strictEqual(instance.refreshShellIconsAfterUpdate(app, () => { calls++; }), false, 'the same version does not notify again');
+      version = '0.5.132';
+      assert.strictEqual(instance.refreshShellIconsAfterUpdate(app, () => { calls++; }), true, 'a newer version notifies again');
+      assert.strictEqual(calls, 2);
+      assert.strictEqual(instance.refreshShellIconsAfterUpdate({ ...app, isPackaged: false }, () => { calls++; }), false, 'never for a dev run');
+    } finally { Object.defineProperty(process, 'platform', plat); fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
   // setup.js: every DefaultIcon / ApplicationIcon it writes is the shipped .ico, not Lumen.exe,0.
   const cp = require('child_process');
   const writesSeen = [];
