@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.132 (2026-12-07)
+
 - **A new icon now shows right after an update on Windows, without restarting Explorer.** Windows kept drawing the icons it had cached for Lumen's shortcuts, the taskbar and file types, so the old icon stayed until Explorer restarted. The first start of each new version now tells Windows its icons changed, once. Test: `test/units/assoc-icons-units.js`.
 
 ## 0.5.131 (2026-12-06)
