@@ -3937,7 +3937,7 @@ note.textContent = r.ok ? t('welcome.import.done', {
 browser: r.label,
 bookmarks: t(r.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: r.bookmarks.toLocaleString() }),
 history: t(r.history === 1 ? 'import.history.one' : 'import.history.other', { count: r.history.toLocaleString() }),
-}) : t('welcome.import.failed', { error: r.error });
+}) + (r.warning ? ` ${t(r.warning.endsWith('access') ? 'import.warning.access' : r.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(r.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : '') : t('welcome.import.failed', { error: r.error });
 note.classList.toggle('err', !r.ok);
 if (r.ok) $('welcome-step-import').classList.add('done');
 };
