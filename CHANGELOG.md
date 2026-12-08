@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The tab strip and address bar are calmer and clearer.** Focus rings are one thin accent line instead of a ring plus halo (address bar, chat box, search fields), and a new tab or a page like Settings no longer opens with its address highlighted. A tab group is one unbroken line under its chip, the chip has room around it, a tab's title fades out before its close button instead of running under it, the open tab stands out more in light mode, the address bar has an edge when idle, the AI button shows a soft accent tile while the sidebar is open, and bookmarks bar items are a little roomier with a line under the bar.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

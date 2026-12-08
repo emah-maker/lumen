@@ -522,7 +522,7 @@ function groupLabelWidth(group) {
   probe.append(Object.assign(document.createElement('span'), { className: 'group-name', textContent: name }), Object.assign(document.createElement('span'), { className: 'group-count', textContent: '9' }));
   Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', left: '-9999px' });
   $('tabs').append(probe);
-  const w = Math.ceil(probe.getBoundingClientRect().width) + 4; // and the gap after it
+  const w = Math.ceil(probe.getBoundingClientRect().width) + 10; // and its margins (4 before, 6 after)
   probe.remove();
   labelWidths.set(name, w);
   return w;
@@ -2018,6 +2018,7 @@ function finishTabsRender(state, before, container, switched) {
   if (activeEl && (switched || !before.has(activeId))) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionReduced() ? 'auto' : 'smooth' });
 
   const active = state.tabs.find((t) => t.id === state.activeId);
+  if (state.activeId !== lastNavTabId || (active?.url || '') !== lastNavUrl) { lastNavTabId = state.activeId; lastNavUrl = active?.url || ''; lastNavAt = performance.now(); } // (focus-address: a fresh tab or page is not a Ctrl+L)
   addressDrafts.prune(state.tabs.map((t) => t.id));
   let restoredDraft = null;
   if (state.activeId !== lastActiveId) {
@@ -2075,7 +2076,7 @@ function finishTabsRender(state, before, container, switched) {
     // click in the address bar left nothing selected.
     if (document.activeElement === address) {
       if (address.value !== currentUrl) {
-        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length;
+        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !quietFocus;
         address.value = currentUrl;
         if (all) address.select();
       }
@@ -2093,7 +2094,18 @@ function finishTabsRender(state, before, container, switched) {
 }
 
 window.browser.onTabs(renderTabs);
-window.browser.onFocusAddress(() => { window.browser.addressTouched?.(); address.focus(); address.select(); });
+// Focus the address bar on a fresh tab or page (a new tab's own focus, an internal page just opened) without selecting
+// its text: that is the page's doing, not a Ctrl+L, and a highlighted lumen://settings looked like an error. A shortcut
+// pressed on a settled page still selects all.
+let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, quietFocus = false;
+address.addEventListener('input', () => { quietFocus = false; });
+address.addEventListener('blur', () => { quietFocus = false; });
+window.browser.onFocusAddress(() => {
+  window.browser.addressTouched?.();
+  address.focus();
+  quietFocus = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
+  if (!quietFocus) address.select();
+});
 
 // ---------- address bar suggestions (history + inline completion) ----------
 
