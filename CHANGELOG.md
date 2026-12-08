@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
+
 ## 0.5.133 (2026-12-07)
 
 - **A new icon now shows right after an update on the Mac, in the Dock and in Finder.** macOS kept the icon it had cached for Lumen.app, so the old one stayed. The running app now sets its own Dock icon, and the first start of each new version touches the app folder, once, which makes macOS drop the cached icon. Test: `test/units/assoc-icons-units.js`.

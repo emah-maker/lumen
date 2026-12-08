@@ -62,6 +62,7 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
 (async () => {
   // ---- where it runs, and what it downloads
   check('Windows x64 and arm64 are supported', L.supported('win32', 'x64') && L.supported('win32', 'arm64'));
+  check('macOS arm64 and x64 are supported, from Lumen\'s own pinned release', L.supported('darwin', 'arm64') && L.supported('darwin', 'x64') && ['darwin-arm64', 'darwin-x64'].every((k) => /^https:\/\/github\.com\/emah-maker\/lumen\/releases\/download\/speech-engine-b5454\/whisper-darwin-/.test(L.BUILDS[k].url) && /^[0-9a-f]{64}$/.test(L.BUILDS[k].sha256) && L.BUILDS[k].size > 1e6));
   check('Linux is not (no program): the key engines are used there', !L.supported('linux', 'x64') && !L.supported('linux', 'arm64'));
   const pinned = [...Object.values(L.BUILDS), ...Object.values(L.MODELS)];
   check('every download has a SHA-256 and a size', pinned.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.size > 1e6));
