@@ -549,8 +549,8 @@ class CodexEngine {
     try { inv = locate.buildInvocation(spec, argv); } catch (err) { emit({ type: 'error', text: err.message }); return { text: '', sessionId, failed: true }; }
     const env = buildEnv({ home, run: gateRun, extra: inv.options.envExtra || {}, fullAccess });
     const spawned = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Codex is updating, waiting a moment…' }), again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } }).catch((err) => ({ err })); // [start retry] as Claude Code's: an exe being replaced is waited for; the invocation is rebuilt for a moved one
+    if (spawned.err && signal.aborted) { return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
     if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
-      
       emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
       return { text: '', sessionId, failed: true };
     }

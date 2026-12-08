@@ -13,7 +13,7 @@
 // system prompt (Lumen's is appended), the home folder as its working directory, and no permission
 // prompts (bypassPermissions). Lumen's browser tools still go through the MCP server and its approval card.
 
-const { spawn, execFile, startChild, startFailure, describeStart } = require('./cli-utils');
+const { spawn, execFile, startChild, startFailure, describeStart, reportHandlerError } = require('./cli-utils');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -519,7 +519,10 @@ class ClaudeCodeEngine {
       try {
         if (this.helperLine(proc, msg)) return; // a background helper's own line: shown on its card, never part of a turn
         if (proc.turn) proc.turn.handle(msg); else proc.watch?.handle(msg); // between messages there is no turn: only a process kept for its helpers listens
-      } catch { /* a handler that throws must not become an uncaught exception in the main process (as grok-build.js and codex.js) */ }
+      } catch (err) { // a handler that throws is not an uncaught exception in the main process, but the turn can no longer be followed: logged, and the process ended so the normal exit path reports the failure (not left for the watchdog, which is paused while a tool call runs)
+        reportHandlerError('claude-code-handler', err);
+        try { this.kill(child); } catch { /* gone */ }
+      }
     }));
     child.stderr.on('data', (d) => { proc.stderr = (proc.stderr + d).slice(-4000); });
     child.stdin.on('error', () => {}); // the CLI exiting early closes the pipe

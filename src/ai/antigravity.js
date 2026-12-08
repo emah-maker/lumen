@@ -89,7 +89,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError } = require('./cli-utils');
 const { agyAllowed, helperRows } = require('./agy-tools'); // the allowlist the hook gate (mcp-http.js agyDecision) shares
 const { gateScript } = require('./grok-build'); // the curl script that posts a hook's stdin to Lumen and prints the answer
 const { isLimitText } = require('../features/grok-limit');
@@ -623,6 +623,7 @@ class AntigravityEngine {
     emit({ type: 'status', text: 'Starting Antigravity…' });
     const watchdogMs = fullAccess && this.watchdogMs ? Math.max(this.watchdogMs, FULL_WATCHDOG_MS) : this.watchdogMs; // [full access] a silent shell command is not a hang
     const spawned = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ home, run: gateRun, fullAccess }), cwd: folder }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Antigravity is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }).catch((err) => ({ err })); // [start retry] agy updates itself too: an exe being replaced is waited for and looked up again
+    if (spawned.err && signal.aborted) { gate.close(tag); rows?.finish(); return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
     if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
       gate.close(tag); rows?.finish();
       emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
@@ -645,7 +646,7 @@ class AntigravityEngine {
 
     const reader = turnReader({ emit, sessionId, watch: this.watch && !fullAccess, home, reads, rows, stop: () => this.kill(child) }); // [full access] agy's own tools are expected
     let stderr = '';
-    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm());
+    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm(), (err) => { reportHandlerError('antigravity-handler', err); this.kill(child); }); // (a handler that throws ends the process: the normal exit path reports the failure)
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
 
@@ -701,7 +702,8 @@ class AntigravityEngine {
 }
 
 // NDJSON lines of a child's stdout, each parsed and handed to onMsg; onData(): any output (the watchdog's sign of life).
-function readLines(stream, onMsg, onData = null) {
+// onError(err): a throw out of onMsg (it must not become an uncaught exception in the main process); the caller ends the process.
+function readLines(stream, onMsg, onData = null, onError = reportHandlerError.bind(null, 'antigravity-handler')) {
   let buffer = '';
   stream.setEncoding('utf8');
   stream.on('data', (chunk) => {
@@ -715,7 +717,7 @@ function readLines(stream, onMsg, onData = null) {
       if (process.env.LUMEN_AGY_DEBUG) fs.appendFileSync(process.env.LUMEN_AGY_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { continue; } // not an event
-      try { onMsg(msg); } catch { /* a handler that throws must not become an uncaught exception in the main process (as grok-build.js and codex.js) */ }
+      try { onMsg(msg); } catch (err) { try { onError(err); } catch { /* optional */ } }
     }
   });
 }

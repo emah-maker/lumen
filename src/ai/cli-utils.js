@@ -193,6 +193,11 @@ async function startChild({ spawn: spawnFn, file, args, options, again = null, o
   }
 }
 
+// A throw out of a handler that runs inside a child's stdout 'data' event: recorded in main-errors.log (the file main.js logMainError writes; lazy, best effort).
+function reportHandlerError(kind, err) {
+  try { require('../features/error-log').create({ dir: () => require('path').join(require('electron').app.getPath('userData'), 'diagnostics') }).log(kind, err); } catch { /* not in the app, or the log failed */ }
+}
+
 // What a spawn failure's text says. null: not a failed start. { blocked }: Windows / the security software really refused (a virus or Smart App
 // Control / AppLocker verdict, or EPERM / EACCES that stayed after the retries with the file untouched); otherwise the CLI was updating or briefly locked.
 const BLOCK_TEXT = /contains a virus|potentially unwanted software|Smart App Control|SmartScreen|blocked this (app|file)|application control policy|AppLocker|Software Restriction|ERROR_VIRUS_INFECTED|0x800700e1|0x800700e2/i;
@@ -345,4 +350,4 @@ function chatHomes(dirName) {
   return { chatsDirFor, chatKey, chatHomeFor, removeChatHome, pruneChatHomes };
 }
 
-module.exports = { installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+module.exports = { reportHandlerError, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };

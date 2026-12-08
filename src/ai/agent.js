@@ -3800,7 +3800,7 @@ class Agent {
     const previous = this.runs.get(messages);
     if (previous) await previous.promise.catch(() => {}); // (the user wrote meanwhile: that reply first)
     if (proc.exited) return;
-    if (this.runs.get(messages) && this.runs.get(messages) !== previous) return; // the user sent a message while this waited: their run owns the chat's slot (Stop must reach it)
+    if (this.runs.get(messages) && this.runs.get(messages) !== previous) return; // the user sent a message while this waited: their run owns the chat's slot (Stop must reach it); this follow-up's reply is dropped on purpose, the helper's late result is not shown
 
     const controller = new AbortController();
     const rec = { controller, promise: null, hosts: hosts || this.approvedHosts, settling: false };

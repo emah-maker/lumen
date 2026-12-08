@@ -184,6 +184,55 @@ async function main() {
     check('Antigravity reader: a handler that throws is contained and the next line is still read', !uncaught && seen === 2, String(uncaught));
   }
 
+  // ---- 8) Stop during the "updating, waiting a moment" retries: stopped, not "didn't start"
+  {
+    const mk = () => { const ctrl = new AbortController(); return { ctrl, wait: async () => { ctrl.abort(); } }; };
+    const sayless = (events, out, name, gate) => {
+      check(name + ': Stop during the start retries is a stop, with no start-failure error', out.stopped === true && !out.failed && !events.some((e) => e.type === 'error'), JSON.stringify({ out, events }));
+    };
+    {
+      const gate = gateOf(); const { ctrl, wait } = mk(); const events = [];
+      const eng = new gb.GrokBuildEngine({ userData: tmp, gate: async () => gate, spawn: throwing, startWait: wait, argsFor: () => [] });
+      const out = await eng.attempt({ bin: exe, gate, home: tmp, dir: tmp, promptFile: path.join(tmp, 'p.md'), sessionId: 's1', resume: false, systemPrompt: '', model: 'm', maxTurns: 3, signal: ctrl.signal, emit: (e) => events.push(e) }).catch((err) => ({ threw: err.message }));
+      sayless(events, out, 'Grok Build');
+      check('Grok Build: the gate entry is freed after that stop', gate.closed.length === 1, JSON.stringify(gate.closed));
+    }
+    {
+      const gate = gateOf(); const { ctrl, wait } = mk(); const events = [];
+      const eng = new ag.AntigravityEngine({ userData: tmp, gate: async () => gate, spawn: throwing, startWait: wait, argsFor: () => [] });
+      const out = await eng.attempt({ bin: exe, gate, gateRun: {}, tag: 'tag-agy2', home: tmp, argv: [], folder: tmp, sessionId: 's1', resume: false, model: 'm', signal: ctrl.signal, emit: (e) => events.push(e) }).catch((err) => ({ threw: err.message }));
+      sayless(events, out, 'Antigravity');
+      check('Antigravity: the gate entry is freed after that stop', gate.closed.includes('tag-agy2'), JSON.stringify(gate.closed));
+    }
+    {
+      const gate = gateOf(); const { ctrl, wait } = mk(); const events = [];
+      const eng = new cx.CodexEngine({ userData: tmp, gate: async () => gate, spawn: throwing, startWait: wait });
+      const out = await eng.attempt({ spec: { command: exe, args: [] }, gate, gateRun: {}, tag: 'tag-cx2', home: tmp, userHome: tmp, dir: tmp, argv: [], input: '', sessionId: 's1', resume: false, model: 'm', signal: ctrl.signal, emit: (e) => events.push(e) }).catch((err) => ({ threw: err.message }));
+      sayless(events, out, 'Codex');
+    }
+  }
+
+  // ---- 9) Claude Code: a handler that throws inside the stdout reader ends the run as a failure quickly (not at the watchdog)
+  {
+    const gate = { open: () => ({ mcpUrl: 'http://127.0.0.1:5555/mcp', mcpToken: 'tok', hookUrl: 'x' }), close: () => {} };
+    const spawn = () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.exitCode = null; child.pid = 4343;
+      child.stdin = new Writable({ write(_c, _e, cb) { setImmediate(() => { child.stdout.write(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi' } } }) + String.fromCharCode(10)); }); cb(); } });
+      return child;
+    };
+    const eng = new cc.ClaudeCodeEngine({ userData: tmp, mcpCommand: () => ({ command: 'b', args: [], env: {} }), ensureServer: () => {}, gate: async () => gate, spawn, kill: (c) => { c.exitCode = 1; setImmediate(() => c.emit('close', 1)); }, retryDelayMs: 10, startWait: noWait, watchdogMs: 60000 });
+    eng.bin = exe;
+    const prev = process.env.LUMEN_CLAUDE_BIN;
+    process.env.LUMEN_CLAUDE_BIN = exe;
+    const events = [];
+    const t0 = Date.now();
+    const out = await Promise.race([eng.run({ prompt: 'x', sessionId: '00000000-0000-4000-8000-000000000003', resume: false, systemPrompt: 'SYS', signal: new AbortController().signal, emit: (e) => { if (e.type === 'text') throw new Error('emit blew up'); events.push(e); } }), sleep(5000).then(() => ({ hung: true }))]);
+    if (prev === undefined) delete process.env.LUMEN_CLAUDE_BIN; else process.env.LUMEN_CLAUDE_BIN = prev;
+    eng.dispose();
+    check('Claude Code reader: a handler that throws ends the run as a failure within seconds', !out.hung && out.failed === true && Date.now() - t0 < 4000, JSON.stringify({ out, ms: Date.now() - t0 }).slice(0, 300));
+  }
+
   console.log(failures ? `${failures} FAILED` : 'ALL PASS');
   process.exit(failures ? 1 : 0);
 }

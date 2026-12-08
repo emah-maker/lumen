@@ -148,6 +148,7 @@ async function runHelper({ n, task, urls = [], turn, exec, tools, signal, maxSte
         onStep({ n, step, kind: use.name, input: use.input });
         const weight = use.name === 'read_urls' ? (Array.isArray(use.input?.urls) ? use.input.urls.length : 1) : 1;
         try {
+          // (the race returns the moment the helper is stopped or out of time; exec itself may keep running in the background until it ends: its result is dropped)
           const value = await Promise.race([limited(weight, () => exec(use.name, use.input, { helper: n, signal: ctrl.signal }), ctrl.signal), stopped]);
           const note = withNote(resultText(value), repeats.record(use.name, use.input, true));
           const pictures = images ? imagesOf(value) : [];
