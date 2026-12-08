@@ -4,13 +4,14 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createResolver, encodeQuery, decodeResponse, canonicalOf, dohLookup } = require('../../src/features/cname-uncloak');
+const { createResolver, createExceptions, extractCnameExceptions, encodeQuery, decodeResponse, canonicalOf, dohLookup } = require('../../src/features/cname-uncloak');
 const { cnameCandidate } = require('../../src/features/adblock');
 
 let failed = 0;
 let total = 0;
 const check = (name, ok, detail) => { total++; if (!ok) { failed++; console.log(`FAIL ${name}${detail ? ` -- ${detail}` : ''}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const J = JSON.stringify;
 const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
 
 (async () => {
@@ -48,7 +49,10 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
   const doh = dohLookup('https://dns.example/dns-query{?dns}', dohFetch(msg));
   check('doh: the canonical name comes back from the answer', (await doh('metrics.example.com')) === 'edge.tracker.net', '');
   check('doh: POST of the query to the server, the template variable dropped, DNS message content type',
-    calls[0].url === 'https://dns.example/dns-query' && calls[0].init.method === 'POST' && calls[0].init.headers['content-type'] === 'application/dns-message' && calls[0].init.body.equals(encodeQuery('metrics.example.com')), JSON.stringify(calls[0]));
+    calls[0].url === 'https://dns.example/dns-query' && calls[0].init.method === 'POST' && calls[0].init.headers['content-type'] === 'application/dns-message' && calls[0].init.body.equals(encodeQuery('metrics.example.com', 1, { pad: true })) && calls[0].init.credentials === 'omit' && calls[0].init.cache === 'no-store', JSON.stringify(calls[0]));
+  const padded = encodeQuery('metrics.example.com', 1, { pad: true });
+  check('doh: the query is padded to a multiple of 128 bytes (RFC 8467) with one EDNS padding option, whatever the name length', padded.length % 128 === 0 && padded.readUInt16BE(10) === 1 && ['a.b', 'metrics.example.com', `${'x'.repeat(60)}.${'y'.repeat(60)}.com`].every((n) => encodeQuery(n, 1, { pad: true }).length % 128 === 0), '');
+  check('doh: the padding record is well formed (root name, type 41, option 12, zeros)', (() => { const q = encodeQuery('a.b', 1, { pad: true }); const at = 12 + 5 + 4; return q[at] === 0 && q.readUInt16BE(at + 1) === 41 && q.readUInt16BE(at + 11) === 12 && q.readUInt16BE(at + 9) === 4 + q.readUInt16BE(at + 13) && q.length === at + 15 + q.readUInt16BE(at + 13) && q.subarray(at + 15).every((b) => b === 0); })(), '');
   check('doh: NXDOMAIN is "no CNAME"', (await dohLookup('https://dns.example/q', dohFetch(hex('0000 8183 0000 0000 0000 0000')))('x.example.com')) === null, '');
   const threw = async (p) => { try { await p; return false; } catch { return true; } };
   check('doh: an HTTP error, SERVFAIL or garbage throws (a failure, not an answer)',
@@ -69,10 +73,14 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
     const n = log.length;
     await r.lookup('www.example.com');
     check('cache: ...and not asked again', log.length === n, '');
-    clock += 61 * 60 * 1000; // an hour on: the "none" answer is old, the found one is not
-    check('ttl: a "no CNAME" answer expires after an hour, a found one lasts longer', r.peek('www.example.com') === undefined && r.peek('metrics.example.com') === 'collect.tracker.net', '');
-    clock += 6 * 60 * 60 * 1000;
-    check('ttl: a found answer expires too', r.peek('metrics.example.com') === undefined, '');
+    clock += 7 * 60 * 60 * 1000; // 7 hours on: the found answer (6 h) is old, the "no CNAME" one (12 h) is not
+    const n2 = log.length;
+    check('ttl: "no CNAME" is kept for 12 hours', r.peek('www.example.com') === null && log.length === n2, '');
+    check('ttl: an answer past its time is still returned at once (stale) while a new one is fetched in the background', r.peek('metrics.example.com') === 'collect.tracker.net', '');
+    await sleep(20);
+    check('ttl: ...and the renewed answer is a fresh entry (asked once more, not again)', r.peek('metrics.example.com') === 'collect.tracker.net' && log.filter((h) => h === 'metrics.example.com').length === 2, log.join());
+    clock += 13 * 60 * 60 * 1000 + 8 * 24 * 60 * 60 * 1000;
+    check('ttl: an answer more than a week past its time is dropped (unknown again)', r.peek('www.example.com') === undefined, '');
   }
 
   {
@@ -183,9 +191,11 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
     const log = [];
     const again = createResolver({ resolveCname: cname({}, log), now, file });
     check('disk: the next launch starts with the answers', again.peek('metrics.example.com') === 'collect.tracker.net' && again.peek('www.example.com') === null && again.peek('private.example.com') === undefined, '');
-    clock += 7 * 60 * 60 * 1000;
-    check('disk: answers past their time are not loaded', createResolver({ resolveCname: cname({}), now, file }).size() === 0, '');
-    clock -= 7 * 60 * 60 * 1000;
+    clock += 13 * 60 * 60 * 1000;
+    check('disk: answers past their time are loaded (used while renewed)', createResolver({ resolveCname: cname({}), now, file }).size() === 2, '');
+    clock += 8 * 24 * 60 * 60 * 1000;
+    check('disk: answers a week past their time are not loaded', createResolver({ resolveCname: cname({}), now, file }).size() === 0, '');
+    clock -= 8 * 24 * 60 * 60 * 1000 + 13 * 60 * 60 * 1000;
     fs.writeFileSync(file, '{ not json');
     check('disk: an unreadable file starts empty', createResolver({ resolveCname: cname({}), now, file }).size() === 0, '');
     fs.writeFileSync(file, JSON.stringify({ v: 1, entries: { 'ok.example.com': ['t.tracker.net', clock + 1000], 'bad name': ['x.y', clock + 1000], 'x.example.com': ['bad name', clock + 1000], 'y.example.com': 'nope' } }));
@@ -196,6 +206,73 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // ---------- failures are bounded; a proxy keeps the system resolver out; clearing data forgets ----------
+  {
+    const r = createResolver({ resolveCname: async () => { const e = new Error('refused'); e.code = 'ECONNREFUSED'; throw e; }, now, max: 5 });
+    for (let i = 0; i < 20; i++) await r.lookup(`f${i}.example.com`);
+    check('failures: the failure marks are bounded like the cache', r._fails.size === 5, `size=${r._fails.size}`);
+  }
+  {
+    let system = 0;
+    const fetched = [];
+    let allowed = false;
+    let server = '';
+    const r = createResolver({ resolveCname: async () => { system++; return ['x.tracker.net']; }, systemAllowed: () => allowed, server: () => server, fetch: async (u, i) => { fetched.push(u); return dohFetch(msg)(u, i); }, now });
+    check('proxy: with a proxy set and no secure DNS server, nothing is looked up (no system resolver call), and the answer is "none" at once', (await r.lookup('metrics.example.com')) === null && system === 0 && fetched.length === 0 && r.size() === 0, `system=${system}`);
+    check('proxy: ...and it is not cached as a failure either (it works again once the proxy is gone)', r.peek('metrics.example.com') === undefined, '');
+    server = 'https://dns.example/dns-query';
+    check('proxy: with a secure DNS server the DoH request (through Chromium, which follows the proxy) is used', (await r.lookup('metrics.example.com')) === 'edge.tracker.net' && fetched.length === 1 && system === 0, `system=${system}`);
+    server = '';
+    allowed = true;
+    check('proxy: without a proxy the system resolver is used', (await r.lookup('other.example.com')) === 'x.tracker.net' && system >= 1, `system=${system}`);
+    // the app's own rule: which proxy modes allow the system resolver
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'cname-uncloak.js'), 'utf8');
+    check('proxy: the app allows the system resolver only for the system and direct modes', /mode === 'system' \|\| mode === 'direct'/.test(src), '');
+  }
+  {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cname-forget-')));
+    const file = path.join(dir, 'adblock-cname.json');
+    let release;
+    const gate = new Promise((res) => { release = res; });
+    const none = () => Promise.reject(Object.assign(new Error('none'), { code: 'ENODATA' }));
+    const r = createResolver({ resolveCname: async (h) => { if (h === 'slow.example.com') { await gate; return ['late.tracker.net']; } return h === 'metrics.example.com' ? ['t.tracker.net'] : none(); }, now, file });
+    await r.lookup('metrics.example.com', { persist: true });
+    await r.flush();
+    const pending = r.lookup('slow.example.com', { persist: true });
+    check('forget: the file is there before', fs.existsSync(file), '');
+    await r.forget();
+    check('forget: Clear browsing data empties the memory and removes the file', r.size() === 0 && r.peek('metrics.example.com') === undefined && !fs.existsSync(file), '');
+    release();
+    await pending;
+    await r.flush();
+    check('forget: a lookup that was under way is not stored afterwards, in memory or on disk', r.size() === 0 && !fs.existsSync(file), '');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---------- $cname exceptions of the lists ----------
+  {
+    // Real lines of uBlock's unbreak list (uAssets filters/unbreak.txt), with a comment and other rules around them.
+    const UNBREAK = [
+      '! cname https://github.com/uBlockOrigin/uAssets/issues/7589#issuecomment-687312936',
+      '@@||player.fm^$cname', '@@||fhi.no^$cname', '@@||google.*^$cname', '@@||open.spotify.com^$cname', '@@||shahid.mbc.net^$cname', '@@||cibng.ibanking-services.com^$cname',
+      '@@||geo.dailymotion.com^$cname', '@@||m.faz.net^$cname',
+      '||example.com^$third-party', '@@||example.com^$image', '@@||tracker.example^$cname,domain=a.com', '##.ad', '! @@||commented.com^$cname',
+    ].join('\n');
+    const list = extractCnameExceptions([UNBREAK, '@@||Extra.ORG^$cname\r\n']);
+    check('exceptions: the hosts of @@||host^$cname lines are read (comments, other rules and $cname with other options are not)', J(list) === J(['cibng.ibanking-services.com', 'extra.org', 'fhi.no', 'geo.dailymotion.com', 'google.*', 'm.faz.net', 'open.spotify.com', 'player.fm', 'shahid.mbc.net']), J(list));
+    const ex = createExceptions(list);
+    check('exceptions: a named host and its subdomains', ex.skips('player.fm') && ex.skips('www.player.fm') && ex.skips('metrics.eu.player.fm') && ex.skips('open.spotify.com') && ex.skips('x.open.spotify.com') && ex.skips('geo.dailymotion.com'), '');
+    check('exceptions: ...not the parent of a named subdomain, look-alikes or other hosts', !ex.skips('spotify.com') && !ex.skips('www.spotify.com') && !ex.skips('dailymotion.com') && !ex.skips('notplayer.fm') && !ex.skips('player.fm.evil.example') && !ex.skips('example.com') && !ex.skips('faz.net'), '');
+    check('exceptions: google.* is google with any public suffix, and its subdomains', ex.skips('google.com') && ex.skips('www.google.com') && ex.skips('google.co.uk') && ex.skips('metrics.google.de') && ex.skips('accounts.google.com.br'), '');
+    check('exceptions: ...and nothing that only contains the word', !ex.skips('notgoogle.com') && !ex.skips('google.evil.example') && !ex.skips('google') && !ex.skips('mygoogle.co.uk'), '');
+    check('exceptions: no list means nothing is skipped', !createExceptions([]).skips('google.com') && !createExceptions(null).skips('a.b'), '');
+    // adblock-lists.js keeps them beside the engine when it builds one
+    const fakeEngine = { parse: () => ({ updateResources() {} }) };
+    const lists2 = require('../../src/features/adblock-lists');
+    const built = await lists2.buildEngine(fakeEngine, async (url) => ({ ok: true, status: 200, json: async () => ({ revisions: ['r1'] }), text: async () => (url.includes('ublock-unbreak') ? UNBREAK : '||x.test^') }));
+    check('exceptions: building an engine reads them from the list text (the engine itself drops $cname rules)', built.lumenCnameExceptions.includes('player.fm') && built.lumenCnameExceptions.includes('google.*'), J(built.lumenCnameExceptions));
+  }
+
   // ---------- which requests are looked up (features/adblock.js cnameCandidate) ----------
   const cand = (url, page) => cnameCandidate(url, page)?.host || null;
   const P = 'https://www.example.com/article';
@@ -204,7 +281,7 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
   check('same-site: another site, a look-alike and an address are not (third-party hosts are matched as they are)', cand('https://tracker.net/x', P) === null && cand('https://evil-example.com/x', P) === null && cand('https://example.com.evil.net/x', P) === null && cand('https://1.2.3.4/x', P) === null, '');
   check('same-site: multi-part suffixes use the registrable domain (shop.co.uk vs other.co.uk)', cand('https://m.shop.co.uk/x', 'https://www.shop.co.uk/') === 'm.shop.co.uk' && cand('https://m.other.co.uk/x', 'https://www.shop.co.uk/') === null, '');
   check('same-site: no page, a page that is not a web address, and an address as the page: none', cand('https://m.example.com/x', '') === null && cand('https://m.example.com/x', 'about:blank') === null && cand('https://m.example.com/x', 'http://127.0.0.1:3000/') === null, '');
-  check('same-site: the host\'s place in the address is reported', (() => { const c = cnameCandidate('wss://m.example.com:9/s', P); return c && 'wss://m.example.com:9/s'.slice(c.start, c.end) === 'm.example.com'; })(), '');
+  check('same-site: the host\'s place in the address is reported, with the page\'s host', (() => { const c = cnameCandidate('wss://m.example.com:9/s', P); return c && 'wss://m.example.com:9/s'.slice(c.start, c.end) === 'm.example.com' && c.page === 'www.example.com'; })(), '');
   check('same-site: userinfo tricks and IPv6 are not candidates', cand('https://www.example.com@evil.net/x', P) === null && cand('https://[::1]/x', P) === null, '');
 
   clearInterval(alive);

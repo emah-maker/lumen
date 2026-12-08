@@ -1094,6 +1094,7 @@ function create(deps) {
       done.cache = true;
     }
     if (downloads) done.downloads = clearDownloads(since);
+    if (history || cache) await deps.forgetBlockerLookups?.(); // [cname] the ad blocker's host -> CNAME answers are a trace of the sites visited
     return done;
   }
   function recentSites(since) {

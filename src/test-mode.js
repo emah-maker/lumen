@@ -47,6 +47,13 @@ function standInCname() {
   } catch { return null; }
 }
 
+// LUMEN_TEST_CNAME_EXCEPTIONS='["player.fm","google.*"]': hosts where uncloaking is off, as if the lists' `@@||host^$cname` lines named them (a test run only).
+function standInCnameExceptions() {
+  const raw = process.env.LUMEN_TEST_CNAME_EXCEPTIONS;
+  if (!raw || !isTest()) return null;
+  try { const list = JSON.parse(raw); return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : null; } catch { return null; }
+}
+
 // LUMEN_TEST_BACKGROUND (tests only): nothing in a test run may take the foreground from the app the person is using. Each window
 // already opens off-screen without focus, but other paths still asked for it: focusApp (a routine opened, a connector sign-in ending)
 // called app.focus({ steal: true }), which on Windows forces the window in front and pulls the keyboard and mouse away. Rather than
@@ -65,4 +72,4 @@ function handsOff({ app, BrowserWindow }) {
   return true;
 }
 
-module.exports = { isTest, isPackaged, PRELOAD_FLAG, standInWebStore, standInCname, handsOff };
+module.exports = { isTest, isPackaged, PRELOAD_FLAG, standInWebStore, standInCname, standInCnameExceptions, handsOff };

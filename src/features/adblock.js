@@ -67,6 +67,8 @@ const REQUEST_HOST = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@:[\]]+)(?=[:/?#]|$)/;
 const pageSite = pageMemo((page) => {
   try { const host = new URL(page).hostname; const site = parseSite(host).domain; return site ? { host, tail: `.${site}` } : null; } catch { return null; }
 }, 32);
+// What a cloaked tracker is loaded as: a request of these kinds waits for the lookup (the others do not).
+const CNAME_WAITS = new Set(['script', 'xhr', 'ping', 'image', 'subFrame', 'webSocket']);
 function cnameCandidate(url, page) {
   if (!page) return null;
   const p = pageSite(page);
@@ -74,7 +76,7 @@ function cnameCandidate(url, page) {
   const m = REQUEST_HOST.exec(url);
   if (!m || m[1] === p.host || !m[1].endsWith(p.tail)) return null;
   const start = m[0].length - m[1].length;
-  return { host: m[1], start, end: m[0].length };
+  return { host: m[1], page: p.host, start, end: m[0].length };
 }
 
 const hostOf = (url) => {
@@ -131,6 +133,7 @@ function createAdblock(deps) {
   let cnameLookup = null;
   const cnameResolver = () => cnameLookup || (cnameLookup = require('./cname-uncloak').createForApp({
     file: path.join(deps.app.getPath('userData'), 'adblock-cname.json'),
+    exceptionsFile: path.join(deps.app.getPath('userData'), 'adblock-engine.bin.cname.json'),
     readSettings: deps.peekSettings || deps.readSettings,
   }));
 
@@ -210,6 +213,7 @@ function createAdblock(deps) {
       // The wired-in instance keeps only its handlers and config: its lists now point at the new engine's, so
       // the old engine's ~18 MB is freed instead of kept for the session.
       for (const key of Object.keys(blocker)) if (typeof blocker[key] !== 'function' && key !== 'config' && key !== 'contexts' && key in fresh) blocker[key] = fresh[key];
+      cnameLookup?.reloadExceptions(); // (the worker wrote the new lists' $cname exceptions beside the engine)
       if (isTest) global.__adblockEngine = fresh;
     };
     // The slow jobs run in a worker thread (features/adblock-worker.js); `refresh` fetches new lists first.
@@ -241,6 +245,7 @@ function createAdblock(deps) {
           const built = await lists.buildEngineOrFallback(ElectronBlocker, fetch);
           blocker = built.engine;
           fs.promises.writeFile(base, blocker.serialize()).then(() => fs.promises.writeFile(sourceFile, built.source)).catch(() => {});
+          if (blocker.lumenCnameExceptions) fs.promises.writeFile(`${base}.cname.json`, JSON.stringify(blocker.lumenCnameExceptions)).then(() => cnameLookup?.reloadExceptions()).catch(() => {});
         }
       }
       // Patched after the window is up (the network check below lets sign-in through meanwhile), then kept. Off the
@@ -292,11 +297,20 @@ function createAdblock(deps) {
         // the page's own host), and answered at once for a host already looked up.
         const alias = prefs.adblockCname === false ? null : cnameCandidate(details.url, page);
         if (!alias) return callback({});
-        const known = cnameResolver().peek(alias.host);
+        const cname = cnameResolver();
+        // Off where the lists' own `@@||host^$cname` lines say so (on the page or on the request's name), and while those are not known.
+        if (!cname.enabled() || cname.skips(alias.host) || cname.skips(alias.page)) return callback({});
+        const known = cname.peek(alias.host);
         if (known === null) return callback({});
+        // uBlock Origin's cnameIgnoreExceptions: a request an exception filter already lets through is not uncloaked.
+        if (engine.exceptions?.match(request, engine.isFilterExcluded.bind(engine))) return callback({});
         if (known !== undefined) return callback(uncloakedVerdict(details, page, alias, known));
         const persist = details.webContents?.session === deps.session.defaultSession; // (a private window's lookups are not kept on disk)
-        return cnameResolver().lookup(alias.host, { persist }).then(
+        const pending = cname.lookup(alias.host, { persist });
+        // Only the kinds of request a cloaked tracker is served as wait for the lookup; a style sheet, font or media file goes through, and
+        // the answer (kept) is there for the next one.
+        if (!CNAME_WAITS.has(details.resourceType)) { pending.catch(() => {}); return callback({}); }
+        return pending.then(
           (canonical) => { try { callback(uncloakedVerdict(details, page, alias, canonical)); } catch { callback({}); } },
           () => callback({}),
         );
@@ -315,11 +329,12 @@ function createAdblock(deps) {
       const name = library ? library[1] : STAND_IN[details.resourceType];
       return name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true };
     };
-    // [cname] The lists asked about the real host behind a first-party name (uBlock Origin's rule: the address with the canonical name in
-    // place of the host; a CNAME to the page's own site is left alone). Exceptions in the lists apply as for any request.
+    // [cname] The lists asked about the real host behind a first-party name, as uBlock Origin does with its defaults: the canonical name alone
+    // (scheme, host and "/": cnameReplayFullURL is off, so a path rule meant for the tracker's own address does not hit a CDN's), and a
+    // CNAME to the page's own site is left alone. Exceptions in the lists apply as for any request.
     const uncloakedVerdict = (details, page, alias, canonical) => {
       if (!canonical || sameSite(page, `https://${canonical}/`)) return {};
-      const swapped = `${details.url.slice(0, alias.start)}${canonical}${details.url.slice(alias.end)}`;
+      const swapped = `${details.url.slice(0, alias.start)}${canonical}/`;
       const request = fromElectronDetails({ id: details.id, url: swapped, resourceType: details.resourceType, referrer: details.referrer, webContentsId: details.webContentsId });
       if (request.type === 'other') request.guessTypeOfRequest();
       return verdict(details, page, engine.match(request));
@@ -459,6 +474,9 @@ function createAdblock(deps) {
     sync,
     menu,
     ready: () => blocker !== null,
+    flushCname: () => cnameLookup?.flush(), // before-quit, and tests
+    // Clear browsing data: the host -> CNAME answers go too, in memory and on disk (the file is removed even when nothing used it this run).
+    forgetCname: () => (cnameLookup ? cnameLookup.forget() : fs.promises.rm(path.join(deps.app.getPath('userData'), 'adblock-cname.json'), { force: true }).catch(() => {})),
     probe: (details) => new Promise((resolve) => blocker.onBeforeRequest(details, resolve)), // (tests: what the request hook says about a request: {}, { cancel } or { redirectURL })
     blocked: (id) => blockedCount.get(id) || 0,
     resetCount: (id) => blockedCount.set(id, 0), // a new page starts at zero
