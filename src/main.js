@@ -183,6 +183,12 @@ const pageTools = require('./features/page-tools').createPageTools({
   sendTabs: () => sendTabs(),
   downloadDir: () => settingsBackend.downloadDir(),
   showSaveDialog: (options) => (TEST && global.__pageToolsSaveDialog ? global.__pageToolsSaveDialog(options) : dialog.showSaveDialog(win, options)),
+  readerPrefs: () => settingsBackend.prefs().readerPrefs, // [reader] the Aa choices, shown when the page opens and saved when the user changes one
+  setReaderPrefs: (value) => settingsBackend.set('readerPrefs', value),
+  summarize: (text) => { // [reader] Summarize: the same sidebar run as Run skill on selected text; a deleted Summarize skill falls back to Ask AI about selection
+    const has = skillsFeature.store.list().some((s) => s.id === 'builtin:summarize');
+    ui()?.send(has ? 'skill:run' : 'ask-selection', has ? { id: 'builtin:summarize', selection: text } : text);
+  },
 });
 // On-device translation (features/translate-local.js): Mozilla's Bergamot in its own process, with language
 // packs downloaded from Mozilla into <userData>/translation-models. Built on first use; the process starts

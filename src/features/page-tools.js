@@ -17,6 +17,9 @@ const READER_URL = pathToFileURL(path.join(ROOT, 'renderer', 'reader.html')).hre
 const WORLD = 1002; // isolated world for Readability (1001 is the AI's and the page-text reader's)
 const MAX_SOURCE = 5 * 1024 * 1024; // bytes of source shown; the rest is cut off with a note
 const KEEP = 50; // source/reader pages remembered (Back and Reload need their data again)
+const SIGNAL = 'lumen-reader:'; // what the reader page logs to say the user changed a choice or asked for a summary (it has no preload)
+// The reader page's words come from the locale, so they follow the language (the page has no i18n of its own).
+const READER_STRINGS = ['reader.title', 'reader.options', 'reader.font', 'reader.font.serif', 'reader.font.sans', 'reader.font.mono', 'reader.size', 'reader.size.smaller', 'reader.size.larger', 'reader.size.step', 'reader.width', 'reader.width.narrow', 'reader.width.medium', 'reader.width.wide', 'reader.theme', 'reader.theme.app', 'reader.theme.light', 'reader.theme.sepia', 'reader.theme.dark', 'reader.listen', 'reader.listen.pause', 'reader.listen.resume', 'reader.listen.stop', 'reader.listen.voice', 'reader.listen.speed', 'reader.summarize'];
 
 const isWebUrl = (url) => /^https?:\/\//i.test(url || '');
 const vendor = (name) => fs.readFileSync(path.join(ROOT, 'vendor', 'readability', name), 'utf8');
@@ -62,7 +65,7 @@ async function fetchSource(ses, url) {
   return { status: res.status, type, text, truncated };
 }
 
-// deps: { win, openTab, sendTabs, downloadDir, showSaveDialog, t }
+// deps: { win, openTab, sendTabs, downloadDir, showSaveDialog, t, readerPrefs, setReaderPrefs, summarize }
 function createPageTools(deps) {
   const store = new Map(); // token -> { kind, url, data (a promise) }
 
@@ -88,7 +91,9 @@ function createPageTools(deps) {
     let data;
     try { data = await entry.data; } catch (err) { data = { error: String(err?.message || err) }; }
     if (wc.isDestroyed() || wc.getURL() !== url) return;
-    wc.executeJavaScript(`window.lumenRender(${JSON.stringify({ url: entry.url, readerTitle: (deps.t || ((key) => key))('reader.title'), ...data })})`).catch(() => {});
+    const t = deps.t || ((key) => key);
+    const reader = kind === 'reader' ? { prefs: deps.readerPrefs?.(), strings: Object.fromEntries(READER_STRINGS.map((key) => [key, t(key)])) } : {};
+    wc.executeJavaScript(`window.lumenRender(${JSON.stringify({ url: entry.url, readerTitle: t('reader.title'), ...reader, ...data })})`).catch(() => {});
   }
 
   function checkReaderable(tab) {
@@ -127,6 +132,20 @@ function createPageTools(deps) {
       timer = setTimeout(() => checkReaderable(tab), 800);
     });
     wc.once('destroyed', () => clearTimeout(timer));
+    // Reader mode's Aa choices and Summarize: the page logs one line and nothing else is trusted.
+    wc.on('console-message', (...args) => {
+      const message = typeof args[0]?.message === 'string' ? args[0].message : args[2];
+      if (typeof message !== 'string' || !message.startsWith(SIGNAL) || kindOf(wc.getURL()) !== 'reader') return;
+      readerSignal(wc, message.slice(SIGNAL.length));
+    });
+  }
+
+  function readerSignal(wc, line) {
+    if (line.startsWith('prefs ') && line.length < 600) {
+      try { deps.setReaderPrefs?.(JSON.parse(line.slice(6))); } catch { /* a bad line is ignored */ }
+    } else if (line === 'summarize') {
+      wc.executeJavaScript('window.lumenReaderText ? window.lumenReaderText() : ""').then((text) => { if (typeof text === 'string' && text.trim()) deps.summarize?.(text.slice(0, 60000)); }).catch(() => {});
+    }
   }
 
   // Opens the source of `url` in a new tab, or in `wc` (a typed view-source: address).
