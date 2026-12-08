@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **A new icon now shows right after an update on the Mac, in the Dock and in Finder.** macOS kept the icon it had cached for Lumen.app, so the old one stayed. The running app now sets its own Dock icon, and the first start of each new version touches the app folder, once, which makes macOS drop the cached icon. Test: `test/units/assoc-icons-units.js`.
+
 ## 0.5.132 (2026-12-07)
 
 - **A new icon now shows right after an update on Windows, without restarting Explorer.** Windows kept drawing the icons it had cached for Lumen's shortcuts, the taskbar and file types, so the old icon stayed until Explorer restarted. The first start of each new version now tells Windows its icons changed, once. Test: `test/units/assoc-icons-units.js`.
