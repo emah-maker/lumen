@@ -36,4 +36,10 @@ function placement(info, strip) {
   return { pinned, groupId, at };
 }
 
-module.exports = { MAX_ENTRIES, trimHistory, snapshot, placement };
+// Ctrl+Shift+T: does the last closed window come back before the last closed tab? A window stores `after`, the count of tabs closed
+// so far (a counter that only grows: each closed tab's `seq`). The list's length cannot serve as that clock, it stops growing at the cap.
+function windowComesFirst(lastWindow, newestTabInfo) {
+  return Boolean(lastWindow) && (Number(newestTabInfo?.seq) || 0) <= lastWindow.after;
+}
+
+module.exports = { MAX_ENTRIES, trimHistory, snapshot, placement, windowComesFirst };

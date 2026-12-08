@@ -140,7 +140,7 @@ function create({ app, shell, readSettings, writeSettings, importer, importBrows
     await new Promise((r) => setImmediate(r)); // (the button's "Importing…" is drawn first)
     try {
       const result = importBrowser(id);
-      return { ok: true, label: result.label, bookmarks: result.bookmarks, history: result.history };
+      return { ok: true, label: result.label, bookmarks: result.bookmarks, history: result.history, ...(result.warning ? { warning: String(result.warning) } : {}) }; // (warning: one part could not be read, e.g. 'history-locked': the page says so, as the import dialog does)
     } catch (err) {
       const locked = /locked|busy|EBUSY|EPERM|SQLITE_BUSY/i.test(String(err?.message || ''));
       return { ok: false, error: locked ? 'that browser is still open. Close it, then try again.' : err.message };

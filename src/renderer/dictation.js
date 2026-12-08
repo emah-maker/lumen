@@ -176,12 +176,15 @@
     s.proc = proc;
   }
 
+  let startSeq = 0; // each start() takes a number: an attempt that was cancelled and then followed by a new click must not carry on
   async function start() {
     if (state !== 'idle') return;
     state = 'starting';
+    const mine = ++startSeq;
+    const current = () => mine === startSeq && state === 'starting';
     render();
     const status = await api.status().catch(() => null);
-    if (state !== 'starting') return; // cancelled meanwhile
+    if (!current()) return; // cancelled meanwhile (possibly by a newer attempt)
     if (!status?.provider) {
       state = 'idle';
       render();
@@ -194,12 +197,13 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     } catch (err) {
+      if (!current()) return;
       state = 'idle';
       render();
       note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocked'));
       return;
     }
-    if (state !== 'starting') { stream.getTracks().forEach((track) => track.stop()); return; } // cancelled while asking
+    if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; } // cancelled while asking: this attempt's microphone is switched off
     const s = { live, stream, recorder: null, chunks: [], ctx: null, proc: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false, readOnly: box.readOnly };
     session = s;
     place = null;
