@@ -159,10 +159,7 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
       if (!available()) return writing; // no keychain: the list lives in memory only, never in plain text
       const text = JSON.stringify({ enc: encrypt(store.serialize()) });
       writing = writing.then(async () => {
-        const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`; // its own name per write: two writes to one file never share (and lose) a temp file
-        await fsp.mkdir(path.dirname(file), { recursive: true });
-        await fsp.writeFile(tmp, text);
-        await fsp.rename(tmp, file);
+        await require('../settings/settings-file').writeTextAtomicAsync(file, text); // (its own temp name per write, fsync, .bak)
       }).catch(() => { dirty = true; });
       return writing;
     },
@@ -172,10 +169,7 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
       if (!file || !dirty || !available()) return false;
       dirty = false;
       try {
-        nodeFs.mkdirSync(path.dirname(file), { recursive: true });
-        const tmp = `${file}.${process.pid}.tmp`;
-        nodeFs.writeFileSync(tmp, JSON.stringify({ enc: encrypt(store.serialize()) }));
-        nodeFs.renameSync(tmp, file);
+        require('../settings/settings-file').writeTextAtomic(file, JSON.stringify({ enc: encrypt(store.serialize()) }));
         return true;
       } catch { dirty = true; return false; }
     },

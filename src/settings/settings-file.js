@@ -142,4 +142,41 @@ function writeJsonAtomicAsync(file, data, stillLatest = () => true, space = 2) {
   return chain;
 }
 
-module.exports = { readStoreFile, loadJson, loadJsonAsync, writeJsonAtomic, writeJsonAtomicAsync };
+// The same for text that is not plain JSON data (an encrypted store's wrapper): tmp file, fsync, the last good file kept as
+// .bak (only when it still parses as JSON), rename with a direct-write fallback, and no temp file left behind on a failure.
+let textSeq = 0;
+function writeTextAtomic(file, text, mode = 0o666) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${++textSeq}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, 'w', mode);
+    try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { JSON.parse(fs.readFileSync(file, 'utf8')); fs.copyFileSync(file, `${file}.bak`); } catch { /* no good file to keep */ }
+    try { fs.renameSync(tmp, file); } catch {
+      fs.writeFileSync(file, text, { mode }); // (Windows can refuse the rename while a scanner has the file open)
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+async function writeTextAtomicAsync(file, text, mode = 0o666) {
+  const fsp = fs.promises;
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${++textSeq}.tmp`;
+  try {
+    const fh = await fsp.open(tmp, 'w', mode);
+    try { await fh.writeFile(text); await fh.sync(); } finally { await fh.close(); }
+    try { JSON.parse(await fsp.readFile(file, 'utf8')); await fsp.copyFile(file, `${file}.bak`); } catch { /* no good file to keep */ }
+    try { await fsp.rename(tmp, file); } catch {
+      await fsp.writeFile(file, text, { mode });
+      await fsp.unlink(tmp).catch(() => {});
+    }
+  } catch (err) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+module.exports = { readStoreFile, loadJson, loadJsonAsync, writeJsonAtomic, writeJsonAtomicAsync, writeTextAtomic, writeTextAtomicAsync };

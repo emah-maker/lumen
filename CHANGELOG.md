@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Files, imports and sign-in are harder to misuse.** A file card no longer offers Open for programs and settings files Windows would run (.msix, .scf, .diagcab, .msc, .jnlp and the rest; one list now serves downloads and file cards), and a download still waiting for your answer is deleted from the temp folder when Lumen quits or starts again. Importing a bookmarks file with thousands of unclosed tags no longer freezes the browser (files over 5 MB or 20,000 links are trimmed). The OpenRouter sign-in only accepts its own callback address, so a stray local request cannot cancel it. Automations, macros, background agents, MCP servers and the file list are saved with the same safe write as settings (flush to disk, last good copy kept).
+
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

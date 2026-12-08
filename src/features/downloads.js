@@ -16,7 +16,10 @@ const settingsFile = require('../settings/settings-file'); // tmp + rename + .ba
 
 // Programs, installers and scripts Windows runs on open, and shortcut/settings files that launch them (a .url, .scf,
 // .inf or .diagcab file runs something when opened). Not disk images or documents: those are ordinary downloads.
-const RISKY_TYPES = /^\.(exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms)$/i;
+const RISKY_EXTS = 'exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms'.split('|');
+const RISKY_TYPES = new RegExp(`^\\.(${RISKY_EXTS.join('|')})$`, 'i');
+// Everything the system would run on "open" (the risky types plus Unix and Mac programs and help files): file cards and the Files list never offer Open for these.
+const RUNS_CODE = new Set([...RISKY_EXTS, 'sh', 'bash', 'command', 'app', 'dmg', 'appimage', 'deb', 'rpm', 'apk', 'chm']);
 const { trailingThrottle } = require('../browser/trailing-throttle');
 const PROGRESS_MS = 250; // how often a running download's progress reaches the panel and the page
 const KEEP = 1000; // downloads remembered in the list (the Downloads page pages through them; the panel shows the latest PANEL_ROWS, the menu 10)
@@ -47,14 +50,33 @@ function createDownloads(deps) {
   }
   // Quitting: a change from the last half second is written now, synchronously (temp file and rename, so never half a file).
   function flush() {
+    discardHeld(); // a risky or agent download still waiting for an answer: its temporary copy goes with the quit
     if (!saveTimer) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     saveGen++;
     try { settingsFile.writeJsonAtomic(listFile(), keptList(), 0); } catch (err) { console.error('[lumen] could not save the downloads list:', err.message); }
   }
+  // A risky or agent download waits in %TEMP%\lumen-download-XXXX until the user answers. Quitting or crashing used to leave
+  // a finished, unapproved program there for good: quitting removes the ones still waiting, and the next start removes
+  // any older than this run (a crash).
+  function discardHeld() {
+    for (const d of downloads) if (d.holding && d.state === 'progressing') { try { fs.rmSync(path.dirname(d.holding), { recursive: true, force: true }); } catch {} }
+  }
+  function sweepHeld() {
+    try {
+      const tmp = deps.app.getPath('temp');
+      const startedAt = Date.now() - process.uptime() * 1000;
+      for (const name of fs.readdirSync(tmp)) {
+        if (!name.startsWith('lumen-download-')) continue;
+        const dir = path.join(tmp, name);
+        try { if (fs.statSync(dir).mtimeMs < startedAt) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      }
+    } catch {}
+  }
   // Last session's list. A download that was still running when Lumen quit can only be retried.
   function load() {
+    sweepHeld();
     let list = [];
     try { list = settingsFile.loadJson(listFile()); } catch (err) { console.error('[lumen] could not read the downloads list:', err.message); } // (an unparseable file is restored from .bak or set aside, never overwritten)
     if (!Array.isArray(list)) return;
@@ -145,6 +167,14 @@ function createDownloads(deps) {
       if (index === -1) break;
       downloads.splice(index, 1);
     }
+    pruneCaches();
+  }
+  // The icon and thumbnail caches keep only what a listed (or Undo-able) row still shows.
+  function pruneCaches() {
+    if (icons.size + thumbs.size === 0) return;
+    const live = new Set([...downloads, ...removed.map((r) => r.entry)].map((d) => d.path));
+    for (const k of icons.keys()) if (!live.has(k)) icons.delete(k);
+    for (const k of thumbs.keys()) if (!live.has(k)) thumbs.delete(k);
   }
 
   function setup(ses = deps.session.defaultSession) { // ([account tabs] an account's session too: the same list)
@@ -262,7 +292,7 @@ function createDownloads(deps) {
       cancelId: 0,
       message: ask.message || t('downloads.confirm', { name: base }),
       detail: ask.detail || (hostOf(url) ? t('downloads.confirm.detail', { host: hostOf(url) }) : t('downloads.confirm.detailNoHost')),
-    }).then(({ response }) => {
+    }).catch(() => ({ response: 0 })).then(({ response }) => {
       const { item } = entry;
       if (entry.state !== 'progressing' || (!entry.held && item.getState() !== 'progressing')) return; // cancelled from the menu meanwhile
       entry.awaitingOk = false;
@@ -348,7 +378,7 @@ function createDownloads(deps) {
     if (action === 'resume' && d.state === 'progressing' && d.item && !d.awaitingOk && d.paused) { d.item.resume(); return true; }
     if (action === 'cancel' && d.state === 'progressing') { if (d.held) finish(d, 'cancelled'); else d.item?.cancel(); return true; }
     if (action === 'retry' && (d.state === 'cancelled' || d.state === 'interrupted')) { retry(d); return true; }
-    if (action === 'remove' && d.state !== 'progressing') { const index = downloads.indexOf(d); downloads.splice(index, 1); removed.push({ entry: d, index }); if (removed.length > UNDO_KEEP) removed.shift(); sendDownloads(); return true; }
+    if (action === 'remove' && d.state !== 'progressing') { const index = downloads.indexOf(d); downloads.splice(index, 1); removed.push({ entry: d, index }); if (removed.length > UNDO_KEEP) removed.shift(); pruneCaches(); sendDownloads(); return true; }
     return false;
   }
   // Undo of a removal (the Downloads page): the row goes back where it was.
@@ -364,6 +394,7 @@ function createDownloads(deps) {
 
   function clearFinished() {
     for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1);
+    pruneCaches();
     sendDownloads();
   }
   // Drag a finished file out of the panel. startDrag needs an icon right away, so it uses the one
@@ -391,4 +422,4 @@ function createDownloads(deps) {
   return { list: downloads, addFile, flush, send: sendDownloads, setup, menu, summary, act, load, clearFinished, drag, panelList: () => downloads.slice(0, PANEL_ROWS).map(panelEntry), openFolder: () => deps.shell.openPath(deps.downloadDir()) };
 }
 
-module.exports = { createDownloads, RISKY_TYPES };
+module.exports = { createDownloads, RISKY_TYPES, RUNS_CODE };

@@ -45,6 +45,7 @@ function toNetscape(list, layout) {
 // The folders browsers keep at the top of their own tree. They are not folders the person made, so what they hold goes on
 // Lumen's bar. Only at the top: a folder of the person's own called "Favorites bar" deeper down stays a folder.
 const ROOT_FOLDERS = /^(bookmarks bar|bookmarks toolbar|favorites bar|favourites bar|other bookmarks|other favorites|other favourites|bookmarks menu|mobile bookmarks)$/i;
+const MAX_IMPORT = 20000; // bookmarks read from one file
 const ROOT_ATTR = /\b(PERSONAL_TOOLBAR_FOLDER|UNFILED_BOOKMARKS_FOLDER)\s*=\s*["']?true/i;
 
 // Reads the file in order, tracking folders from <H3> headings and <DL>/</DL>. Only http(s) links are kept (no javascript:,
@@ -57,12 +58,14 @@ function parseNetscapeTree(html) {
   const seen = new Set();
   const folders = [];
   const order = {};
-  const push = (path, key) => { const o = (order[path] ||= []); if (!o.includes(key)) o.push(key); };
+  const inOrder = new Map(); // path -> Set of keys (a Set, not includes(): thousands of links in one folder)
+  const push = (path, key) => { const o = (order[path] ||= []); const k = inOrder.get(path) || inOrder.set(path, new Set()).get(path); if (!k.has(key)) { k.add(key); o.push(key); } };
+  const seenFolders = new Set();
   // Each open <DL> is a level: { path } where path is the Lumen folder it fills ('' for the bar), or null for the file's own root.
   const stack = [];
   let pending = null; // an <H3> seen, waiting for its <DL>: { name, root }
   const current = () => { for (let i = stack.length - 1; i >= 0; i--) if (stack[i] !== null) return stack[i]; return ''; };
-  const re = /<h3([^>]*)>([\s\S]*?)<\/h3>|<a\s[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>|<dl[^>]*>|<\/dl>/gi;
+  const re = /<h3([^>]*)>([\s\S]{0,1000}?)<\/h3>|<a\s[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]{0,1000}?)<\/a>|<dl[^>]*>|<\/dl>/gi;
   for (let m; (m = re.exec(String(html)));) {
     const tag = m[0].slice(0, 3).toLowerCase();
     if (m[2] !== undefined) {
@@ -78,7 +81,7 @@ function parseNetscapeTree(html) {
       else {
         path = parent ? `${parent}${BB.SEP}${pending.name}` : pending.name;
         push(parent, BB.folderKey(pending.name));
-        if (!folders.includes(path)) folders.push(path);
+        if (!seenFolders.has(path)) { seenFolders.add(path); folders.push(path); }
       }
       stack.push(path);
       pending = null;
@@ -88,6 +91,7 @@ function parseNetscapeTree(html) {
     } else if (m[3] !== undefined) {
       const url = unescape((m[4] ?? m[5] ?? m[6] ?? '').trim());
       if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      if (list.length >= MAX_IMPORT) break; // (a file with hundreds of thousands of links would fill settings.json)
       seen.add(url);
       const title = unescape(m[7].replace(/<[^>]*>/g, '').trim()).replace(/\s+/g, ' ');
       const folder = current();
@@ -132,4 +136,4 @@ function mergeImport(list0, layout0, parsed) {
   return { list, layout: { folders, order }, added: added.size, emptyAdded: empty.length };
 }
 
-module.exports = { toNetscape, parseNetscape, parseNetscapeTree, mergeImport };
+module.exports = { MAX_IMPORT, toNetscape, parseNetscape, parseNetscapeTree, mergeImport };

@@ -13,6 +13,20 @@ const CHANNELS = ['settings:local-get', 'settings:local-save', 'settings:local-d
   'settings:local-lms-unload', 'settings:local-lms-bench', 'settings:set-provider-key', 'openrouter:models', 'openrouter:cancel', 'openrouter:sign-in',
   'spotify:cancel', 'spotify:disconnect', 'spotify:sign-in', 'cli:status', 'cli:login', 'cli:cancel', 'cli:logout'];
 
+// The one request that may finish an OpenRouter sign-in: GET /callback/<state> on the loopback address, with a code.
+// Anything else (another path, a wrong state, a foreign Host header) gets null and is ignored, so a stray local
+// request cannot end the user's sign-in.
+function openRouterCode(req, state, port) {
+  try {
+    if (req.method && req.method !== 'GET') return null;
+    const host = String(req.headers?.host || '');
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return null;
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname !== `/callback/${state}`) return null;
+    return u.searchParams.get('code') || null;
+  } catch { return null; }
+}
+
 function create(deps) {
   const { ipcMain, net, app, TEST, t, readSettings, writeSettings, refreshModels, modelsChanged, providers, secretBox, ENV_KEYS, OPENROUTER_CACHE,
     tabs, openTab, closeTab, onTabGone, widgets, spotifyRedirectPort, cliAuth, anthropicKeyOn, storedApiKey, clearClient, clearCliLoginValid } = deps;
@@ -122,6 +136,7 @@ function create(deps) {
     const crypto = require('crypto');
     const verifier = crypto.randomBytes(32).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const state = crypto.randomBytes(16).toString('base64url'); // (OpenRouter sends no state back, so it rides in the callback path)
     let authTab = null;
     let done = false;
     const finish = (result) => {
@@ -139,7 +154,7 @@ function create(deps) {
     // once (onTabGone), instead of leaving the button disabled until the 5-minute timeout.
     let unwatch = () => {}; // set once the tab exists
     const server = require('http').createServer(async (req, res) => {
-      const code = new URL(req.url, 'http://127.0.0.1').searchParams.get('code');
+      const code = openRouterCode(req, state, server.address().port);
       if (!code) { res.writeHead(404).end(); return; }
       try {
         const r = await net.fetch(`${providers.PROVIDERS.openrouter.baseURL}/auth/keys`, {
@@ -161,7 +176,7 @@ function create(deps) {
     const timer = setTimeout(() => finish({ ok: false, message: t('openrouter.timeout') }), 5 * 60 * 1000);
     server.on('error', (err) => finish({ ok: false, message: t('openrouter.cantStart', { error: err.message }) }));
     server.listen(0, '127.0.0.1', () => {
-      const callback = `http://127.0.0.1:${server.address().port}/callback`;
+      const callback = `http://127.0.0.1:${server.address().port}/callback/${state}`;
       const url = `https://openrouter.ai/auth?${new URLSearchParams({ callback_url: callback, code_challenge: challenge, code_challenge_method: 'S256', key_label: 'Lumen' })}`;
       authTab = openTab(url).id;
       if (!done) unwatch = onTabGone(authTab, () => cancelOpenRouterSignIn?.());
@@ -267,4 +282,4 @@ function create(deps) {
   return { spotifySignIn, cliStatus, saveProviderKey };
 }
 
-module.exports = { create, CHANNELS };
+module.exports = { create, CHANNELS, openRouterCode };

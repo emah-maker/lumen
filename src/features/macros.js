@@ -521,10 +521,7 @@ function reviewImport(text, existing = [], { platform = process.platform } = {})
 function createStore({ file, now = Date.now, platform = process.platform }) {
   let state = null;
   const write = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, macros: state.macros }, null, 2));
-    fs.renameSync(tmp, file); // never a half-written file
+    require('../settings/settings-file').writeTextAtomic(file, JSON.stringify({ version: 1, macros: state.macros }, null, 2)); // never a half-written file
   };
   function load() {
     if (state) return state;

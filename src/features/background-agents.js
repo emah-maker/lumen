@@ -564,10 +564,7 @@ function createTaskStore({ file, encrypt, decrypt, available = () => true, limit
   // (a copy of it was kept) is replaced only by a deliberate change of the user ({ deliberate: true }), never by a start-up save.
   function save(tasks, { deliberate = false } = {}) {
     if (!available() || (unreadable && !deliberate)) return false;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ v: 1, enc: encrypt(JSON.stringify({ tasks: capTasks(tasks, limit) })) }));
-    fs.renameSync(tmp, file); // never a half-written file
+    require('../settings/settings-file').writeTextAtomic(file, JSON.stringify({ v: 1, enc: encrypt(JSON.stringify({ tasks: capTasks(tasks, limit) })) })); // never a half-written file
     unreadable = false;
     return true;
   }

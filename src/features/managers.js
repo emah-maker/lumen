@@ -162,7 +162,7 @@ function createManagers(deps) {
       });
       if (canceled || !filePaths?.[0]) return { ok: false };
       const stat = await fs.promises.stat(filePaths[0]);
-      if (stat.size > 20 * 1024 * 1024) return { ok: false, error: 'That file is too large.' };
+      if (stat.size > 5 * 1024 * 1024) return { ok: false, error: 'That file is too large.' };
       return { ok: true, added: importHtml(await fs.promises.readFile(filePaths[0], 'utf8')) };
     }, { ok: false });
 

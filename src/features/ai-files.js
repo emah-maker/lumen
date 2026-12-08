@@ -34,7 +34,7 @@ for (const [kind, exts] of Object.entries(KINDS)) for (const e of exts) KIND_OF.
 // What Chromium shows in a tab by itself: pages, pictures, PDFs (Lumen's viewer), plain text and code.
 const TAB_EXTS = new Set([...KIND_OF.keys(), 'txt', 'md', 'markdown', 'json', 'csv', 'tsv', 'log', 'xml', 'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'yaml', 'yml', 'toml', 'bmp', 'ico', 'avif', 'pptx', 'docx', 'xlsx']);
 // Never handed to the system's "open": it would run them.
-const RUNS_CODE = new Set(['exe', 'bat', 'cmd', 'com', 'msi', 'msp', 'scr', 'pif', 'lnk', 'url', 'ps1', 'psm1', 'psd1', 'vbs', 'vbe', 'wsf', 'wsh', 'js', 'jse', 'hta', 'jar', 'reg', 'cpl', 'dll', 'sh', 'bash', 'command', 'app', 'dmg', 'appimage', 'deb', 'rpm', 'apk', 'inf', 'gadget', 'application', 'chm']);
+const { RUNS_CODE } = require('./downloads'); // one list of code-running types, shared with the download guard
 
 const PREVIEW_MAX = 2 * 1024 * 1024; // the canvas's own limit (renderer/chat-canvas.js)
 const IMAGE_MAX = 8 * 1024 * 1024;
