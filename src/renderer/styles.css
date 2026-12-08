@@ -458,6 +458,9 @@ img.tab-favicon { animation: fade-in var(--t-base) ease-out; }
 #toggle-sidebar.needs-setup { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-3); }
 #toggle-sidebar.needs-setup::after { content: attr(aria-label); font-size: 13px; font-weight: 500; color: var(--accent-text); white-space: nowrap; }
 @media (max-width: 760px) { #toggle-sidebar.needs-setup { width: 30px; padding: 0; } #toggle-sidebar.needs-setup::after { display: none; } }
+/* Lumen's minimum window is wider than 760px, so the label also folds once the toolbar goes compact (app.js fitToolbarPills): the name stays in aria-label and the title. */
+.toolbar-end:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) #toggle-sidebar.needs-setup { width: 30px; padding: 0; }
+.toolbar-end:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) #toggle-sidebar.needs-setup::after { display: none; }
 
 /* Address field: a quiet tinted field at rest, centered like Safari; it lifts into a lit surface on focus. */
 .omnibox {

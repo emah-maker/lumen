@@ -51,7 +51,7 @@ function createLiveSession({ engine, locale, onText = () => {}, onError = () => 
   let shown = '';
   const waiters = [];
 
-  const newSeg = () => ({ frames: [], rms: [], loud: [], voiced: 0, lastLoud: 0, quiet: 0, closed: false, final: false, text: '', partialDone: 0 });
+  const newSeg = () => ({ frames: [], rms: [], loud: [], voiced: 0, lastLoud: 0, quiet: 0, closed: false, final: false, text: '', partialDone: 0, gen: 0 });
   const add = (seg, buf, rms, loud) => { seg.frames.push(buf); seg.rms.push(rms); seg.loud.push(loud); };
   const joined = () => segs.map((s) => s.text).filter(Boolean).join(' ').trim();
   function emit() {
@@ -118,6 +118,7 @@ function createLiveSession({ engine, locale, onText = () => {}, onError = () => 
     seg.voiced = countTrue(seg.loud);
     seg.lastLoud = lastTrue(seg.loud);
     seg.quiet = 0;
+    seg.gen++; // (a guess still being made for this phrase was started before the cut: run() drops it)
     seg.partialDone = 0; // (a guess may have heard past the cut: its text is replaced by a final one for the first part only)
     seg.closed = true;
     segs.push(tail);
@@ -149,12 +150,14 @@ function createLiveSession({ engine, locale, onText = () => {}, onError = () => 
 
   async function run(job) {
     const seg = job.seg;
+    const gen = seg.gen;
     const upto = seg.frames.length;
     const prompt = promptFor(seg);
     let res;
     try { res = await engine.transcribe(pcmOf(seg.frames.slice(0, upto)), { locale, prompt }); } catch (err) { res = { error: { key: 'dictation.error.localRun', params: { detail: String(err?.message || err).slice(0, 120) } } }; }
     if (dead) return;
     if (res?.error) { fatal(res.error); return; }
+    if (job.kind === 'partial' && seg.gen !== gen) return; // (the phrase was cut while this guess ran: it heard words that now belong to the next phrase)
     let text = String(res?.text || '').trim();
     if (prompt && text === prompt) text = ''; // (Whisper repeating its context for quiet audio)
     if (job.kind === 'final') { seg.text = text; seg.final = true; scrub(seg); } else if (!seg.final) { seg.text = text; seg.partialDone = Math.max(seg.partialDone, upto); }

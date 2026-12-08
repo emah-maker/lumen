@@ -1735,6 +1735,8 @@ function createWidgets(deps) {
       }
     }
     try {
+      // NOTE: session.fetch reports no final URL (res.url is ""), so this check does not run. It also keeps Authorization, and the body
+      // of a 307, on cross-origin redirects. Known gap, to be fixed in a follow-up; this check is not a protection.
       if (res.url && !/^https:\/\//.test(res.url)) throw new Error('The address redirected away from https.');
       if (res.status === 429 && budget !== 'auth') {
         const wait = Number(res.headers.get('retry-after'));

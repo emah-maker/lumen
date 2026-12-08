@@ -437,7 +437,7 @@ ipcMain.on('ui-preload:loaded', (event) => { uiContents.add(event.sender); event
 let accentCss = null;
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.on('dom-ready', () => accentCss?.apply(contents)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
+  contents.on('dom-ready', () => accentCss?.apply(contents, true)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
   // The UI window is registered when it's made, and preload.js registers any other view it runs in
   // (ui-preload:loaded). Failing both, a view showing the UI's own page is treated the same.
   const usesUiPreload = () => uiContents.has(contents) || isUiUrl(contents.getURL());
@@ -1505,6 +1505,7 @@ const screenRecorder = () => (screenRec ||= require('./features/screen-recorder'
   t, toast,
   hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
 }));
+app.on('before-quit', () => { try { adblock.flushCname(); } catch { /* nothing pending */ } }); // [cname] the host -> CNAME answers not written yet
 app.on('before-quit', () => { try { screenRec?.shutdown(); } catch { /* nothing recording */ } }); // (what was recorded so far is kept)
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
@@ -10780,7 +10781,7 @@ if (TEST) {
   global.__setExtensionSites = (id, sites, mode) => setExtensionSites(id, sites, mode);
   global.__isContentBlocker = isContentBlocker;
   global.__ublock = { set: (mode) => setAdBlocker(mode), on: ublockOn, reloadOpenPages, rulesSettled: () => requestRules }; // (rulesSettled: the request rules' last sync, after a settings change)
-  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe };
+  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe, flushCname: adblock.flushCname };
   global.__downloads = { list: () => downloads.list.map((d) => ({ ...d })), menu: () => downloads.menu(), panel: () => downloadsView?.webContents, panelList: () => downloads.panelList(), show: (anchor) => showDownloadsPanel(anchor), hide: hideDownloadsPanel, visible: () => Boolean(downloadsView?.getVisible()) };
   global.__recorder = { mp4: () => recordMp4, get: () => screenRecorder(), options: recordOptions, menu: () => recordMenu(activeTab()?.webContents), startTab: (opts) => screenRecorder().start({ kind: 'tab', wc: activeTab()?.webContents, ...opts }) }; // [screen recording]
   global.__patchSettings = (patch) => writeSettings({ ...readSettings(), ...patch });
@@ -11611,6 +11612,7 @@ function relaunchLumen(safe) {
   app.quit();
 }
 const settingsBackend = settingsPage.create({
+  forgetBlockerLookups: () => adblock.forgetCname(), // [cname] Clear browsing data (history or cache) also forgets the ad blocker's CNAME answers
   refreshAccent: () => accentCss?.refreshAll(), // [look] the accent changed: every page of Lumen's own swaps its sheet
   passkeys, // [passkeys] Settings → Privacy and security
   usage, // [usage] AI → Usage
@@ -11678,7 +11680,7 @@ const profilesUi = require('./features/profiles-ui').createProfilesUi({
   isUi: () => true, // (profile:info and profile:menu are in UI_ONLY_IPC: the gate has checked the sender)
   confirm: async ({ message, detail, okLabel }) => (await dialogs.showMessageBox(win, { type: 'warning', message, detail, buttons: [t('profiles.cancel'), okLabel], defaultId: 0, cancelId: 0 })).response === 1,
   notice: ({ message, detail }) => { dialogs.showMessageBox(win, { type: 'info', message, detail, buttons: [t('dialog.ok')] }).catch(() => {}); },
-  openNewWindow: () => openNewWindow(), sendAllUis, pageReady: (wc) => accentCss?.apply(wc),
+  openNewWindow: () => openNewWindow(), sendAllUis,
   trash: (dir) => shell.trashItem(dir),
   editorPaths: { html: path.join(__dirname, 'renderer', 'profile-editor.html'), preload: path.join(__dirname, 'preload', 'profile-editor-preload.js') },
 });

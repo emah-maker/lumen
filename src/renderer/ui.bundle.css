@@ -396,6 +396,8 @@ transition:background-color var(--t-fast) ease-out, color var(--t-fast) ease-out
 #toggle-sidebar.needs-setup{display:inline-flex;align-items:center;justify-content:center;width:auto;padding:0 var(--sp-5) 0 var(--sp-4);gap:var(--sp-3);}
 #toggle-sidebar.needs-setup::after{content:attr(aria-label);font-size:13px;font-weight:500;color:var(--accent-text);white-space:nowrap;}
 @media (max-width:760px){#toggle-sidebar.needs-setup{width:30px;padding:0;}#toggle-sidebar.needs-setup::after{display:none;}}
+.toolbar-end:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) #toggle-sidebar.needs-setup{width:30px;padding:0;}
+.toolbar-end:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) #toggle-sidebar.needs-setup::after{display:none;}
 .omnibox{
 position:relative;display:flex;align-items:center;justify-content:center;gap:var(--sp-3);
 height:32px;padding:0 max(62px, calc(var(--omnibox-end-w, 0px) + 8px));border-radius:var(--r-lg);background:var(--field);

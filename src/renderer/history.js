@@ -32,7 +32,9 @@ function render() {
   const shown = entries.filter((e) => !q || (e.title || '').toLowerCase().includes(q) || e.url.toLowerCase().includes(q));
   list.replaceChildren();
   if (!shown.length) {
-    list.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: q ? t('historyPage.noMatch') : t('historyPage.none') }));
+    list.append(window.managersUi.empty(q
+      ? { icon: 'search', text: t('historyPage.noMatch') }
+      : { icon: 'clock', text: t('historyPage.none'), hint: t('historyPage.noneHint') }));
     return;
   }
   let section = null;
@@ -51,7 +53,7 @@ function render() {
     const time = Object.assign(document.createElement('span'), { className: 'time', textContent: new Date(e.last).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) });
     const title = Object.assign(document.createElement('span'), { className: 'title', textContent: e.title || host(e.url) });
     const where = Object.assign(document.createElement('span'), { className: 'host', textContent: e.account ? `${host(e.url)} · ${e.account}` : host(e.url) }); // [account tabs] visited in an account tab
-    a.append(time, title, where);
+    a.append(window.managersUi.tile(host(e.url)), title, where, time);
     const del = Object.assign(document.createElement('button'), { className: 'remove', type: 'button', title: t('historyPage.remove') });
     del.setAttribute('aria-label', t('historyPage.removeNamed', { name: e.title || host(e.url) }));
     del.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8"/></svg>';
