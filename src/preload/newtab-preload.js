@@ -11,5 +11,7 @@ if (location.protocol === 'file:' && /\/renderer\/newtab\.html$/.test(location.p
     pickImages: () => ipcRenderer.invoke('newtab-ai:pick'),
     // The tiles the user removed: { favorites: [url], frequent: [host] } -> true when saved
     setHiddenTiles: (hidden) => ipcRenderer.invoke('newtab-tiles:set', hidden),
+    // Esc on an empty new tab: main closes this tab if the window has another one -> true when it did
+    closeEmpty: () => ipcRenderer.invoke('newtab-ai:esc-close'),
   });
 }

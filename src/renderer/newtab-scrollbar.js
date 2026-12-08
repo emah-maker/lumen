@@ -21,7 +21,8 @@
   // The room kept under the centre column (main's bottom padding, newtab.html) belongs to a page that scrolls anyway:
   // while the column fits the window the page has nothing to scroll, so the padding is dropped (--main-room) and a wheel
   // over a card can never move a page that has no content below the fold. (The cards' own room: newtab-widgets-grid place().)
-  const ROOM = 48;
+  // 96px: enough to scroll the last section clear of the corner buttons (Add widget, Edit layout).
+  const ROOM = 96;
   const syncRoom = () => {
     const main = document.querySelector && document.querySelector('main'), pageRoom = window.WidgetLayout && window.WidgetLayout.pageRoom;
     if (!main || !pageRoom) return;
