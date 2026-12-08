@@ -40,18 +40,35 @@ const os = require('os');
     const w2 = await waitFor(async () => (await wins()).length === 2) ? (await wins()).find((w) => w.windowId !== w1).windowId : null;
     check('(set up) a second window exists', Boolean(w2));
     check('(set up) the torn-off tab has arrived in it', await waitFor(async () => (await wins()).find((w) => w.windowId === w2)?.tabs.some((t) => t.id === torn), 10000), JSON.stringify((await wins()).map((w) => w.tabs.map((t) => t.id))));
-    // in the second window: a new tab in front, so the torn-off tab is a background tab there
-    const front2 = (await T((_e, a) => global.__windows.open(a.w, a.u), { w: w2, u: `${A}/front2` })).id;
+    // in the second window: a tab to be moved later, then a new tab in front, so the torn-off tab and the mover are background tabs there
+    const idOf = (r) => r.id;
+    const mover = idOf(await T((_e, a) => global.__windows.open(a.w, a.u), { w: w2, u: `${A}/mover` }));
+    const front2 = idOf(await T((_e, a) => global.__windows.open(a.w, a.u), { w: w2, u: `${A}/front2` }));
     await waitFor(async () => (await wins()).find((w) => w.windowId === w2)?.activeId === front2);
-    // the first window is the one in front (current)
-    await T(({ BrowserWindow }, w) => { BrowserWindow.fromId(w)?.focus(); }, w1);
+    // the first window is the one in front: its 'focus' makes it the current window (the sweep used to read only that one)
+    await T(({ BrowserWindow }, w) => { BrowserWindow.fromId(w)?.emit('focus'); }, w1);
+    check('(set up) window 1 really is the current window, window 2 is not', await waitFor(async () => { const l = await wins(); return l.find((w) => w.windowId === w1)?.current === true && l.find((w) => w.windowId === w2)?.current === false; }), JSON.stringify((await wins()).map((w) => [w.windowId, w.current])));
     const front1 = (await wins()).find((w) => w.windowId === w1).activeId;
-    check('(set up) the idle tab is in the window that is not in front', (await wins()).find((w) => w.windowId === w2).tabs.some((t) => t.id === torn) && front1 !== front2, JSON.stringify({ torn, front1, front2, wins: (await wins()).map((w) => [w.windowId, w.activeId, w.current, w.tabs.map((t) => t.id)]) }));
-    await T((_e, a) => global.__windows.inWindow(a.w, () => global.__tabSleep.age(a.id, 30 * 60e3)), { w: w2, id: torn });
+    const age = (id) => T((_e, a) => global.__windows.inWindow(a.w, () => global.__tabSleep.age(a.id, 30 * 60e3)), { w: w2, id });
+
+    // 1. an idle background tab in the window that is not in front unloads
+    await age(torn);
     await T(() => global.__tabSleep.sweep());
     check('an idle background tab in another window unloads', await waitFor(async () => (await loaded(torn)) === false, 8000), JSON.stringify((await wins()).map((w) => w.tabs.map((t) => [t.id, t.contentsId != null]))));
     check('the tab in front of that window stays loaded', (await loaded(front2)) === true);
-    check('the front window\'s own tab stays loaded', (await loaded(front1)) === true);
+    check('the front windows own tab stays loaded', (await loaded(front1)) === true);
+
+    // 2. the tab moves to the front window while the sweep checks its page (about 1.2 s): it is not put to sleep in the window it left
+    await age(mover);
+    const sweeping = T(() => global.__tabSleep.sweep());
+    await sleep(450);
+    const moved = await T((_e, a) => global.__windows.moveTo(a.src, a.id, a.dst, 0), { src: w2, id: mover, dst: w1 });
+    await sweeping;
+    await sleep(300);
+    const after = await wins();
+    const inW1 = after.find((w) => w.windowId === w1);
+    check('(set up) the tab moved to window 1 during the check', moved !== false && inW1.tabs.some((t) => t.id === mover), JSON.stringify(after.map((w) => [w.windowId, w.tabs.map((t) => t.id)])));
+    check('a tab moved to another window during the check keeps its page', inW1.tabs.find((t) => t.id === mover)?.contentsId != null, JSON.stringify(inW1.tabs));
   } catch (e) {
     failures++;
     console.log('FAIL  threw', e && e.stack || e);

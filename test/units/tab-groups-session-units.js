@@ -113,7 +113,6 @@ const RECIPES = [['Easy Banana Bread Recipe', 'https://a.example/banana-bread'],
   check('the first-run import hands the warning on to the page', setupSrc.includes('warning: String(result.warning)'));
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main.js'), 'utf8');
   check('a restore that threw after opening tabs still shows one', mainSrc.includes('else if (!tabs.some((x) => x.id === activeId)) switchTab(tabs[0].id)'));
-  check('auto-sleep sweeps every window', mainSrc.includes('const recs = [...winRecs].filter((r) => rcAlive(r) && !r.agent);') && mainSrc.includes('await withWindow(rec, () => putToSleep('));
   check('isLocked spots busy files', importer.isLocked(boom) && !importer.isLocked(new Error('bad json')));
 
   // a real Chromium profile whose History cannot be copied (a folder where the file should be)

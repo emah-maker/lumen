@@ -3957,9 +3957,11 @@ async function sweepSleep() {
       const at = tabAnywhere(id);
       const tab = at?.t;
       if (!tab || !recs.includes(at.rec) || !(await canSleep(tab, s))) continue;
-      const rec = at.rec;
       // The page check (inside canSleep) is an async round trip (over a second): re-check the fast,
       // synchronous conditions in case the user switched to (or closed) this exact tab, or it started playing, meanwhile.
+      // The tab may also have moved to another window meanwhile (dragged, torn off): its window is read again here, not kept from the lookup.
+      const rec = tab.rec;
+      if (!rec || !recs.includes(rec) || !rcAlive(rec) || !tabsOf(rec).includes(tab)) continue;
       if (!withWindow(rec, () => alive(tab) && !tab.sleeping && !tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible() && !tab.view.webContents.isLoading())) continue;
       // Freeze first (Settings → Tabs and browsing > Memory, off by default): an idle tab that would unload is frozen instead for a while, so
       // coming back to it is instant; it unloads once that time has passed (below) or memory runs low.
