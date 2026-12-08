@@ -6,8 +6,6 @@
 //   4. safety: which steps count as "submit, buy or send", what the AI may run, secrets never stored;
 //   5. turning a recording into steps, import / export, and the store (<userData>/macros.json).
 // The runner is macro-runner.js; macros-runtime.js connects it to the AI's tools and to Lumen.
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const { readStoreFile } = require('../settings/settings-file'); // (a file that can't be read is kept aside, never overwritten)
 // The Keyboard Shortcuts list is read only when a macro's shortcut is checked (a save or an import), so it loads then, not at startup

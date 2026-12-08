@@ -43,7 +43,8 @@ const OFFICE_MAX = 100 * 1024 * 1024; // a bigger file is not drawn for a thumbn
 const MAX_FILES = 4; // cards per reply
 const MAX_CANDIDATES = 24;
 
-const extOf = (file) => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(file)); return m ? m[1].toLowerCase() : ''; };
+// ("x.exe." is x.exe to Windows; types like .settingcontent-ms and .msixbundle are long, and one has a hyphen)
+const extOf = (file) => { const m = /\.([A-Za-z0-9][A-Za-z0-9-]{0,24})$/.exec(String(file).replace(/[. ]+$/, '')); return m ? m[1].toLowerCase() : ''; };
 const kindOf = (ext) => KIND_OF.get(String(ext || '').toLowerCase()) || 'file';
 const canOpenInTab = (ext) => TAB_EXTS.has(String(ext || '').toLowerCase());
 const canOpenInSystem = (ext) => !RUNS_CODE.has(String(ext || '').toLowerCase());

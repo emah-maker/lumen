@@ -32,7 +32,6 @@ const nameOf = (p) => path.basename(String(p).replace(/[\\/]+$/, '')) || String(
 const idFor = (p) => crypto.createHash('sha1').update(keyOf(p)).digest('hex').slice(0, 12);
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
 
-let tmpSeq = 0; // shared by every store in the process, so two stores on one file never pick the same temp name
 function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () => true, now = () => Date.now(), cap = 500, fsp = nodeFs.promises, delay = 500 } = {}) {
   const byId = new Map();
   const byKey = new Map();
@@ -137,9 +136,11 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
     load() {
       return (loaded ||= (async () => {
         if (!file) return;
+        // The saved file, or the last good copy (.bak) when it cannot be read.
+        const read = async (f) => { const outer = JSON.parse(await fsp.readFile(f, 'utf8')); return JSON.parse(outer.enc ? decrypt(outer.enc) : JSON.stringify(outer)); };
         try {
-          const outer = JSON.parse(await fsp.readFile(file, 'utf8'));
-          const data = JSON.parse(outer.enc ? decrypt(outer.enc) : JSON.stringify(outer));
+          let data;
+          try { data = await read(file); } catch (err) { if (err?.code === 'ENOENT') throw err; data = await read(`${file}.bak`); }
           for (const raw of Array.isArray(data.entries) ? data.entries : []) {
             if (!raw || typeof raw.path !== 'string' || !raw.path) continue;
             const e = add(raw.path, raw.kind);

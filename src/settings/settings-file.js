@@ -59,7 +59,8 @@ async function loadJsonAsync(file) {
 // For a store with its own format (encrypted, or a list). A missing file is { missing: true }: starting empty is right. A file that
 // can't be read, parsed or decrypted is copied to <file>.corrupt-<time> and answers { failed: true }: the caller must not treat the
 // empty state as real, nor save over the original (and nothing may be purged because of it).
-function readStoreFile(file, parse = (text) => JSON.parse(text)) {
+// `backup: false` (the send log, which must fail closed): a broken file is never replaced by an older copy.
+function readStoreFile(file, parse = (text) => JSON.parse(text), { backup = true } = {}) {
   const failed = (error) => {
     try {
       // One copy per distinct content: a file that stays broken is not copied again on every launch.
@@ -73,7 +74,16 @@ function readStoreFile(file, parse = (text) => JSON.parse(text)) {
   };
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (error) { return error?.code === 'ENOENT' ? { missing: true } : failed(error); }
-  try { return { data: parse(text) }; } catch (error) { return failed(error); }
+  try { return { data: parse(text) }; } catch (error) {
+    // The main file is broken: a copy is kept, and the last good file (.bak, written by writeJsonAtomic / writeTextAtomic) is used if it reads.
+    const kept = failed(error);
+    if (!backup) return kept;
+    try {
+      const data = parse(fs.readFileSync(`${file}.bak`, 'utf8'));
+      console.error(`[lumen] ${path.basename(file)} was unreadable; restored the backup`);
+      return { data, restored: true };
+    } catch { return kept; }
+  }
 }
 
 // `space`: the JSON indent (settings.json is read by people; the big data files pass 0). `mode`: the file's permissions (a store

@@ -4171,6 +4171,8 @@
   "bookmarksPage.exported.other": "Exported {count} bookmarks.",
   "bookmarksPage.imported.one": "Imported {count} new bookmark.",
   "bookmarksPage.imported.other": "Imported {count} new bookmarks.",
+  "bookmarksPage.imported.trimmed": "Imported {count} new bookmarks. The file had more than {max} links, so the rest were left out.",
+  "bookmarksPage.importTooLarge": "That file is too large to import.",
   "readingPage.title": "Reading list",
   "readingPage.show": "Show",
   "readingPage.unread": "Unread",

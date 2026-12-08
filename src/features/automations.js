@@ -10,7 +10,6 @@
 //   5. the tracker: what was filled and submitted, exported as CSV;
 //   6. the store (<userData>/automations.json, encrypted with the OS keychain when it can be).
 // The runner (features/automations-runtime.js) opens the tabs and runs the page scripts (ai/automation-page.js).
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const macros = require('./macros');

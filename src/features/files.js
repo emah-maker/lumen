@@ -38,7 +38,7 @@ const TAB_EXTS = new Set(['html', 'htm', 'xhtml', 'shtml', 'mhtml', 'svg', 'pdf'
 // Never handed to the system's "open": it would run them (the same list as ai-files.js).
 const { RUNS_CODE } = require('./downloads'); // one list of code-running types, shared with the download guard
 const MIME = { pdf: 'application/pdf', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', eml: 'message/rfc822', html: 'text/html' };
-const extOf = (p) => path.extname(String(p)).slice(1).toLowerCase();
+const extOf = (p) => path.extname(String(p).replace(/[. ]+$/, '')).slice(1).toLowerCase(); // ("x.exe." is x.exe to Windows)
 const isAbs = (p) => typeof p === 'string' && p.length < 4096 && path.isAbsolute(p) && !p.includes('\0') && !/^\\\\|^\/\/[^/]/.test(p); // (network paths are not used)
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 

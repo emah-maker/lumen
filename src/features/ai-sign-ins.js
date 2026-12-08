@@ -136,7 +136,7 @@ function create(deps) {
     const crypto = require('crypto');
     const verifier = crypto.randomBytes(32).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    const state = crypto.randomBytes(16).toString('base64url'); // (OpenRouter sends no state back, so it rides in the callback path)
+    const state = crypto.randomBytes(16).toString('base64url'); // (the state rides in the callback path, which the redirect keeps)
     let authTab = null;
     let done = false;
     const finish = (result) => {
@@ -153,8 +153,9 @@ function create(deps) {
     // Closing the sign-in tab (or it failing to load, offline, and the user closing it) cancels at
     // once (onTabGone), instead of leaving the button disabled until the 5-minute timeout.
     let unwatch = () => {}; // set once the tab exists
+    let port = 0; // read once, when the server is listening (server.address() is null after close)
     const server = require('http').createServer(async (req, res) => {
-      const code = openRouterCode(req, state, server.address().port);
+      const code = openRouterCode(req, state, port);
       if (!code) { res.writeHead(404).end(); return; }
       try {
         const r = await net.fetch(`${providers.PROVIDERS.openrouter.baseURL}/auth/keys`, {
@@ -176,7 +177,8 @@ function create(deps) {
     const timer = setTimeout(() => finish({ ok: false, message: t('openrouter.timeout') }), 5 * 60 * 1000);
     server.on('error', (err) => finish({ ok: false, message: t('openrouter.cantStart', { error: err.message }) }));
     server.listen(0, '127.0.0.1', () => {
-      const callback = `http://127.0.0.1:${server.address().port}/callback/${state}`;
+      port = server.address().port;
+      const callback = `http://127.0.0.1:${port}/callback/${state}`;
       const url = `https://openrouter.ai/auth?${new URLSearchParams({ callback_url: callback, code_challenge: challenge, code_challenge_method: 'S256', key_label: 'Lumen' })}`;
       authTab = openTab(url).id;
       if (!done) unwatch = onTabGone(authTab, () => cancelOpenRouterSignIn?.());

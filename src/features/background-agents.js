@@ -8,9 +8,7 @@
 //
 // Stored like saved chats (features/chat-store.js): one file, encrypted with the OS keychain, and with
 // no keychain nothing is written (results can hold page data). Written atomically, capped at 50 tasks.
-const fs = require('fs');
 const { readStoreFile } = require('../settings/settings-file');
-const path = require('path');
 const crypto = require('crypto');
 const tlds = require('../browser/tlds');
 const { describeUsage, addUsage } = require('./chat-usage');
