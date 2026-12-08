@@ -2076,12 +2076,15 @@ function finishTabsRender(state, before, container, switched) {
     // click in the address bar left nothing selected.
     if (document.activeElement === address) {
       if (address.value !== currentUrl) {
-        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !quietFocus;
+        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !autoFocused();
         address.value = currentUrl;
         if (all) address.select();
       }
     } else showAddress();
   }
+  // An address bar that was only autofocused, never touched, and whose tab has opened a page (Settings from a new tab): the page gets the keyboard.
+  activeHasPage = Boolean(active && (active.url || active.page));
+  handKeyboardToPage();
   $('loadbar').hidden = !active?.loading;
   document.body.classList.toggle('tab-loading', Boolean(active?.loading));
   $('back').disabled = !state.canGoBack;
@@ -2094,17 +2097,31 @@ function finishTabsRender(state, before, container, switched) {
 }
 
 window.browser.onTabs(renderTabs);
-// Focus the address bar on a fresh tab or page (a new tab's own focus, an internal page just opened) without selecting
-// its text: that is the page's doing, not a Ctrl+L, and a highlighted lumen://settings looked like an error. A shortcut
-// pressed on a settled page still selects all.
-let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, quietFocus = false;
-address.addEventListener('input', () => { quietFocus = false; });
-address.addEventListener('blur', () => { quietFocus = false; });
+// How the address bar got its focus (omnibox data-focus): 'auto' = Lumen put the cursor there (a new tab, an internal page just
+// opened), 'key' = a keyboard route (Tab, Ctrl+L, F6, Alt+D, or the first key typed). The accent ring (styles.css) shows only when it is
+// not 'auto', so a fresh new tab is not lit up. An 'auto' field is not selected (a highlighted lumen://settings looked like an error)
+// and hands the keyboard to the page once it opens one. Ctrl+L on a settled page selects all, with the ring. A click clears it too.
+let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, activeHasPage = false;
+const omniEl = $('omnibox');
+const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
+const autoFocused = () => omniEl.dataset.focus === 'auto';
+document.addEventListener('pointerdown', () => setHow(null), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
+address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
+address.addEventListener('blur', () => setHow(null));
+function handKeyboardToPage() { // (also when the tab's state arrived before the focus did)
+  if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
+  setHow(null);
+  address.blur();
+  window.browser.takeKeyboard?.();
+}
 window.browser.onFocusAddress(() => {
   window.browser.addressTouched?.();
+  const auto = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
+  setHow(auto ? 'auto' : 'key'); // before focus(): its listener reads it
   address.focus();
-  quietFocus = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
-  if (!quietFocus) address.select();
+  if (!auto) address.select();
+  else handKeyboardToPage();
 });
 
 // ---------- address bar suggestions (history + inline completion) ----------
@@ -2302,7 +2319,7 @@ address.addEventListener('focus', () => {
   draftShowing = false;
   if (addressDirty) return;
   address.value = currentUrl;
-  address.select();
+  if (!autoFocused()) address.select();
 });
 // A click or typing anywhere in the browser UI (not a shortcut like Ctrl+T) is the user working
 // here: a new tab that is still loading must not take the keyboard away (see main.js).

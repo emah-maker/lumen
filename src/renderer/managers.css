@@ -8,7 +8,8 @@ header { display: flex; align-items: center; gap: var(--sp-6); margin: 0 0 var(-
 h1 { flex: 1; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
 h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: var(--sp-12) 0 var(--sp-3); }
 input { width: 100%; box-sizing: border-box; height: 34px; padding: 0 var(--sp-6); border: none; border-radius: var(--r-md); background: var(--field); color: var(--text); font: inherit; outline: none; transition: box-shadow var(--t-base) ease-out, background-color var(--t-base) ease-out; }
-input:focus { background: var(--surface); box-shadow: 0 0 0 1.5px var(--accent); }
+input:focus { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+input:focus:not([data-how="auto"]) { box-shadow: 0 0 0 1.5px var(--accent); } /* (focus-how.js: not on a page's own autofocus) */
 input[type="search"] { height: 40px; padding: 0 var(--sp-6); border-radius: var(--r-lg); font-size: 14px; }
 button { height: 28px; padding: 0 var(--sp-6); border: none; border-radius: var(--r-sm); background: var(--field); color: var(--text); font: inherit; cursor: default; transition: background-color var(--t-fast) ease-out; }
 button:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--hairline); }

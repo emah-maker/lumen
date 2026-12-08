@@ -13,6 +13,30 @@ return e.key === 'Enter' && (e.timeStamp || 0) - imeCompositionEnd >= 0 && (e.ti
 if (typeof window !== 'undefined') window.addEventListener('compositionend', (e) => { imeCompositionEnd = e.timeStamp || 0; }, true);
 if (typeof module !== 'undefined' && module.exports) module.exports = { isImeEnter, markCompositionEnd: (t) => { imeCompositionEnd = t; } };
 ;
+// ---- focus-how.js
+
+
+
+
+(() => {
+const FIELD = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), textarea';
+const MODS = ['Shift', 'Control', 'Alt', 'Meta'];
+let last = -1e9;
+const mark = () => { last = performance.now(); };
+document.addEventListener('pointerdown', mark, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') mark(); }, true);
+const tag = (el) => {
+if (!el || !el.matches || !el.matches(FIELD)) return;
+if (performance.now() - last < 600) delete el.dataset.how; else el.dataset.how = 'auto';
+};
+document.addEventListener('focusin', (e) => tag(e.target), true);
+document.addEventListener('keydown', (e) => {
+const el = e.target;
+if (el && el.dataset && el.dataset.how === 'auto' && !MODS.includes(e.key)) delete el.dataset.how;
+}, true);
+if (document.activeElement && document.activeElement !== document.body) tag(document.activeElement);
+})();
+;
 // ---- i18n.js
 
 
@@ -11656,12 +11680,15 @@ addressDirty = false;
 
 if (document.activeElement === address) {
 if (address.value !== currentUrl) {
-const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !quietFocus;
+const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !autoFocused();
 address.value = currentUrl;
 if (all) address.select();
 }
 } else showAddress();
 }
+
+activeHasPage = Boolean(active && (active.url || active.page));
+handKeyboardToPage();
 $('loadbar').hidden = !active?.loading;
 document.body.classList.toggle('tab-loading', Boolean(active?.loading));
 $('back').disabled = !state.canGoBack;
@@ -11677,14 +11704,28 @@ window.browser.onTabs(renderTabs);
 
 
 
-let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, quietFocus = false;
-address.addEventListener('input', () => { quietFocus = false; });
-address.addEventListener('blur', () => { quietFocus = false; });
+
+let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, activeHasPage = false;
+const omniEl = $('omnibox');
+const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
+const autoFocused = () => omniEl.dataset.focus === 'auto';
+document.addEventListener('pointerdown', () => setHow(null), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
+address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
+address.addEventListener('blur', () => setHow(null));
+function handKeyboardToPage() {
+if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
+setHow(null);
+address.blur();
+window.browser.takeKeyboard?.();
+}
 window.browser.onFocusAddress(() => {
 window.browser.addressTouched?.();
+const auto = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
+setHow(auto ? 'auto' : 'key');
 address.focus();
-quietFocus = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
-if (!quietFocus) address.select();
+if (!auto) address.select();
+else handKeyboardToPage();
 });
 
 
@@ -11882,7 +11923,7 @@ address.addEventListener('focus', () => {
 draftShowing = false;
 if (addressDirty) return;
 address.value = currentUrl;
-address.select();
+if (!autoFocused()) address.select();
 });
 
 

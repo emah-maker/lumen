@@ -348,7 +348,7 @@ const UI_ONLY_IPC = new Set([
   'bookmarks-bar:get', 'bookmarks-bar:folder-menu', 'bookmarks-bar:overflow-menu', 'bookmarks-bar:context-menu', 'bookmarks-bar:save', 'bookmarks-bar:move', 'bookmarks-bar:drop', 'bookmarks-bar:open', 'bookmarks-bar:toggle', 'bookmarks-bar:rect', // [bookmarks bar] features/bookmark-bar-main.js
   'bookmark:toggle', 'zoom:reset', 'downloads:menu', 'downloads:warm', 'page:reader', 'files:open',
   'nav:go', 'nav:go-com', 'nav:back', 'nav:forward', 'nav:history-menu', 'nav:reload', 'find:start', 'find:stop', 'address:menu',
-  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched',
+  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched', 'page:take-keyboard',
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
@@ -4346,6 +4346,17 @@ ipcMain.on('address:touched', (event) => {
   if (!ui()?.isFocused()) ui()?.focus();
   const wc = activeTab()?.webContents;
   if (wc && isNewTab(wc.getURL())) wc.executeJavaScript('document.activeElement?.blur()').catch(() => {});
+});
+
+// The address bar was only autofocused (a new tab) and never touched, and the tab has gone to a real page (Settings from a new tab):
+// the keyboard goes to the page, as in Chrome, so typing doesn't append to the address.
+ipcMain.on('page:take-keyboard', (event) => {
+  if (!recOfSender(event?.sender)) return;
+  const tab = activeTab();
+  const wc = tab?.view?.webContents;
+  if (!wc || wc.isDestroyed() || isNewTab(wc.getURL())) return;
+  tab.endFocusGuard?.();
+  wc.focus();
 });
 
 // A tab behind the one in front must never hold the keyboard. Chromium hands a new view focus when it is added or

@@ -119,7 +119,6 @@ svg.dots { fill: currentColor; stroke: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input:focus-visible, textarea:focus-visible { outline: none; box-shadow: var(--focus-ring); } /* (fields that draw their own ring below, or sit in one, override this) */
 input, textarea { caret-color: var(--accent); }
-::placeholder { opacity: 1; } /* the colour sets the contrast; a faded placeholder dropped below 4.5:1 on the dark fields */
 
 /* Tactile press: every control answers on pointer-down. */
 button:active:not(:disabled) { transform: scale(0.94); }
@@ -361,7 +360,7 @@ img.tab-favicon { animation: fade-in var(--t-base) ease-out; }
    so the text doesn't jump). */
 @property --title-cut { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .tab-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: clip;
-  --title-cut: 6px; --title-fade: 14px;
+  --title-cut: 2px; --title-fade: 14px;
   mask-image: linear-gradient(90deg, black calc(100% - var(--title-cut) - var(--title-fade)), transparent calc(100% - var(--title-cut)));
   transition: --title-cut var(--t-fast) ease-out; }
 .tab:hover .tab-title, .tab.active .tab-title { --title-cut: 22px; --title-fade: 18px; }
@@ -482,8 +481,8 @@ img.tab-favicon { animation: fade-in var(--t-base) ease-out; }
   justify-content: flex-start; padding-left: var(--sp-6); padding-right: var(--sp-6); background: var(--surface-raised);
   box-shadow: 0 0 0 1px var(--border), 0 6px 18px -10px rgb(0 0 0 / calc(0.5 * var(--shadow-k)));
 }
-/* one thin accent ring (a text field always matches :focus-visible, so it shows on an autofocused new tab too: it stays quiet there) */
-.omnibox:has(input:focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 6px 18px -10px rgb(0 0 0 / calc(0.5 * var(--shadow-k))); }
+/* one thin accent ring, for a field the user focused (a click, Tab, Ctrl+L, typing: app.js sets data-focus); a new tab's own autofocus keeps the plain raised look above */
+.omnibox:not([data-focus="auto"]):has(input:focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 6px 18px -10px rgb(0 0 0 / calc(0.5 * var(--shadow-k))); }
 .omnibox:has(input:focus) input { flex: 1; field-sizing: fixed; animation: fade-in var(--t-base) ease-out; }
 .omnibox:has(input:focus) .security { display: none; }
 .omnibox:has(input:focus) .omnibox-end { opacity: 0; transform: scale(0.9); pointer-events: none; }
@@ -982,7 +981,7 @@ details.thinking[open] div { animation: drop-in var(--t-base) var(--spring-smoot
 .reply-suggest .reply-chip.yes, .reply-suggest .reply-chip.no { min-width: 52px; text-align: center; color: var(--text); font-weight: 500; }
 .reply-suggest .reply-chip.yes { border-color: var(--accent); }
 /* typing: one thin accent edge (3:1 like any focus ring), no halo: the border and a halo together read as two rings */
-.composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 8px 24px -14px rgb(0 0 0 / calc(0.6 * var(--shadow-k))); }
+.composer:has(textarea:not([data-how="auto"]):focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 8px 24px -14px rgb(0 0 0 / calc(0.6 * var(--shadow-k))); }
 .send {
   position: relative; width: var(--hit); height: var(--hit); flex: none; display: grid; place-items: center; border: none; border-radius: 50%;
   background: var(--accent-deep); color: var(--on-accent);
@@ -1393,8 +1392,8 @@ body.window-inactive .loadbar::before { animation-play-state: paused !important;
   content: ""; position: absolute; left: var(--sp-4); right: calc(-1 * (var(--sp-3) + var(--sp-1))); bottom: calc(-1 * var(--sp-1)); height: 2px; border-radius: var(--r-pill) 0 0 var(--r-pill); /* level with the tabs' line (the chip's margin is 2px), and out to where the first tab's begins */
   background: var(--group-color); opacity: 0.85; pointer-events: none;
 }
-.pref-compact-tabs .group-label { margin-block: var(--sp-px); }
-.pref-compact-tabs .group-label:has(+ .tab.grouped)::after { bottom: calc(-1 * var(--sp-px)); }
+.pref-compact-tabs .group-label { margin-block: 0; } /* the chip is 24px, as tall as a compact tab: its rail meets the tabs' */
+.pref-compact-tabs .group-label:has(+ .tab.grouped)::after { bottom: 0; }
 .organize-tabs {
   -webkit-app-region: no-drag; flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); height: 28px; margin-left: var(--sp-2); padding: 0 var(--sp-6);
   border: none; border-radius: var(--r-xl); background: var(--field); color: var(--text); font: inherit; font-size: 12px; font-weight: 500;

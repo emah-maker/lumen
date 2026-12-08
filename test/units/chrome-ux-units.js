@@ -130,8 +130,12 @@ check('warning pages: certificate, HTTPS-only and Safe Browsing wording is in en
   const R = path.join(__dirname, '..', '..', 'src', 'renderer');
   const css = fs.readFileSync(path.join(R, 'styles.css'), 'utf8');
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
-  check('focus: the address bar and the composer draw one thin accent ring, with no soft halo', /\.omnibox:has\(input:focus-visible\) \{ box-shadow: 0 0 0 1\.5px var\(--accent\)/.test(css) && !/\.composer:has\(textarea:focus-visible\) \{[^}]*accent-soft/.test(css), '');
-  check('focus: a fresh tab or page focuses the address without selecting it', /quietFocus = .*lumen.*performance\.now\(\) - lastNavAt/.test(app) && /if \(!quietFocus\) address\.select\(\)/.test(app), '');
+  check('focus: the address bar and the composer draw one thin accent ring, not on autofocus, with no soft halo', /\.omnibox:not\(\[data-focus="auto"\]\):has\(input:focus-visible\) \{ box-shadow: 0 0 0 1\.5px var\(--accent\)/.test(css) && /\.composer:has\(textarea:not\(\[data-how="auto"\]\):focus-visible\) \{ box-shadow: 0 0 0 1\.5px/.test(css) && !/\.composer:has\([^)]*\) \{[^}]*accent-soft/.test(css), '');
+  check('focus: a fresh tab or page focuses the address without selecting it, and hands the keyboard to the page it opens', /setHow\(auto \? 'auto' : 'key'\)/.test(app) && /if \(!auto\) address\.select\(\)/.test(app) && /if \(!autoFocused\(\)\) address\.select\(\)/.test(app) && /window\.browser\.takeKeyboard\?\.\(\)/.test(app), '');
+  const tokens = fs.readFileSync(path.join(R, 'tokens.css'), 'utf8');
+  check('placeholders: one rule in tokens.css (every page loads it), at full opacity', /^::placeholder \{ color: color-mix\([^}]*opacity: 1; \}/m.test(tokens), '');
+  check('focus-how.js is on every page that autofocuses a field', ['index.src.html', 'chat-page.html', 'history.html', 'downloads.html', 'bookmarks.html'].every((f) => fs.readFileSync(path.join(R, f), 'utf8').includes('src="focus-how.js"')), '');
+  check('compact tabs: the group chip has no margin, so its rail meets the tabs line', /\.pref-compact-tabs \.group-label \{ margin-block: 0; \}/.test(css), '');
   check('tab titles fade out before the close button (22px cut on hover and the active tab)', /\.tab:hover \.tab-title, \.tab\.active \.tab-title \{ --title-cut: 22px/.test(css), '');
   check('a group chip and its label width agree on the margins (groupLabelWidth adds 10)', /margin: var\(--sp-1\) var\(--sp-3\) var\(--sp-1\) var\(--sp-2\)/.test(css) && /getBoundingClientRect\(\)\.width\) \+ 10;/.test(app), '');
 }
