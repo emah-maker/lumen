@@ -4,7 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
-- **Lumen no longer loads about 150 modules to check for updates.** The check now reads the release's `latest.yml` / `latest-mac.yml` itself (HTTPS from GitHub only) instead of through electron-updater, which is removed. That is less work on the first check and less memory for the whole session. Downloads, the SHA-512 check and installing are unchanged. Test: `test/units/release-feed-units.js`.
+- **Lumen no longer loads about 160 modules to check for updates.** The check now reads the release's `latest.yml` / `latest-mac.yml` itself (HTTPS from GitHub only) instead of through electron-updater, which is removed. That is less work on the first check and less memory for the whole session. Downloads, the SHA-512 check and installing are unchanged. Test: `test/units/release-feed-units.js`.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

@@ -2,7 +2,7 @@
 // Reads latest.yml / latest-mac.yml from the newest release of emah-maker/lumen and reports its version and
 // the files (name, sha512, size) it lists. It downloads no installer: features/zip-update.js fetches the zip
 // and checks its sha512 against the entry read here. This replaced electron-updater, which Lumen only used
-// for this one file and which loaded 153 modules to do it.
+// for this one file and which loaded 159 modules to do it.
 //
 // The only network call is one HTTPS GET of the release's yml through the update session
 // (features/update-net.js). The final address after redirects must still be https on a GitHub host, or the

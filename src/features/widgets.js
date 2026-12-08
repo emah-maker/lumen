@@ -1735,8 +1735,8 @@ function createWidgets(deps) {
       }
     }
     try {
-      // (Best effort: Electron's session.fetch can report an empty res.url after redirects, so this may not run. It is not a security
-      // control: widget requests are https GETs of public or per-user API data, and Chromium itself drops Authorization on a cross-origin redirect.)
+      // NOTE: session.fetch reports no final URL (res.url is ""), so this check does not run. It also keeps Authorization, and the body
+      // of a 307, on cross-origin redirects. Known gap, to be fixed in a follow-up; this check is not a protection.
       if (res.url && !/^https:\/\//.test(res.url)) throw new Error('The address redirected away from https.');
       if (res.status === 429 && budget !== 'auth') {
         const wait = Number(res.headers.get('retry-after'));
