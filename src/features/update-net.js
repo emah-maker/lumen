@@ -7,7 +7,6 @@
 // session is never handed to the ad blocker, Safe Browsing or settings-backend, and nothing registers a webRequest
 // listener on it (test/e2e/updater-session.js checks both ends: a request the ad blocker cancels in the default session
 // goes through here).
-// (electron-updater's release check already uses its own partition, "electron-updater", for the same reason.)
 // The one thing it does follow is the profile's proxy setting, so a user behind a proxy can still update.
 const PARTITION = 'lumen-updater'; // no "persist:" prefix: in memory, no cookies or cache kept
 

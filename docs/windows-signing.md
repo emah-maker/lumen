@@ -74,7 +74,7 @@ The updater design is unchanged (`src/features/updates.js`, `zip-update.js`, `sw
 - It downloads the release zip, checks its sha512 against `latest.yml`, and swaps whole folders. A copy of the **already signed** `Lumen.exe` runs the swap helper in Node mode (`ELECTRON_RUN_AS_NODE`). Copying a file byte for byte keeps its signature, so SAC and SmartScreen see the same trusted, signed binary as before: still no script host, no new executable, no installer run by Lumen.
 - Signing happens during the build, before the zip is made, so the zip's `Lumen.exe` is the signed one (the workflow verifies this, including that the zip's exe has the same hash as the signed one in the unpacked folder).
 - Updating from an unsigned version to the first signed one works the same as any update. The sha512 check remains the integrity check; the signature is additional protection for what Windows runs.
-- `publisherName` is also written to the packaged `app-update.yml`. Lumen does not run installers through electron-updater, so it is not used to verify downloads, but keep `AZURE_SIGNING_PUBLISHER` equal to the certificate subject in case that ever changes.
+- `publisherName` is also written to the packaged `app-update.yml`. Lumen does not run installers through an updater library, so it is not used to verify downloads, but keep `AZURE_SIGNING_PUBLISHER` equal to the certificate subject in case that ever changes.
 - If you change the certificate (a different identity or publisher name), update `AZURE_SIGNING_PUBLISHER` at the same time.
 
 ## Cost
