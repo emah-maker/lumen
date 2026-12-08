@@ -1138,7 +1138,7 @@ function searchController(view, { id, o, act, ui, cap }) {
     wireInput(p);
     input.addEventListener('focus', () => { if (!ui.open) { ui.open = true; ctl.draw(); } });
     pop.addEventListener('mousedown', (e) => e.preventDefault()); // clicking a result must not blur the field first
-    view.card.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.open) ctl.close(); });
+    view.card.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.open) { e.preventDefault(); ctl.close(); } });
     ui.close = ctl.close;
   };
   ctl.inline = (panel) => {

@@ -481,6 +481,7 @@ window.addEventListener('hashchange', () => { hiddenState = null; render(); }); 
   const current = () => { const d = data(); return { engine: d.search, who: d.assistant?.name || 'AI', connected: !d.assistant || d.assistant.agentUsable !== false, model: d.assistant?.model || '', modelLabel: d.assistant?.label || '' }; };
 
   let hintTimer = null;
+  let peek = false; // the shortcut hint is being shown on purpose (see below)
   const goConnect = () => { location.href = `${location.pathname}?connect-ai=1${location.hash}`; }; // the browser opens Settings > API keys and sign-ins and keeps this tab here
   document.getElementById('mode-connect')?.addEventListener('click', goConnect);
   function apply(next, { save = true, focus = false } = {}) {
@@ -504,6 +505,7 @@ window.addEventListener('hashchange', () => { hiddenState = null; render(); }); 
     const hintEl = document.getElementById('mode-hint');
     if (hintEl && hintEl.dataset.base === undefined) hintEl.dataset.base = hintEl.textContent.replace('Ctrl+Enter', /^Mac/.test(navigator.platform || '') ? '⌘↩' : 'Ctrl+Enter'); // (Cmd+Enter on a Mac; Ctrl+/ really is Control there)
     if (hintEl && !hintTimer) hintEl.textContent = setup ? 'No AI is connected yet.' : hintEl.dataset.base;
+    hintEl?.classList.toggle('show', Boolean(hintTimer) || setup || peek); // quiet unless there is a note, no AI yet, or it was asked for
     input.placeholder = text;
     input.setAttribute('aria-label', text);
     if (save) try { localStorage.setItem(KEY, mode); } catch {}
@@ -518,9 +520,30 @@ window.addEventListener('hashchange', () => { hiddenState = null; render(); }); 
   const say = (message, ms = 7000) => {
     if (!hint) return;
     hint.textContent = message;
+    hint.classList.add('show');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => { hintTimer = null; apply(mode, { save: false }); }, ms);
   };
+  // The shortcut hint shows the first time the box is focused (then it is remembered), and after that only when the
+  // Search | Ask AI toggle is focused or hovered for a moment.
+  const SEEN = 'lumen.home.modeHint';
+  let seen = false;
+  try { seen = localStorage.getItem(SEEN) === '1'; } catch {}
+  let peekTimer = 0;
+  let hoverTimer = 0;
+  const peekOn = (ms) => { peek = true; apply(mode, { save: false }); clearTimeout(peekTimer); if (ms) peekTimer = setTimeout(peekOff, ms); };
+  const peekOff = () => { clearTimeout(peekTimer); peek = false; apply(mode, { save: false }); };
+  input.addEventListener('focus', () => {
+    if (seen) return;
+    seen = true;
+    try { localStorage.setItem(SEEN, '1'); } catch {}
+    peekOn(6000);
+  });
+  const modeBox = document.getElementById('mode');
+  modeBox.addEventListener('mouseenter', () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => peekOn(0), 1500); });
+  modeBox.addEventListener('mouseleave', () => { clearTimeout(hoverTimer); peekOff(); });
+  modeBox.addEventListener('focusin', () => peekOn(0));
+  modeBox.addEventListener('focusout', peekOff);
   const images = window.NewtabImages.create({
     form, input, strip: document.getElementById('ni-strip'), attach: document.getElementById('ni-attach'), dropNote: document.getElementById('ni-dropnote'),
     bridge: window.lumenNewtab, say,
@@ -566,3 +589,17 @@ window.addEventListener('hashchange', () => { hiddenState = null; render(); }); 
     if (q) location.href = engine.url.replace('%s', encodeURIComponent(q));
   });
 })();
+
+// Esc on an empty new tab closes it, when the window has another tab (main checks that; it also never closes the only tab). "Empty": nothing typed
+// in the box, no picture attached, no card form, menu or Edit layout open, and focus on the page itself (not in a field). The address bar has its own Esc.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return;
+  if (!window.lumenNewtab?.closeEmpty) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && a !== document.documentElement) return;
+  if (document.body.classList.contains('w-editing') || window.widgetSetup?.isOpen?.()) return;
+  if (document.getElementById('q')?.value || document.getElementById('ni-strip')?.children.length) return;
+  if (document.querySelector('.w-picker, .w-stack-menu, .w-stack-panel, .tile-menu, [role=menu], [role=dialog]')) return;
+  e.preventDefault();
+  window.lumenNewtab.closeEmpty();
+});

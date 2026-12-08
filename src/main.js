@@ -1504,6 +1504,7 @@ const screenRecorder = () => (screenRec ||= require('./features/screen-recorder'
   t, toast,
   hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
 }));
+app.on('before-quit', () => { try { adblock.flushCname(); } catch { /* nothing pending */ } }); // [cname] the host -> CNAME answers not written yet
 app.on('before-quit', () => { try { screenRec?.shutdown(); } catch { /* nothing recording */ } }); // (what was recorded so far is kept)
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
@@ -10764,7 +10765,7 @@ if (TEST) {
   global.__setExtensionSites = (id, sites, mode) => setExtensionSites(id, sites, mode);
   global.__isContentBlocker = isContentBlocker;
   global.__ublock = { set: (mode) => setAdBlocker(mode), on: ublockOn, reloadOpenPages, rulesSettled: () => requestRules }; // (rulesSettled: the request rules' last sync, after a settings change)
-  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe };
+  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe, flushCname: adblock.flushCname };
   global.__downloads = { list: () => downloads.list.map((d) => ({ ...d })), menu: () => downloads.menu(), panel: () => downloadsView?.webContents, panelList: () => downloads.panelList(), show: (anchor) => showDownloadsPanel(anchor), hide: hideDownloadsPanel, visible: () => Boolean(downloadsView?.getVisible()) };
   global.__recorder = { mp4: () => recordMp4, get: () => screenRecorder(), options: recordOptions, menu: () => recordMenu(activeTab()?.webContents), startTab: (opts) => screenRecorder().start({ kind: 'tab', wc: activeTab()?.webContents, ...opts }) }; // [screen recording]
   global.__patchSettings = (patch) => writeSettings({ ...readSettings(), ...patch });
@@ -11595,6 +11596,7 @@ function relaunchLumen(safe) {
   app.quit();
 }
 const settingsBackend = settingsPage.create({
+  forgetBlockerLookups: () => adblock.forgetCname(), // [cname] Clear browsing data (history or cache) also forgets the ad blocker's CNAME answers
   refreshAccent: () => accentCss?.refreshAll(), // [look] the accent changed: every page of Lumen's own swaps its sheet
   passkeys, // [passkeys] Settings → Privacy and security
   usage, // [usage] AI → Usage
@@ -11976,6 +11978,13 @@ app.on('before-quit', () => { try { filesRt?.store.flushSync(); } catch { /* not
     const clean = settingsPage.cleanHiddenTiles(hidden);
     if (!clean) return false;
     writeSettings({ ...readSettings(), newTabHiddenTiles: clean });
+    return true;
+  });
+  // [newtab esc] Esc on an empty new tab closes it, but only the tab in front and only when the window keeps another one (never the last tab).
+  ipcMain.handle('newtab-ai:esc-close', (event) => {
+    const tab = newTabTab(event);
+    if (!tab || tab.id !== activeId || tabs.filter((t) => !t.closing && !aiTabHidden(t)).length < 2) return false;
+    requestCloseTab(tab.id);
     return true;
   });
   ipcMain.handle('newtab-ai:pick', async (event) => {
