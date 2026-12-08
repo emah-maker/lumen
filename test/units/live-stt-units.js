@@ -133,6 +133,33 @@ const make = (engine, extra = {}) => {
     check('…and the pieces all come back as text', res.text.split(' ').length >= 3, res.text);
   }
 
+  // a guess for the open phrase is still running when the phrase is cut at 24 s: its words (they include the next phrase's)
+  // must not become the first part's final text, or the end of the sentence appears twice
+  {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let held = 0;
+    const eng = {
+      calls: [],
+      async transcribe(pcm) {
+        const seconds = secondsOf(pcm);
+        eng.calls.push(seconds);
+        await settle();
+        if (seconds > 22 && !held) { held = seconds; await gate; return { text: 'STALE-GUESS-OF-THE-WHOLE-RUN' }; }
+        return { text: `part${Math.round(seconds)}` };
+      },
+    };
+    const { session } = make(eng);
+    await feed(session, speech(23.5), 0.25);
+    check('(setup) a guess over 22 s of speech is in flight before the cut', held > 22, String(held));
+    await feed(session, speech(4), 0.25); // crosses 24 s: the phrase is cut while that guess is out
+    release();
+    await settle(); await settle();
+    const res = await session.finish();
+    check('a guess in flight across a cut is dropped: its text never reaches the result', !res.text.includes('STALE'), JSON.stringify(res));
+    check('…and the first part is recognised on its own audio (a final request after the cut)', eng.calls.length > 2 && res.text.length > 0, JSON.stringify(eng.calls));
+  }
+
   {
     const eng = fakeEngine(() => 'aaah');
     const { session } = make(eng);

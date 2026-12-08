@@ -17,7 +17,7 @@ module.exports = async function newtabScrollUnits(check) {
   check('page room: content past the window gets its room', WL.pageRoom(801, 800, 32) === 32 && WL.pageRoom(1500, 800, 48) === 48, '');
   check('page room: cards that end inside the last 32px of the window do not make it scroll (the old +32 did)', 800 - 10 + WL.pageRoom(790, 800, 32) <= 800, '');
   check('the cards\' page height uses pageRoom, not a fixed +32', /WL\.pageRoom\(lowest,/.test(grid) && !/bottom \+ 32 \+ slack/.test(grid), '');
-  check('the centre column\'s bottom padding is a variable the scrollbar script drops while the column fits', /padding:\s*var\(--main-pad, 88px\) 0 var\(--main-room, 48px\)/.test(html) && /--main-room/.test(js) && /pageRoom/.test(js), '');
+  check('the centre column\'s bottom padding is a variable the scrollbar script drops while the column fits', /padding:\s*var\(--main-pad, 88px\) 0 var\(--main-room, 96px\)/.test(html) && /--main-room/.test(js) && /pageRoom/.test(js), '');
   check('no CSS overscroll-behavior on card areas (it would also stop a wheel over an area that does not scroll)', !/overscroll-behavior/.test(html), '');
 
   // the wheel absorber, driven with fake nodes

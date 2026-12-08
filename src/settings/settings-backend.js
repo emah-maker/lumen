@@ -112,6 +112,7 @@ const DEFAULTS = {
   focusSchedules: [], // [focus] recurring focus: { id, days, from, to, on } (features/focus.js)
   adblock: true,
   adblockAllow: [],
+  adblockCname: true, // [cname] the built-in blocker also checks the real host behind a first-party subdomain that is a CNAME for a tracker (features/cname-uncloak.js)
   adBlocker: 'lumen', // [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
   permissionDefaults: {}, // permission -> 'ask' | 'block'
   downloadDir: '',
@@ -962,7 +963,7 @@ function create(deps) {
       case 'routineWebhooks': case 'routineWebhookPort': return deps.onRoutineWebhooksChange?.(); // [routines] the web links' listener starts, stops or moves
       // The blocker reads these on every request, so the change applies to whatever loads next.
       // Open tabs are left alone: reloading every one of them lost whatever was typed in their forms.
-      case 'adblock': case 'adblockAllow': break;
+      case 'adblock': case 'adblockAllow': case 'adblockCname': break;
       case 'safeBrowsing': deps.onSafeBrowsingChange?.(); break;
       case 'focusSites': case 'focusSchedules': deps.onFocusChange?.(); break; // [focus]
       case 'telegramChannel': deps.onTelegramChange?.(); break; // [telegram]
@@ -1093,6 +1094,7 @@ function create(deps) {
       done.cache = true;
     }
     if (downloads) done.downloads = clearDownloads(since);
+    if (history || cache) await deps.forgetBlockerLookups?.(); // [cname] the ad blocker's host -> CNAME answers are a trace of the sites visited
     return done;
   }
   function recentSites(since) {
