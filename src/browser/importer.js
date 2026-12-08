@@ -259,7 +259,7 @@ function safariHistory(root) {
 
 function safariData(root) {
   try {
-    return both(() => (fs.existsSync(path.join(root, 'Bookmarks.plist')) ? safariBookmarks(root) : []), () => safariHistory(root));
+    return both(() => (fs.existsSync(path.join(root, 'Bookmarks.plist')) ? safariBookmarks(root) : []), () => safariHistory(root), { safari: true });
   } catch (err) {
     if (err.code === 'EPERM' || err.code === 'EACCES') {
       throw new Error('macOS doesn’t let Lumen read Safari’s data yet. In System Settings → Privacy & Security → Full Disk Access, turn on Lumen, then import again.');
@@ -278,12 +278,12 @@ const isLocked = (err) => /EBUSY|EPERM|EACCES|locked|busy/i.test(`${err?.code ||
 // Bookmarks and history are read apart: when only one fails (usually the history of a browser that is still open),
 // the other still comes back, with `warning`: 'history-locked' or 'history-failed' for the one that did not.
 // Both failing throws the first error, as before.
-function both(readBookmarks, readHistory) {
+function both(readBookmarks, readHistory, { safari = false } = {}) {
   const b = attempt(readBookmarks, []);
   const h = attempt(readHistory, []);
   if (b.error && h.error) throw b.error;
   const failed = b.error || h.error;
-  return { bookmarks: b.value, history: h.value, ...(failed ? { warning: `${b.error ? 'bookmarks' : 'history'}-${isLocked(failed) ? 'locked' : 'failed'}` } : {}) };
+  return { bookmarks: b.value, history: h.value, ...(failed ? { warning: `${b.error ? 'bookmarks' : 'history'}-${safari && /^(EPERM|EACCES)$/.test(failed.code) ? 'access' : isLocked(failed) ? 'locked' : 'failed'}` } : {}) }; // (Safari's own EPERM is macOS privacy, Full Disk Access: not a browser to close)
 }
 
 // Reads a browser's data. profilePath overrides detection (used by tests).

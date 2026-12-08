@@ -2413,14 +2413,15 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
           if (moves && !moves.has(tab.id)) moves.set(tab.id, id);
           tab.groupId = into;
         }
-        if (!members(id).length) { groups.delete(id); gone++; } // (a pinned tab stays put, and so does the group it is in)
+        groups.delete(id);
+        gone++;
       }
       keep.name = uniqueName(name, keep.id).slice(0, 40);
       keep.color = color;
       keep.auto = auto;
       keep.userNamed = userNamed;
     }
-    if (gone || touched.length) { arrange(); cleanup(); }
+    if (gone) { arrange(); cleanup(); }
     return { gone, touched };
   }
 

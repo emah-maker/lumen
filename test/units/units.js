@@ -2082,7 +2082,7 @@ async function chatPageRuns() {
   q[0].pinned = true;
   const gq = gid(q[0]);
   h.tg.mergeGroups();
-  check('merge: a pinned tab is not moved into the merged group', gid(q[0]) === gq && gid(q[1]) === gid(p[0]));
+  check('merge: a pinned tab is not moved into the merged group', !gid(q[0]) && gid(q[1]) === gid(p[0]) && gid(q[0]) !== gq); // (the pinned tab stays out of the merged group, and no longer points at the group that went away)
   ({ h, mk } = setup());
   const s1 = [mk('a', 'https://one.example/a'), mk('b', 'https://one.example/b')];
   const s2 = [mk('c', 'https://two.example/c'), mk('d', 'https://two.example/d')];

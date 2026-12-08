@@ -49,6 +49,19 @@ const RECIPES = [['Easy Banana Bread Recipe', 'https://a.example/banana-bread'],
   check('cleanup drops a groupId with no group', c.tabs()[0].groupId === null);
 }
 
+// Merge Similar Groups with a pinned tab in the group that goes away: it still counts, can be undone, and leaves no dead groupId
+{
+  const w = window_([['Tokyo trip a', 'https://a.example/a'], ['Tokyo trip b', 'https://b.example/b'], ['Tokyo trip c', 'https://c.example/c'], ['Tokyo trip d', 'https://d.example/d']]);
+  w.g.create('Tokyo Trip', [1, 2], { auto: true });
+  const from = w.g.create('Tokyo Trip', [3, 4], { auto: true });
+  w.tabs()[2].pinned = true;
+  const gone = w.g.mergeGroups();
+  check('merge with a pinned tab in the merged-away group counts it', gone === 1, String(gone));
+  check('...and can be undone', w.g.canUndo() === true);
+  check('...no tab points at a group that is gone', w.tabs().every((t) => !t.groupId || w.g.groups.has(t.groupId)) && !w.tabs().find((t) => t.id === 3).groupId && !w.g.groups.has(from.id));
+  check('...the kept group is not renamed (2)', [...w.g.groups.values()].every((g) => !/(2)/.test(g.name)), JSON.stringify([...w.g.groups.values()].map((g) => g.name)));
+}
+
 // 8. crash recovery: a saved group never replaces a live group of the same id
 {
   const w = window_(RECIPES);
@@ -94,6 +107,13 @@ const RECIPES = [['Easy Banana Bread Recipe', 'https://a.example/banana-bread'],
   try { importer.both(() => { throw boom; }, () => { throw new Error('x'); }); } catch (e) { threw = e; }
   check('both failing still throws', threw === boom);
   check('nothing failed: no warning', !('warning' in importer.both(() => [], () => [])));
+  const eperm = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+  check('Safari EPERM is a Full Disk Access note, not "close the browser"', importer.both(() => [], () => { throw eperm; }, { safari: true }).warning === 'history-access' && importer.both(() => [], () => { throw eperm; }).warning === 'history-locked');
+  const setupSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'setup.js'), 'utf8');
+  check('the first-run import hands the warning on to the page', setupSrc.includes('warning: String(result.warning)'));
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main.js'), 'utf8');
+  check('a restore that threw after opening tabs still shows one', mainSrc.includes('else if (!tabs.some((x) => x.id === activeId)) switchTab(tabs[0].id)'));
+  check('auto-sleep sweeps every window', mainSrc.includes('const recs = [...winRecs].filter((r) => rcAlive(r) && !r.agent);') && mainSrc.includes('await withWindow(rec, () => putToSleep('));
   check('isLocked spots busy files', importer.isLocked(boom) && !importer.isLocked(new Error('bad json')));
 
   // a real Chromium profile whose History cannot be copied (a folder where the file should be)

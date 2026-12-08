@@ -3755,7 +3755,7 @@ async function freezeTab(tab) {
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     wc.setBackgroundThrottling(true);
     await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'frozen' });
-    if (!alive(tab) || tab.id === activeId) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile
+    if (!alive(tab) || withWindow(tab.rec, () => tab.id === activeId)) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile (read in the tab's own window: another may be in front by now)
     tab.frozen = true;
     return true;
   } catch {
@@ -3769,7 +3769,7 @@ function thawTab(tab, { quiet = false } = {}) {
   tab.lastActiveAt = Date.now(); // its idle clock starts again
   if (!alive(tab)) return Promise.resolve();
   const wc = tab.view.webContents;
-  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) sendTabs(); }) : Promise.resolve();
+  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) withWindow(tab.rec, () => sendTabs()); }) : Promise.resolve();
 }
 
 // `placeholder`: wake into the Reload page instead of the page itself (Settings → Tabs and browsing > Page unloading); the page loads when its button is pressed (leavePlaceholder).
@@ -3946,29 +3946,35 @@ async function sweepSleep() {
   sweeping = true;
   try {
     const memory = s.useMemory ? await pressureCheck() : null;
-    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: tabs.map(sleepFacts), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
+    // Every window's tabs, as unloadBackgroundTabs does (tab ids are global, so the max-awake cap counts them all). Each tab is read and acted on
+    // inside its own window (withWindow): the window in front can change during the awaits below.
+    const recs = [...winRecs].filter((r) => rcAlive(r) && !r.agent);
+    const allTabs = recs.flatMap((r) => tabsOf(r));
+    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: recs.flatMap((r) => withWindow(r, () => tabsOf(r).map(sleepFacts))), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
     let capLeft = capExcess;
     for (const { id, why } of sleep) {
       if (why === 'cap' && capLeft <= 0) continue; // (the cap is reached: the rest of the list is for the other reasons)
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !(await canSleep(tab, s))) continue;
+      const at = tabAnywhere(id);
+      const tab = at?.t;
+      if (!tab || !recs.includes(at.rec) || !(await canSleep(tab, s))) continue;
+      const rec = at.rec;
       // The page check (inside canSleep) is an async round trip (over a second): re-check the fast,
       // synchronous conditions in case the user switched to (or closed) this exact tab, or it started playing, meanwhile.
-      if (!alive(tab) || tab.sleeping || tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible() || tab.view.webContents.isLoading()) continue;
+      if (!withWindow(rec, () => alive(tab) && !tab.sleeping && !tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible() && !tab.view.webContents.isLoading())) continue;
       // Freeze first (Settings → Tabs and browsing > Memory, off by default): an idle tab that would unload is frozen instead for a while, so
       // coming back to it is instant; it unloads once that time has passed (below) or memory runs low.
-      const how = sleepFacts(tab).newTab ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
+      const how = withWindow(rec, () => sleepFacts(tab).newTab) ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
       if (how === 'freeze-first') {
-        if (await freezeTab(tab)) { tab.frozenFirst = true; tab.frozenAt = Date.now(); sendTabs(); continue; }
+        if (await withWindow(rec, () => freezeTab(tab))) { tab.frozenFirst = true; tab.frozenAt = Date.now(); withWindow(rec, () => sendTabs()); continue; }
       }
-      if (await putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload')) { sendTabs(); if (why === 'cap') capLeft--; }
+      if (await withWindow(rec, () => putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload'))) { withWindow(rec, () => sendTabs()); if (why === 'cap') capLeft--; }
     }
-    const due = tabWake.dueToUnload({ frozen: tabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
+    const due = tabWake.dueToUnload({ frozen: allTabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
     for (const id of due) {
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !alive(tab) || !tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible()) continue;
+      const tab = allTabs.find((t) => t.id === id);
+      if (!tab || !withWindow(tab.rec, () => alive(tab) && tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible())) continue;
       await thawTab(tab, { quiet: true });
-      if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); }
+      withWindow(tab.rec, () => { if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); } });
     }
   } finally {
     sweeping = false;
@@ -5791,7 +5797,7 @@ async function runImport(id) {
       detail: t('import.detail', {
         bookmarks: t(result.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: result.bookmarks }),
         history: t(result.history === 1 ? 'import.history.one' : 'import.history.other', { count: result.history.toLocaleString() }),
-      }) + (result.warning ? ` ${t(result.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(result.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : ''),
+      }) + (result.warning ? ` ${t(result.warning.endsWith('access') ? 'import.warning.access' : result.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(result.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : ''),
     });
   } catch (err) {
     await dialog.showMessageBox(win, { type: 'warning', message: t('import.failed'), detail: importer.isLocked(err) ? t('import.locked') : err.message }); // (a locked file is not shown as its raw system error)
@@ -9563,7 +9569,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
       if (rec.agent) openTab('about:blank'); else restoreSession(restore); // [agent window] one blank tab; the agent opens the rest
     } catch (e) {
       console.error('restoring the saved tabs failed:', e); // (a bad session entry: the window still opens, and session saving must not stay off for the whole run)
-      if (!tabs.length) { try { openTab(); } catch { /* nothing more to try */ } }
+      try { if (!tabs.length) openTab(); else if (!tabs.some((x) => x.id === activeId)) switchTab(tabs[0].id); } catch { /* nothing more to try */ } // (some tabs opened before it threw: one of them is shown)
     } finally {
       rec.pendingRestore = false;
     }
