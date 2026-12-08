@@ -1,13 +1,14 @@
 /* The Bookmarks and Downloads pages: the same look as the History page (renderer/history.html). */
-:root { color-scheme: light dark; --bg: #f5f5f7; --surface: #ffffff; --field: rgba(0, 0, 0, 0.05); --hover: rgba(0, 0, 0, 0.05); --text: #1d1d1f; --muted: #6e6e73; --accent: #c38000; --ring: rgba(195, 128, 0, 0.22); --hairline: rgba(0, 0, 0, 0.1); --danger: #d70015; }
-@media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --surface: #2c2c2e; --field: rgba(255, 255, 255, 0.08); --hover: rgba(255, 255, 255, 0.07); --text: #f5f5f7; --muted: #98989d; --accent: #f9a60f; --ring: rgba(249, 166, 15, 0.35); --hairline: rgba(255, 255, 255, 0.12); --danger: #ff453a; } }
+:root { --bg: #f5f5f7; --danger: #d70015; } /* Settings' grey page; the rest is tokens.css */
+@media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --danger: #ff453a; } }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font: 13px/1.5 -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.005em; }
 main { width: min(760px, 90vw); margin: 0 auto; padding: var(--sp-20) 0 var(--sp-24); }
 header { display: flex; align-items: center; gap: var(--sp-4); margin: 0 0 var(--sp-8); }
 h1 { flex: 1; min-width: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
-/* A group heading sits at the top of its card and stays there while the group scrolls (History's days). */
-h2 { position: sticky; top: 0; z-index: 1; margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-2); padding: var(--sp-6) var(--sp-6) var(--sp-3); border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+/* A group heading sits at the top of its card and stays there while the group scrolls (History's days). A section that is itself a .card (Automations' New automation) keeps a plain heading. */
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: 12px; font-weight: 600; color: var(--muted); }
+section:not(.card) > h2 { position: sticky; top: 0; z-index: 1; margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-2); padding: var(--sp-6) var(--sp-6) var(--sp-3); border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); letter-spacing: 0.04em; text-transform: uppercase; }
 input { width: 100%; box-sizing: border-box; height: 34px; padding: 0 var(--sp-6); border: none; border-radius: var(--r-md); background: var(--field); color: var(--text); font: inherit; outline: none; transition: box-shadow var(--t-base) ease-out, background-color var(--t-base) ease-out; }
 input:focus { background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), var(--focus-ring); }
 input[type="search"] { height: 40px; padding: 0 var(--sp-6); border-radius: var(--r-lg); font-size: 14px; }
@@ -25,7 +26,7 @@ button:disabled { opacity: 0.45; }
 h2 + .row::before, section > .row:first-child::before, section > div:first-child > .row::before, h2 + div > .row:first-child::before, h2 + div > div:first-child > .row::before { display: none; }
 .row:hover::before, .row:hover + .row::before { opacity: 0; }
 .title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.host, .detail { flex: 1 1 0; min-width: 0; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.host, .detail { flex: 0 0 auto; max-width: 40%; min-width: 0; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .actions { flex: none; display: flex; gap: var(--sp-2); opacity: 0; transition: opacity var(--t-fast) ease-out; }
 .row:hover .actions, .row:focus-within .actions, .actions.always { opacity: 1; }
 .actions button { height: 24px; padding: 0 var(--sp-4); font-size: 12px; }
@@ -74,8 +75,7 @@ input[type="search"]::-webkit-search-cancel-button { cursor: default; }
 .remove svg { width: 9px; height: 9px; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; fill: none; }
 .row:hover .remove, .remove:focus-visible { opacity: 1; }
 .remove:hover { background: var(--field); color: var(--text); box-shadow: none; }
-.time { flex: none; width: 72px; text-align: right; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
-.row a .host { flex: 1 1 0; }
+.time { flex: none; margin-left: auto; width: 72px; text-align: right; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* An empty page or a search with no hits: an icon, what is missing, what to do. */
 .empty-state { display: grid; justify-items: center; gap: var(--sp-4); padding: var(--sp-24) var(--sp-8); text-align: center; color: var(--muted); }
 .empty-state > svg { width: 32px; height: 32px; margin-bottom: var(--sp-2); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

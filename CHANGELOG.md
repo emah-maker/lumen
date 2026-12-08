@@ -4,7 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
-- **History, Downloads, Bookmarks and AI activity look finished.** They use the same grey page and white cards as Settings, with a search field that has a magnifier, 44px rows with a letter tile for each site, hairline separators, a hover state, day headings that stay in view while you scroll History, and a clear empty page (an icon, one line, and Add bookmark or Import on Bookmarks) in light and dark.
+- **History, Downloads, Bookmarks, Reading list, Automations and AI activity look finished.** They use the same grey page and white cards as Settings, with a search field that has a magnifier, 44px rows with a letter tile for each site, hairline separators, a hover state, day headings that stay in view while you scroll History, and a clear empty page (an icon, one line, and Add bookmark or Import on Bookmarks) in light and dark.
 
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 

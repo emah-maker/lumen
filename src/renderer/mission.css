@@ -13,3 +13,5 @@ section h2 .count { margin-left: var(--sp-3); font-weight: 500; }
 .empty { margin: var(--sp-2) 0 0; }
 .card .args { margin: var(--sp-3) 0 0; padding: var(--sp-4) var(--sp-5); max-height: 220px; overflow: auto; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline); font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .tainted { margin: var(--sp-3) 0 0; color: var(--danger); font-size: 12px; }
+
+.row .main .detail { flex: 1 1 0; max-width: none; } /* (here the detail is the sentence: it takes the rest of the row) */

@@ -9,6 +9,7 @@
     bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z',
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4',
     file: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5',
+    globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9Z',
     activity: 'M4 13h4l2-6 4 12 2-6h4',
   };
   const icon = (name) => {
@@ -21,7 +22,8 @@
     return svg;
   };
   // A site's first letter in a small tile (the pages have no favicons to show: they are served from lumen:// with img-src data: only).
-  const tile = (host) => Object.assign(document.createElement('span'), { className: 'site-icon letter', textContent: (String(host || '?').replace(/^www\./, '').charAt(0) || '?').toUpperCase(), ariaHidden: 'true' });
+  // An address of numbers (127.0.0.1) or an IPv6 one gets the globe, not a "1" tile (the tab strip's rule).
+  const tile = (host) => /^[d.]+$/.test(host || '') || String(host || '').startsWith('[') ? glyphTile('globe') : Object.assign(document.createElement('span'), { className: 'site-icon letter', textContent: (String(host || '?').replace(/^www\./, '').charAt(0) || '?').toUpperCase(), ariaHidden: 'true' });
   const glyphTile = (name) => {
     const node = Object.assign(document.createElement('span'), { className: 'site-icon glyph' });
     node.setAttribute('aria-hidden', 'true');
