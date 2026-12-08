@@ -86,10 +86,18 @@ function createLimiter(total) {
   const drain = () => {
     while (waiting.length && waiting[0].weight <= free) { const w = waiting.shift(); free -= w.weight; w.go(); }
   };
-  return async function limited(weight, fn) {
+  // signal: a helper that is stopped (or out of time) while it waits for a slot leaves the queue and never runs fn.
+  return async function limited(weight, fn, signal = null) {
     const w = Math.max(1, Math.min(total, Math.floor(weight) || 1));
-    if (w > free || waiting.length) await new Promise((go) => waiting.push({ weight: w, go }));
-    else free -= w;
+    if (signal?.aborted) throw new Error('aborted');
+    if (w > free || waiting.length) {
+      await new Promise((go, no) => {
+        const entry = { weight: w, go: () => { signal?.removeEventListener('abort', quit); go(); } };
+        const quit = () => { const at = waiting.indexOf(entry); if (at >= 0) waiting.splice(at, 1); drain(); no(new Error('aborted')); };
+        signal?.addEventListener('abort', quit, { once: true });
+        waiting.push(entry);
+      });
+    } else free -= w;
     try { return await fn(); } finally { free += w; drain(); }
   };
 }
@@ -110,6 +118,8 @@ async function runHelper({ n, task, urls = [], turn, exec, tools, signal, maxSte
   const began = now();
   const messages = [{ role: 'user', content: prompt(task, urls, meta || {}) }]; // meta: the task as the caller cleaned it (acting-helpers.js promptFor: a shared tab, a section)
   const repeats = new RepeatDetector();
+  const stopped = new Promise((_, no) => ctrl.signal.addEventListener('abort', () => no(new Error('aborted')), { once: true })); // (a tool call still running when the helper is stopped or out of time no longer holds it up)
+  stopped.catch(() => {});
   let steps = 0;
   let calls = 0;
   let said = '';
@@ -138,7 +148,7 @@ async function runHelper({ n, task, urls = [], turn, exec, tools, signal, maxSte
         onStep({ n, step, kind: use.name, input: use.input });
         const weight = use.name === 'read_urls' ? (Array.isArray(use.input?.urls) ? use.input.urls.length : 1) : 1;
         try {
-          const value = await limited(weight, () => exec(use.name, use.input, { helper: n, signal: ctrl.signal }));
+          const value = await Promise.race([limited(weight, () => exec(use.name, use.input, { helper: n, signal: ctrl.signal }), ctrl.signal), stopped]);
           const note = withNote(resultText(value), repeats.record(use.name, use.input, true));
           const pictures = images ? imagesOf(value) : [];
           return { type: 'tool_result', tool_use_id: use.id, content: pictures.length ? [{ type: 'text', text: note }, ...pictures] : note };

@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Grok Build, Antigravity and Codex now say so in plain words when their program won’t start, and a Claude Code step no longer spins forever.** A CLI that is in the middle of updating used to show a raw `spawn UNKNOWN` line; it now says it didn’t start and to press Retry. Also fixed: a Claude Code tool step stuck on its spinner when the reply ended first, an approval card left on screen after Stop, a tool call cut off by the output limit on OpenAI-style models running with empty input, helpers still reading after Stop or their time limit, and a Claude Code follow-up that could take a newer message’s place.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

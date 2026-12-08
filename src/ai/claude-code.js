@@ -516,8 +516,10 @@ class ClaudeCodeEngine {
       if (process.env.LUMEN_CC_DEBUG) fs.appendFileSync(process.env.LUMEN_CC_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { proc.raw = `${proc.raw}${line}\n`.slice(-2000); return; } // (a sign-in or update prompt the CLI prints as plain text: kept for the stall message)
-      if (this.helperLine(proc, msg)) return; // a background helper's own line: shown on its card, never part of a turn
-      if (proc.turn) proc.turn.handle(msg); else proc.watch?.handle(msg); // between messages there is no turn: only a process kept for its helpers listens
+      try {
+        if (this.helperLine(proc, msg)) return; // a background helper's own line: shown on its card, never part of a turn
+        if (proc.turn) proc.turn.handle(msg); else proc.watch?.handle(msg); // between messages there is no turn: only a process kept for its helpers listens
+      } catch { /* a handler that throws must not become an uncaught exception in the main process (as grok-build.js and codex.js) */ }
     }));
     child.stderr.on('data', (d) => { proc.stderr = (proc.stderr + d).slice(-4000); });
     child.stdin.on('error', () => {}); // the CLI exiting early closes the pipe
@@ -975,7 +977,6 @@ class ClaudeCodeEngine {
     // (agent.js run: a run that is settling is waited for, not aborted). Never while a tool call is in flight, in a
     // subagent's own turn, or while compacting.
     let early = false;
-    const stepId = (id) => `cc-${String(id).replace(/[^w-]/g, '').slice(0, 60)}`;
     // The model said it is done (end_turn, not a subagent's): a CLI tool still shown as running can only be one whose result never reached
     // us (the model could not have ended its turn waiting on it), so its step is closed and it no longer keeps the watchdog off.
     const markFinal = (msg) => {
@@ -984,7 +985,7 @@ class ClaudeCodeEngine {
         active.builtin.delete(id);
         pending.delete(id);
         active.inflight = Math.max(0, active.inflight - 1);
-        emit({ type: 'tool_done', id: stepId(id), ok: true });
+        emit({ type: 'tool_done', id: ccStepId(id), ok: true });
       }
       finalSeen = true;
       replyComplete(msg);

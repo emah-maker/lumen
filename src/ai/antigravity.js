@@ -607,6 +607,7 @@ class AntigravityEngine {
       if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
       return await this.attempt({ bin, gate, gateRun, tag, home, argv: this.argsFor({ prompt: text, conversation: sessionId, model, fullAccess, effort, workDir }), folder: fullAccess ? folder : workDir || folder, sessionId, resume, model, signal, emit, runAgent, scope, fullAccess, rows, reads: files });
     } finally {
+      gate.close(tag); // (attempt closes it when the process ends; this covers a failure before it started)
       await Promise.all(files.map((f) => fs.promises.rm(f, { force: true }).catch(() => {})));
       // The run's token file. A newer message of the same chat ("Send now") may have written its own already: that one stays.
       if (mcpFile && mcpText) { try { if (await fs.promises.readFile(mcpFile, 'utf8') === mcpText) await fs.promises.rm(mcpFile, { force: true }); } catch { /* gone */ } }
@@ -619,7 +620,13 @@ class AntigravityEngine {
     try { this.onFresh?.({ sessionId, resume }); } catch { /* optional */ }
     emit({ type: 'status', text: 'Starting Antigravity…' });
     const watchdogMs = fullAccess && this.watchdogMs ? Math.max(this.watchdogMs, FULL_WATCHDOG_MS) : this.watchdogMs; // [full access] a silent shell command is not a hang
-    const { child } = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ home, run: gateRun, fullAccess }), cwd: folder }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Antigravity is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }); // [start retry] agy updates itself too: an exe being replaced is waited for and looked up again
+    const spawned = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ home, run: gateRun, fullAccess }), cwd: folder }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Antigravity is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }).catch((err) => ({ err })); // [start retry] agy updates itself too: an exe being replaced is waited for and looked up again
+    if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
+      gate.close(tag); rows?.finish();
+      emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
+      return { text: '', sessionId, failed: true };
+    }
+    const { child } = spawned;
     const active = { tag, emit, signal, child, agent: runAgent, scope, tools: 0, inflight: 0, dog: null, arm: null };
     this.active = active;
     let over = false;
@@ -706,7 +713,7 @@ function readLines(stream, onMsg, onData = null) {
       if (process.env.LUMEN_AGY_DEBUG) fs.appendFileSync(process.env.LUMEN_AGY_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { continue; } // not an event
-      onMsg(msg);
+      try { onMsg(msg); } catch { /* a handler that throws must not become an uncaught exception in the main process (as grok-build.js and codex.js) */ }
     }
   });
 }
