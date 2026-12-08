@@ -12,7 +12,8 @@ check('Windows: Ctrl+Shift+Y', same(X.parseShortcut('Ctrl+Shift+Y', 'win32'), { 
 check('macOS: Ctrl means Command', same(X.parseShortcut('Ctrl+Shift+Y', 'darwin'), { key: 'y', ctrl: false, alt: false, shift: true, meta: true }));
 check('macOS: Command+Y is Command, MacCtrl+Y is the Control key', X.parseShortcut('Command+Y', 'darwin').meta === true && X.parseShortcut('MacCtrl+Y', 'darwin').ctrl === true && X.parseShortcut('MacCtrl+Y', 'darwin').meta === false);
 check('Windows / Linux: Command and MacCtrl are not keys', X.parseShortcut('Command+Y', 'win32') === null && X.parseShortcut('MacCtrl+Y', 'linux') === null);
-check('Alt+Shift+9, Ctrl+Comma, Alt+F5, Ctrl+Up, Alt+Space parse', ['Alt+Shift+9', 'Ctrl+Comma', 'Alt+F5', 'Ctrl+Up', 'Alt+Space', 'Ctrl+Alt+PageDown'].every((s) => X.parseShortcut(s, 'win32')));
+check('Alt+Shift+9, Ctrl+Comma, Alt+F5, Ctrl+Up, Alt+Space parse', ['Alt+Shift+9', 'Ctrl+Comma', 'Alt+F5', 'Ctrl+Up', 'Alt+Space', 'Alt+Shift+PageDown'].every((s) => X.parseShortcut(s, 'win32')));
+check('Ctrl+Alt is refused (AltGr), as in Chrome, on every platform', ['Ctrl+Alt+PageDown', 'Ctrl+Alt+9', 'MacCtrl+Alt+Y'].every((s) => X.parseShortcut(s, 'win32') === null) && X.parseShortcut('MacCtrl+Alt+Y', 'darwin') === null && X.parseShortcut('Command+Alt+Y', 'darwin') !== null);
 check('a key alone, Shift alone, an unknown key or a non-string are refused', ['Y', 'Shift+Y', 'Ctrl+Nope', 'Ctrl+', '', 'Ctrl+Shift', 'Ctrl+F13', 'Win+Y'].every((s) => X.parseShortcut(s, 'win32') === null) && X.parseShortcut(null, 'win32') === null && X.parseShortcut({}, 'win32') === null);
 
 // suggested_key per platform
@@ -46,8 +47,17 @@ const manifest = {
 };
 const list = X.commandsOf(manifest, W);
 check('commandsOf: every object command is listed, with its key text and description', same(list.map((c) => c.name), ['toggle', '_execute_action', 'no-key', 'bad-key']) && list[0].shortcut === 'Alt+Shift+D' && list[0].description === 'Toggle' && list[2].shortcut === '' && list[1].description === '', JSON.stringify(list));
-check('commandsOf: only a usable key has a spec (Shift+X and none do not)', Boolean(list[0].spec) && Boolean(list[1].spec) && list[2].spec === null && list[3].spec === null);
+check('commandsOf: only a usable key has a spec; Ctrl+Shift+9 is tab 9 for Lumen, so _execute_action has none and getAll says empty', Boolean(list[0].spec) && list[1].spec === null && list[1].shortcut === '' && list[2].spec === null && list[3].spec === null);
 check('commandsOf: no commands, or none in the manifest, gives an empty list; hasCommands tells them apart', same(X.commandsOf({}, W), []) && same(X.commandsOf(null, W), []) && X.hasCommands(manifest) && !X.hasCommands({}) && !X.hasCommands({ commands: {} }) && !X.hasCommands(undefined));
 check('_execute_action and its older names open the popup', ['_execute_action', '_execute_browser_action', '_execute_page_action'].every((n) => X.EXECUTE.has(n)) && !X.EXECUTE.has('toggle'));
+
+// Lumen's keys are left unassigned (a key it uses, whatever Shift does), as Chrome does for its own
+const R = (text, platform = W) => X.reserved(X.parseShortcut(text, platform), platform);
+check('reserved: Bitwarden Ctrl+Shift+Y / L / 9 and Linux Ctrl+Shift+U are Lumen keys', ['Ctrl+Shift+Y', 'Ctrl+Shift+L', 'Ctrl+Shift+9', 'Ctrl+Shift+U'].every((k) => R(k)));
+check('reserved: Ctrl+T, Ctrl+Shift+T, Ctrl+W, Ctrl+Shift+Space, Ctrl+Shift+C, Ctrl+Tab, Ctrl+Comma, Ctrl+Shift+V', ['Ctrl+T', 'Ctrl+Shift+T', 'Ctrl+W', 'Ctrl+Shift+Space', 'Ctrl+Shift+C', 'Ctrl+PageDown', 'Ctrl+Comma', 'Ctrl+Shift+V'].every((k) => R(k)));
+check('reserved: Alt+Left / Right, Alt+D (not on macOS), F5, Alt+F12', R('Alt+Left') && R('Alt+Right') && R('Alt+D') && !R('Alt+Shift+D') && !R('Alt+D', M) && R('Ctrl+F5') && R('Alt+F12'));
+check('free: Dark Reader Alt+Shift+D and Alt+Shift+A, Alt+Shift+9, Ctrl+Up, Ctrl+Period, Alt+F2', ['Alt+Shift+D', 'Alt+Shift+A', 'Alt+Shift+9', 'Ctrl+Up', 'Ctrl+Period', 'Alt+F2'].every((k) => !R(k)));
+check('reserved on macOS: Command with a letter (Cmd+Q, M, Z, Shift+Cmd+Y), Cmd+Alt+I; free: MacCtrl+Y', ['Command+Q', 'Command+M', 'Command+Z', 'Ctrl+Shift+Y', 'Command+Alt+I'].every((k) => R(k, M)) && !R('MacCtrl+Y', M) && !R('Alt+Shift+9', M));
+check('reserved: nothing is reserved when there is no spec', X.reserved(null) === false);
 
 process.exit(failures ? 1 : 0);

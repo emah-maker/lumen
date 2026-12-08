@@ -1585,7 +1585,15 @@ async function pickScreenToShare(request, callback, owner = null) {
 let extensions = null;
 let extensionCommands = null; // browser/extension-commands.js, once an extension with commands is loaded
 // A key Lumen did not use itself (handleShortcut left the event alone), for an extension's chrome.commands shortcut: true when one took it.
-const extensionCommandKey = (event, wc, input) => { if (extensionCommands && !event.defaultPrevented && extensionCommands.handleKey(wc, input)) { event.preventDefault(); return true; } return false; };
+// Only the extensions of the tab's own session hear it (an account tab's are its own copy), and none for a research tab or a page that is not a tab.
+const extensionCommandKey = (event, wc, input) => {
+  if (!extensionCommands || event.defaultPrevented || input.type !== 'keyDown') return false;
+  const tab = tabByContents(wc);
+  if (!tab || tab.isolated) return false;
+  if (!extensionCommands.handleKey(extOf(wc), wc, input)) return false;
+  event.preventDefault();
+  return true;
+};
 // A tab whose page was destroyed (e.g. it called window.close()) has no webContents any more.
 const mediaPages = new WeakSet(); // pages given the camera, microphone or screen since their last navigation
 const alive = (tab) => Boolean(tab?.view?.webContents) && !tab.view.webContents.isDestroyed();
@@ -1957,10 +1965,16 @@ async function setupExtensions() {
     extensions.ctx.router.handle('tabs.removeCSS', call('removeCSS'));
   }
   // chrome.commands keys (browser/extension-commands.js): the module loads with the first extension that has commands, and
-  // extensionCommandKey() below hears keys only after that.
+  // extensionCommandKey() below hears keys only after that. (The check is inline: the module itself is not loaded for an extension without commands.)
   {
-    const wanted = (ext) => !extensionCommands && require('./browser/extension-commands').hasCommands(ext?.manifest);
-    const start = () => { extensionCommands = require('./browser/extension-commands').create({ ses, extensions: () => extensions }); };
+    const wanted = (ext) => !extensionCommands && ext?.manifest?.commands && typeof ext.manifest.commands === 'object' && Object.keys(ext.manifest.commands).length > 0;
+    // _execute_action's popup opens under the extension's toolbar button, or the puzzle button when it is not pinned (renderer/extensions-bar.js).
+    const anchor = (wc, id) => {
+      const host = tabByContents(wc)?.rec?.win?.webContents || ui();
+      if (!host || host.isDestroyed()) return null;
+      return host.executeJavaScript(`((id) => { const n = [...(document.getElementById('extension-actions')?.shadowRoot?.querySelectorAll('.action') || [])].find((x) => x.id === id); const p = document.getElementById('actions-overflow'); const el = n && !n.hidden && n.getBoundingClientRect().width > 0 ? n : p && !p.hidden ? p : null; if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height, alignment: document.getElementById('extension-actions')?.alignment }; })(${JSON.stringify(id)})`).catch(() => null);
+    };
+    const start = () => { extensionCommands = require('./browser/extension-commands').create({ extensions: () => extensions, anchor }); };
     ses.extensions.on('extension-loaded', (_e, ext) => { if (wanted(ext)) start(); });
     if (ses.extensions.getAllExtensions().some(wanted)) start();
   }
