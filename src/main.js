@@ -437,7 +437,7 @@ ipcMain.on('ui-preload:loaded', (event) => { uiContents.add(event.sender); event
 let accentCss = null;
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.on('dom-ready', () => accentCss?.apply(contents)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
+  contents.on('dom-ready', () => accentCss?.apply(contents, true)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
   // The UI window is registered when it's made, and preload.js registers any other view it runs in
   // (ui-preload:loaded). Failing both, a view showing the UI's own page is treated the same.
   const usesUiPreload = () => uiContents.has(contents) || isUiUrl(contents.getURL());
