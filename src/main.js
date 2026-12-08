@@ -11978,6 +11978,13 @@ app.on('before-quit', () => { try { filesRt?.store.flushSync(); } catch { /* not
     writeSettings({ ...readSettings(), newTabHiddenTiles: clean });
     return true;
   });
+  // [newtab esc] Esc on an empty new tab closes it, but only the tab in front and only when the window keeps another one (never the last tab).
+  ipcMain.handle('newtab-ai:esc-close', (event) => {
+    const tab = newTabTab(event);
+    if (!tab || tab.id !== activeId || tabs.filter((t) => !t.closing && !aiTabHidden(t)).length < 2) return false;
+    requestCloseTab(tab.id);
+    return true;
+  });
   ipcMain.handle('newtab-ai:pick', async (event) => {
     if (!newTabTab(event)) return null;
     let paths;
