@@ -39,13 +39,14 @@ const os = require('os');
     await T((_e, a) => global.__windows.tearOff(a.w, a.id, { x: 300, y: 300 }), { w: w1, id: torn });
     const w2 = await waitFor(async () => (await wins()).length === 2) ? (await wins()).find((w) => w.windowId !== w1).windowId : null;
     check('(set up) a second window exists', Boolean(w2));
+    check('(set up) the torn-off tab has arrived in it', await waitFor(async () => (await wins()).find((w) => w.windowId === w2)?.tabs.some((t) => t.id === torn), 10000), JSON.stringify((await wins()).map((w) => w.tabs.map((t) => t.id))));
     // in the second window: a new tab in front, so the torn-off tab is a background tab there
     const front2 = (await T((_e, a) => global.__windows.open(a.w, a.u), { w: w2, u: `${A}/front2` })).id;
     await waitFor(async () => (await wins()).find((w) => w.windowId === w2)?.activeId === front2);
     // the first window is the one in front (current)
-    await T((_e, w) => { const b = require('electron').BrowserWindow.getAllWindows().find((x) => x.id === w); b?.focus(); }, w1);
+    await T(({ BrowserWindow }, w) => { BrowserWindow.fromId(w)?.focus(); }, w1);
     const front1 = (await wins()).find((w) => w.windowId === w1).activeId;
-    check('(set up) the idle tab is in the window that is not in front', (await wins()).find((w) => w.windowId === w2).tabs.some((t) => t.id === torn) && front1 !== front2);
+    check('(set up) the idle tab is in the window that is not in front', (await wins()).find((w) => w.windowId === w2).tabs.some((t) => t.id === torn) && front1 !== front2, JSON.stringify({ torn, front1, front2, wins: (await wins()).map((w) => [w.windowId, w.activeId, w.current, w.tabs.map((t) => t.id)]) }));
     await T((_e, a) => global.__windows.inWindow(a.w, () => global.__tabSleep.age(a.id, 30 * 60e3)), { w: w2, id: torn });
     await T(() => global.__tabSleep.sweep());
     check('an idle background tab in another window unloads', await waitFor(async () => (await loaded(torn)) === false, 8000), JSON.stringify((await wins()).map((w) => w.tabs.map((t) => [t.id, t.contentsId != null]))));
