@@ -3,6 +3,7 @@
 // refused (a redirect off GitHub, plain http, an oversized or malformed feed, a bad sha512), and that the reader
 // never loads electron-updater.
 require('../helpers/_tmp-cleanup');
+const { EventEmitter } = require('events');
 const F = require('../../src/features/release-feed');
 const U = require('../../src/features/updates');
 
@@ -67,10 +68,10 @@ releaseDate: '2026-12-08T05:25:58.145Z'
     n('0.5.134', '0.5.133') && !n('0.5.133', '0.5.133') && !n('0.5.132', '0.5.133') && n('0.10.0', '0.9.9') && n('1.0.0', '1.0.0-beta.1') && !n('1.0.0-beta.1', '1.0.0') && n('1.0.0-beta.2', '1.0.0-beta.1') && n('v2.0.0', '1.9.9'), '');
 
   // ---- the check itself, with a scripted fetch
-  const res = (body, { url = 'https://release-assets.githubusercontent.com/x/latest.yml', status = 200 } = {}) => ({ ok: status >= 200 && status < 300, status, url, text: async () => body });
+  const res = (body, { status = 200 } = {}) => ({ status, text: body });
   const make = (script, { current = '0.5.132', platform = 'win32' } = {}) => {
     const urls = [];
-    const feed = F.createFeed({ getNet: async () => ({ fetch: async (u) => { urls.push(u); return script(u); } }), current: () => current, platform, isNewer: U.isNewer });
+    const feed = F.createFeed({ getNet: async () => ({ getText: async (u) => { urls.push(u); return script(u); } }), current: () => current, platform, isNewer: U.isNewer });
     const events = [];
     for (const e of ['update-available', 'update-not-available', 'error']) feed.on(e, (x) => events.push([e, x]));
     return { feed, events, urls };
@@ -94,13 +95,62 @@ releaseDate: '2026-12-08T05:25:58.145Z'
     try { await x.feed.checkForUpdates(); } catch (e) { err = e; }
     check(label, err && re.test(err.message) && x.events.length === 1 && x.events[0][0] === 'error', err && err.message);
   };
-  await fails('a redirect that ends off GitHub is refused', () => res(WIN, { url: 'https://evil.example.com/latest.yml' }), /unexpected address/);
-  await fails('a redirect that ends on plain http is refused', () => res(WIN, { url: 'http://github.com/latest.yml' }), /unexpected address/);
-  await fails('a lookalike host is refused', () => res(WIN, { url: 'https://github.com.evil.example/latest.yml' }), /unexpected address/);
   await fails('an HTTP error says so', () => res('', { status: 404 }), /HTTP 404/);
-  await fails('an oversized feed is refused', () => res(`version: 1.0.0\n${'#'.repeat(300 * 1024)}`), /too large/);
   await fails('a feed without a version is refused', () => res('files:\n  - url: a.zip\n'), /no valid version/);
   await fails('a network error passes through', () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); }, /ERR_INTERNET_DISCONNECTED/);
+
+  // linux publishes no latest-linux.yml: a 404 there is "nothing to offer", elsewhere an error
+  t = make(() => res('', { status: 404 }), { platform: 'linux' });
+  r = await t.feed.checkForUpdates();
+  check('linux: a 404 is update-not-available, not an error', t.events.length === 1 && t.events[0][0] === 'update-not-available' && r.updateInfo.files.length === 0, JSON.stringify(t.events));
+
+  // ---- getText (features/update-net.js): every hop checked, real byte cap, fails closed. A scripted electron.net.request.
+  const { getText } = require('../../src/features/update-net');
+  let seenOpts = null;
+  const fakeNet = (script) => ({ request: (o) => {
+    const req = new EventEmitter();
+    req.headers = {}; req.setHeader = (k, v) => { req.headers[k] = v; }; req.aborted = false;
+    req.abort = () => { req.aborted = true; req.emit('abort'); };
+    req.followRedirect = () => { req.hop = (req.hop || 0) + 1; setImmediate(() => script(req, req.hop)); };
+    req.end = () => setImmediate(() => script(req, 0));
+    req.opts = o; seenOpts = o;
+    return req;
+  } });
+  const respond = (req, body, { headers = {}, status = 200, chunk = 1000 } = {}) => {
+    const r = new EventEmitter(); r.statusCode = status; r.headers = headers;
+    req.emit('response', r);
+    const buf = Buffer.from(body);
+    for (let i = 0; i < buf.length && !req.aborted; i += chunk) r.emit('data', buf.subarray(i, i + chunk));
+    if (!req.aborted) r.emit('end');
+  };
+  const trusted = F.trustedHost;
+  const getErr = async (script, url = 'https://github.com/a/latest.yml', opts = {}) => { try { await getText(fakeNet(script), {}, url, { trusted, ...opts }); return null; } catch (e) { return e; } };
+  let gt = await getText(fakeNet((req, hop) => { if (hop === 0) req.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com/x'); else respond(req, 'version: 1.0.0'); }), { id: 'update-session' }, 'https://github.com/a/latest.yml', { trusted });
+  check('getText: a redirect to a trusted GitHub host is followed', gt.status === 200 && gt.text === 'version: 1.0.0', JSON.stringify(gt));
+  check('getText asks for manual redirects on the given session without cookies', seenOpts.redirect === 'manual' && seenOpts.useSessionCookies === false && 'session' in seenOpts, JSON.stringify(seenOpts));
+  let ge = await getErr((req, hop) => { if (hop === 0) req.emit('redirect', 302, 'GET', 'https://evil.example.com/x'); else respond(req, 'x'); });
+  check('getText: a redirect off GitHub is refused and the request aborted', ge && /unexpected address/.test(ge.message), ge && ge.message);
+  ge = await getErr((req, hop) => { if (hop === 0) req.emit('redirect', 302, 'GET', 'http://github.com/x'); else respond(req, 'x'); });
+  check('getText: a redirect to plain http is refused', ge && /unexpected address/.test(ge.message), ge && ge.message);
+  ge = await getErr((req, hop) => { if (hop === 0) req.emit('redirect', 302, 'GET', 'https://github.com.evil.example/x'); else respond(req, 'x'); });
+  check('getText: a lookalike host is refused', ge && /unexpected address/.test(ge.message), ge && ge.message);
+  ge = await getErr((req, hop) => { if (hop === 0) req.emit('redirect', 302, 'GET', 'https://github.com/ok'); else if (hop === 1) req.emit('redirect', 302, 'GET', 'https://evil.example.com/x'); else respond(req, 'x'); });
+  check('getText: every hop is checked, not just the first', ge && /unexpected address/.test(ge.message), ge && ge.message);
+  ge = await getErr((req, hop) => req.emit('redirect', 302, 'GET', 'https://github.com/loop'));
+  check('getText: a redirect loop ends', ge && /too many times/.test(ge.message), ge && ge.message);
+  ge = await getErr((req) => respond(req, 'x'), 'http://github.com/a');
+  check('getText: a plain-http or foreign start address is refused before any request', ge && /not a trusted/.test(ge.message), ge && ge.message);
+  ge = await getErr((req) => respond(req, 'x'), 'https://evil.example.com/a');
+  check('getText: a foreign start address is refused', ge && /not a trusted/.test(ge.message), ge && ge.message);
+  ge = await getErr((req) => respond(req, 'x', { headers: { 'content-length': '999999' } }));
+  check('getText: a Content-Length over the cap is refused up front', ge && /too large/.test(ge.message), ge && ge.message);
+  let aborted = false;
+  ge = await getErr((req) => { req.abort = () => { aborted = true; req.aborted = true; }; respond(req, 'y'.repeat(5000), { chunk: 100 }); }, 'https://github.com/a', { maxBytes: 1000 });
+  check('getText: a stream with no Content-Length is cut once it passes the cap', ge && /too large/.test(ge.message) && aborted, ge && ge.message);
+  ge = await getErr((req) => { req.emit('error', new Error('net::ERR_CONNECTION_RESET')); });
+  check('getText: a network error passes through', ge && /ERR_CONNECTION_RESET/.test(ge.message), ge && ge.message);
+  ge = await getErr(() => {}, 'https://github.com/a', { timeoutMs: 30 });
+  check('getText: a request that never answers times out', ge && /timed out/.test(ge.message), ge && ge.message);
 
   // ---- through the controller: the info reaches the zip download with its hash
   const os = require('os');
@@ -111,7 +161,7 @@ releaseDate: '2026-12-08T05:25:58.145Z'
     });
   u.testHooks.setKind('zip');
   u.testHooks.useStager({ canReplace: () => true, canWriteDir: () => true, swapPaths: () => ({ staging: '/x' }), stage: (a) => { seen.push(a); return new Promise(() => {}); }, launchSwap() {} });
-  u.testHooks.useUpdater(F.createFeed({ getNet: async () => ({ fetch: async () => res(WIN) }), current: () => app.getVersion(), platform: 'win32', isNewer: U.isNewer }));
+  u.testHooks.useUpdater(F.createFeed({ getNet: async () => ({ getText: async () => res(WIN) }), current: () => app.getVersion(), platform: 'win32', isNewer: U.isNewer }));
   const snap = await u.check();
   await new Promise((rs) => setImmediate(rs));
   check('the controller finds the update through the reader and hands the zip its sha512', snap.status !== 'error' && seen.length === 1 && seen[0].asset.name === 'Lumen-0.5.133-win-x64.zip' && seen[0].files.find((f) => f.url === seen[0].asset.name).sha512.startsWith('qTYIzFUsWYNg'), JSON.stringify(snap) + JSON.stringify(seen.map((s) => s.asset)));

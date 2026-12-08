@@ -72,6 +72,7 @@ function parseYml(text) {
   return out;
 }
 
+// semver +build metadata is not accepted on purpose: Lumen's tags never carry it.
 const VERSION = /^\d+(\.\d+){1,3}(-[0-9A-Za-z.]+)?$/;
 const SHA512 = /^[A-Za-z0-9+/]{86}==$/; // base64 of 64 bytes
 
@@ -91,13 +92,6 @@ function validate(feed) {
   return { version: feed.version, releaseDate: String(feed.releaseDate || ''), files };
 }
 
-// Reads the response body as text, at most MAX_YML_BYTES.
-async function readCapped(res) {
-  const text = await res.text();
-  if (text.length > MAX_YML_BYTES) throw new Error('The release feed is too large.');
-  return text;
-}
-
 // A stand-in for electron-updater's autoUpdater, as features/updates.js uses it: checkForUpdates() resolves
 // { updateInfo } and emits 'update-available' (with the release's info) or 'update-not-available' or
 // 'error'. deps: { getNet: async () => { fetch }, current: () => installed version, platform, isNewer }.
@@ -106,17 +100,14 @@ function createFeed(deps) {
   feed.checkForUpdates = async () => {
     try {
       const net = await deps.getNet();
-      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
-      let text;
-      try {
-        const res = await net.fetch(feedUrl(deps.platform || process.platform), { headers: { Accept: 'text/yaml, text/plain, */*' }, signal: ctl?.signal });
-        if (res.url && !trustedHost(res.url)) throw new Error('The release feed came from an unexpected address.');
-        if (!res.ok) throw new Error(`Cannot read the release feed (HTTP ${res.status}).`);
-        text = await readCapped(res);
-      } finally {
-        if (timer) clearTimeout(timer);
+      // Every redirect hop is checked inside getText (features/update-net.js), with a real byte cap.
+      const { status, text } = await net.getText(feedUrl(deps.platform || process.platform), { trusted: trustedHost, maxBytes: MAX_YML_BYTES, timeoutMs: TIMEOUT_MS, headers: { Accept: 'text/yaml, text/plain, */*' } });
+      if (status === 404 && (deps.platform || process.platform) === 'linux') { // no latest-linux.yml is published: nothing to offer, not an error
+        const none = { version: deps.current(), releaseDate: '', files: [] };
+        feed.emit('update-not-available', none);
+        return { updateInfo: none };
       }
+      if (status < 200 || status >= 300) throw new Error(`Cannot read the release feed (HTTP ${status}).`);
       const updateInfo = validate(parseYml(text));
       if (deps.isNewer(updateInfo.version, deps.current())) feed.emit('update-available', updateInfo);
       else feed.emit('update-not-available', updateInfo);
