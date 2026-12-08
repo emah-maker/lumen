@@ -50,7 +50,10 @@
     .w-dock-hint, .w-firstrun { margin: 0; padding: 6px 12px; border-radius: 12px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1.4; box-shadow: 0 0 0 1px var(--border), 0 6px 20px var(--shadow); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
     .w-dock-hint[hidden], .w-firstrun[hidden], body.w-picking .w-dock-hint, body.w-picking .w-firstrun { display: none; }
     .w-stackhint { color: var(--text); }
-    .w-firstrun { display: flex; align-items: center; gap: 8px; }
+    .w-firstrun { display: flex; align-items: center; gap: 8px; max-width: min(340px, calc(100vw - 32px)); box-sizing: border-box; transition: opacity 200ms ease-out; }
+    .w-firstrun.w-fading { opacity: 0; }
+    @media (prefers-reduced-motion: reduce) { .w-firstrun { transition: none; } }
+    body.calm .w-firstrun { transition: none; }
     .w-tb { appearance: none; position: static; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 6px 13px; border: 0; border-radius: 999px; background: var(--card); color: var(--text);
       font: 500 12.5px/18px system-ui, sans-serif; cursor: default; outline: none; box-shadow: 0 0 0 1px var(--border); transition: background-color 150ms ease-out; }
     .w-dock.editing .w-tb { background: var(--field); box-shadow: none; }
@@ -173,6 +176,25 @@
   firstX.setAttribute('aria-label', T('newtab.edit.dismiss'));
   firstX.addEventListener('click', () => { store.set('lumen.home.editHint', '1'); update(); });
   first.append(firstText, firstX);
+  // The tip is shown once: it fades after the first click, key or scroll outside it (or after 15 seconds) and is then remembered.
+  let firstTimer = 0;
+  let firstOff = null;
+  function dismissFirst() {
+    if (!firstOff) return;
+    firstOff();
+    first.classList.add('w-fading');
+    const done = () => { store.set('lumen.home.editHint', '1'); first.classList.remove('w-fading'); update(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.body.classList.contains('calm')) done(); else setTimeout(done, 200);
+  }
+  function watchFirst(on) {
+    if (on === Boolean(firstOff)) return;
+    if (!on) { firstOff(); return; }
+    const away = (e) => { if (!first.contains(e.target) && !dock.contains(e.target)) dismissFirst(); };
+    const types = ['pointerdown', 'keydown', 'wheel'];
+    for (const t of types) document.addEventListener(t, away, true);
+    firstTimer = setTimeout(dismissFirst, 15000);
+    firstOff = () => { clearTimeout(firstTimer); for (const t of types) document.removeEventListener(t, away, true); firstOff = null; };
+  }
   // First time in Edit layout: how to make a Smart Stack. Shown once; × (or leaving Edit layout) remembers it.
   const stackHint = el('div', 'w-firstrun w-stackhint');
   stackHint.hidden = true;
@@ -223,6 +245,7 @@
     hint.hidden = !editing || (stackDue && hintStack);
     first.hidden = editing || real > 0 || stacked || store.get('lumen.home.editHint') === '1';
     stackHint.hidden = !stackDue || !hintStack;
+    watchFirst(!first.hidden);
     if (!stackHint.hidden) stackHintShown = true;
     dock.hidden = stacked; // one column: no editing, and nothing to add to
     placeToast(); // the toolbar's height changed (its hint came or went)

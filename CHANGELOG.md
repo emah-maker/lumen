@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The new-tab page is calmer.** The "Make this page yours" tip no longer sits over the Privacy card and the Add widget and Edit layout buttons: it is narrower, fades after your first click, key or scroll (or 15 seconds) and is remembered, and a page that scrolls leaves room under its last section for those buttons. The pencil next to the greeting shows only when you hover or focus it, the "Ctrl+/ to switch" hint shows the first time you click the search box and after that only when you hover or focus Search | Ask AI, and section headings (Favorites, Privacy) are small uppercase labels. **Esc on an empty new tab closes it** when the window has another tab (nothing typed, focus on the page, not in the address bar). Test: `test/units/newtab-calm-units.js`.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)
