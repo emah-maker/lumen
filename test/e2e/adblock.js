@@ -1,11 +1,17 @@
 // Built-in ad blocker: blocks ads on real pages, and pages don't see it (bait elements, failed ad
-// requests, missing ad libraries, late scriptlets, globals).
+// requests, missing ad libraries, late scriptlets, globals), and sees through a first-party name that is a CNAME for a listed tracker
+// (features/cname-uncloak.js; the lookups are answered by LUMEN_TEST_CNAME, so no real DNS is involved), in a normal and a private window.
 require('../helpers/_app-reaper'); // first, before playwright: this run's Lumen is stopped when the run ends, however it ends
 const { _electron: electron } = require('playwright-core');
 const path = require('path');
 
 (async () => {
-  const app = await electron.launch({ args: [path.join(__dirname, '..', '..'), '--host-resolver-rules=MAP probe.lumen-test.org 127.0.0.1'], env: { ...process.env, CLAUDE_BROWSER_TEST: '1' } });
+  const app = await electron.launch({ args: [path.join(__dirname, '..', '..'), '--host-resolver-rules=MAP probe.lumen-test.org 127.0.0.1, MAP metrics.lumen-test.org 127.0.0.1, MAP static.lumen-test.org 127.0.0.1, MAP plain.lumen-test.org 127.0.0.1'],
+    env: {
+      ...process.env, CLAUDE_BROWSER_TEST: '1',
+      // metrics. is a CNAME for a listed tracker, static. for another name of the page's own site, plain. has no CNAME.
+      LUMEN_TEST_CNAME: JSON.stringify({ 'metrics.lumen-test.org': 'collect.cloaked-tracker.test', 'static.lumen-test.org': 'cdn.lumen-test.org' }),
+    } });
   const ui = await app.firstWindow();
   await ui.waitForSelector('.tab');
   let failures = 0;
@@ -84,6 +90,54 @@ const path = require('path');
   await go(`http://probe.lumen-test.org:${server.address().port}/csp`);
   const csp = await js(`Promise.all([['script', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'], ['img', 'https://ad.doubleclick.net/ddm/ad/pixel.gif']].map(([tag, src]) => new Promise((res) => { const e = document.createElement(tag); e.src = src; e.onload = () => res('load'); e.onerror = () => res('error'); document.body.appendChild(e); setTimeout(() => res('timeout'), 5000); })))`);
   check('stand-ins load on a page with a strict Content-Security-Policy', csp.every((r) => r === 'load'), JSON.stringify(csp));
+
+  // ---- CNAME uncloaking: a first-party subdomain that is a CNAME for a listed tracker is blocked, one that is not is left alone
+  const hits = [];
+  const cnameServer = http.createServer((req, res) => {
+    hits.push(String(req.headers.host).split(':')[0] + req.url.split('?')[0]);
+    if (req.url.startsWith('/page')) { res.setHeader('Content-Type', 'text/html'); return res.end('<!doctype html><body>cname probe</body>'); }
+    res.setHeader('Content-Type', 'image/gif');
+    res.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'));
+  }).listen(0);
+  const port = cnameServer.address().port;
+  await app.evaluate(() => global.__adblockEngine.updateFromDiff({ added: ['||cloaked-tracker.test^'] }));
+  const loadImages = (run, hosts, tag) => run(`Promise.all(${JSON.stringify(hosts)}.map((h) => new Promise((res) => { const i = new Image(); i.onload = () => res('load'); i.onerror = () => res('error'); i.src = 'http://' + h + ':${port}/${tag}.gif'; document.body.appendChild(i); setTimeout(() => res('timeout'), 5000); })))`);
+  const HOSTS = ['metrics.lumen-test.org', 'static.lumen-test.org', 'plain.lumen-test.org'];
+  const reached = (host, tag) => hits.includes(`${host}/${tag}.gif`);
+
+  // a normal tab
+  await go(`http://probe.lumen-test.org:${port}/page`);
+  const normalId = await app.evaluate(() => global.__agent.browser.activeTab().webContents.id);
+  const before = await blocked();
+  const normal = await loadImages(js, HOSTS, 'n');
+  check('cname: the first request to a first-party name that is a CNAME for a listed tracker is blocked', (await blocked()) === before + 1 && !reached('metrics.lumen-test.org', 'n'), `blocked ${before} -> ${await blocked()}, hits ${hits.join()}`);
+  check('cname: the blocked request still gets a stand-in (the image loads)', normal[0] === 'load', JSON.stringify(normal));
+  check('cname: a name that is a CNAME for the page’s own site, and one with no CNAME, are left alone', reached('static.lumen-test.org', 'n') && reached('plain.lumen-test.org', 'n') && normal[1] === 'load' && normal[2] === 'load', `hits ${hits.join()}`);
+  const again = await loadImages(js, HOSTS, 'n2');
+  check('cname: the answer is cached: the second request is blocked as well', (await blocked()) === before + 2 && !reached('metrics.lumen-test.org', 'n2') && reached('plain.lumen-test.org', 'n2') && again[0] === 'load', `blocked=${await blocked()}`);
+
+  // the setting turns it off (the blocker reads it on every request)
+  await app.evaluate(() => global.__patchSettings({ adblockCname: false }));
+  await loadImages(js, ['metrics.lumen-test.org'], 'off');
+  check('cname: with the setting off the request goes through', reached('metrics.lumen-test.org', 'off') && (await blocked()) === before + 2, `hits ${hits.join()}`);
+  await app.evaluate(() => global.__patchSettings({ adblockCname: true }));
+
+  // a private window
+  await app.evaluate(() => { global.__private.open(); });
+  let pwin = null;
+  for (let i = 0; i < 100 && !pwin?.tabs?.length; i++) { await ui.waitForTimeout(100); pwin = await app.evaluate(() => global.__private.list()[0] || null); }
+  const privateId = pwin?.tabs?.[0]?.contentsId;
+  const inPrivate = (code) => app.evaluate(({ webContents }, [id, c]) => webContents.fromId(id).executeJavaScript(c, true), [privateId, code]);
+  await app.evaluate(({ webContents }, [id, u]) => { webContents.fromId(id).loadURL(u).catch(() => {}); }, [privateId, `http://probe.lumen-test.org:${port}/page-private`]);
+  for (let i = 0; i < 100 && !hits.includes('probe.lumen-test.org/page-private'); i++) await ui.waitForTimeout(100);
+  await ui.waitForTimeout(500);
+  const privateBefore = await app.evaluate((_e, id) => global.__adblock.blocked(id), privateId);
+  const priv = await loadImages(inPrivate, HOSTS, 'p');
+  const privateAfter = await app.evaluate((_e, id) => global.__adblock.blocked(id), privateId);
+  check('cname: blocked in a private window too', privateAfter === privateBefore + 1 && !reached('metrics.lumen-test.org', 'p') && priv[0] === 'load', `blocked ${privateBefore} -> ${privateAfter}, hits ${hits.join()}`);
+  check('cname: ...and the other names load there', reached('static.lumen-test.org', 'p') && reached('plain.lumen-test.org', 'p'), `hits ${hits.join()}`);
+  void normalId;
+  cnameServer.close();
   server.close();
 
 

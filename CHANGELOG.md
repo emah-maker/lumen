@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Lumen’s ad blocker now sees trackers that hide behind a site’s own name.** A tracker can be served from a subdomain of the page you are on (`metrics.example.com`) that is really a CNAME for the tracker’s host, which lists never saw. Lumen now looks up where such a name points and blocks the request when the real host is on the lists, as uBlock Origin does on Firefox. Only names under the page’s own site are looked up, a slow or failed lookup lets the request through after about a second, and answers are kept for hours (a private window’s are not saved to disk). With **Use secure DNS** set to a provider the lookup is a DNS-over-HTTPS query to that provider and never uses your system’s DNS. New setting Settings → Privacy and security → Ad blocker → **Block trackers hiding behind a site’s own name** (`adblockCname`, on). It applies to Lumen’s built-in blocker; in uBlock Origin mode uBlock keeps its own behavior. Tests: `test/units/cname-uncloak-units.js`, `test/e2e/adblock.js`.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

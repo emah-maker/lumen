@@ -60,6 +60,23 @@ const FILTER_DOCUMENTS = { urls: REQUEST_URLS, types: ['mainFrame', 'subFrame'] 
 // Web apps that rebuild thousands of nodes while scrolling and have no DOM-driven (generic class/id) ad rules worth the cost.
 const CHURNY_APPS = /^https:\/\/open\.spotify\.com(?:[/?#]|$)/i;
 
+// [cname] Does this request go to a name under the page's own site, other than the page's host? Only such a name can be a first-party
+// alias of a tracker (another site's host is matched as it is, and an apex name can't be a CNAME). Plain string work, no lookup: the
+// page's host and site are worked out once per page URL. { host, start, end } (where the host sits in the address), or null.
+const REQUEST_HOST = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@:[\]]+)(?=[:/?#]|$)/;
+const pageSite = pageMemo((page) => {
+  try { const host = new URL(page).hostname; const site = parseSite(host).domain; return site ? { host, tail: `.${site}` } : null; } catch { return null; }
+}, 32);
+function cnameCandidate(url, page) {
+  if (!page) return null;
+  const p = pageSite(page);
+  if (!p) return null;
+  const m = REQUEST_HOST.exec(url);
+  if (!m || m[1] === p.host || !m[1].endsWith(p.tail)) return null;
+  const start = m[0].length - m[1].length;
+  return { host: m[1], start, end: m[0].length };
+}
+
 const hostOf = (url) => {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 };
@@ -109,6 +126,13 @@ function createAdblock(deps) {
     if (decidedFor !== state) { decidedFor = state; pageDecisions.clear(); }
     return pageDecisions(page);
   }
+
+  // [cname] Looked up when a request goes to a first-party subdomain (features/cname-uncloak.js): not loaded until then.
+  let cnameLookup = null;
+  const cnameResolver = () => cnameLookup || (cnameLookup = require('./cname-uncloak').createForApp({
+    file: path.join(deps.app.getPath('userData'), 'adblock-cname.json'),
+    readSettings: deps.peekSettings || deps.readSettings,
+  }));
 
   // Stand-in bodies by key: a few dozen at most (one per resource used).
   const stubs = new Map();
@@ -262,16 +286,43 @@ function createAdblock(deps) {
       if (details.resourceType === 'subFrame' && details.method === 'POST') return callback({});
       const request = fromElectronDetails(details);
       if (request.type === 'other') request.guessTypeOfRequest();
-      const { redirect, match } = engine.match(request);
-      if (!redirect && !match) return callback({});
-      // Whatever a captcha or sign-in frame itself loads (its worker, its proof script, its POSTs) goes through too.
-      if (fromProviderFrame(details, page)) return callback({});
+      const hit = engine.match(request);
+      if (!hit.redirect && !hit.match) {
+        // [cname] A name under the page's own site may be a CNAME for a tracker: not asked for the usual request (another site's host,
+        // the page's own host), and answered at once for a host already looked up.
+        const alias = prefs.adblockCname === false ? null : cnameCandidate(details.url, page);
+        if (!alias) return callback({});
+        const known = cnameResolver().peek(alias.host);
+        if (known === null) return callback({});
+        if (known !== undefined) return callback(uncloakedVerdict(details, page, alias, known));
+        const persist = details.webContents?.session === deps.session.defaultSession; // (a private window's lookups are not kept on disk)
+        return cnameResolver().lookup(alias.host, { persist }).then(
+          (canonical) => { try { callback(uncloakedVerdict(details, page, alias, canonical)); } catch { callback({}); } },
+          () => callback({}),
+        );
+      }
+      callback(verdict(details, page, hit));
+    };
+    // What a request that matched is answered with: through (a captcha or sign-in frame's own loads: its worker, its proof script, its POSTs),
+    // or blocked and counted: the list's stand-in, or a cancel.
+    const verdict = (details, page, { redirect, match }) => {
+      if (!redirect && !match) return {};
+      if (fromProviderFrame(details, page)) return {};
       const id = details.webContents?.id;
       if (id !== undefined) blockedCount.set(id, (blockedCount.get(id) || 0) + 1);
-      if (redirect) return callback({ redirectURL: stubUrl(redirect) });
+      if (redirect) return { redirectURL: stubUrl(redirect) };
       const library = details.resourceType === 'script' && LIBRARIES.find(([re]) => re.test(details.url));
       const name = library ? library[1] : STAND_IN[details.resourceType];
-      callback(name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true });
+      return name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true };
+    };
+    // [cname] The lists asked about the real host behind a first-party name (uBlock Origin's rule: the address with the canonical name in
+    // place of the host; a CNAME to the page's own site is left alone). Exceptions in the lists apply as for any request.
+    const uncloakedVerdict = (details, page, alias, canonical) => {
+      if (!canonical || sameSite(page, `https://${canonical}/`)) return {};
+      const swapped = `${details.url.slice(0, alias.start)}${canonical}${details.url.slice(alias.end)}`;
+      const request = fromElectronDetails({ id: details.id, url: swapped, resourceType: details.resourceType, referrer: details.referrer, webContentsId: details.webContentsId });
+      if (request.type === 'other') request.guessTypeOfRequest();
+      return verdict(details, page, engine.match(request));
     };
     // Scriptlets for a frame, asked for synchronously by adblock-preload.js at document start.
     const { parse } = require('tldts-experimental');
@@ -451,4 +502,4 @@ const fromProviderFrame = (details, page) => {
   try { const frameUrl = details.frame?.url; return Boolean(frameUrl) && (PROVIDER_URL.test(frameUrl) || (SIGN_IN_HOST.test(frameUrl) && sameSite(page, frameUrl))); } catch { return false; }
 };
 
-module.exports = { createAdblock, CHURNY_APPS, hostOf, pageMemo, challengeFor, isProviderUrl, spotifyOwn };
+module.exports = { createAdblock, cnameCandidate, CHURNY_APPS, hostOf, pageMemo, challengeFor, isProviderUrl, spotifyOwn };

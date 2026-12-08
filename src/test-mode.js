@@ -36,6 +36,17 @@ function standInWebStore() {
   };
 }
 
+// A test run (never a packaged Lumen) can answer the ad blocker's CNAME lookups itself: LUMEN_TEST_CNAME='{"metrics.example.test":"collect.tracker.test"}'
+// maps a host to its canonical name, and any other host has no CNAME. null without the variable, and in a packaged Lumen.
+function standInCname() {
+  const raw = process.env.LUMEN_TEST_CNAME;
+  if (!raw || !isTest()) return null;
+  try {
+    const map = JSON.parse(raw);
+    return map && typeof map === 'object' && !Array.isArray(map) ? Object.fromEntries(Object.entries(map).filter(([k, v]) => typeof v === 'string' && k)) : null;
+  } catch { return null; }
+}
+
 // LUMEN_TEST_BACKGROUND (tests only): nothing in a test run may take the foreground from the app the person is using. Each window
 // already opens off-screen without focus, but other paths still asked for it: focusApp (a routine opened, a connector sign-in ending)
 // called app.focus({ steal: true }), which on Windows forces the window in front and pulls the keyboard and mouse away. Rather than
@@ -54,4 +65,4 @@ function handsOff({ app, BrowserWindow }) {
   return true;
 }
 
-module.exports = { isTest, isPackaged, PRELOAD_FLAG, standInWebStore, handsOff };
+module.exports = { isTest, isPackaged, PRELOAD_FLAG, standInWebStore, standInCname, handsOff };
