@@ -194,8 +194,10 @@ async function startChild({ spawn: spawnFn, file, args, options, again = null, o
 }
 
 // A throw out of a handler that runs inside a child's stdout 'data' event: recorded in main-errors.log (the file main.js logMainError writes; lazy, best effort).
+let handlerLog = null; // one log object for the process (it keeps its own file state)
+const HANDLER_BROKE = 'lumen-handler-broke'; // put in a run's stderr text when this killed its child: the engines' describeFailure says it in words
 function reportHandlerError(kind, err) {
-  try { require('../features/error-log').create({ dir: () => require('path').join(require('electron').app.getPath('userData'), 'diagnostics') }).log(kind, err); } catch { /* not in the app, or the log failed */ }
+  try { handlerLog ||= require('../features/error-log').create({ dir: () => require('path').join(require('electron').app.getPath('userData'), 'diagnostics') }); handlerLog.log(kind, err); } catch { /* not in the app, or the log failed */ }
 }
 
 // What a spawn failure's text says. null: not a failed start. { blocked }: Windows / the security software really refused (a virus or Smart App
@@ -350,4 +352,4 @@ function chatHomes(dirName) {
   return { chatsDirFor, chatKey, chatHomeFor, removeChatHome, pruneChatHomes };
 }
 
-module.exports = { reportHandlerError, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+module.exports = { reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };

@@ -181,7 +181,7 @@ async function main() {
     stream.write('{"a":1}\n{"b":2}\n');
     await sleep(20);
     process.removeListener('uncaughtException', onUncaught);
-    check('Antigravity reader: a handler that throws is contained and the next line is still read', !uncaught && seen === 2, String(uncaught));
+    check('Antigravity reader: a handler that throws is contained (no uncaught exception) and the stream is then ignored', !uncaught && seen === 1, String(uncaught));
   }
 
   // ---- 8) Stop during the "updating, waiting a moment" retries: stopped, not "didn't start"
@@ -218,10 +218,11 @@ async function main() {
     const spawn = () => {
       const child = new EventEmitter();
       child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.exitCode = null; child.pid = 4343;
-      child.stdin = new Writable({ write(_c, _e, cb) { setImmediate(() => { child.stdout.write(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi' } } }) + String.fromCharCode(10)); }); cb(); } });
+      child.stdin = new Writable({ write(_c, _e, cb) { setImmediate(() => { const line = JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi' } } }) + String.fromCharCode(10); child.stdout.write(line.repeat(5)); }); cb(); } });
       return child;
     };
-    const eng = new cc.ClaudeCodeEngine({ userData: tmp, mcpCommand: () => ({ command: 'b', args: [], env: {} }), ensureServer: () => {}, gate: async () => gate, spawn, kill: (c) => { c.exitCode = 1; setImmediate(() => c.emit('close', 1)); }, retryDelayMs: 10, startWait: noWait, watchdogMs: 60000 });
+    let kills = 0;
+    const eng = new cc.ClaudeCodeEngine({ userData: tmp, mcpCommand: () => ({ command: 'b', args: [], env: {} }), ensureServer: () => {}, gate: async () => gate, spawn, kill: (c) => { kills++; c.exitCode = 1; setImmediate(() => c.emit('close', 1)); }, retryDelayMs: 10, startWait: noWait, watchdogMs: 60000 });
     eng.bin = exe;
     const prev = process.env.LUMEN_CLAUDE_BIN;
     process.env.LUMEN_CLAUDE_BIN = exe;
@@ -230,7 +231,20 @@ async function main() {
     const out = await Promise.race([eng.run({ prompt: 'x', sessionId: '00000000-0000-4000-8000-000000000003', resume: false, systemPrompt: 'SYS', signal: new AbortController().signal, emit: (e) => { if (e.type === 'text') throw new Error('emit blew up'); events.push(e); } }), sleep(5000).then(() => ({ hung: true }))]);
     if (prev === undefined) delete process.env.LUMEN_CLAUDE_BIN; else process.env.LUMEN_CLAUDE_BIN = prev;
     eng.dispose();
+    check('Claude Code reader: five throwing lines end the child once, and the message is plain', kills === 1 && /Lumen lost track of this reply/.test(events.find((e) => e.type === 'error')?.text || ''), JSON.stringify({ kills, events }).slice(0, 300));
     check('Claude Code reader: a handler that throws ends the run as a failure within seconds', !out.hung && out.failed === true && Date.now() - t0 < 4000, JSON.stringify({ out, ms: Date.now() - t0 }).slice(0, 300));
+  }
+
+  {
+    const stream = new PassThrough();
+    let reports = 0;
+    let seen = 0;
+    ag.readLines(stream, () => { seen++; throw new Error('x'); }, null, () => { reports++; });
+    stream.write(('{"a":1}' + String.fromCharCode(10)).repeat(5));
+    await sleep(20);
+    stream.write('{"a":1}' + String.fromCharCode(10));
+    await sleep(20);
+    check('Antigravity reader: many throwing lines give one report and the rest are ignored', reports === 1 && seen === 1, JSON.stringify({ reports, seen }));
   }
 
   console.log(failures ? `${failures} FAILED` : 'ALL PASS');

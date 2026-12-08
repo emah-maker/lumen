@@ -89,7 +89,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError, HANDLER_BROKE } = require('./cli-utils');
 const { agyAllowed, helperRows } = require('./agy-tools'); // the allowlist the hook gate (mcp-http.js agyDecision) shares
 const { gateScript } = require('./grok-build'); // the curl script that posts a hook's stdin to Lumen and prints the answer
 const { isLimitText } = require('../features/grok-limit');
@@ -129,6 +129,7 @@ async function findAgy() {
 // What the user should do about a failure. `text` is the best failure string run() found (result.error, else stderr).
 function describeFailure(text, code, { fullAccess = false } = {}) {
   const t = String(text || '').trim();
+  if (t.includes(HANDLER_BROKE)) return { text: 'Lumen lost track of this reply. Press Retry.', summary: 'Lost track of the reply' };
   if (fullAccess) { const rejected = fullAccessRejected(t, { name: 'Antigravity', setting: 'Give Antigravity full access to this computer' }); if (rejected) return rejected; } const started = describeStart(t, { name: 'Antigravity', exe: 'agy.exe' }); if (started) return started; // [start retry]
   if (/not (logged|signed) in|please (log|sign) ?in|sign[- ]?in required|unauthenticated|not authenticated|authentication (failed|required)|no (active )?session|login required|keyring/i.test(t)) {
     return { text: `Antigravity is not signed in. ${SIGN_IN_HINT} Lumen never sees your Google login.` };
@@ -646,7 +647,7 @@ class AntigravityEngine {
 
     const reader = turnReader({ emit, sessionId, watch: this.watch && !fullAccess, home, reads, rows, stop: () => this.kill(child) }); // [full access] agy's own tools are expected
     let stderr = '';
-    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm(), (err) => { reportHandlerError('antigravity-handler', err); this.kill(child); }); // (a handler that throws ends the process: the normal exit path reports the failure)
+    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm(), (err) => { stderr += ` ${HANDLER_BROKE}`; reportHandlerError('antigravity-handler', err); this.kill(child); }); // (a handler that throws ends the process: the normal exit path reports the failure)
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
 
@@ -705,9 +706,11 @@ class AntigravityEngine {
 // onError(err): a throw out of onMsg (it must not become an uncaught exception in the main process); the caller ends the process.
 function readLines(stream, onMsg, onData = null, onError = reportHandlerError.bind(null, 'antigravity-handler')) {
   let buffer = '';
+  let broke = false; // a handler threw: reported once (the caller ends the process), the rest of this stream is ignored
   stream.setEncoding('utf8');
   stream.on('data', (chunk) => {
     onData?.();
+    if (broke) return;
     buffer += chunk;
     let i;
     while ((i = buffer.indexOf('\n')) >= 0) {
@@ -717,7 +720,7 @@ function readLines(stream, onMsg, onData = null, onError = reportHandlerError.bi
       if (process.env.LUMEN_AGY_DEBUG) fs.appendFileSync(process.env.LUMEN_AGY_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { continue; } // not an event
-      try { onMsg(msg); } catch (err) { try { onError(err); } catch { /* optional */ } }
+      try { onMsg(msg); } catch (err) { broke = true; try { onError(err); } catch { /* optional */ } break; }
     }
   });
 }

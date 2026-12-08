@@ -13,7 +13,7 @@
 // system prompt (Lumen's is appended), the home folder as its working directory, and no permission
 // prompts (bypassPermissions). Lumen's browser tools still go through the MCP server and its approval card.
 
-const { spawn, execFile, startChild, startFailure, describeStart, reportHandlerError } = require('./cli-utils');
+const { spawn, execFile, startChild, startFailure, describeStart, reportHandlerError, HANDLER_BROKE } = require('./cli-utils');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -93,6 +93,7 @@ function describeFailure(text, code) {
   if (/EADDRINUSE|address already in use/i.test(t)) {
     return { text: 'A network port Claude Code needs is already in use by another program. Close other Claude Code sessions or restart Lumen, then press Retry.', summary: 'Claude Code could not connect (port in use)' };
   }
+  if (t.includes(HANDLER_BROKE)) return { text: 'Lumen lost track of this reply. Press Retry.', summary: 'Lost track of the reply' };
   // [start retry] A failed start is the CLI updating or briefly locked (startChild already tried again); security software only when it really said so.
   const started = describeStart(t, { name: 'Claude Code', exe: 'claude.exe' });
   if (started) return started;
@@ -513,6 +514,7 @@ class ClaudeCodeEngine {
     const { child } = proc;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', lineReader((line) => {
+      if (proc.handlerBroke) return; // a handler threw on an earlier line: reported and ended once, the rest of this child's output is ignored
       if (process.env.LUMEN_CC_DEBUG) fs.appendFileSync(process.env.LUMEN_CC_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { proc.raw = `${proc.raw}${line}\n`.slice(-2000); return; } // (a sign-in or update prompt the CLI prints as plain text: kept for the stall message)
@@ -520,6 +522,8 @@ class ClaudeCodeEngine {
         if (this.helperLine(proc, msg)) return; // a background helper's own line: shown on its card, never part of a turn
         if (proc.turn) proc.turn.handle(msg); else proc.watch?.handle(msg); // between messages there is no turn: only a process kept for its helpers listens
       } catch (err) { // a handler that throws is not an uncaught exception in the main process, but the turn can no longer be followed: logged, and the process ended so the normal exit path reports the failure (not left for the watchdog, which is paused while a tool call runs)
+        proc.handlerBroke = true;
+        proc.stderr += ` ${HANDLER_BROKE}`;
         reportHandlerError('claude-code-handler', err);
         try { this.kill(child); } catch { /* gone */ }
       }
