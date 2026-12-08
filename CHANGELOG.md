@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Extensions' keyboard shortcuts now work.** Chrome extensions that ask for a key (Bitwarden's autofill, Dark Reader's toggle, a popup key such as `_execute_action`) run it from a page or from Lumen's own window, and `chrome.commands.getAll` reports the real key. Nothing about this loads until an extension with commands is installed. A key Lumen already uses (Ctrl+T, Ctrl+Shift+L and the rest) stays Lumen's, never the extension's. Also updates the extensions library (`electron-chrome-extensions` 4.9.0 to 4.10.0, a relative-URL fix in `chrome.windows.create`) and drops the license option it no longer reads (replaces Dependabot #1188).
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)
