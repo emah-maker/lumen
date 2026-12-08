@@ -121,6 +121,54 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   check('watchdog: a wall clock that jumped is not a hang either', lines.length === 0, JSON.stringify(lines));
 }
 
+// ---- quiet: the beat and the worker's look stop together, restart on wake, and the time stopped is never a hang
+{
+  check('beat: 250 ms, with a hang still a full second (four beats)', hr.BEAT_MS === 250 && hr.HANG_MS === 1000 && hr.BEAT_MS * 4 <= hr.HANG_MS, `${hr.BEAT_MS} ${hr.HANG_MS}`);
+  const timers = new Set(); let beats = 0; const posts = [];
+  const setT = (fn) => { const t = { fn }; timers.add(t); return t; };
+  const clearT = (t) => { timers.delete(t); };
+  const pulse = hr.createPulse({ beat: () => { beats++; }, post: (m) => posts.push(m), setTimer: setT, clearTimer: clearT });
+  pulse.start(); pulse.start();
+  check('pulse: start beats once and holds one timer, however often it is called', beats === 1 && timers.size === 1 && pulse.state().running, `${beats} ${timers.size}`);
+  pulse.pause(); pulse.pause();
+  check('pulse: pause stops the timer and tells the worker once', timers.size === 0 && !pulse.state().running && posts.length === 1 && posts[0].pause === true, JSON.stringify(posts));
+  pulse.resume(); pulse.resume();
+  check('pulse: resume beats first, tells the worker, restarts the timer, once', beats === 2 && timers.size === 1 && posts.length === 2 && posts[1].pause === false, `${beats} ${timers.size} ${JSON.stringify(posts)}`);
+  const idle = hr.createPulse({ beat: () => { beats++; }, post: (m) => posts.push(m), setTimer: setT, clearTimer: clearT });
+  idle.resume();
+  check('pulse: a resume that follows no pause does nothing', timers.size === 1 && posts.length === 2, `${timers.size} ${posts.length}`);
+  pulse.stop(); check('pulse: stop clears the timer', timers.size === 0, timers.size);
+}
+{ // the worker's poll: stopped while paused, and a long quiet stretch (even with a beat that stopped) writes no hang after resume
+  const rec = hr.create({ now: clock() }); const lines = [];
+  const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e) });
+  let mono = 0; let wall = 5e11; const timers = new Set();
+  const poll = hr.createPoll({ dog, mono: () => mono, wall: () => wall, setTimer: (fn) => { const t = { fn }; timers.add(t); return t; }, clearTimer: (t) => timers.delete(t) });
+  const run = (ms) => { for (let t = 0; t < ms; t += 200) { mono += 200; wall += 200; for (const x of [...timers]) x.fn(); } };
+  poll.start(); poll.start();
+  check('poll: one timer however often it starts', timers.size === 1 && poll.running(), timers.size);
+  for (let i = 0; i < 10; i++) { rec.beat(); run(200); }
+  poll.pause();
+  check('poll: pause stops the timer', timers.size === 0 && !poll.running(), timers.size);
+  mono += 600e3; wall += 600e3; // ten minutes with nothing beating and nothing looking
+  poll.resume(); run(200); // (no beat yet: main wakes a moment later)
+  run(600);
+  check('no false hang after resume: the stopped stretch is not a freeze', lines.length === 0 && dog.state().ep === null, JSON.stringify(lines));
+  rec.beat(); run(400);
+  run(1600); // a real freeze after the resume is still seen (a final line comes when main answers)
+  rec.beat(); run(200);
+  check('watchdog: a real freeze after a resume is still recorded', lines.length === 1 && !lines[0].provisional && lines[0].durationMs >= 1600, JSON.stringify(lines));
+}
+{ // reset forgets a freeze that was under way, so a recorder paused and resumed starts clean
+  const rec = hr.create({ now: clock() }); const lines = [];
+  const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e) });
+  dog.tick(0, 1e12); for (let t = 200; t <= 1600; t += 200) dog.tick(t, 1e12 + t);
+  const had = dog.state().ep !== null;
+  dog.reset();
+  rec.beat(); dog.tick(1800, 1e12 + 1800); dog.tick(2000, 1e12 + 2000); rec.beat(); dog.tick(2200, 1e12 + 2200);
+  check('watchdog: reset drops a freeze under way and its next look is a new baseline', had && dog.state().ep === null && lines.length === 0, JSON.stringify(lines));
+}
+
 // ---- the file: the last 200 lines, a final line replaces its provisional one
 {
   let text = '';

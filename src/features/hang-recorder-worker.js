@@ -1,6 +1,6 @@
-// [hang recorder] The watchdog thread (features/hang-recorder.js): looks at main's heartbeat five times a second and, when it stops,
+// [hang recorder] The watchdog thread (features/hang-recorder.js): looks at main's heartbeat five times a second (not while main says it is quiet) and, when it stops,
 // writes what the breadcrumbs say to <userData>/diagnostics/hangs.jsonl with fs, from here, so it works while main is stuck.
-const { workerData } = require('worker_threads');
+const { workerData, parentPort } = require('worker_threads');
 const fs = require('fs');
 const path = require('path');
 const hr = require('./hang-recorder');
@@ -15,4 +15,6 @@ const write = (entry) => {
   } catch { /* a full disk or a locked file loses a line, nothing else */ }
 };
 const dog = hr.createWatchdog({ sab, sink: write, version: workerData.version });
-setInterval(() => dog.tick(performance.now(), Date.now()), hr.POLL_MS);
+const poll = hr.createPoll({ dog, mono: () => performance.now(), wall: Date.now });
+poll.start();
+parentPort.on('message', (m) => { if (m && m.pause === true) poll.pause(); else if (m && m.pause === false) poll.resume(); }); // (main: quiet, and awake again)

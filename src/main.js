@@ -3051,6 +3051,7 @@ let spareForced = false; // tests: make one regardless of start-up state
 const scheduler = require('./features/scheduler').createScheduler({
   idleState: (s) => require('electron').powerMonitor.getSystemIdleState(s),
   readMemory: () => memoryInfo(),
+  onPause: (paused) => { if (paused) hang.pause(); else hang.resume(); }, // (the hang recorder's beat and watchdog stop while nothing can be seen, and start again on wake)
 });
 if (TEST) { scheduler.setQuietOverride(false); global.__scheduler = scheduler; } // (test windows are hidden by design: they keep the normal cadence unless a test forces quiet)
 const spareMemory = () => scheduler.lastMemory() || (() => { // the last shared sample, else the cheap facts (system free memory)
@@ -15545,6 +15546,7 @@ app.whenReady().then(async () => {
   startup.add('folder sync', () => { if (readSettings().syncFolder?.on) syncService().start(); }, { priority: 6 }); // [sync] off by default: nothing is loaded unless the person turned it on
   startup.add('update check', () => updates.start(), { priority: 4 }); // first check after a short delay (longer in Performance mode), then every few hours
   startup.add('secret migration', () => { setTimeout(() => runSecretMigration(), SECRET_MIGRATION_DELAY_MS).unref?.(); }, { priority: 7 }); // [secret migration] secrets saved before Electron 45, saved again in the new format (in the background, well after the first page: its module is not a start-up one)
+  startup.add('compile cache trim', () => { require('./features/performance').trimCompileCache(require('path').join(require('os').tmpdir(), 'lumen-compile-cache')).catch(() => {}); }, { priority: 8 }); // weekly: another Node version's folders and files untouched for 30 days (the cache is enabled at the top of this file)
   startup.add('GPU check', () => { setTimeout(() => perfMode.checkGpu(), 5000).unref?.(); }, { priority: 2 }); // the GPU process has reported by then
   firstTabLoaded.then(() => startup.release());
 });
