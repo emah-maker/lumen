@@ -348,7 +348,7 @@ const UI_ONLY_IPC = new Set([
   'bookmarks-bar:get', 'bookmarks-bar:folder-menu', 'bookmarks-bar:overflow-menu', 'bookmarks-bar:context-menu', 'bookmarks-bar:save', 'bookmarks-bar:move', 'bookmarks-bar:drop', 'bookmarks-bar:open', 'bookmarks-bar:toggle', 'bookmarks-bar:rect', // [bookmarks bar] features/bookmark-bar-main.js
   'bookmark:toggle', 'zoom:reset', 'downloads:menu', 'downloads:warm', 'page:reader', 'files:open',
   'nav:go', 'nav:go-com', 'nav:back', 'nav:forward', 'nav:history-menu', 'nav:reload', 'find:start', 'find:stop', 'address:menu',
-  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched',
+  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched', 'page:take-keyboard',
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
@@ -1585,6 +1585,17 @@ async function pickScreenToShare(request, callback, owner = null) {
 // ---------- Chrome extensions (installed from the Chrome Web Store) ----------
 
 let extensions = null;
+let extensionCommands = null; // browser/extension-commands.js, once an extension with commands is loaded
+// A key Lumen did not use itself (handleShortcut left the event alone), for an extension's chrome.commands shortcut: true when one took it.
+// Only the extensions of the tab's own session hear it (an account tab's are its own copy), and none for a research tab or a page that is not a tab.
+const extensionCommandKey = (event, wc, input) => {
+  if (!extensionCommands || event.defaultPrevented || input.type !== 'keyDown') return false;
+  const tab = tabByContents(wc);
+  if (!tab || tab.isolated) return false;
+  if (!extensionCommands.handleKey(extOf(wc), wc, input)) return false;
+  event.preventDefault();
+  return true;
+};
 // A tab whose page was destroyed (e.g. it called window.close()) has no webContents any more.
 const mediaPages = new WeakSet(); // pages given the camera, microphone or screen since their last navigation
 const alive = (tab) => Boolean(tab?.view?.webContents) && !tab.view.webContents.isDestroyed();
@@ -1935,7 +1946,6 @@ async function setupExtensions() {
   // requests' tab ids (uBlock Origin; see the file).
   process.nextTick(() => ses.registerPreloadScript({ id: 'lumen-mv2', type: 'frame', filePath: path.join(__dirname, 'preload', 'extensions-mv2-preload.js') }));
   extensions = new ElectronChromeExtensions({
-    license: 'GPL-3.0',
     session: ses,
     createTab: async (details) => {
       const tab = openTab(details.url || undefined, { background: details.active === false });
@@ -1955,6 +1965,20 @@ async function setupExtensions() {
     const call = (op) => (...args) => (css ||= require('./browser/extension-css').handlers((id) => extensions.ctx.store.getTabById(id)))[op](...args);
     extensions.ctx.router.handle('tabs.insertCSS', call('insertCSS'));
     extensions.ctx.router.handle('tabs.removeCSS', call('removeCSS'));
+  }
+  // chrome.commands keys (browser/extension-commands.js): the module loads with the first extension that has commands, and
+  // extensionCommandKey() below hears keys only after that. (The check is inline: the module itself is not loaded for an extension without commands.)
+  {
+    const wanted = (ext) => !extensionCommands && ext?.manifest?.commands && typeof ext.manifest.commands === 'object' && Object.keys(ext.manifest.commands).length > 0;
+    // _execute_action's popup opens under the extension's toolbar button, or the puzzle button when it is not pinned (renderer/extensions-bar.js).
+    const anchor = (wc, id) => {
+      const host = tabByContents(wc)?.rec?.win?.webContents || ui();
+      if (!host || host.isDestroyed()) return null;
+      return host.executeJavaScript(`((id) => { const n = [...(document.getElementById('extension-actions')?.shadowRoot?.querySelectorAll('.action') || [])].find((x) => x.id === id); const p = document.getElementById('actions-overflow'); const el = n && !n.hidden && n.getBoundingClientRect().width > 0 ? n : p && !p.hidden ? p : null; if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height, alignment: document.getElementById('extension-actions')?.alignment }; })(${JSON.stringify(id)})`).catch(() => null);
+    };
+    const start = () => { extensionCommands = require('./browser/extension-commands').create({ extensions: () => extensions, anchor }); };
+    ses.extensions.on('extension-loaded', (_e, ext) => { if (wanted(ext)) start(); });
+    if (ses.extensions.getAllExtensions().some(wanted)) start();
   }
   extensions.on('browser-action-popup-created', (popup) => {
     const place = popup.updatePosition.bind(popup);
@@ -3579,6 +3603,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     // the page claims the key only while the dashboard shows (features/chat-page.js claimsPaletteKey). Elsewhere, and from the address bar, it stays the command bar.
     if (input.type === 'keyDown' && !input.shift && !input.alt && shortcutMod(input) && shortcutKey(input) === 'k' && chatPageRt?.claimsPaletteKey?.(wc)) { wc.executeJavaScript("document.dispatchEvent(new CustomEvent('cp:shortcut', { detail: 'palette' }))").catch(() => {}); event.preventDefault(); return; }
     handleShortcut(event, input);
+    extensionCommandKey(event, wc, input);
   });
   wc.on('focus', () => { if (tab.showGuardUntil > Date.now() && handsOff.mayFocus(tab.rec)) ui()?.focus(); }); // see layout()
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
@@ -4359,6 +4384,18 @@ ipcMain.on('address:touched', (event) => {
   if (wc && isNewTab(wc.getURL())) wc.executeJavaScript('document.activeElement?.blur()').catch(() => {});
 });
 
+// The address bar was only autofocused (a new tab) and never touched, and the tab has gone to a real page (Settings from a new tab):
+// the keyboard goes to the page, as in Chrome, so typing doesn't append to the address.
+ipcMain.on('page:take-keyboard', (event) => {
+  const rec = recOfSender(event?.sender);
+  if (!rec) return;
+  const tab = tabsOf(rec).find((t) => t.id === activeIdOf(rec)); // (the sender's own window, not whichever is current)
+  const wc = tab?.view?.webContents;
+  if (!wc || wc.isDestroyed() || isNewTab(wc.getURL())) return;
+  tab.endFocusGuard?.();
+  wc.focus();
+});
+
 // A tab behind the one in front must never hold the keyboard. Chromium hands a new view focus when it is added or
 // first loads (even hidden), so typing in the address bar or a page went to a tab nobody could see: a link opened in a
 // new tab, an AI tab. Whoever had the keyboard in this window (the UI or the tab in front, as last seen) gets it back.
@@ -4417,7 +4454,7 @@ function guardFirstLoadFocus(tab, url) {
     // loaded says nothing about whether the user has chosen to use it. Leaving the tab or the page ends it.
     wc.on('did-navigate', onNavigate);
     wc.once('destroyed', end);
-    focusAddress();
+    focusAddress({ auto: true });
     return;
   }
   wc.once('did-finish-load', () => {
@@ -6666,10 +6703,12 @@ function toggleMeetingHelper() {
   ui()?.send('meeting:toggle');
 }
 
-function focusAddress() {
+// { auto: true }: Lumen puts the cursor there itself (a new tab), not the user (Ctrl+L, F6, the menu): the UI shows no focus ring for it (app.js)
+function focusAddress(opts) {
+  const auto = opts?.auto === true; // (a menu click passes its own arguments: only this flag counts)
   ui()?.focus();
-  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = true; // (sent again once the UI has loaded: createWindow)
-  ui()?.send('focus-address');
+  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = auto && !curRec.focusAddressPending ? 'auto' : true; // (sent again once the UI has loaded: createWindow)
+  ui()?.send('focus-address', auto ? { auto: true } : undefined);
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
@@ -9371,7 +9410,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   }
   if (firstWindow) Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu() : null);
   else refreshWindowMenu(); // a window opened: "Merge All Windows" may now be possible
-  w.webContents.on('before-input-event', (event, input) => handleShortcut(event, input));
+  w.webContents.on('before-input-event', (event, input) => { handleShortcut(event, input); extensionCommandKey(event, activeTab()?.webContents, input); });
   // The mouse's back / forward buttons and a keyboard's browser keys (Windows, Linux: 'app-command'), and macOS's
   // two-finger swipe, move through the page's history, as in Chrome. Only for the window the event came from.
   const navigateFrom = (action) => {
@@ -9584,7 +9623,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   function finishSettle() {
     if (rec.holdViews) { rec.holdViews = false; layout(); }
     sendTabs();
-    if (rec.focusAddressPending) { rec.focusAddressPending = false; focusAddress(); } // a new tab asked for it while the UI loaded
+    if (rec.focusAddressPending) { const auto = rec.focusAddressPending === 'auto'; rec.focusAddressPending = false; focusAddress({ auto }); } // a new tab asked for it while the UI loaded
     afterSettle();
   }
   // A torn-off tab's window (adopt): its tab moves in once its UI has loaded.
