@@ -295,11 +295,13 @@ const KEY_PAGES = {
   gemini: 'https://aistudio.google.com/apikey',
   openrouter: 'https://openrouter.ai/keys',
 };
+// (r.warning: one part could not be read, e.g. 'history-locked'; the same words as the import dialog)
+const importWarning = (r) => (r.warning ? ` ${tr(r.warning.endsWith('access') ? 'import.warning.access' : r.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', r.warning.endsWith('access') ? 'The {part} could not be read. In System Settings → Privacy & Security → Full Disk Access, turn on Lumen, then import again.' : r.warning.endsWith('locked') ? 'The {part} could not be read. Close that browser and import again to add it.' : 'The {part} could not be read.', { part: tr(r.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks', r.warning.startsWith('history') ? 'history' : 'bookmarks') })}` : '');
 const importSummary = (r) => tr('settings.import.done', 'Imported from {browser}: {bookmarks} and {history}.', {
   browser: r.label,
   bookmarks: tr(r.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', r.bookmarks === 1 ? '{count} bookmark' : '{count} bookmarks', { count: r.bookmarks.toLocaleString() }),
   history: tr(r.history === 1 ? 'import.history.one' : 'import.history.other', r.history === 1 ? '{count} history entry' : '{count} history entries', { count: r.history.toLocaleString() }),
-});
+}) + importWarning(r);
 const flash = (el, text, cls = 'ok') => { el.textContent = text; el.className = `note ${cls}`; };
 const langName = (() => {
   let names; // (made on first use: loading the language data takes 6 ms the page doesn't need to open)
@@ -2757,6 +2759,7 @@ async function buildPrivacy(card) {
   let ublockAbout = aboutRow(ublockMode() ? inUse() : 'ublock');
   const lumenRows = [
     toggle('adblock', tr('settings.row.blockAdsAndTrackers', 'Block ads and trackers'), tr('settings.row.builtInBlockerUsing', 'Built-in blocker using uBlock Origin-compatible filter lists.')),
+    withKeywords(toggle('adblockCname', tr('settings.row.adblockCname', 'Block trackers hiding behind a site’s own name'), tr('settings.row.adblockCnameDesc', 'Some trackers use a name under the site you are on (metrics.example.com) that points to the tracker. Lumen looks up where that name points and blocks it if the tracker is on the lists. Needs a DNS lookup for those names: it goes through your secure DNS server when one is chosen. Lumen’s blocker only; uBlock Origin keeps its own behavior.')), 'cname uncloak first-party subdomain dns tracker cloaking'),
     stackRow(tr('settings.row.sitesAllowedToShow', 'Sites allowed to show ads'), tr('settings.row.theBlockerIsOff', 'The blocker is off on these sites.'), allowList,
       h('div', { class: 'controls' }, allowInput, h('button', {
         text: 'Add site',
