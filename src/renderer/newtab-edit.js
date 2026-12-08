@@ -52,6 +52,8 @@
     .w-stackhint { color: var(--text); }
     .w-firstrun { display: flex; align-items: center; gap: 8px; max-width: min(340px, calc(100vw - 32px)); box-sizing: border-box; transition: opacity 200ms ease-out; }
     .w-firstrun.w-fading { opacity: 0; }
+    /* Beside the clock and greeting, in the empty right of the header, when there is room (placeFirst); otherwise in the corner with the buttons. */
+    .w-firstrun.in-header { position: absolute; top: 0; right: 0; z-index: 3; text-shadow: none; }
     @media (prefers-reduced-motion: reduce) { .w-firstrun { transition: none; } }
     body.calm .w-firstrun { transition: none; }
     .w-tb { appearance: none; position: static; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 6px 13px; border: 0; border-radius: 999px; background: var(--card); color: var(--text);
@@ -176,8 +178,23 @@
   firstX.setAttribute('aria-label', T('newtab.edit.dismiss'));
   firstX.addEventListener('click', () => { store.set('lumen.home.editHint', '1'); update(); });
   first.append(firstText, firstX);
-  // The tip is shown once: it fades after the first click, key or scroll outside it (or after 15 seconds) and is then remembered.
-  let firstTimer = 0;
+  // Where the tip sits: in the header's empty right side when at least FIRST_ROOM px are free beside the clock and greeting, else in the corner above the buttons.
+  const FIRST_ROOM = 220;
+  function placeFirst() {
+    const header = document.querySelector('header');
+    if (!header || first.hidden) return;
+    const wide = (n) => { if (!n || n.hidden) return 0; const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; };
+    const mine = (id) => document.getElementById(id);
+    const left = Math.max(wide(mine('clock')), wide(mine('date')), wide(mine('greeting')) + 40);
+    const free = Math.floor(header.getBoundingClientRect().width - left - 24);
+    const inHeader = free >= FIRST_ROOM;
+    first.classList.toggle('in-header', inHeader);
+    first.style.maxWidth = inHeader ? `${Math.min(300, free)}px` : '';
+    const home = inHeader ? header : dock;
+    if (first.parentNode !== home) { if (inHeader) header.append(first); else dock.insertBefore(first, row); }
+  }
+  window.addEventListener('resize', placeFirst);
+  // The tip is shown once: it fades after the first click, key or scroll outside it and is then remembered (no timer: a background or spare new tab must not use it up).
   let firstOff = null;
   function dismissFirst() {
     if (!firstOff) return;
@@ -192,8 +209,7 @@
     const away = (e) => { if (!first.contains(e.target) && !dock.contains(e.target)) dismissFirst(); };
     const types = ['pointerdown', 'keydown', 'wheel'];
     for (const t of types) document.addEventListener(t, away, true);
-    firstTimer = setTimeout(dismissFirst, 15000);
-    firstOff = () => { clearTimeout(firstTimer); for (const t of types) document.removeEventListener(t, away, true); firstOff = null; };
+    firstOff = () => { for (const t of types) document.removeEventListener(t, away, true); firstOff = null; };
   }
   // First time in Edit layout: how to make a Smart Stack. Shown once; × (or leaving Edit layout) remembers it.
   const stackHint = el('div', 'w-firstrun w-stackhint');
@@ -246,6 +262,7 @@
     first.hidden = editing || real > 0 || stacked || store.get('lumen.home.editHint') === '1';
     stackHint.hidden = !stackDue || !hintStack;
     watchFirst(!first.hidden);
+    placeFirst();
     if (!stackHint.hidden) stackHintShown = true;
     dock.hidden = stacked; // one column: no editing, and nothing to add to
     placeToast(); // the toolbar's height changed (its hint came or went)
