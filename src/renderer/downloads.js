@@ -73,6 +73,7 @@ function row(d) {
   }
   const failed = d.state === 'interrupted' || (d.state === 'completed' && !d.exists);
   const main = el('div', { className: 'main' },
+    window.managersUi.glyphTile('file'),
     el('span', { className: 'title', textContent: d.name }),
     el('span', { className: `detail${failed ? ' state-failed' : ''}`, textContent: [statusOf(d), host(d.url), d.state === 'progressing' ? '' : when(d.endedAt)].filter(Boolean).join(' · ') }));
   const r = el('div', { className: 'row' }, main, el('div', { className: `actions${d.state === 'progressing' ? ' always' : ''}` }, ...actions));
@@ -95,7 +96,9 @@ function render() {
   const keep = active?.dataset?.action ? { id: active.closest('.row')?.dataset.id, action: active.dataset.action } : null;
   list.replaceChildren();
   if (!shown.length) {
-    list.append(el('p', { className: 'empty', textContent: q ? t('dlpage.noMatch') : t('dlpage.none') }));
+    list.append(window.managersUi.empty(q
+      ? { icon: 'search', text: t('dlpage.noMatch') }
+      : { icon: 'download', text: t('dlpage.none'), hint: t('dlpage.noneHint') }));
     return;
   }
   list.append(el('section', {}, ...shown.slice(0, shownLimit).map(row)));

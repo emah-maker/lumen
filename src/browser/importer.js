@@ -259,13 +259,31 @@ function safariHistory(root) {
 
 function safariData(root) {
   try {
-    return { bookmarks: fs.existsSync(path.join(root, 'Bookmarks.plist')) ? safariBookmarks(root) : [], history: safariHistory(root) };
+    return both(() => (fs.existsSync(path.join(root, 'Bookmarks.plist')) ? safariBookmarks(root) : []), () => safariHistory(root), { safari: true });
   } catch (err) {
     if (err.code === 'EPERM' || err.code === 'EACCES') {
       throw new Error('macOS doesn’t let Lumen read Safari’s data yet. In System Settings → Privacy & Security → Full Disk Access, turn on Lumen, then import again.');
     }
     throw err;
   }
+}
+
+// A step of an import that may fail on its own (a History file Chrome holds locked) without losing the other:
+// returns { value, error }.
+function attempt(fn, fallback) {
+  try { return { value: fn(), error: null }; } catch (error) { return { value: fallback, error }; }
+}
+const isLocked = (err) => /EBUSY|EPERM|EACCES|locked|busy/i.test(`${err?.code || ''} ${err?.message || ''}`);
+
+// Bookmarks and history are read apart: when only one fails (usually the history of a browser that is still open),
+// the other still comes back, with `warning`: 'history-locked' or 'history-failed' for the one that did not.
+// Both failing throws the first error, as before.
+function both(readBookmarks, readHistory, { safari = false } = {}) {
+  const b = attempt(readBookmarks, []);
+  const h = attempt(readHistory, []);
+  if (b.error && h.error) throw b.error;
+  const failed = b.error || h.error;
+  return { bookmarks: b.value, history: h.value, ...(failed ? { warning: `${b.error ? 'bookmarks' : 'history'}-${safari && /^(EPERM|EACCES)$/.test(failed.code) ? 'access' : isLocked(failed) ? 'locked' : 'failed'}` } : {}) }; // (Safari's own EPERM is macOS privacy, Full Disk Access: not a browser to close)
 }
 
 // Reads a browser's data. profilePath overrides detection (used by tests).
@@ -276,7 +294,7 @@ function readBrowser(id, profilePath) {
   if (!profile) throw new Error(`No ${browser.label} profile found.`);
   if (browser.kind === 'safari') return { label: browser.label, ...safariData(profile) };
   if (browser.kind === 'firefox') return { label: browser.label, ...firefoxData(profile) };
-  return { label: browser.label, bookmarks: chromiumBookmarks(profile), history: chromiumHistory(profile) };
+  return { label: browser.label, ...both(() => chromiumBookmarks(profile), () => chromiumHistory(profile)) };
 }
 
-module.exports = { BROWSERS, detectBrowsers, readBrowser, chromiumTime, isWorthImporting, parsePlistXml };
+module.exports = { BROWSERS, detectBrowsers, readBrowser, both, isLocked, chromiumTime, isWorthImporting, parsePlistXml };

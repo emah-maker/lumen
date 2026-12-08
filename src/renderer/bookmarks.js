@@ -67,6 +67,7 @@ function row(b) {
     return f.node;
   }
   const a = el('a', { href: b.url, title: b.url },
+    window.managersUi.tile(host(b.url)),
     el('span', { className: 'title', textContent: b.title || host(b.url) }),
     el('span', { className: 'host', textContent: host(b.url) }));
   // Opens in a new tab, so the Bookmarks page stays where it is.
@@ -98,7 +99,12 @@ function render() {
   const shown = entries.filter((b) => !q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q) || b.folder.toLowerCase().includes(q));
   list.replaceChildren();
   if (!shown.length) {
-    list.append(el('p', { className: 'empty', textContent: q ? t('bookmarksPage.noMatch') : t('bookmarksPage.none') })); // (i18n.js writes Ctrl+D as ⌘D on a Mac)
+    // (i18n.js writes Ctrl+D as ⌘D on a Mac)
+    list.append(window.managersUi.empty(q
+      ? { icon: 'search', text: t('bookmarksPage.noMatch') }
+      : { icon: 'bookmark', text: t('bookmarksPage.none'), actions: [
+        el('button', { type: 'button', className: 'primary', textContent: t('bookmarksPage.add'), onclick: () => $('add').click() }),
+        el('button', { type: 'button', textContent: t('bookmarksPage.import'), onclick: () => $('import').click() })] }));
     return;
   }
   const folders = [''].concat([...new Set(shown.map((b) => b.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b)));

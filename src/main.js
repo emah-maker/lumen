@@ -437,7 +437,7 @@ ipcMain.on('ui-preload:loaded', (event) => { uiContents.add(event.sender); event
 let accentCss = null;
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.on('dom-ready', () => accentCss?.apply(contents)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
+  contents.on('dom-ready', () => accentCss?.apply(contents, true)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
   // The UI window is registered when it's made, and preload.js registers any other view it runs in
   // (ui-preload:loaded). Failing both, a view showing the UI's own page is treated the same.
   const usesUiPreload = () => uiContents.has(contents) || isUiUrl(contents.getURL());
@@ -482,6 +482,7 @@ let nextTabId = 1;
 let contentBounds = { x: 0, y: 0, width: 800, height: 600 };
 const closedChipTabs = new Map(); // [tab chips] id -> { t, u }: the last title and address of a tab that closed (a chip for it still reads)
 const closedTabs = []; // URLs, most recent last
+let closedSeq = 0; // counts every closed tab (the lists are capped, so their length cannot tell what was closed after what)
 const closedInfo = []; // what each closedTabs entry was besides its address: pinned, group, place, back/forward (features/closed-tabs.js)
 const closedTabsKept = require('./features/closed-tabs');
 const tabTools = require('./features/tab-tools').create({ onChange: () => { sendTabs(); if (mediaHub[LOADED] || allTabsEverywhere().some((t) => alive(t) && tabTools.state(t, true).audible)) mediaHub.refresh(); }, isWebUrl }); // tab search, tab audio
@@ -1504,6 +1505,7 @@ const screenRecorder = () => (screenRec ||= require('./features/screen-recorder'
   t, toast,
   hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
 }));
+app.on('before-quit', () => { try { adblock.flushCname(); } catch { /* nothing pending */ } }); // [cname] the host -> CNAME answers not written yet
 app.on('before-quit', () => { try { screenRec?.shutdown(); } catch { /* nothing recording */ } }); // (what was recorded so far is kept)
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
@@ -3601,6 +3603,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     if (allowNextUnload || !tab.closing) { allowNextUnload = false; event.preventDefault(); return; }
     if (tab.aiClosing) { // [ai manners] closing a tab the AI opened never asks "Leave site?" (that would pull the tab to the front): the page keeps it, the tab stays open
       tab.aiCloseKept = true;
+      tab.pendingCloseUrl = tab.pendingCloseTitle = tab.pendingCloseHistory = undefined; // (the close did not happen: a later close reads the page as it is then)
       tab.closing = false; // (no preventDefault: that would let the page unload anyway; left alone, the handler keeps the tab open)
       sendTabs();
       return;
@@ -3618,7 +3621,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
       bringToFront: true, // the user asked to close this tab, so show it with its question
     }).then(({ response }) => {
       tab.unloadAsked = false;
-      if (response !== 1) { tab.closing = false; sendTabs(); return; }
+      if (response !== 1) { tab.closing = false; tab.pendingCloseUrl = tab.pendingCloseTitle = tab.pendingCloseHistory = undefined; sendTabs(); return; }
       allowNextUnload = true;
       if (tabs.some((t) => t.id === id)) requestCloseTab(id); // the main case: retry the close, this time it goes through
     });
@@ -3753,7 +3756,7 @@ async function freezeTab(tab) {
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     wc.setBackgroundThrottling(true);
     await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'frozen' });
-    if (!alive(tab) || tab.id === activeId) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile
+    if (!alive(tab) || withWindow(tab.rec, () => tab.id === activeId)) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile (read in the tab's own window: another may be in front by now)
     tab.frozen = true;
     return true;
   } catch {
@@ -3767,7 +3770,7 @@ function thawTab(tab, { quiet = false } = {}) {
   tab.lastActiveAt = Date.now(); // its idle clock starts again
   if (!alive(tab)) return Promise.resolve();
   const wc = tab.view.webContents;
-  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) sendTabs(); }) : Promise.resolve();
+  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) withWindow(tab.rec, () => sendTabs()); }) : Promise.resolve();
 }
 
 // `placeholder`: wake into the Reload page instead of the page itself (Settings → Tabs and browsing > Page unloading); the page loads when its button is pressed (leavePlaceholder).
@@ -3944,29 +3947,37 @@ async function sweepSleep() {
   sweeping = true;
   try {
     const memory = s.useMemory ? await pressureCheck() : null;
-    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: tabs.map(sleepFacts), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
+    // Every window's tabs, as unloadBackgroundTabs does (tab ids are global, so the max-awake cap counts them all). Each tab is read and acted on
+    // inside its own window (withWindow): the window in front can change during the awaits below.
+    const recs = [...winRecs].filter((r) => rcAlive(r) && !r.agent);
+    const allTabs = recs.flatMap((r) => tabsOf(r));
+    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: recs.flatMap((r) => withWindow(r, () => tabsOf(r).map(sleepFacts))), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
     let capLeft = capExcess;
     for (const { id, why } of sleep) {
       if (why === 'cap' && capLeft <= 0) continue; // (the cap is reached: the rest of the list is for the other reasons)
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !(await canSleep(tab, s))) continue;
+      const at = tabAnywhere(id);
+      const tab = at?.t;
+      if (!tab || !recs.includes(at.rec) || !(await canSleep(tab, s))) continue;
       // The page check (inside canSleep) is an async round trip (over a second): re-check the fast,
       // synchronous conditions in case the user switched to (or closed) this exact tab, or it started playing, meanwhile.
-      if (!alive(tab) || tab.sleeping || tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible() || tab.view.webContents.isLoading()) continue;
+      // The tab may also have moved to another window meanwhile (dragged, torn off): its window is read again here, not kept from the lookup.
+      const rec = tab.rec;
+      if (!rec || !recs.includes(rec) || !rcAlive(rec) || !tabsOf(rec).includes(tab)) continue;
+      if (!withWindow(rec, () => alive(tab) && !tab.sleeping && !tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible() && !tab.view.webContents.isLoading())) continue;
       // Freeze first (Settings → Tabs and browsing > Memory, off by default): an idle tab that would unload is frozen instead for a while, so
       // coming back to it is instant; it unloads once that time has passed (below) or memory runs low.
-      const how = sleepFacts(tab).newTab ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
+      const how = withWindow(rec, () => sleepFacts(tab).newTab) ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
       if (how === 'freeze-first') {
-        if (await freezeTab(tab)) { tab.frozenFirst = true; tab.frozenAt = Date.now(); sendTabs(); continue; }
+        if (await withWindow(rec, () => freezeTab(tab))) { tab.frozenFirst = true; tab.frozenAt = Date.now(); withWindow(rec, () => sendTabs()); continue; }
       }
-      if (await putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload')) { sendTabs(); if (why === 'cap') capLeft--; }
+      if (await withWindow(rec, () => putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload'))) { withWindow(rec, () => sendTabs()); if (why === 'cap') capLeft--; }
     }
-    const due = tabWake.dueToUnload({ frozen: tabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
+    const due = tabWake.dueToUnload({ frozen: allTabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
     for (const id of due) {
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !alive(tab) || !tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible()) continue;
+      const tab = allTabs.find((t) => t.id === id);
+      if (!tab || !withWindow(tab.rec, () => alive(tab) && tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible())) continue;
       await thawTab(tab, { quiet: true });
-      if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); }
+      withWindow(tab.rec, () => { if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); } });
     }
   } finally {
     sweeping = false;
@@ -4768,9 +4779,9 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
     tabChipsRt?.changed();
   }
   const reopenUrl = isInternal(url) ? sessionFiles.savedUrl(url) : url; // (a file in its viewer reopens from the file's own address)
-  if (reopenUrl && !tab.isolated) { // a research tab would reopen in the user's session with their cookies: not offered
+  if (reopenUrl && !tab.isolated && !tab.rec?.agent) { // a research tab or a tab in an outside agent's window would reopen in the user's session with their cookies: not offered
     closedTabs.push(reopenUrl);
-    closedInfo.push({ ...closedTabsKept.snapshot({ pinned: tab.pinned, groupId: tab.groupId, index, history: tab.pendingCloseHistory ?? navSnapshot(tab) }), account: tab.account || null }); // [account tabs] reopens in its account
+    closedInfo.push({ ...closedTabsKept.snapshot({ pinned: tab.pinned, groupId: tab.groupId, index, history: tab.pendingCloseHistory ?? navSnapshot(tab) }), account: tab.account || null, seq: ++closedSeq }); // [account tabs] reopens in its account
     tabTools.noteClosed(reopenUrl, alive(tab) ? tab.view.webContents.getTitle() : tab.sleepTitle); // for tab search
   }
   if (closedTabs.length > 50) { closedTabs.splice(0, closedTabs.length - 50); closedInfo.splice(0, closedInfo.length - 50); } // Reopen Closed Tab goes back 50
@@ -5570,11 +5581,11 @@ function closeTabs(keepId, list) {
 }
 
 // Ctrl+Shift+T brings back whichever was closed last, a tab or a whole window (as Chrome does): a window closed while others stayed open,
-// with its tabs, their order, groups, pins and the file tabs among them. `after` is how many closed tabs there were when it closed.
+// with its tabs, their order, groups, pins and the file tabs among them. `after` is the closed-tab counter (closedSeq) when it closed.
 const closedWindows = [];
 function reopenLastClosed() {
   const last = closedWindows[closedWindows.length - 1];
-  if (last && closedTabs.length <= last.after) { closedWindows.pop(); createWindow({ restore: last.entry }); return; }
+  if (closedTabsKept.windowComesFirst(last, closedInfo[closedInfo.length - 1])) { closedWindows.pop(); createWindow({ restore: last.entry }); return; }
   if (closedTabs.length) reopenClosedTab(closedTabs.pop(), closedInfo.pop());
 }
 
@@ -5684,7 +5695,7 @@ function groupMenu(groupId, { x, y }) {
     { label: t('menu.newTabInGroup'), click: () => openTab(undefined, { groupId }) },
     ...moveGroupItems(groupId),
     { type: 'separator' },
-    { label: t('menu.ungroup'), click: () => { tabGroups.ungroupAll(groupId); sendTabs(); } },
+    { label: t('menu.ungroup'), click: () => { tabGroups.ungroupByUser(groupId); sendTabs(); } },
     { type: 'separator' },
     { label: t('menu.closeGroup'), click: () => tabGroups.members(groupId).map((t) => t.id).forEach((id) => requestCloseTab(id)) }, // (each tab through requestCloseTab, as every other close item: a page's "Leave site?" still runs)
   ]).popup({ window: win, x: Math.round(x), y: Math.round(y) });
@@ -5777,7 +5788,7 @@ function importBrowser(id, profilePath) {
   }
   saveHistorySoon();
   sendTabs();
-  return { label: data.label, bookmarks: addedBookmarks, history: addedHistory };
+  return { label: data.label, bookmarks: addedBookmarks, history: addedHistory, ...(data.warning ? { warning: data.warning } : {}) };
 }
 
 async function runImport(id) {
@@ -5789,10 +5800,10 @@ async function runImport(id) {
       detail: t('import.detail', {
         bookmarks: t(result.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: result.bookmarks }),
         history: t(result.history === 1 ? 'import.history.one' : 'import.history.other', { count: result.history.toLocaleString() }),
-      }),
+      }) + (result.warning ? ` ${t(result.warning.endsWith('access') ? 'import.warning.access' : result.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(result.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : ''),
     });
   } catch (err) {
-    await dialog.showMessageBox(win, { type: 'warning', message: t('import.failed'), detail: err.message });
+    await dialog.showMessageBox(win, { type: 'warning', message: t('import.failed'), detail: importer.isLocked(err) ? t('import.locked') : err.message }); // (a locked file is not shown as its raw system error)
   }
 }
 
@@ -7951,7 +7962,7 @@ function restoreTabsFrom(saved) {
     openTab();
     return;
   }
-  tabGroups.restore(saved.groups);
+  const groupRemap = tabGroups.restore(saved.groups, { fresh: true }); // (crash recovery: a saved group never lands on a live group of the same id)
   if (saved.urls.some((u) => chatPage.isChatUrl(u))) chatPageUsedAt = Date.now(); // (the spare is made once start-up is over: firstTabLoaded)
   const active = Math.min(Math.max(0, saved.active || 0), saved.urls.length - 1);
   const live = require('./features/session-restore').liveIndices(saved.urls.length, active);
@@ -7967,7 +7978,7 @@ function restoreTabsFrom(saved) {
       if (saved.titles?.[i]) tab.pendingTitle = saved.titles[i]; // (shown until the page has its own: see the tab info's `pending`)
       if (!tab.favicon && saved.favicons?.[i]) tab.favicon = saved.favicons[i];
     } else tab = addRestoredTab(url, saved.titles?.[i], saved.favicons?.[i], accountOfPartition(restoredPartition(saved, i)));
-    const groupId = saved.groupIds?.[i];
+    const groupId = groupRemap.get(saved.groupIds?.[i]) ?? saved.groupIds?.[i];
     if (groupId && tabGroups.groups.has(groupId)) tab.groupId = groupId;
     else tab.userRemoved = true; // restore the session as it was: don't regroup tabs left loose
     if (saved.pinned?.[i] && !tab.groupId) tab.pinned = true;
@@ -9402,7 +9413,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
     const several = [...winRecs].filter((r) => rcAlive(r) && !isSpare(r) && !r.agent).length > 1;
     if (several && !rec.agent && !isSpare(rec) && !rec.mergedAway && !rec.pendingRestore) { // kept for Reopen Closed Window (Ctrl+Shift+T)
       const entry = withWindow(rec, sessionEntry);
-      if (entry.urls.length) { closedWindows.push({ entry, rec, after: closedTabs.length }); if (closedWindows.length > 10) closedWindows.shift(); }
+      if (entry.urls.length) { closedWindows.push({ entry, rec, after: closedSeq }); if (closedWindows.length > 10) closedWindows.shift(); }
     }
     saveSession({ excluding: several ? rec : null });
   });
@@ -9419,7 +9430,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
     dropDeadWindowViews();
     winRecs.delete(rec);
     const kept = closedWindows.find((c) => c.rec === rec);
-    if (kept) kept.after = closedTabs.length; // (its own tabs closing with it are not "closed after" it)
+    if (kept) kept.after = closedSeq; // (its own tabs closing with it are not "closed after" it)
     if (rec === spareRec) spareRec = null;
     if (![...winRecs].some((r) => rcAlive(r) && !isSpare(r))) { closeSpare(); closeDragCard(); } // no windows left to tear a tab off
     const next = [...winRecs].find((r) => rcAlive(r) && !isSpare(r) && !r.agent) || [...winRecs].find((r) => rcAlive(r) && !isSpare(r));
@@ -9557,8 +9568,14 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
         contentBounds = { x: 0, y: top, width, height: Math.max(0, height - top) };
       }
     }
-    if (rec.agent) openTab('about:blank'); else restoreSession(restore); // [agent window] one blank tab; the agent opens the rest
-    rec.pendingRestore = false;
+    try {
+      if (rec.agent) openTab('about:blank'); else restoreSession(restore); // [agent window] one blank tab; the agent opens the rest
+    } catch (e) {
+      console.error('restoring the saved tabs failed:', e); // (a bad session entry: the window still opens, and session saving must not stay off for the whole run)
+      try { if (!tabs.length) openTab(); else if (!tabs.some((x) => x.id === activeId)) switchTab(tabs[0].id); } catch { /* nothing more to try */ } // (some tabs opened before it threw: one of them is shown)
+    } finally {
+      rec.pendingRestore = false;
+    }
     refreshWindowMenu(); // its tabs are back: it may take part in a merge now
     if (uiLoaded) finishSettle();
   }
@@ -10764,7 +10781,7 @@ if (TEST) {
   global.__setExtensionSites = (id, sites, mode) => setExtensionSites(id, sites, mode);
   global.__isContentBlocker = isContentBlocker;
   global.__ublock = { set: (mode) => setAdBlocker(mode), on: ublockOn, reloadOpenPages, rulesSettled: () => requestRules }; // (rulesSettled: the request rules' last sync, after a settings change)
-  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe };
+  global.__adblock = { ready: adblock.ready, blocked: adblock.blocked, probe: adblock.probe, flushCname: adblock.flushCname };
   global.__downloads = { list: () => downloads.list.map((d) => ({ ...d })), menu: () => downloads.menu(), panel: () => downloadsView?.webContents, panelList: () => downloads.panelList(), show: (anchor) => showDownloadsPanel(anchor), hide: hideDownloadsPanel, visible: () => Boolean(downloadsView?.getVisible()) };
   global.__recorder = { mp4: () => recordMp4, get: () => screenRecorder(), options: recordOptions, menu: () => recordMenu(activeTab()?.webContents), startTab: (opts) => screenRecorder().start({ kind: 'tab', wc: activeTab()?.webContents, ...opts }) }; // [screen recording]
   global.__patchSettings = (patch) => writeSettings({ ...readSettings(), ...patch });
@@ -11595,6 +11612,7 @@ function relaunchLumen(safe) {
   app.quit();
 }
 const settingsBackend = settingsPage.create({
+  forgetBlockerLookups: () => adblock.forgetCname(), // [cname] Clear browsing data (history or cache) also forgets the ad blocker's CNAME answers
   refreshAccent: () => accentCss?.refreshAll(), // [look] the accent changed: every page of Lumen's own swaps its sheet
   passkeys, // [passkeys] Settings → Privacy and security
   usage, // [usage] AI → Usage
@@ -11662,7 +11680,7 @@ const profilesUi = require('./features/profiles-ui').createProfilesUi({
   isUi: () => true, // (profile:info and profile:menu are in UI_ONLY_IPC: the gate has checked the sender)
   confirm: async ({ message, detail, okLabel }) => (await dialogs.showMessageBox(win, { type: 'warning', message, detail, buttons: [t('profiles.cancel'), okLabel], defaultId: 0, cancelId: 0 })).response === 1,
   notice: ({ message, detail }) => { dialogs.showMessageBox(win, { type: 'info', message, detail, buttons: [t('dialog.ok')] }).catch(() => {}); },
-  openNewWindow: () => openNewWindow(), sendAllUis, pageReady: (wc) => accentCss?.apply(wc),
+  openNewWindow: () => openNewWindow(), sendAllUis,
   trash: (dir) => shell.trashItem(dir),
   editorPaths: { html: path.join(__dirname, 'renderer', 'profile-editor.html'), preload: path.join(__dirname, 'preload', 'profile-editor-preload.js') },
 });
@@ -11976,6 +11994,13 @@ app.on('before-quit', () => { try { filesRt?.store.flushSync(); } catch { /* not
     const clean = settingsPage.cleanHiddenTiles(hidden);
     if (!clean) return false;
     writeSettings({ ...readSettings(), newTabHiddenTiles: clean });
+    return true;
+  });
+  // [newtab esc] Esc on an empty new tab closes it, but only the tab in front and only when the window keeps another one (never the last tab).
+  ipcMain.handle('newtab-ai:esc-close', (event) => {
+    const tab = newTabTab(event);
+    if (!tab || tab.id !== activeId || tabs.filter((t) => !t.closing && !aiTabHidden(t)).length < 2) return false;
+    requestCloseTab(tab.id);
     return true;
   });
   ipcMain.handle('newtab-ai:pick', async (event) => {

@@ -89,7 +89,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError, HANDLER_BROKE } = require('./cli-utils');
 const { agyAllowed, helperRows } = require('./agy-tools'); // the allowlist the hook gate (mcp-http.js agyDecision) shares
 const { gateScript } = require('./grok-build'); // the curl script that posts a hook's stdin to Lumen and prints the answer
 const { isLimitText } = require('../features/grok-limit');
@@ -129,6 +129,7 @@ async function findAgy() {
 // What the user should do about a failure. `text` is the best failure string run() found (result.error, else stderr).
 function describeFailure(text, code, { fullAccess = false } = {}) {
   const t = String(text || '').trim();
+  if (t.includes(HANDLER_BROKE)) return { text: 'Lumen lost track of this reply. Press Retry.', summary: 'Lost track of the reply' };
   if (fullAccess) { const rejected = fullAccessRejected(t, { name: 'Antigravity', setting: 'Give Antigravity full access to this computer' }); if (rejected) return rejected; } const started = describeStart(t, { name: 'Antigravity', exe: 'agy.exe' }); if (started) return started; // [start retry]
   if (/not (logged|signed) in|please (log|sign) ?in|sign[- ]?in required|unauthenticated|not authenticated|authentication (failed|required)|no (active )?session|login required|keyring/i.test(t)) {
     return { text: `Antigravity is not signed in. ${SIGN_IN_HINT} Lumen never sees your Google login.` };
@@ -581,6 +582,7 @@ class AntigravityEngine {
     const files = []; // everything written for this run, removed after it; [engine parity] also the only files agy may view (agy-tools.js ownFileOk)
     const gateRun = gate.open(tag, sessionId || tag, { agy: true, fullAccess, home, onCall: rows ? (m) => rows.call(m) : null, reads: files });
     let mcpFile = null;
+    let handedOver = false;
     let mcpText = null; // what this run wrote there: removed afterwards only if no newer run of the chat has replaced it
     try {
       mcpFile = path.join(home, '.gemini', 'config', 'mcp_config.json');
@@ -605,8 +607,10 @@ class AntigravityEngine {
       }
       // [work folder] the chosen folder (when it is there) is the working folder; agy's permission gate and sandbox are as before
       if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
+      handedOver = true;
       return await this.attempt({ bin, gate, gateRun, tag, home, argv: this.argsFor({ prompt: text, conversation: sessionId, model, fullAccess, effort, workDir }), folder: fullAccess ? folder : workDir || folder, sessionId, resume, model, signal, emit, runAgent, scope, fullAccess, rows, reads: files });
     } finally {
+      if (!handedOver) gate.close(tag); // (attempt closes it itself; this covers a failure before it was called)
       await Promise.all(files.map((f) => fs.promises.rm(f, { force: true }).catch(() => {})));
       // The run's token file. A newer message of the same chat ("Send now") may have written its own already: that one stays.
       if (mcpFile && mcpText) { try { if (await fs.promises.readFile(mcpFile, 'utf8') === mcpText) await fs.promises.rm(mcpFile, { force: true }); } catch { /* gone */ } }
@@ -619,7 +623,14 @@ class AntigravityEngine {
     try { this.onFresh?.({ sessionId, resume }); } catch { /* optional */ }
     emit({ type: 'status', text: 'Starting Antigravity…' });
     const watchdogMs = fullAccess && this.watchdogMs ? Math.max(this.watchdogMs, FULL_WATCHDOG_MS) : this.watchdogMs; // [full access] a silent shell command is not a hang
-    const { child } = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ home, run: gateRun, fullAccess }), cwd: folder }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Antigravity is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }); // [start retry] agy updates itself too: an exe being replaced is waited for and looked up again
+    const spawned = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ home, run: gateRun, fullAccess }), cwd: folder }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Antigravity is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }).catch((err) => ({ err })); // [start retry] agy updates itself too: an exe being replaced is waited for and looked up again
+    if (spawned.err && signal.aborted) { gate.close(tag); rows?.finish(); return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
+    if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
+      gate.close(tag); rows?.finish();
+      emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
+      return { text: '', sessionId, failed: true };
+    }
+    const { child } = spawned;
     const active = { tag, emit, signal, child, agent: runAgent, scope, tools: 0, inflight: 0, dog: null, arm: null };
     this.active = active;
     let over = false;
@@ -636,7 +647,7 @@ class AntigravityEngine {
 
     const reader = turnReader({ emit, sessionId, watch: this.watch && !fullAccess, home, reads, rows, stop: () => this.kill(child) }); // [full access] agy's own tools are expected
     let stderr = '';
-    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm());
+    readLines(child.stdout, (msg) => reader.handle(msg), () => active.arm(), (err) => { stderr += ` ${HANDLER_BROKE}`; reportHandlerError('antigravity-handler', err); this.kill(child); }); // (a handler that throws ends the process: the normal exit path reports the failure)
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
 
@@ -692,11 +703,14 @@ class AntigravityEngine {
 }
 
 // NDJSON lines of a child's stdout, each parsed and handed to onMsg; onData(): any output (the watchdog's sign of life).
-function readLines(stream, onMsg, onData = null) {
+// onError(err): a throw out of onMsg (it must not become an uncaught exception in the main process); the caller ends the process.
+function readLines(stream, onMsg, onData = null, onError = reportHandlerError.bind(null, 'antigravity-handler')) {
   let buffer = '';
+  let broke = false; // a handler threw: reported once (the caller ends the process), the rest of this stream is ignored
   stream.setEncoding('utf8');
   stream.on('data', (chunk) => {
     onData?.();
+    if (broke) return;
     buffer += chunk;
     let i;
     while ((i = buffer.indexOf('\n')) >= 0) {
@@ -706,7 +720,7 @@ function readLines(stream, onMsg, onData = null) {
       if (process.env.LUMEN_AGY_DEBUG) fs.appendFileSync(process.env.LUMEN_AGY_DEBUG, `${line}\n`);
       let msg;
       try { msg = JSON.parse(line); } catch { continue; } // not an event
-      onMsg(msg);
+      try { onMsg(msg); } catch (err) { broke = true; try { onError(err); } catch { /* optional */ } break; }
     }
   });
 }

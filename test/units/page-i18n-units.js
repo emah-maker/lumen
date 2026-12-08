@@ -87,6 +87,20 @@ check('the error page preload is registered for tab sessions (normal, private, r
 check('the error page preload does nothing on other pages (only the error, the three warning pages, the unloaded-tab page and the focus block page)', /location\.protocol === 'file:' && \/\\\/renderer\\\/\(error\|cert-error\|https-only\|safe-browsing\|unloaded\|focus-block\)\\\.html\$\//.test(read('src/preload/error-preload.js')));
 check('the warning pages load interstitial.js (window.fill) after i18n.js', ['cert-error', 'https-only', 'safe-browsing'].every((n) => { const h = read(`src/renderer/${n}.html`); return h.indexOf('i18n.js') < h.indexOf('interstitial.js') && h.indexOf('interstitial.js') < h.indexOf(`${n}.js"`); }));
 check('the Bookmarks and Downloads pages load the Undo note', ['bookmarks', 'readinglist', 'downloads'].every((n) => read(`src/renderer/${n}.html`).includes('managers-toast.js')));
+check('History, Downloads and Bookmarks share managers.css and managers-ui.js (grey page, cards, empty states)', ['history', 'bookmarks', 'downloads', 'readinglist'].every((n) => { const h = read(`src/renderer/${n}.html`); return h.includes('managers.css') && h.includes('managers-ui.js') && h.indexOf('managers-ui.js') < h.indexOf(`${n}.js`); }));
+check("the sticky card heading skips a section that is itself a .card (Automations' New automation)", read('src/renderer/managers.css').includes('section:not(.card) > h2 { position: sticky'));
+// managers-ui.js run against a tiny DOM stand-in: which hosts get the globe and which get a letter tile
+{
+  const node = () => ({ children: [], attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(...c) { this.children.push(...c); } });
+  const doc = { createElement: node, createElementNS: node };
+  const win = {};
+  require('vm').runInNewContext(read('src/renderer/managers-ui.js'), { window: win, document: doc, Object, String });
+  const kind = (host) => win.managersUi.tile(host).className;
+  check('tile: an IPv4 address gets the globe, not a "1" tile', kind('127.0.0.1') === 'site-icon glyph' && kind('192.168.1.4') === 'site-icon glyph' && kind('10.0.0.5') === 'site-icon glyph', kind('127.0.0.1'));
+  check('tile: an IPv6 address gets the globe', kind('[::1]') === 'site-icon glyph', kind('[::1]'));
+  check('tile: a name gets its first letter', kind('example.com') === 'site-icon letter' && win.managersUi.tile('www.example.com').textContent === 'E', kind('example.com'));
+}
+check('the empty states have their one-line hints in en.json', ['historyPage.noneHint', 'dlpage.noneHint'].every((k) => typeof JSON.parse(read('src/locales/en.json'))[k] === 'string'));
 
 // ---- a translation reaches the error page's text
 {
