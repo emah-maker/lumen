@@ -44,7 +44,6 @@ body.cp-full .cp-full-btn .cp-full-out { display: inline; }
 }
 .cp-list .chat-search:hover { background-color: var(--cp-row); }
 .cp-list .chat-search:focus { background-color: var(--cp-row); }
-.cp-list .chat-search::placeholder { color: var(--muted); }
 .cp-list .chat-items { padding: 0 0 var(--cp-3); }
 .cp-list .chat-list-empty { margin: var(--cp-2) var(--sp-5); }
 .cp-list .chat-group { padding: var(--cp-3) var(--sp-5) var(--cp-1); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
@@ -198,9 +197,9 @@ body.chat-page .composer {
   transform: translate(-50%, 0);
   transition: box-shadow var(--t-smooth) var(--ease-out), transform var(--t-smooth) var(--ease-out);
 }
-/* focus: a thin accent edge and a soft halo, not the sidebar's heavy ring */
-body.chat-page .composer:focus-within { box-shadow: 0 0 0 1px var(--border), 0 0 0 4px var(--accent-soft), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
-body.chat-page .composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
+/* focus: one thin accent edge, no halo (it autofocuses, so a double ring would be on all the time) */
+body.chat-page .composer:focus-within { box-shadow: 0 0 0 1px var(--border), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
+body.chat-page .composer:has(textarea:not([data-how="auto"]):focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
 /* the message box on its own row, roomy; the toolbar (+, model, mic, send) on the row under it */
 body.chat-page .composer textarea { flex: 1 1 100%; min-width: 0; font-size: 15px; line-height: 1.5; padding: var(--sp-2) 0; min-height: 64px; max-height: max(64px, 40vh); }
 body.chat-page .composer .dictation-bar { padding: 0 var(--cp-1); }

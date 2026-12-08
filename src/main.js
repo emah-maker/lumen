@@ -348,7 +348,7 @@ const UI_ONLY_IPC = new Set([
   'bookmarks-bar:get', 'bookmarks-bar:folder-menu', 'bookmarks-bar:overflow-menu', 'bookmarks-bar:context-menu', 'bookmarks-bar:save', 'bookmarks-bar:move', 'bookmarks-bar:drop', 'bookmarks-bar:open', 'bookmarks-bar:toggle', 'bookmarks-bar:rect', // [bookmarks bar] features/bookmark-bar-main.js
   'bookmark:toggle', 'zoom:reset', 'downloads:menu', 'downloads:warm', 'page:reader', 'files:open',
   'nav:go', 'nav:go-com', 'nav:back', 'nav:forward', 'nav:history-menu', 'nav:reload', 'find:start', 'find:stop', 'address:menu',
-  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched',
+  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched', 'page:take-keyboard',
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
@@ -4384,6 +4384,18 @@ ipcMain.on('address:touched', (event) => {
   if (wc && isNewTab(wc.getURL())) wc.executeJavaScript('document.activeElement?.blur()').catch(() => {});
 });
 
+// The address bar was only autofocused (a new tab) and never touched, and the tab has gone to a real page (Settings from a new tab):
+// the keyboard goes to the page, as in Chrome, so typing doesn't append to the address.
+ipcMain.on('page:take-keyboard', (event) => {
+  const rec = recOfSender(event?.sender);
+  if (!rec) return;
+  const tab = tabsOf(rec).find((t) => t.id === activeIdOf(rec)); // (the sender's own window, not whichever is current)
+  const wc = tab?.view?.webContents;
+  if (!wc || wc.isDestroyed() || isNewTab(wc.getURL())) return;
+  tab.endFocusGuard?.();
+  wc.focus();
+});
+
 // A tab behind the one in front must never hold the keyboard. Chromium hands a new view focus when it is added or
 // first loads (even hidden), so typing in the address bar or a page went to a tab nobody could see: a link opened in a
 // new tab, an AI tab. Whoever had the keyboard in this window (the UI or the tab in front, as last seen) gets it back.
@@ -4442,7 +4454,7 @@ function guardFirstLoadFocus(tab, url) {
     // loaded says nothing about whether the user has chosen to use it. Leaving the tab or the page ends it.
     wc.on('did-navigate', onNavigate);
     wc.once('destroyed', end);
-    focusAddress();
+    focusAddress({ auto: true });
     return;
   }
   wc.once('did-finish-load', () => {
@@ -6710,10 +6722,12 @@ function toggleMeetingHelper() {
   ui()?.send('meeting:toggle');
 }
 
-function focusAddress() {
+// { auto: true }: Lumen puts the cursor there itself (a new tab), not the user (Ctrl+L, F6, the menu): the UI shows no focus ring for it (app.js)
+function focusAddress(opts) {
+  const auto = opts?.auto === true; // (a menu click passes its own arguments: only this flag counts)
   ui()?.focus();
-  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = true; // (sent again once the UI has loaded: createWindow)
-  ui()?.send('focus-address');
+  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = auto && !curRec.focusAddressPending ? 'auto' : true; // (sent again once the UI has loaded: createWindow)
+  ui()?.send('focus-address', auto ? { auto: true } : undefined);
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
@@ -9628,7 +9642,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   function finishSettle() {
     if (rec.holdViews) { rec.holdViews = false; layout(); }
     sendTabs();
-    if (rec.focusAddressPending) { rec.focusAddressPending = false; focusAddress(); } // a new tab asked for it while the UI loaded
+    if (rec.focusAddressPending) { const auto = rec.focusAddressPending === 'auto'; rec.focusAddressPending = false; focusAddress({ auto }); } // a new tab asked for it while the UI loaded
     afterSettle();
   }
   // A torn-off tab's window (adopt): its tab moves in once its UI has loaded.
