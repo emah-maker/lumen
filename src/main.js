@@ -5518,6 +5518,7 @@ function tabMenuTemplate(id) {
             ...pinToFilesItem(url), // [files] a file tab: Pin to Files
             { label: marked ? t('menu.removeBookmark') : t('menu.bookmarkTab'), ...shortcutHint('CmdOrCtrl+D'), enabled: isWebUrl(url), click: () => toggleBookmarkFor(tab) },
             { label: t('menu.bookmarkAllTabs'), ...shortcutHint('CmdOrCtrl+Shift+D'), enabled: tabs.some((x) => isWebUrl(tabUrl(x))), click: bookmarkAllTabs },
+            { label: t('menu.copyMarkdown'), click: () => copyTabsMarkdown({ ids: tabsActedOn(curRec, id) }) },
             { label: t('menu.saveForLater'), ...shortcutHint('CmdOrCtrl+Shift+Y'), enabled: isWebUrl(url) && !tab.isolated, click: () => saveForLater(tab) },
             ...projectMenuItems(tab), // [project workspace] Add to project
           ],
@@ -5676,19 +5677,37 @@ function aiSiteMenu(tab) {
   return [{ label: off ? t('menu.turnOnAi', { site }) : t('menu.turnOffAi', { site }), click: () => { aiSites.set(site, !off); sendTabs(); } }, { type: 'separator' }];
 }
 
+// Copy as Markdown (features/tabs-markdown.js formats it): { ids } the tabs of this window, { groupId } one group, { all: true } every normal window, else this window.
+function copyTabsMarkdown({ ids, groupId, all } = {}) {
+  const read = (rec) => withWindow(rec, () => ({ tabs: tabs.map((x) => ({ id: x.id, title: tabTitle(x), url: tabUrl(x), group: x.groupId || null, groupName: x.groupId ? tabGroups.groups.get(x.groupId)?.name : '', hidden: Boolean(x.closing) || aiTabHidden(x), account: Boolean(x.account || x.signIn), isolated: Boolean(x.isolated) })) }));
+  const recs = all ? [...winRecs].filter((r) => rcAlive(r) && !isSpare(r) && !r.agent) : curRec ? [curRec] : [];
+  const windows = recs.map(read);
+  if (ids || groupId) for (const w of windows) w.tabs = w.tabs.filter((x) => (ids ? ids.includes(x.id) : x.group === groupId));
+  const { text, count } = require('./features/tabs-markdown').format(windows, { windows: Boolean(all), groups: !ids });
+  if (!count) { toast(t('tabsMarkdown.none')); return 0; }
+  clipboard.writeText(text);
+  toast(t(count === 1 ? 'tabsMarkdown.copied.one' : 'tabsMarkdown.copied', { n: count }));
+  return count;
+}
+
 function groupMenu(groupId, { x, y }) {
+  const items = groupMenuTemplate(groupId);
+  if (items) Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(x), y: Math.round(y) });
+}
+function groupMenuTemplate(groupId) {
   const group = tabGroups.groups.get(groupId);
-  if (!group) return;
-  Menu.buildFromTemplate([
+  if (!group) return null;
+  return [
     { label: t('menu.rename'), click: () => ui()?.send('group:rename-start', groupId) },
     { label: t('menu.colour'), submenu: tabGroups.GROUP_COLORS.map((c) => ({ label: colorLabel(c), type: 'radio', checked: group.color === c, click: () => { group.color = c; group.colorLocked = true; sendTabs(); } })) },
     { label: t('menu.newTabInGroup'), click: () => openTab(undefined, { groupId }) },
     ...moveGroupItems(groupId),
+    { label: t('menu.copyGroupMarkdown'), click: () => copyTabsMarkdown({ groupId }) },
     { type: 'separator' },
     { label: t('menu.ungroup'), click: () => { tabGroups.ungroupAll(groupId); sendTabs(); } },
     { type: 'separator' },
     { label: t('menu.closeGroup'), click: () => tabGroups.members(groupId).map((t) => t.id).forEach((id) => requestCloseTab(id)) }, // (each tab through requestCloseTab, as every other close item: a page's "Leave site?" still runs)
-  ]).popup({ window: win, x: Math.round(x), y: Math.round(y) });
+  ];
 }
 
 // "Move Group to New Window" / "Move Group to Window": the whole group goes, and stays a group there.
@@ -10786,7 +10805,8 @@ if (TEST) {
     if (label) items.find((r) => r.item.label === label)?.item.click();
     return items.map(({ item: i, depth }) => ({ label: i.label, enabled: i.enabled !== false, depth }));
   };
-  global.__tabMenuFull = (id) => flatMenu(tabMenuTemplate(id)).map(({ item: i, depth }) => ({ label: i.type === 'separator' ? '---' : i.label, depth, accelerator: i.accelerator, registerAccelerator: i.registerAccelerator })); // (test/e2e/chrome-ux.js: separators and shortcut hints too)
+  global.__groupMenu = (groupId, label) => { const items = (groupMenuTemplate(groupId) || []).filter((i) => i.label); if (label) items.find((i) => i.label === label)?.click(); return items.map((i) => i.label); }; // (test/e2e/tabs-markdown.js)
+  global.__tabMenuFull =(id) => flatMenu(tabMenuTemplate(id)).map(({ item: i, depth }) => ({ label: i.type === 'separator' ? '---' : i.label, depth, accelerator: i.accelerator, registerAccelerator: i.registerAccelerator })); // (test/e2e/chrome-ux.js: separators and shortcut hints too)
   global.__macMenuLabels = () => macMenu().items.map((m) => ({ label: m.label, items: m.submenu ? m.submenu.items.map((i) => i.label) : [] }));
   global.__mcpClient = mcpClient;
   global.__connectors = connectorsFacade;
@@ -12122,6 +12142,8 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     newPrivateWindow: () => privateWindows.open(),
     closeTab: () => { if (activeId) requestCloseTab(activeId); },
     reopenTab: () => reopenLastClosed(),
+    copyTabsMarkdown: () => copyTabsMarkdown(),
+    copyAllTabsMarkdown: () => copyTabsMarkdown({ all: true }),
     toggleSidebar: () => toggleSidebarFromKeys(),
     newChat: () => newSidebarChat(),
     chatPage: () => toggleChatPage(),
