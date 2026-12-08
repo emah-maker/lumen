@@ -27,8 +27,11 @@ const crypto = require('crypto');
 
 const BUILD_TAG = 'b5454'; // github.com/ggml-org/whisper.cpp/releases/tag/b5454
 const RELEASE = `https://github.com/ggml-org/whisper.cpp/releases/download/${BUILD_TAG}/`;
+const MAC_RELEASE = `https://github.com/emah-maker/lumen/releases/download/speech-engine-${BUILD_TAG}/`; // Lumen's own macOS build of the same commit
 const BUILDS = {
   'win32-x64': { name: 'whisper-bin-x64.zip', size: 8928640, sha256: '6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb' },
+  'darwin-arm64': { name: 'whisper-darwin-arm64.tar.gz', url: MAC_RELEASE + 'whisper-darwin-arm64.tar.gz', size: 4300902, sha256: 'baaf5a3c98110a5ae8f767866bc8283f729f24487e8f98fe96234acbebdd99b1' },
+  'darwin-x64': { name: 'whisper-darwin-x64.tar.gz', url: MAC_RELEASE + 'whisper-darwin-x64.tar.gz', size: 2816489, sha256: '67c08f1e2d4f64a843e2b01801044547fa390d05d6cf852d3f6bceec3e4fb0d1' },
   'win32-arm64': { name: 'whisper-bin-win-cpu-arm64.zip', size: 4371193, sha256: '28c37e7b598c3d9bbfef94f3bd67f2ee6f12b7c86f3da5edcf5e4308d615ff6d' },
 };
 const MODEL_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/';
