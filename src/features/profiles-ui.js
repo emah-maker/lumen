@@ -3,7 +3,7 @@
 //   deps: { app, ipcMain, Menu, nativeImage, makeWindow(opts) (a BrowserWindow: off screen in a hidden test run),
 //           t(key, vars), confirm({ message, detail, okLabel }) -> Promise<bool>, notice({ message, detail }),
 //           openNewWindow(), sendAllUis(channel, payload), isUi(event) (the browser UI's own top-level page),
-//           pageReady(webContents) (the accent colour on Lumen's own pages), parentWindow(), test,
+//           parentWindow(), test,
 //           spawn (tests; else child_process.spawn), trash(dir) -> Promise (shell.trashItem), editorPaths: { html, preload } }
 const fs = require('fs');
 const path = require('path');
@@ -131,7 +131,6 @@ function createProfilesUi(deps) {
     const ownUrl = require('url').pathToFileURL(deps.editorPaths.html).href;
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('dom-ready', () => deps.pageReady?.(win.webContents));
     win.once('ready-to-show', () => { if (!win.isDestroyed() && !win.isVisible()) win.show(); });
     win.on('closed', () => { if (editor?.win === win) editor = null; });
     win.loadURL(ownUrl).catch(() => {});
