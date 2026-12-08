@@ -77,7 +77,7 @@ check('private window: a loopback http page is "local", not "Not secure"', /isLo
 // ---- polish pass: the suggestion list's selected row keeps its icon, History's time doesn't wrap, History reuses its tab, the Chrome DevTools key
 const suggestSrc = read('renderer/suggest.html');
 check("suggestions: --accent is defined in the list's own page (the selected row's icon uses it)", (suggestSrc.match(/--accent: #/g) || []).length === 2 && /li\.selected svg \{ stroke: var\(--accent\)/.test(suggestSrc), '');
-check('History: the time column fits "12:49 AM" on one line', /\.time \{[^}]*width: 68px;[^}]*white-space: nowrap/.test(read('renderer/history.html')), '');
+check('History: the time column fits "12:49 AM" on one line', Number(/\.time \{[^}]*width: (\d+)px;[^}]*white-space: nowrap/.exec(read('renderer/managers.css'))?.[1]) >= 68, ''); // (the time column moved from history.html's inline CSS to managers.css)
 check('History: Ctrl+H goes back to the open History tab instead of opening another', /function openHistoryPage\(\) \{[\s\S]*?existing[\s\S]*?switchTab\(existing\.id\)/.test(mainSrc), '');
 check('DevTools: Ctrl+Shift+I opens them on Windows / Linux, and the shortcuts sheet lists it', /key === 'i'\) wc\?\.toggleDevTools\(\)/.test(mainSrc) && /\{ other: 'mod\+shift\+i' \}/.test(read('features/shortcuts-help.js')), '');
 check('tab strip: an address of numbers keeps the globe (no "1" tile)', /!\/\^\[\\d\.\]\+\$\/\.test\(host\)/.test(appSrc) && /!host\.startsWith\('\['\)/.test(appSrc), '');

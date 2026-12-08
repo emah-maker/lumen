@@ -15,7 +15,10 @@
       <button id="import" type="button" data-i18n="bookmarksPage.import">Import…</button>
       <button id="export" type="button" data-i18n="bookmarksPage.export">Export…</button>
     </header>
-    <input id="q" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks" data-i18n-placeholder="bookmarksPage.search" data-i18n-aria-label="bookmarksPage.search" autocomplete="off" />
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4"/></svg>
+      <input id="q" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks" data-i18n-placeholder="bookmarksPage.search" data-i18n-aria-label="bookmarksPage.search" autocomplete="off" />
+    </label>
     <p id="status" role="status" aria-live="polite"></p>
     <div id="form-slot"></div>
     <div id="list"></div>
@@ -24,6 +27,7 @@
   <script src="focus-how.js"></script>
   <script src="i18n.js"></script>
   <script src="managers-toast.js"></script>
+  <script src="managers-ui.js"></script>
   <script src="bookmarks.js"></script>
 </body>
 </html>
