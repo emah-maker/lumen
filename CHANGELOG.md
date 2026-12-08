@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Tabs, groups and import behave more reliably.** Reopen Closed Tab brings back the last closed tab, not a closed window, even after you have closed more than 50 tabs; Ungroup on an automatic group sticks instead of regrouping on the next page load; Undo Organize no longer leaves tabs pointing at a group that is gone; crash recovery no longer overwrites a group you already have; a cancelled "Leave site?" no longer leaks into a later Reopen Closed Tab; tabs closed in an outside agent's window stay out of Reopen Closed Tab; a bad saved tab can no longer switch session saving off for the whole run; and importing from a browser that is still open keeps its bookmarks and says that the history could not be read, instead of showing a system error.
+
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

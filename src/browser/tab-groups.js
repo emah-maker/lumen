@@ -2387,6 +2387,7 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
 
   function cleanup() {
     for (const id of groups.keys()) if (!members(id).length) groups.delete(id);
+    for (const t of getTabs()) if (t.groupId && !groups.has(t.groupId)) t.groupId = null; // (a tab never points at a group that is gone)
   }
 
   // "Docs" twice becomes "Docs" and "Docs (2)"
@@ -2412,15 +2413,14 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
           if (moves && !moves.has(tab.id)) moves.set(tab.id, id);
           tab.groupId = into;
         }
-        groups.delete(id);
-        gone++;
+        if (!members(id).length) { groups.delete(id); gone++; } // (a pinned tab stays put, and so does the group it is in)
       }
       keep.name = uniqueName(name, keep.id).slice(0, 40);
       keep.color = color;
       keep.auto = auto;
       keep.userNamed = userNamed;
     }
-    if (gone) { arrange(); cleanup(); }
+    if (gone || touched.length) { arrange(); cleanup(); }
     return { gone, touched };
   }
 
@@ -2500,6 +2500,13 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
   function ungroupAll(groupId) {
     for (const tab of members(groupId)) tab.groupId = null;
     groups.delete(groupId);
+  }
+
+  // The menu's "Ungroup": the tabs stay out (userRemoved), or the next automatic pass would form the group again.
+  // (ungroupAll itself stays plain: organizeByTopic uses it and clears the flags.)
+  function ungroupByUser(groupId) {
+    for (const tab of members(groupId)) tab.userRemoved = true;
+    ungroupAll(groupId);
   }
 
   // A tab opened from another tab joins the opener's group (a new one if the opener has none).
@@ -2892,16 +2899,22 @@ function createTabGroups({ getTabs, setTabs, urlOf, titleOf, textOf, isWeb, mode
 
   const snapshot = () => [...groups.values()].map(({ id, name, color, collapsed, domain, topic, auto, userNamed, colorLocked }) => ({ id, name, color, collapsed, domain, topic, auto, userNamed: Boolean(userNamed), colorLocked: Boolean(colorLocked) }));
 
-  function restore(saved) {
-    for (const g of saved || []) {
+  // `fresh`: a saved group whose id is taken by a live group (crash recovery into a window that already has groups) gets a new id,
+  // not the live group's name and colour. Returns Map(saved id -> id used) for the ids that changed.
+  function restore(saved, { fresh = false } = {}) {
+    const remap = new Map();
+    for (const g0 of saved || []) {
+      let g = g0;
+      if (fresh && groups.has(g.id)) { g = { ...g, id: nextId }; remap.set(g0.id, g.id); }
       groups.set(g.id, { id: g.id, name: g.name, color: GROUP_COLORS.includes(g.color) ? g.color : 'gray', collapsed: Boolean(g.collapsed), domain: g.domain || null, topic: g.topic || null, auto: g.auto ?? Boolean(g.domain), userNamed: Boolean(g.userNamed), colorLocked: Boolean(g.colorLocked) });
       nextId = Math.max(nextId, g.id + 1);
     }
     colorIndex = groups.size;
+    return remap;
   }
 
   return {
-    groups, GROUP_COLORS, create, add, remove, ungroupAll, joinOpener, autoGroup, applyProposal, organizeByTopic, groupLoose, organizeLoose, mergeGroups, entryFor: (id) => { const t = tabById(id); return t ? entry(t) : null; }, groupEntries: (id) => members(id).map(entry), organizeView, applyRefinement, organizeSeq: () => (undoState ? undoState.seq : null), undoOrganize, canUndo: () => Boolean(undoState || autoUndo), loose: () => loose().map(entry),
+    groups, GROUP_COLORS, create, add, remove, ungroupAll, ungroupByUser, joinOpener, autoGroup, applyProposal, organizeByTopic, groupLoose, organizeLoose, mergeGroups, entryFor: (id) => { const t = tabById(id); return t ? entry(t) : null; }, groupEntries: (id) => members(id).map(entry), organizeView, applyRefinement, organizeSeq: () => (undoState ? undoState.seq : null), undoOrganize, canUndo: () => Boolean(undoState || autoUndo), loose: () => loose().map(entry),
     // What "Organize by topic" regroups: loose tabs and tabs in automatic groups.
     layoutSignature, candidates: () => getTabs().filter(organizable).map(entry), organizableCount: () => getTabs().filter(organizable).length, organizeCounts, arrange, cleanup, state, snapshot, restore, members,
     changed: onChange,
