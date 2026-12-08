@@ -581,6 +581,7 @@ class AntigravityEngine {
     const files = []; // everything written for this run, removed after it; [engine parity] also the only files agy may view (agy-tools.js ownFileOk)
     const gateRun = gate.open(tag, sessionId || tag, { agy: true, fullAccess, home, onCall: rows ? (m) => rows.call(m) : null, reads: files });
     let mcpFile = null;
+    let handedOver = false;
     let mcpText = null; // what this run wrote there: removed afterwards only if no newer run of the chat has replaced it
     try {
       mcpFile = path.join(home, '.gemini', 'config', 'mcp_config.json');
@@ -605,9 +606,10 @@ class AntigravityEngine {
       }
       // [work folder] the chosen folder (when it is there) is the working folder; agy's permission gate and sandbox are as before
       if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
+      handedOver = true;
       return await this.attempt({ bin, gate, gateRun, tag, home, argv: this.argsFor({ prompt: text, conversation: sessionId, model, fullAccess, effort, workDir }), folder: fullAccess ? folder : workDir || folder, sessionId, resume, model, signal, emit, runAgent, scope, fullAccess, rows, reads: files });
     } finally {
-      gate.close(tag); // (attempt closes it when the process ends; this covers a failure before it started)
+      if (!handedOver) gate.close(tag); // (attempt closes it itself; this covers a failure before it was called)
       await Promise.all(files.map((f) => fs.promises.rm(f, { force: true }).catch(() => {})));
       // The run's token file. A newer message of the same chat ("Send now") may have written its own already: that one stays.
       if (mcpFile && mcpText) { try { if (await fs.promises.readFile(mcpFile, 'utf8') === mcpText) await fs.promises.rm(mcpFile, { force: true }); } catch { /* gone */ } }
