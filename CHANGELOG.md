@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The chat page reads as one column, and its reply buttons match.** Text, tables and code blocks in a reply now share the same width, so the right edge is straight (a wide table scrolls inside it). Regenerate keeps its word but loses its outline, so it looks like the Copy, Read aloud and Retry buttons beside it. The line of key hints under the box (Enter to send, Shift+Enter, Up) shows only in an empty chat; once you are talking, the footer is just "Lumen can make mistakes". The chat list's selected row now takes your accent colour, its search box is a field, and the Projects buttons are bigger, with New project first.
 - **Voice input now runs on this device on a Mac too.** The chat box's mic button shows your words live while you speak, with no key and nothing sent anywhere, on Apple Silicon and Intel Macs. The first use downloads Lumen's own build of whisper.cpp (about 4 MB) and the Whisper model (about 60 MB), each checked against a pinned hash.
 
 ## 0.5.133 (2026-12-07)

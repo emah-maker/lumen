@@ -38,16 +38,16 @@ body.cp-full .cp-full-btn .cp-full-out { display: inline; }
 .cp-kbd { font: 11px/1 system-ui, sans-serif; color: var(--muted); opacity: 0; transition: opacity var(--t-fast) ease-out; white-space: nowrap; }
 .cp-new:hover .cp-kbd, .cp-new:focus-visible .cp-kbd { opacity: 1; }
 .cp-list .chat-search {
-  width: 100%; margin: 0 0 var(--cp-2); box-sizing: border-box; height: 36px; padding: 0 var(--sp-5) 0 calc(var(--sp-5) + 16px + var(--sp-4)); /* past the 16 px glass */ border-radius: 10px; background-color: transparent; font-size: 13.5px;
+  width: 100%; margin: 0 0 var(--cp-2); box-sizing: border-box; height: 36px; padding: 0 var(--sp-5) 0 calc(var(--sp-5) + 16px + var(--sp-4)); /* past the 16 px glass */ border-radius: var(--r-md); background-color: var(--field); font-size: 13px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.2'/%3E%3Cpath d='m10.2 10.2 3.3 3.3'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: 10px 50%; background-size: 16px;
 }
-.cp-list .chat-search:hover { background-color: var(--cp-row); }
-.cp-list .chat-search:focus { background-color: var(--cp-row); }
+.cp-list .chat-search:hover { background-color: color-mix(in srgb, var(--field) 82%, var(--text)); }
+.cp-list .chat-search:focus { background-color: var(--field); }
 .cp-list .chat-search::placeholder { color: var(--muted); }
 .cp-list .chat-items { padding: 0 0 var(--cp-3); }
 .cp-list .chat-list-empty { margin: var(--cp-2) var(--sp-5); }
-.cp-list .chat-group { padding: var(--cp-3) var(--sp-5) var(--cp-1); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.cp-list .chat-group { padding: var(--cp-3) var(--sp-5) var(--cp-1); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--muted); }
 .cp-list .chat-group:first-child { padding-top: var(--cp-1); }
 
 /* a row is its title: the date, tab and usage lines are the sidebar's (a search hit still shows its words) */
@@ -55,10 +55,11 @@ body.cp-full .cp-full-btn .cp-full-out { display: inline; }
 body.chat-page .composer-bar { margin-inline: 0; } /* the round buttons 12 px in, at the words' inset: their circles line up with the text */
 .cp-list .chat-badge { margin: 0 calc(var(--sp-4) + 2px) 0 2px; } /* off-scale: a 12 px badge centred in the rail's 16 px icon column, then its 8 px gap */
 .cp-list .chat-item:hover, .cp-list .chat-item:focus-within, .cp-list .chat-item.menu-open { background: var(--cp-row); }
-.cp-list .chat-item.current { background: color-mix(in srgb, var(--text) 11%, transparent); }
+.cp-list .chat-item.current { background: var(--accent-soft); }
+.cp-list .chat-item.current .chat-title { font-weight: 500; }
 .cp-list .chat-open { min-height: 36px; justify-content: center; padding: 0 var(--sp-5); cursor: pointer; }
 .cp-list .chat-meta, .cp-list .chat-place { display: none; }
-.cp-list .chat-title { font-size: 13.5px; }
+.cp-list .chat-title { font-size: 13px; }
 .cp-list .chat-item:hover .chat-title, .cp-list .chat-item:focus-within .chat-title, .cp-list .chat-item.menu-open .chat-title { padding-right: var(--sp-14); }
 .cp-list .chat-item:is(.has-running, .has-queued) .chat-title { padding-right: var(--sp-16); } /* the Stop square at the row's end */
 .cp-list .chat-item:is(.has-running, .has-queued):is(:hover, :focus-within, .menu-open) .chat-title { padding-right: calc(var(--sp-16) + var(--sp-14)); } /* ...and the ⋯ beside it */
@@ -264,8 +265,10 @@ body.chat-page .composer-menu .cm-item:focus-visible { outline: none; } /* a men
 }
 
 /* ---------- reading comfort (chat UI polish) ---------- */
-/* Prose stops at about 72 characters a line, the span readers follow comfortably; code, tables, math and pictures keep the column's full width. */
-body.chat-page .msg.assistant > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
+/* One reading measure: prose, code, tables, math and pictures all run to the column's edges (the column is the composer's width), and a wide
+   table or block scrolls inside it, so the right edge of a reply is straight. */
+body.chat-page .msg.assistant > * { max-width: 100%; box-sizing: border-box; }
+body.chat-page .msg.assistant .code-block, body.chat-page .msg.assistant .table-wrap { min-width: 0; }
 /* A long code block keeps its language label and Copy in view while it scrolls past (overflow: clip, not hidden, so the header can stick to the list). */
 body.chat-page .msg.assistant .code-block { overflow: clip; }
 body.chat-page .msg.assistant .code-head { position: sticky; top: calc(var(--cp-2) * -1); z-index: var(--z-raised, 1); background: linear-gradient(var(--field), var(--field)) var(--bg); }
@@ -277,13 +280,16 @@ body.chat-page .error .btn { height: 30px; padding: 0 var(--sp-6); font-size: 13
 /* The composer's keys, said once under the box (not on a narrow window, where the on-screen keyboard has its own send). */
 body.chat-page .cp-hint::after { content: "\00a0\00b7\00a0"; }
 @media (max-width: 760px) { body.chat-page .cp-hint { display: none; } }
+/* ...only while the chat is empty: once there are messages the footer is just the disclaimer (the keys are learned by then). */
+body.chat-page .cp-hint { display: none; }
+body.chat-page:has(#empty:not([hidden])) .cp-hint { display: inline; }
 /* Both sentences on one line, or just the disclaimer: as two flex columns they each wrapped to a few words with the "·" left hanging. The
    bar's own width decides (the chat page sits beside the sidebar, so the window's width says little). */
 body.chat-page .cp-disclaimer { container-type: inline-size; }
 /* the 16px cap the sidebar draws under its composer (styles.css) is painted in --bg; this page is --surface, so it showed as a grey box under the footer */
 body.chat-page .sidebar::after { background: var(--surface); }
 body.chat-page .cp-hint { white-space: nowrap; }
-@container (max-width: 860px) { body.chat-page .cp-hint { display: none; } }
+@container (max-width: 860px) { body.chat-page:has(#empty:not([hidden])) .cp-hint { display: none; } }
 
 /* A message waiting in the line (chat-actions.css), in the column; and the running pill over the composer's edge, above the jump pill */
 body.chat-page .queued-bubble { width: fit-content; max-width: min(85%, 560px); margin: var(--cp-4) 0 var(--cp-4) auto; padding: var(--sp-5) var(--cp-3); border-radius: 20px; line-height: 1.5; }

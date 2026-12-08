@@ -1976,6 +1976,8 @@ body.agent-active .msg-version-step{pointer-events:none;opacity:0.35;}
 .reply-thumb[aria-pressed="true"]{color:var(--accent);}
 .reply-note.done{opacity:1;color:var(--accent);}
 .reply-thumb[aria-pressed="true"] svg{fill:currentColor;fill-opacity:0.18;}
+.msg.assistant:has(> .reply-regen) > .reply-regen.labeled{border:0;height:26px;border-radius:var(--r-sm);color:var(--muted);}
+.msg.assistant:has(> .reply-regen) > .reply-regen.labeled:hover, .msg.assistant:has(> .reply-regen) > .reply-regen.labeled:focus-visible{color:var(--text);border:0;}
 .msg.user.clamped:not(.expanded):not(.editing){max-height:11.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%, transparent);mask-image:linear-gradient(#000 70%, transparent);}
 .msg-more{height:16px;padding:0 var(--sp-2);border:0;background:none;color:var(--accent);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;}
 .msg-more:hover{text-decoration:underline;}
