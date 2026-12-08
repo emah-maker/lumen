@@ -1000,7 +1000,14 @@ class GrokBuildEngine {
     // stdio: no stdin, and nothing of Lumen's is inherited beyond the two pipes (Node opens its own
     // handles non-inheritable). The environment is buildEnv's short list, not Lumen's own.
     emit({ type: 'status', text: 'Starting Grok Build…' }); // the working line says why it waits (the renderer clears it on the first output)
-    const { child } = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ userData: this.userData, run: gateRun, home, dir, fullAccess }), cwd: workDir }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Grok Build is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }); // [start retry] an exe being replaced by an update is waited for and looked up again (cli-utils startChild)
+    const spawned = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ userData: this.userData, run: gateRun, home, dir, fullAccess }), cwd: workDir }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Grok Build is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }).catch((err) => ({ err })); // [start retry] an exe being replaced by an update is waited for and looked up again (cli-utils startChild)
+    if (spawned.err && signal.aborted) { gate.close(tag); return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
+    if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
+      gate.close(tag);
+      emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
+      return { text: '', sessionId, failed: true };
+    }
+    const { child } = spawned;
     // tools / inflight / dog / arm: the inactivity watchdog, as in claude-code.js (callBegin / callEnd pause it).
     const active = { tag, emit, signal, child, agent: runAgent, scope, tools: 0, inflight: 0, dog: null, arm: null };
     this.active = active;
