@@ -44,7 +44,6 @@ body.cp-full .cp-full-btn .cp-full-out { display: inline; }
 }
 .cp-list .chat-search:hover { background-color: var(--cp-row); }
 .cp-list .chat-search:focus { background-color: var(--cp-row); }
-.cp-list .chat-search::placeholder { color: var(--muted); }
 .cp-list .chat-items { padding: 0 0 var(--cp-3); }
 .cp-list .chat-list-empty { margin: var(--cp-2) var(--sp-5); }
 .cp-list .chat-group { padding: var(--cp-3) var(--sp-5) var(--cp-1); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }

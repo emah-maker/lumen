@@ -475,7 +475,6 @@ img.tab-favicon { animation: fade-in var(--t-base) ease-out; }
   flex: 0 1 auto; field-sizing: content; min-width: 1ch; max-width: 100%; height: 100%; padding: 0;
   border: none; background: transparent; color: var(--text); font: inherit; letter-spacing: -0.005em; outline: none; text-overflow: ellipsis;
 }
-.omnibox input::placeholder { color: var(--muted); }
 .omnibox input:focus-visible { box-shadow: none; } /* the field around it takes the ring */
 .omnibox:has(input:focus) {
   justify-content: flex-start; padding-left: var(--sp-6); padding-right: var(--sp-6); background: var(--surface-raised);
@@ -966,7 +965,7 @@ details.thinking[open] div { animation: drop-in var(--t-base) var(--spring-smoot
   /* The browser sizes the box to its text, at any width, hidden or shown, with no script to measure it: one line when empty (the
      placeholder stays on one line too), growing to 40% of the window, then scrolling. */
   field-sizing: content; min-height: 60px; max-height: max(60px, 40vh); } /* roomy: two or three lines from the start, growing to about 40% of the height, then it scrolls */
-.composer textarea::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer textarea:focus-visible { box-shadow: none; } /* the whole composer takes the ring */
 /* [autocomplete] The guess after the caret (renderer/chat-autocomplete.js): a copy of the box's text, invisible, then the guess in grey, laid
    exactly over the box (its font, padding and scroll are copied by script). Clicks go through to the box. */

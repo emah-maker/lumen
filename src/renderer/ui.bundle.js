@@ -11622,7 +11622,6 @@ const activeEl = container.querySelector('.tab.active');
 if (activeEl && (switched || !before.has(activeId))) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionReduced() ? 'auto' : 'smooth' });
 
 const active = state.tabs.find((t) => t.id === state.activeId);
-if (state.activeId !== lastNavTabId || (active?.url || '') !== lastNavUrl) { lastNavTabId = state.activeId; lastNavUrl = active?.url || ''; lastNavAt = performance.now(); }
 addressDrafts.prune(state.tabs.map((t) => t.id));
 let restoredDraft = null;
 if (state.activeId !== lastActiveId) {
@@ -11705,7 +11704,7 @@ window.browser.onTabs(renderTabs);
 
 
 
-let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, activeHasPage = false;
+let activeHasPage = false;
 const omniEl = $('omnibox');
 const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
 const autoFocused = () => omniEl.dataset.focus === 'auto';
@@ -11719,13 +11718,13 @@ setHow(null);
 address.blur();
 window.browser.takeKeyboard?.();
 }
-window.browser.onFocusAddress(() => {
+
+window.browser.onFocusAddress((how) => {
 window.browser.addressTouched?.();
-const auto = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
+const auto = how?.auto === true;
 setHow(auto ? 'auto' : 'key');
 address.focus();
 if (!auto) address.select();
-else handKeyboardToPage();
 });
 
 

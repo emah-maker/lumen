@@ -4351,8 +4351,9 @@ ipcMain.on('address:touched', (event) => {
 // The address bar was only autofocused (a new tab) and never touched, and the tab has gone to a real page (Settings from a new tab):
 // the keyboard goes to the page, as in Chrome, so typing doesn't append to the address.
 ipcMain.on('page:take-keyboard', (event) => {
-  if (!recOfSender(event?.sender)) return;
-  const tab = activeTab();
+  const rec = recOfSender(event?.sender);
+  if (!rec) return;
+  const tab = tabsOf(rec).find((t) => t.id === activeIdOf(rec)); // (the sender's own window, not whichever is current)
   const wc = tab?.view?.webContents;
   if (!wc || wc.isDestroyed() || isNewTab(wc.getURL())) return;
   tab.endFocusGuard?.();
@@ -4417,7 +4418,7 @@ function guardFirstLoadFocus(tab, url) {
     // loaded says nothing about whether the user has chosen to use it. Leaving the tab or the page ends it.
     wc.on('did-navigate', onNavigate);
     wc.once('destroyed', end);
-    focusAddress();
+    focusAddress({ auto: true });
     return;
   }
   wc.once('did-finish-load', () => {
@@ -6666,10 +6667,12 @@ function toggleMeetingHelper() {
   ui()?.send('meeting:toggle');
 }
 
-function focusAddress() {
+// { auto: true }: Lumen puts the cursor there itself (a new tab), not the user (Ctrl+L, F6, the menu): the UI shows no focus ring for it (app.js)
+function focusAddress(opts) {
+  const auto = opts?.auto === true; // (a menu click passes its own arguments: only this flag counts)
   ui()?.focus();
-  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = true; // (sent again once the UI has loaded: createWindow)
-  ui()?.send('focus-address');
+  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = auto && !curRec.focusAddressPending ? 'auto' : true; // (sent again once the UI has loaded: createWindow)
+  ui()?.send('focus-address', auto ? { auto: true } : undefined);
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
@@ -9578,7 +9581,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   function finishSettle() {
     if (rec.holdViews) { rec.holdViews = false; layout(); }
     sendTabs();
-    if (rec.focusAddressPending) { rec.focusAddressPending = false; focusAddress(); } // a new tab asked for it while the UI loaded
+    if (rec.focusAddressPending) { const auto = rec.focusAddressPending === 'auto'; rec.focusAddressPending = false; focusAddress({ auto }); } // a new tab asked for it while the UI loaded
     afterSettle();
   }
   // A torn-off tab's window (adopt): its tab moves in once its UI has loaded.

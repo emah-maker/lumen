@@ -135,6 +135,9 @@ check('warning pages: certificate, HTTPS-only and Safe Browsing wording is in en
   const tokens = fs.readFileSync(path.join(R, 'tokens.css'), 'utf8');
   check('placeholders: one rule in tokens.css (every page loads it), at full opacity', /^::placeholder \{ color: color-mix\([^}]*opacity: 1; \}/m.test(tokens), '');
   check('focus-how.js is on every page that autofocuses a field', ['index.src.html', 'chat-page.html', 'history.html', 'downloads.html', 'bookmarks.html'].every((f) => fs.readFileSync(path.join(R, f), 'utf8').includes('src="focus-how.js"')), '');
+  const mainSrc = fs.readFileSync(path.join(R, '..', 'main.js'), 'utf8');
+  check('main says why it focuses the address: a new tab sends { auto: true }, a shortcut sends nothing', /focusAddress\(\{ auto: true \}\);\s*return;/.test(mainSrc) && /send\('focus-address', auto \? \{ auto: true \} : undefined\)/.test(mainSrc) && /onFocusAddress\(\(how\) =>/.test(app) && !/lastNavAt/.test(app), '');
+  check('the field-specific placeholder colours are gone (they overrode tokens.css)', !/\.omnibox input::placeholder|\.composer textarea::placeholder \{ color/.test(css), '');
   check('compact tabs: the group chip has no margin, so its rail meets the tabs line', /\.pref-compact-tabs \.group-label \{ margin-block: 0; \}/.test(css), '');
   check('tab titles fade out before the close button (22px cut on hover and the active tab)', /\.tab:hover \.tab-title, \.tab\.active \.tab-title \{ --title-cut: 22px/.test(css), '');
   check('a group chip and its label width agree on the margins (groupLabelWidth adds 10)', /margin: var\(--sp-1\) var\(--sp-3\) var\(--sp-1\) var\(--sp-2\)/.test(css) && /getBoundingClientRect\(\)\.width\) \+ 10;/.test(app), '');

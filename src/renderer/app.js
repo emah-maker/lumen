@@ -2018,7 +2018,6 @@ function finishTabsRender(state, before, container, switched) {
   if (activeEl && (switched || !before.has(activeId))) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionReduced() ? 'auto' : 'smooth' });
 
   const active = state.tabs.find((t) => t.id === state.activeId);
-  if (state.activeId !== lastNavTabId || (active?.url || '') !== lastNavUrl) { lastNavTabId = state.activeId; lastNavUrl = active?.url || ''; lastNavAt = performance.now(); } // (focus-address: a fresh tab or page is not a Ctrl+L)
   addressDrafts.prune(state.tabs.map((t) => t.id));
   let restoredDraft = null;
   if (state.activeId !== lastActiveId) {
@@ -2101,7 +2100,7 @@ window.browser.onTabs(renderTabs);
 // opened), 'key' = a keyboard route (Tab, Ctrl+L, F6, Alt+D, or the first key typed). The accent ring (styles.css) shows only when it is
 // not 'auto', so a fresh new tab is not lit up. An 'auto' field is not selected (a highlighted lumen://settings looked like an error)
 // and hands the keyboard to the page once it opens one. Ctrl+L on a settled page selects all, with the ring. A click clears it too.
-let lastNavTabId = null, lastNavUrl = '', lastNavAt = 0, activeHasPage = false;
+let activeHasPage = false;
 const omniEl = $('omnibox');
 const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
 const autoFocused = () => omniEl.dataset.focus === 'auto';
@@ -2109,19 +2108,19 @@ document.addEventListener('pointerdown', () => setHow(null), true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
 address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
 address.addEventListener('blur', () => setHow(null));
-function handKeyboardToPage() { // (also when the tab's state arrived before the focus did)
+function handKeyboardToPage() { // (called as each tab state arrives: the new tab itself has no page yet, Settings has)
   if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
   setHow(null);
   address.blur();
   window.browser.takeKeyboard?.();
 }
-window.browser.onFocusAddress(() => {
+// main says why: { auto: true } is Lumen's own cursor in a new tab; a shortcut or the menu sends nothing (always 'key': ring and select all).
+window.browser.onFocusAddress((how) => {
   window.browser.addressTouched?.();
-  const auto = (address.value === '' || /^lumen:\/\//i.test(address.value)) && performance.now() - lastNavAt < 1500;
+  const auto = how?.auto === true;
   setHow(auto ? 'auto' : 'key'); // before focus(): its listener reads it
   address.focus();
   if (!auto) address.select();
-  else handKeyboardToPage();
 });
 
 // ---------- address bar suggestions (history + inline completion) ----------
