@@ -11,7 +11,6 @@
 .cp-pj-head-tools { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .cp-pj-headbtn { width: 28px; height: 28px; border-radius: var(--r-md); color: var(--muted); }
 .cp-pj-headbtn:hover { background: var(--hover); color: var(--text); }
-.cp-pj-add { order: -1; } /* New project first, then the folder, All projects and temporary ones */
 .cp-pj-headbtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .cp-pj { display: flex; align-items: center; gap: var(--sp-5); width: 100%; height: 32px; padding: 0 var(--sp-5); box-sizing: border-box; border: none; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
 .cp-pj:hover, .cp-pj.on { background: var(--cp-row); }

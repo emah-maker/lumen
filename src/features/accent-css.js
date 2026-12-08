@@ -21,23 +21,24 @@ function create(deps) {
   };
   const own = accentOf(DEFAULT_ACCENT); // what the pages' own CSS already draws: Threshold (nothing to inject for it)
   const isDefault = (a) => !a || (a.light === own.light && a.dark === own.dark);
-  async function run(contents) {
+  async function run(contents, fresh) {
     try {
       if (!contents || contents.isDestroyed() || !isOwnPage(contents.getURL())) return;
       const a = deps.accent();
       const css = isDefault(a) ? '' : cssFor(a);
       const had = state.get(contents);
-      if ((had?.css || '') === css && had?.url === contents.getURL()) return;
-      if (had?.key && had.url === contents.getURL()) await contents.removeInsertedCSS(had.key).catch(() => {}); // (a navigation already dropped the old sheet)
+      if (!fresh && (had?.css || '') === css) return;
+      if (had?.key) await contents.removeInsertedCSS(had.key).catch(() => {});
       const key = css ? await contents.insertCSS(css) : null;
-      state.set(contents, { css, key, url: contents.getURL() });
+      state.set(contents, { css, key });
     } catch { /* the page went away */ }
   }
   // One at a time per page, each reading the accent when it runs: two quick changes cannot leave the older sheet in place over the newer.
   const chains = new WeakMap();
-  function apply(contents) {
+  // fresh: the page's document was just made (dom-ready). Nothing inserted before it is on the page now, whatever the URL says.
+  function apply(contents, fresh) {
     if (!contents) return Promise.resolve();
-    const done = (chains.get(contents) || Promise.resolve()).then(() => run(contents));
+    const done = (chains.get(contents) || Promise.resolve()).then(() => run(contents, fresh === true));
     chains.set(contents, done.catch(() => {}));
     return done;
   }

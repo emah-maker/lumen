@@ -17,7 +17,7 @@
 .sbp-open[hidden] { display: none; }
 .sbp-open svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .sbp-open:hover { background: var(--hover); color: var(--text); }
-.sbp-pick:focus-visible, .sbp-open:focus-visible, .chat-project-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sbp-pick:focus-visible, .sbp-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* the history panel's Projects block */
 /* one scroll for the whole panel: the project block and the list do not scroll on their own */
@@ -26,5 +26,3 @@
 #chat-list .chat-items { flex: none; overflow: visible; }
 .sbp-projects { flex: none; margin: 0 var(--sp-4) var(--cp-1); padding: 0 0 var(--cp-1); border-bottom: 1px solid var(--hairline); max-height: none; overflow: visible; }
 .sbp-projects .cp-pj-head { padding-left: var(--sp-6); }
-.chat-project-hint { flex: none; align-self: flex-start; height: 26px; margin: 0 var(--sp-6) var(--sp-3) var(--sp-8); padding: 0 var(--sp-5); border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.chat-project-hint:hover { color: var(--text); background: var(--hover); }

@@ -47,6 +47,7 @@ body.agent-active .msg-version-step { pointer-events: none; opacity: 0.35; }
 /* ---- the row at the reply's corner: one family. The labeled Regenerate (styles.css) keeps its word (it is always visible, so the way to ask again is
    never hidden), but drops its outline: it is a ghost button like Copy, Read aloud and Retry, the same height and radius, the same hover. */
 .msg.assistant:has(> .reply-regen) > .reply-regen.labeled { border: 0; height: 26px; border-radius: var(--r-sm); color: var(--muted); }
+.msg.assistant:has(> .reply-regen) > .reply-regen.labeled:focus-visible { outline-offset: 3px; }
 .msg.assistant:has(> .reply-regen) > .reply-regen.labeled:hover, .msg.assistant:has(> .reply-regen) > .reply-regen.labeled:focus-visible { color: var(--text); border: 0; }
 
 /* ---- a long message of yours: cut short; its Show more sits in the row under it */

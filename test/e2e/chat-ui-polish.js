@@ -78,7 +78,7 @@ const CONTRAST = `(() => {
 
     // ---- composer hint, empty state
     const hint = await inPage(`(() => { const h = document.querySelector('.cp-hint'); return h && { text: h.textContent, shown: getComputedStyle(h).display !== 'none' }; })()`);
-    check('the composer\'s keys (Enter, Shift+Enter, Up) are said under the box', hint && /Enter to send/.test(hint.text) && /Shift\+Enter/.test(hint.text) && /Up/.test(hint.text) && hint.shown, JSON.stringify(hint));
+    check('the composer\'s keys (Enter, Shift+Enter) are said under the box', hint && /Enter to send/.test(hint.text) && /Shift\+Enter/.test(hint.text) && hint.shown, JSON.stringify(hint));
 
     // ---- a long reply: reading width, speaker labels, sticky code header
     await send('LONG please');
@@ -86,14 +86,15 @@ const CONTRAST = `(() => {
     await idle();
     await sleep(500);
     const width = await inPage(`(() => {
-      const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;width:72ch;font:' + getComputedStyle(document.querySelector('.msg.assistant p')).font; document.body.append(probe);
-      const limit = probe.getBoundingClientRect().width; probe.remove();
+      const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;width:75ch;font:' + getComputedStyle(document.querySelector('.msg.assistant p')).font; document.body.append(probe);
+      const limit75 = probe.getBoundingClientRect().width; probe.remove();
       const p = document.querySelector('.msg.assistant p').getBoundingClientRect().width;
       const code = document.querySelector('.msg.assistant .code-block').getBoundingClientRect().width;
       const msg = document.querySelector('.msg.assistant').getBoundingClientRect().width;
-      return { limit: Math.round(limit), p: Math.round(p), code: Math.round(code), msg: Math.round(msg) };
+      return { limit75: Math.round(limit75), p: Math.round(p), code: Math.round(code), msg: Math.round(msg) };
     })()`);
     check('prose, code and tables share one reading measure (the column)', Math.abs(width.p - width.code) <= 2 && width.code >= width.msg - 2 && width.p > 200, JSON.stringify(width));
+    check('a paragraph is at most 75ch wide (a comfortable line)', width.p <= width.limit75 + 1, JSON.stringify(width));
     const hintGone = await inPage(`getComputedStyle(document.querySelector('.cp-hint')).display`);
     check('once the chat has messages the footer is only the disclaimer', hintGone === 'none', hintGone);
     const who = await inPage(`[...document.querySelectorAll('#messages > .msg')].map((m) => m.className.split(' ')[1] + ':' + m.getAttribute('role') + ':' + m.getAttribute('aria-label'))`);

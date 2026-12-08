@@ -26,7 +26,7 @@ async function load() {
 
 function icon(e) {
   if (e.icon) return el('img', { className: 'site-icon', src: e.icon, alt: '', width: 16, height: 16 });
-  return el('span', { className: 'site-icon letter', textContent: (e.host || '?').charAt(0).toUpperCase(), 'aria-hidden': 'true' });
+  return window.managersUi.tile(e.host || '?');
 }
 
 function row(e) {

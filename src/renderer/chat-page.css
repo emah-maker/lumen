@@ -6,7 +6,7 @@
 
 body.chat-page {
   --cp-1: var(--sp-2); --cp-2: var(--sp-4); --cp-3: var(--sp-8); --cp-4: var(--sp-12); --cp-5: var(--sp-16); /* the shared scale (tokens.css), named for this page */
-  --cp-col: 768px; /* 48rem: the conversation column and the composer */
+  --cp-col: 38rem; /* 608px, about 86 characters of 15px text a line: the one measure for the conversation (prose, code, tables) and the composer */
   --cp-rail: 260px;
   --cp-bottom: 40px; /* the composer's distance from the window's bottom: the disclaimer lives under it */
   --cp-row: color-mix(in srgb, var(--text) 8%, transparent);
@@ -219,7 +219,7 @@ body.chat-page .composer .send-now { height: 32px; border-radius: 16px; }
 body.chat-page .composer-bar .model-picker .picker-button { font-size: 14px; padding: var(--sp-3) var(--sp-1) var(--sp-3) var(--sp-5); }
 body.chat-page .composer-bar .model-picker svg { right: auto; margin: 0 var(--sp-4) 0 0; }
 body.chat-page .composer-bar .model-picker { border-radius: 8px; }
-body.chat-page .cp-disclaimer { position: absolute; left: 0; right: 0; bottom: 0; z-index: var(--z-composer); margin: 0; height: var(--cp-bottom); padding: 0 var(--cp-3); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); pointer-events: none; text-align: center; }
+body.chat-page .cp-disclaimer { position: absolute; left: 0; right: 0; bottom: 0; z-index: var(--z-composer); margin: 0; height: var(--cp-bottom); padding: 0 var(--cp-3); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); background: linear-gradient(transparent, var(--surface) 12px); /* reply text must not show through while it scrolls under; the first pixels stay clear for the composer's ring */ pointer-events: none; text-align: center; }
 
 /* ---------- an empty chat: the greeting, the composer in the middle of the page, starters under it ---------- */
 body.chat-page #empty { display: contents; animation: none; }
