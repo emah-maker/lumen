@@ -107,9 +107,11 @@ const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
 
   {
     // A slow answer that arrives after the timeout is still kept.
-    const r = createResolver({ resolveCname: () => new Promise((res) => setTimeout(() => res(['late.tracker.net']), 60)), now, timeoutMs: 20 });
+    let answer;
+    const r = createResolver({ resolveCname: (h) => (h === 'late.example.com' ? new Promise((res) => { answer = () => res(['late.tracker.net']); }) : Promise.reject(Object.assign(new Error('none'), { code: 'ENODATA' }))), now, timeoutMs: 20 });
     check('late: the request is let through...', (await r.lookup('late.example.com')) === null, '');
-    await sleep(100);
+    answer();
+    await sleep(50);
     check('late: ...and the answer that comes later is kept', r.peek('late.example.com') === 'late.tracker.net', String(r.peek('late.example.com')));
   }
 
