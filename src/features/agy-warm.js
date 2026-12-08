@@ -161,7 +161,7 @@ function createAgyWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, s
       p.child.stdin?.on?.('error', () => { /* EPIPE: it ended; exitedP says so */ });
       p.child.stderr?.setEncoding?.('utf8');
       p.child.stderr?.on('data', (d) => { p.stderr = (p.stderr + d).slice(-4000); });
-      ag.readLines(p.child.stdout, (msg) => p.onMsg?.(msg), () => p.onData?.());
+      ag.readLines(p.child.stdout, (msg) => p.onMsg?.(msg), () => p.onData?.(), (err) => { require('../ai/cli-utils').reportHandlerError('agy-warm-handler', err); engine.kill(p.child); });
       if (p.disposed) throw new Error('cancelled');
       procs.add(p);
       trim(p);

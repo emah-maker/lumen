@@ -3800,6 +3800,8 @@ class Agent {
     const previous = this.runs.get(messages);
     if (previous) await previous.promise.catch(() => {}); // (the user wrote meanwhile: that reply first)
     if (proc.exited) return;
+    if (this.runs.get(messages) && this.runs.get(messages) !== previous) return; // the user sent a message while this waited: their run owns the chat's slot (Stop must reach it); this follow-up's reply is dropped on purpose, the helper's late result is not shown
+
     const controller = new AbortController();
     const rec = { controller, promise: null, hosts: hosts || this.approvedHosts, settling: false };
     const run = (async () => {
@@ -5551,7 +5553,8 @@ ${prompt}` : prompt), historyImages: [] };
     const helpers = new Map(); // helper number -> { run: its own taint holder }
     let read = false;
     const who = `${gate?.who || 'Claude'}'s helper`;
-    const exec = async (name, args, { helper }) => {
+    const exec = async (name, args, { helper, signal: helperSignal }) => {
+      if (helperSignal?.aborted) throw new Error('aborted'); // (Stop or the helper's time limit came while it waited: no new page read)
       const problem = validateInput(name, args);
       if (problem) throw new Error(`INVALID_INPUT: ${problem}`);
       if (name === 'read_urls') {
@@ -7577,6 +7580,7 @@ ${out.text}${note}
   // "<who> wants to run a script on <host>"; otherwise the card is the usual "Allow … to interact
   // with <host>?".
   askApproval(host, emit, signal, { action = 'interact', who = null, title = null, query = null, args = null, tainted = false, noAlways = false, upload = null, note = null, guarded = false, fields = null, allowLabel = null, denyLabel = null, warn = null, detail = null, alwaysFor = null, project = '' } = {}) {
+    if (signal?.aborted) return Promise.reject(new (sdk().APIUserAbortError)()); // Stop already came (a late MCP call): no card, nothing registered, the abort listener below would never run
     // [bypass permissions] Every card is the user's to answer, unless they chose to bypass them: then the answer is allow and a
     // step shows what was allowed. 'upload-pick' needs a file only the user can choose, so it still asks. Every other card is
     // answered: 'app' cards (Word and other apps: read, change, save), a connector's write or a Gmail send, a memory save after
@@ -7620,10 +7624,10 @@ ${out.text}${note}
         emit({ type: 'approval_done', approvalId, ok: false });
         reject(new (sdk().APIUserAbortError)());
       };
-      signal.addEventListener('abort', onAbort, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
       this.pendingApprovals.set(approvalId, (ok) => {
         closed();
-        signal.removeEventListener('abort', onAbort);
+        signal?.removeEventListener('abort', onAbort);
         this.pendingUploads.delete(approvalId);
         emit({ type: 'approval_done', approvalId, ok: ok && typeof ok === 'object' ? true : ok, ...(ok?.picked ? { names: ok.picked.map((p) => p.name) } : {}) }); // (a file pick answers with the files: their names are on the card, never their paths)
         resolve(ok);
