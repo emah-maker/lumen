@@ -12,6 +12,7 @@ const path = require('path');
 const { suiteTmp } = require('./test-tmp'); // each suite gets its own TEMP folder, removed after it
 
 const TEST_DIR = path.join(__dirname, '..', '..', 'test', 'units');
+const DIAG = process.env.LUMEN_DIAG_RUNNER; const DIAG_REQ = path.join(__dirname, '..', '..', 'test', 'helpers', '_diag-kill.js');
 const TIMEOUT_MS = Number(process.env.LUMEN_UNIT_TIMEOUT_MS) || 120000;
 
 // Suites that match the globs below or are named in EXTRA but must not run here.
@@ -70,17 +71,21 @@ function runParallel() {
         active++;
         const started = Date.now();
         const tmp = suiteTmp(name);
-        const child = spawnTree(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { env: tmp.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        const child = spawnTree(process.execPath, [path.join(TEST_DIR, `${name}.js`)], { env: DIAG ? { ...tmp.env, NODE_OPTIONS: `--require=${DIAG_REQ}`, LUMEN_DIAG_LOG: DIAG } : tmp.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
         let out = '';
         let error = null;
         let ended = false;
         child.stdout.on('data', (d) => { out += d; });
         child.stderr.on('data', (d) => { out += d; });
+        if (DIAG) fs.appendFileSync(DIAG, `${Date.now()} START ${name} pid=${child.pid}
+`);
         const timer = setTimeout(() => { error = Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); killTree(child.pid); }, TIMEOUT_MS);
         const end = (status, signal, err) => {
           if (ended) return;
           ended = true;
           clearTimeout(timer);
+          if (DIAG) fs.appendFileSync(DIAG, `${Date.now()} END ${name} pid=${child.pid} status=${status} signal=${signal}
+`);
           tmp.done();
           process.stdout.write(`\n=== ${name}\n${out}`);
           results.push(summarize(name, started, status, error || err, signal));

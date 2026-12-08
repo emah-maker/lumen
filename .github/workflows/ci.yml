@@ -63,4 +63,6 @@ jobs:
 
       - name: Unit tests
         shell: bash
+        env:
+          LUMEN_DIAG_RUNNER: ${{ runner.temp }}/diag.log
         run: node scripts/test/test-units.js --jobs 3
