@@ -23,7 +23,7 @@
   };
   // A site's first letter in a small tile (the pages have no favicons to show: they are served from lumen:// with img-src data: only).
   // An address of numbers (127.0.0.1) or an IPv6 one gets the globe, not a "1" tile (the tab strip's rule).
-  const tile = (host) => /^[d.]+$/.test(host || '') || String(host || '').startsWith('[') ? glyphTile('globe') : Object.assign(document.createElement('span'), { className: 'site-icon letter', textContent: (String(host || '?').replace(/^www\./, '').charAt(0) || '?').toUpperCase(), ariaHidden: 'true' });
+  const tile = (host) => /^[\d.]+$/.test(host || '') || String(host || '').startsWith('[') ? glyphTile('globe') : Object.assign(document.createElement('span'), { className: 'site-icon letter', textContent: (String(host || '?').replace(/^www\./, '').charAt(0) || '?').toUpperCase(), ariaHidden: 'true' });
   const glyphTile = (name) => {
     const node = Object.assign(document.createElement('span'), { className: 'site-icon glyph' });
     node.setAttribute('aria-hidden', 'true');
