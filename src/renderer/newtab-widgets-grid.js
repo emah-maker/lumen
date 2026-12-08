@@ -486,7 +486,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (window.widgetSetup?.isOpen?.()) return; // a card's form is open: Escape is for it (newtab-setup.js), not for leaving Edit layout
-      if (drag) { e.preventDefault(); e.stopPropagation(); cancelDrag(); } else if (editing && !document.querySelector('.w-picker')) { setEditing(false); }
+      if (drag) { e.preventDefault(); e.stopPropagation(); cancelDrag(); } else if (editing && !document.querySelector('.w-picker')) { e.preventDefault(); setEditing(false); }
       return;
     }
     // Ctrl+Z (Cmd+Z): undo the last move, resize, removal or reset.

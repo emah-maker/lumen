@@ -351,17 +351,19 @@ async function streamTurnOnce({ provider, model, apiKey, system, messages, tools
   clock.done(usage);
   const content = [];
   if (text) content.push({ type: 'text', text });
+  let cut = false;
   for (const call of calls.filter(Boolean)) {
     let input;
     try {
       input = call.args ? JSON.parse(call.args) : {};
     } catch {
       input = {}; // unparseable arguments; the tool validator reports the missing fields
+      if (finish === 'length') cut = true; // the output limit ended the call mid-JSON
     }
     content.push({ type: 'tool_use', id: safeId(call.id), name: call.name, input, ...(call.sig ? { thought_signature: call.sig } : {}) });
   }
   if (!content.length && !pictures.length) content.push({ type: 'text', text: '(no reply)' });
-  const stopReason = calls.length ? 'tool_use' : finish === 'length' ? 'max_tokens' : finish === 'content_filter' ? 'refusal' : 'end_turn';
+  const stopReason = cut ? 'max_tokens' : calls.length ? 'tool_use' : finish === 'length' ? 'max_tokens' : finish === 'content_filter' ? 'refusal' : 'end_turn';
   return { content, stop_reason: stopReason, model: `${provider}:${model}`, usage, ...(rate ? { rate } : {}), ...(pictures.length ? { pictures } : {}) };
 }
 
