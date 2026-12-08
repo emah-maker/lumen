@@ -155,6 +155,36 @@ const TC = require('../../src/features/theme-colors'); // the shades an accent r
   l = await look();
   check('a web address as the picture is ignored', l.bg === 'plain', JSON.stringify(l));
 
+  // ---- Lumen's own pages keep the accent through a reload and a same-page (hash) move (features/accent-css.js)
+  await set('accentColor', 'blue');
+  const want = (id) => (dark ? TC.accentOf(id).dark : TC.accentOf(id).light).toLowerCase();
+  const historyUrl = require('url').pathToFileURL(path.join(__dirname, '..', '..', 'src', 'renderer', 'history.html')).href;
+  await app.evaluate((_e, u) => new Promise((r) => { const wc = global.__agent.browser.activeTab().webContents; wc.once('did-finish-load', r); wc.loadURL(u); }), historyUrl);
+  await sleep(400);
+  const pageAccent = () => page("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase()");
+  check('History takes the accent', (await pageAccent()) === want('blue'), await pageAccent());
+  await app.evaluate(() => new Promise((r) => { const wc = global.__agent.browser.activeTab().webContents; wc.once('did-finish-load', r); wc.reload(); }));
+  await sleep(400);
+  check('History keeps the accent after a reload (same address, new page)', (await pageAccent()) === want('blue'), await pageAccent());
+  await page("location.hash = '#moved'; 1");
+  await sleep(200);
+  await set('accentColor', 'threshold');
+  await sleep(500);
+  check('after a same-page move, going back to the default accent drops the old sheet', (await pageAccent()) === want('threshold'), await pageAccent());
+
+  // Settings switches sections by moving the hash: choosing the default accent there must clear the old sheet from that page too
+  await set('accentColor', 'blue');
+  const sid2 = await app.evaluate(() => global.__settings.open('appearance'));
+  const sp2 = (code) => app.evaluate((_e, [id, c]) => global.__settings.contents(id).executeJavaScript(c), [sid2, code]);
+  const sAccent = () => sp2("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase()");
+  await sleep(600);
+  check('Settings takes the accent', (await sAccent()) === want('blue'), await sAccent());
+  await sp2("location.hash = '#moved'; 1");
+  await sleep(200);
+  await set('accentColor', 'threshold');
+  await sleep(600);
+  check('Settings after a section move: the default accent drops the old sheet', (await sAccent()) === want('threshold'), await sAccent());
+
   await app.close();
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);

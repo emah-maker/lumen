@@ -191,8 +191,7 @@ function rulesBroken(hex, mode) {
     check('accent sheet: a new accent swaps the old sheet for the new', calls.length === 3 && calls[1][0] === 'remove' && calls[2][0] === 'insert');
     calls.length = 0;
     await live.apply(page, true); // a reload: same URL, new document (dom-ready)
-    check('accent sheet: a reload of the same page (a new document, same URL) injects the sheet again', calls.length === 1 && calls[0][0] === 'insert' && calls[0][1].includes('--accent'), JSON.stringify(calls.map((c) => c[0])));
-    check('accent sheet: dom-ready is what main.js passes as fresh', /accentCss\?\.apply\(contents, true\)/.test(read('src/main.js')));
+    check('accent sheet: a reload of the same page (a new document, same URL) injects the sheet again', calls.length === 2 && calls[0][0] === 'remove' && calls[1][0] === 'insert' && calls[1][1].includes('--accent'), JSON.stringify(calls.map((c) => c[0])));
     if (failed) { console.error(`${failed} failed`); process.exit(1); }
     console.log('theme-colors units passed');
   })();

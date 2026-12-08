@@ -24,14 +24,13 @@ function create(deps) {
   async function run(contents, fresh) {
     try {
       if (!contents || contents.isDestroyed() || !isOwnPage(contents.getURL())) return;
-      if (fresh) state.delete(contents); // a new document (a reload keeps the URL): the old sheet died with the old one
       const a = deps.accent();
       const css = isDefault(a) ? '' : cssFor(a);
       const had = state.get(contents);
-      if ((had?.css || '') === css && had?.url === contents.getURL()) return;
-      if (had?.key && had.url === contents.getURL()) await contents.removeInsertedCSS(had.key).catch(() => {}); // (a navigation already dropped the old sheet)
+      if (!fresh && (had?.css || '') === css) return;
+      if (had?.key) await contents.removeInsertedCSS(had.key).catch(() => {});
       const key = css ? await contents.insertCSS(css) : null;
-      state.set(contents, { css, key, url: contents.getURL() });
+      state.set(contents, { css, key });
     } catch { /* the page went away */ }
   }
   // One at a time per page, each reading the accent when it runs: two quick changes cannot leave the older sheet in place over the newer.
