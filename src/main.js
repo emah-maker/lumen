@@ -147,7 +147,7 @@ const chatRunsLib = require('./features/chat-runs'); // [background chats] when 
 const notifyTarget = require('./features/notify-target'); // which tab a clicked chat notification opens, and keeping it alive until then
 const tabChatsLib = require('./features/tab-chats'); // [chat per tab] which chat each tab shows, the cap on chats working at once
 const manners = require('./features/ai-manners'); // [ai manners] tabs the AI opened, hands-off mode, the user's focus
-const { createWidgets } = require('./features/widgets'); // [widgets] cards on the new-tab page
+const { createWidgets, hopFetch } = require('./features/widgets'); // [widgets] cards on the new-tab page
 const SW = lazy(() => require('./features/spotify-web')); // [widgets] the Spotify widget's Web player: open.spotify.com in a view over the card
 const AMW = lazy(() => require('./features/apple-music-web')); // [widgets] the Apple Music widget: music.apple.com in a view over the card (same view code, features/web-player.js)
 
@@ -11265,12 +11265,12 @@ function cardFetch(url, options, { renew = false } = {}) {
     cardNet = session.fromPartition(`lumen-cards-${Date.now()}`);
     try { settingsBackend.mirrorSession(cardNet); } catch { /* the defaults are fine */ }
   }
-  return cardNet.fetch(url, options);
+  return hopFetch(net, cardNet)(url, options); // (one hop: widgets.js request() follows redirects itself and checks each one)
 }
 const widgets = createWidgets({
   readSettings, writeSettings,
   googleHeldElsewhere: (clientId, email) => connectorsSvc().googleHolds(clientId, email), // [connectors] the Gmail card never revokes the grant Drive, Calendar... use (one grant per account and client)
-  fetch: (url, options) => net.fetch(TEST && global.__widgetFetchMap ? global.__widgetFetchMap(url) : url, options), // (tests map Spotify's picture hosts, which cannot be reached on https without a port, to a local server)
+  fetch: (url, options) => hopFetch(net, () => session.defaultSession)(TEST && global.__widgetFetchMap ? global.__widgetFetchMap(url) : url, options), // (one hop, a redirect comes back as it is; tests map Spotify's picture hosts, which cannot be reached on https without a port, to a local server)
   resizeThumb: (bytes) => resizeArt(bytes, 128, 75), // a row's or tile's picture in a card: 128 px (rows draw 28, Home tiles 112), about 4 KB
   freshFetch: cardFetch, // a request the browser's session fails at once (net::ERR_FAILED) is sent again through this
   resetNetwork, // a card that got no answer from the network drops these before it asks again (Try again, its retries)

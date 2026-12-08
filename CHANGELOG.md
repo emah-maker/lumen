@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **New-tab widgets no longer send your sign-in token to a different site when an API redirects.** Lumen now follows a redirect of a card’s request one step at a time: only over https, at most five steps, and a step to another site goes without your token (and a request that carries data is not sent there at all). Before, the token and the data of a redirected request could travel on to the new address.
 - **Voice input: fixed words repeating after a very long unbroken sentence, and a microphone left on after quick repeated clicks.** Speaking for about 24 seconds without a pause could show the end of the sentence twice. Clicking the mic, cancelling and clicking again before it had started could leave a second microphone stream open, and the browser's recording indicator stayed on.
 
 - **Grok Build, Antigravity and Codex now say so in plain words when their program won’t start, and a Claude Code step no longer spins forever.** A CLI that is in the middle of updating used to show a raw `spawn UNKNOWN` line; it now says it didn’t start and to press Retry. Also fixed: a Claude Code tool step stuck on its spinner when the reply ended first, an approval card left on screen after Stop, a tool call cut off by the output limit on OpenAI-style models running with empty input, helpers still reading after Stop or their time limit, and a Claude Code follow-up that could take a newer message’s place.
