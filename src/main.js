@@ -15500,7 +15500,10 @@ app.whenReady().then(async () => {
   // doesn't hold up the window. They load while the extensions start (the two don't depend on each other).
   // Extensions must be ready before tabs exist so every tab is registered with chrome.tabs; the window itself
   // (its UI, ~0.5 MB of scripts) loads meanwhile, and its tabs come once both are ready (tabsGate).
-  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'assets', 'icon.png'));
+  if (process.platform === 'darwin') { // (packaged too: the Dock kept an updated app's old cached icon, so the running app sets its own)
+    try { app.dock?.setIcon(path.join(__dirname, 'assets', 'icon.png')); } catch { /* the bundle's icon stays */ }
+    if (app.isPackaged) instance.touchMacBundleAfterUpdate(app);
+  }
   crashRecovery.begin({ mode: settingsBackend.startupPlan().mode }); // (before the first window saves a session over the last run's)
   if (crashRecovery.crashed()) { // [exit log] the last run never quit: say how it ended (a crash report it left is written by then)
     try { const end = require('./features/exit-log').lastRunEnd({ startedAtMs: crashRecovery.lastStart(), dir: crashDumpDir() }); logMainError(`previous-run-${end.kind}`, end.text + require('./features/memory-log').lastLine(path.join(app.getPath('userData'), 'diagnostics'))); } catch { /* diagnostics only */ } // ([memory log] with the memory it was using last)
