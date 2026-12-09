@@ -90,7 +90,7 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   check('watchdog: still only one provisional line', lines.length === 1, lines.length);
   rec.end(s2); rec.end(s); rec.beat(); look();
   const fin = lines[1] || {};
-  check('watchdog: main answering writes the final line with the same id, the duration and the labels', lines.length === 2 && !fin.provisional && fin.id === lines[0].id && fin.durationMs >= 4100 && fin.open.join() === 'ipc:test:block,layout', JSON.stringify(lines));
+  check('watchdog: main answering writes the final line with the same id, the duration and the labels', lines.length === 2 && !fin.provisional && fin.id === lines[0].id && fin.durationMs === 4350 && fin.open.join() === 'ipc:test:block,layout', JSON.stringify(lines));
   check('watchdog: the line holds only time, labels and the version', Object.keys(fin).sort().join() === 'durationMs,id,open,recent,slow,time,v' && fin.recent.every((e) => /^[\w:.\- /]+$/.test(e.l)), Object.keys(fin));
   const before = lines.length; heart(2000);
   check('watchdog: back to quiet after the hang', lines.length === before, lines.length);
