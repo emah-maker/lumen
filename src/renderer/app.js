@@ -522,7 +522,7 @@ function groupLabelWidth(group) {
   probe.append(Object.assign(document.createElement('span'), { className: 'group-name', textContent: name }), Object.assign(document.createElement('span'), { className: 'group-count', textContent: '9' }));
   Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', left: '-9999px' });
   $('tabs').append(probe);
-  const w = Math.ceil(probe.getBoundingClientRect().width) + 4; // and the gap after it
+  const w = Math.ceil(probe.getBoundingClientRect().width) + 10; // and its margins (4 before, 6 after)
   probe.remove();
   labelWidths.set(name, w);
   return w;
@@ -2075,12 +2075,15 @@ function finishTabsRender(state, before, container, switched) {
     // click in the address bar left nothing selected.
     if (document.activeElement === address) {
       if (address.value !== currentUrl) {
-        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length;
+        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !autoFocused();
         address.value = currentUrl;
         if (all) address.select();
       }
     } else showAddress();
   }
+  // An address bar that was only autofocused, never touched, and whose tab has opened a page (Settings from a new tab): the page gets the keyboard.
+  activeHasPage = Boolean(active && (active.url || active.page));
+  handKeyboardToPage();
   $('loadbar').hidden = !active?.loading;
   document.body.classList.toggle('tab-loading', Boolean(active?.loading));
   $('back').disabled = !state.canGoBack;
@@ -2093,7 +2096,32 @@ function finishTabsRender(state, before, container, switched) {
 }
 
 window.browser.onTabs(renderTabs);
-window.browser.onFocusAddress(() => { window.browser.addressTouched?.(); address.focus(); address.select(); });
+// How the address bar got its focus (omnibox data-focus): 'auto' = Lumen put the cursor there (a new tab, an internal page just
+// opened), 'key' = a keyboard route (Tab, Ctrl+L, F6, Alt+D, or the first key typed). The accent ring (styles.css) shows only when it is
+// not 'auto', so a fresh new tab is not lit up. An 'auto' field is not selected (a highlighted lumen://settings looked like an error)
+// and hands the keyboard to the page once it opens one. Ctrl+L on a settled page selects all, with the ring. A click clears it too.
+let activeHasPage = false;
+const omniEl = $('omnibox');
+const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
+const autoFocused = () => omniEl.dataset.focus === 'auto';
+document.addEventListener('pointerdown', () => setHow(null), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
+address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
+address.addEventListener('blur', () => setHow(null));
+function handKeyboardToPage() { // (called as each tab state arrives: the new tab itself has no page yet, Settings has)
+  if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
+  setHow(null);
+  address.blur();
+  window.browser.takeKeyboard?.();
+}
+// main says why: { auto: true } is Lumen's own cursor in a new tab; a shortcut or the menu sends nothing (always 'key': ring and select all).
+window.browser.onFocusAddress((how) => {
+  window.browser.addressTouched?.();
+  const auto = how?.auto === true;
+  setHow(auto ? 'auto' : 'key'); // before focus(): its listener reads it
+  address.focus();
+  if (!auto) address.select();
+});
 
 // ---------- address bar suggestions (history + inline completion) ----------
 
@@ -2290,7 +2318,7 @@ address.addEventListener('focus', () => {
   draftShowing = false;
   if (addressDirty) return;
   address.value = currentUrl;
-  address.select();
+  if (!autoFocused()) address.select();
 });
 // A click or typing anywhere in the browser UI (not a shortcut like Ctrl+T) is the user working
 // here: a new tab that is still loading must not take the keyboard away (see main.js).
