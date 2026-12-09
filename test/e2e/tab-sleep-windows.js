@@ -53,7 +53,14 @@ const os = require('os');
 
     // 1. an idle background tab in the window that is not in front unloads
     await age(torn);
-    await T(() => global.__tabSleep.sweep());
+    // (the focus, the read of the current window and the start of the sweep in ONE evaluate: a message from window 2's page or UI between them
+    // makes window 2 current again (inSenderWindow), and the old sweep, which reads only the current window, would then unload the tab anyway)
+    const curAtSweep = await T(({ BrowserWindow }, w) => {
+      BrowserWindow.fromId(w)?.emit('focus');
+      const cur = global.__windows.list().find((x) => x.current)?.windowId;
+      return global.__tabSleep.sweep().then(() => cur);
+    }, w1);
+    check('(set up) window 1 is current when the sweep starts', curAtSweep === w1, String(curAtSweep));
     check('an idle background tab in another window unloads', await waitFor(async () => (await loaded(torn)) === false, 8000), JSON.stringify((await wins()).map((w) => w.tabs.map((t) => [t.id, t.contentsId != null]))));
     check('the tab in front of that window stays loaded', (await loaded(front2)) === true);
     check('the front windows own tab stays loaded', (await loaded(front1)) === true);

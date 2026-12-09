@@ -178,7 +178,7 @@ function createAdblock(deps) {
   const ENGINE_PATCH = [...SIGN_IN_EXCEPTIONS, ...lists.HUMAN_CHECK_EXCEPTIONS, ...lists.SITE_FIXES, ...youtube.YOUTUBE_FILTERS];
   const LISTS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   async function setup() {
-    const { ElectronBlocker, fromElectronDetails } = require('@ghostery/adblocker-electron');
+    const { ElectronBlocker, fromElectronDetails } = require('../vendor/ghostery-electron.bundle').electron; // (one packed file instead of ~87: scripts/build/bundle-main-deps.js)
     const base = path.join(deps.app.getPath('userData'), 'adblock-engine.bin');
     const patched = path.join(deps.app.getPath('userData'), 'adblock-engine-signin.bin');
     const PATCH = `2|${ENGINE_PATCH.join('|')}`;
