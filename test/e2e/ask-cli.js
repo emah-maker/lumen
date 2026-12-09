@@ -31,20 +31,18 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
     // is told "waiting" it keeps the reply running until it is stopped. 'after': the next turn, which only records its prompt.
     await app.evaluate(() => {
       const agent = global.__agent;
-      global.__cli = { result: null, mode: 'pick', turns: [], stopped: false };
+      global.__cli = { result: null, mode: 'pick', modes: [], turns: [], stopped: 0 };
       agent.grokBuildTurn = async (_m, turnPrompt, _i, signal, emit) => {
         global.__cli.turns.push(String(turnPrompt));
-        if (global.__cli.mode === 'after') { emit({ type: 'text', text: 'Thanks, noted.' }); return; }
+        const mode = global.__cli.modes.length ? global.__cli.modes.shift() : global.__cli.mode;
+        const hold = async () => { await new Promise((done) => { if (signal.aborted) done(); else signal.addEventListener('abort', done, { once: true }); }); global.__cli.stopped++; global.__fakeEngine = null; };
+        if (mode === 'plain-hold') { emit({ type: 'text', text: 'Working on the other thing.' }); await hold(); return; }
+        if (mode === 'after') { emit({ type: 'text', text: 'Thanks, noted.' }); return; }
         global.__fakeEngine = { owns: (t) => t === 'ask-cli-tag', kind: 'grokbuild', active: { emit, signal, scope: agent.runScope } };
         const own = { engine: 'ask-cli-tag', approvedHosts: new Set(), clientName: 'Grok', controller: new AbortController() };
         const r = await global.__mcpCallTool('ask_user', { questions: [{ question: 'How did you hear about Generate?', options: ['Word of mouth', 'COE website', 'Instagram'] }] }, own);
         global.__cli.result = (r.content || []).map((b) => b.text).join(' ');
-        if (global.__cli.mode === 'hold') {
-          await new Promise((done) => { if (signal.aborted) done(); else signal.addEventListener('abort', done, { once: true }); });
-          global.__cli.stopped = true;
-          global.__fakeEngine = null;
-          return;
-        }
+        if (mode === 'hold') { await hold(); return; }
         emit({ type: 'text', text: `Got it: ${global.__cli.result.includes('Word of mouth') ? 'Word of mouth' : 'nothing'}.` });
         global.__fakeEngine = null;
       };
@@ -85,9 +83,35 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
     await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="COE website"]').click());
     const sent = await waitFor(() => ui.evaluate(() => [...document.querySelectorAll('#messages .msg.user')].some((m) => /COE website/.test(m.textContent))), 15000);
     const st = await ui.evaluate(() => ({ queued: document.querySelectorAll('#messages .queued-bubble').length, users: [...document.querySelectorAll('#messages .msg.user')].map((m) => m.textContent.slice(0, 80)) }));
-    check('B: the pick stopped the held reply', (await waitFor(() => app.evaluate(() => global.__cli.stopped), 10000)) === true, 'not stopped');
+    check('B: the pick stopped the held reply', Boolean(await waitFor(() => app.evaluate(() => global.__cli.stopped), 10000)), 'not stopped');
     check('B: the pick went out as the next message, not queued', sent === true && st.queued === 0, JSON.stringify(st));
     check('B: the next turn got the pick', Boolean(await waitFor(() => app.evaluate(() => global.__cli.turns.some((t) => /COE website/.test(t))), 10000)), 'no');
+
+    // ---- D: the card's own wait runs out (the AI is told it has not answered) while that reply keeps running: the pick still stops it, as in B.
+    await app.evaluate(() => { global.__approvalWaitMs = 0; global.__agent.askWaitMs = 600; global.__cli.modes = ['hold', 'after']; global.__cli.result = null; global.__cli.stopped = 0; global.__cli.turns = []; });
+    await ui.fill('#prompt', 'a third form');
+    await ui.press('#prompt', 'Enter');
+    check('D: the wait ran out and the AI was told', /has not answered yet/.test((await waitFor(() => app.evaluate(() => global.__cli.result), 10000)) || ''), 'no');
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="Instagram"]').click());
+    check('D: the pick stopped that reply and went out as the next message', Boolean(await waitFor(() => app.evaluate(() => global.__cli.stopped === 1 && global.__cli.turns.some((t) => /Instagram/.test(t))), 10000)), JSON.stringify(await app.evaluate(() => global.__cli)));
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+
+    // ---- C: an OLD card (its wait ran out and its reply ended; still clickable). The user asks something else, that reply runs, and then the old
+    // card is clicked: it is an ordinary message. It must queue behind the new reply and never stop it.
+    await app.evaluate(() => { global.__cli.modes = ['pick', 'plain-hold', 'after']; global.__cli.result = null; global.__cli.stopped = 0; global.__cli.turns = []; });
+    await ui.fill('#prompt', 'a fourth form');
+    await ui.press('#prompt', 'Enter');
+    await waitFor(() => app.evaluate(() => global.__cli.result), 10000);
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+    await ui.fill('#prompt', 'never mind, summarise this page instead');
+    await ui.press('#prompt', 'Enter');
+    await waitFor(() => app.evaluate(() => global.__cli.turns.length === 2), 10000);
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="Instagram"]').click());
+    await sleep(1500);
+    const c = await ui.evaluate(() => ({ running: document.getElementById('send').classList.contains('stop'), queued: [...document.querySelectorAll('#messages .queued-bubble')].map((b) => b.textContent.slice(0, 60)) }));
+    check('C: the pick of an old card did not stop the unrelated reply', c.running === true && (await app.evaluate(() => global.__cli.stopped)) === 0, JSON.stringify(c));
+    check('C: it is queued like any typed message', c.queued.length === 1 && /Instagram/.test(c.queued[0]), JSON.stringify(c));
+    await app.evaluate(() => global.__agent.stop());
   } catch (err) {
     failures++;
     console.log(`FAIL  the suite threw  -> ${err?.stack || err}`);

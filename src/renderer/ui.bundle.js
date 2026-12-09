@@ -5253,8 +5253,9 @@ sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 
 
 
-window.askFromCard = (text) => {
-if (!running) { ask(text); return; }
+
+window.askFromCard = (text, opts = {}) => {
+if (!running || !(opts.later || (opts.turn && opts.turn === turn))) { ask(text); return; }
 sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
 };
 function sendQueued() {
@@ -6033,9 +6034,11 @@ turn.textSource = '';
 chatHost.needSidebar?.();
 announce(event.questions?.[0]?.question || t('chat.approvalWaiting'));
 const slot = appendToTurn(Object.assign(document.createElement('div'), { className: 'ask-slot' }));
+const askTurn = turn;
 loadAskCard().then(() => {
 const box = window.askCard?.card({ askId: event.askId, questions: event.questions, live: true });
 if (!box) { slot.remove(); return; }
+box.askTurn = askTurn;
 slot.replaceWith(box);
 askCards.set(event.askId, box);
 scrollToBottom();
@@ -7369,7 +7372,7 @@ summary.innerHTML = '<span class="step-detail"></span>';
 summary.firstChild.textContent = t(item.steps === 1 ? 'chat.usedActions.one' : 'chat.usedActions.other', { count: item.steps });
 append(summary);
 }
-if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } }
+if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } }
 
 if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
 bubble.className = 'msg assistant';
