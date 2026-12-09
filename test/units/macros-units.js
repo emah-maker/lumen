@@ -350,6 +350,7 @@ const make = (steps, extra = {}) => macros.normalizeMacro({ name: 'Test', steps,
     check('store: a second macro with the same name (any case) is refused; an edit keeps its id', !store.save({ name: 'order', steps: [{ type: 'pause', note: 'x' }] }).ok && store.save({ ...a.macro, description: 'changed' }).macro.id === a.macro.id);
     const reopened = macros.createStore({ file, platform: 'win32' });
     check('store: a new store reads the same macros back', JSON.stringify(reopened.list()[0].steps) === JSON.stringify(a.macro.steps) && reopened.list()[0].shortcut === 'mod+shift+2');
+    fs.rmSync(`${file}.bak`, { force: true }); // (no good copy to fall back on: the unreadable-file case)
     fs.writeFileSync(file, '{ not json');
     check('store: a broken file starts empty instead of throwing', macros.createStore({ file }).list().length === 0);
     fs.writeFileSync(file, JSON.stringify({ macros: [{ name: 'Evil', steps: [{ type: 'type', locator: { name: 'Password', inputType: 'password' }, text: 'x' }, { type: 'pause', note: 'ok' }] }] }));

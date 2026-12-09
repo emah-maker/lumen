@@ -32,7 +32,6 @@ const nameOf = (p) => path.basename(String(p).replace(/[\\/]+$/, '')) || String(
 const idFor = (p) => crypto.createHash('sha1').update(keyOf(p)).digest('hex').slice(0, 12);
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
 
-let tmpSeq = 0; // shared by every store in the process, so two stores on one file never pick the same temp name
 function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () => true, now = () => Date.now(), cap = 500, fsp = nodeFs.promises, delay = 500 } = {}) {
   const byId = new Map();
   const byKey = new Map();
@@ -137,9 +136,11 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
     load() {
       return (loaded ||= (async () => {
         if (!file) return;
+        // The saved file, or the last good copy (.bak) when it cannot be read.
+        const read = async (f) => { const outer = JSON.parse(await fsp.readFile(f, 'utf8')); return JSON.parse(outer.enc ? decrypt(outer.enc) : JSON.stringify(outer)); };
         try {
-          const outer = JSON.parse(await fsp.readFile(file, 'utf8'));
-          const data = JSON.parse(outer.enc ? decrypt(outer.enc) : JSON.stringify(outer));
+          let data;
+          try { data = await read(file); } catch (err) { if (err?.code === 'ENOENT') throw err; data = await read(`${file}.bak`); }
           for (const raw of Array.isArray(data.entries) ? data.entries : []) {
             if (!raw || typeof raw.path !== 'string' || !raw.path) continue;
             const e = add(raw.path, raw.kind);
@@ -159,10 +160,7 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
       if (!available()) return writing; // no keychain: the list lives in memory only, never in plain text
       const text = JSON.stringify({ enc: encrypt(store.serialize()) });
       writing = writing.then(async () => {
-        const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`; // its own name per write: two writes to one file never share (and lose) a temp file
-        await fsp.mkdir(path.dirname(file), { recursive: true });
-        await fsp.writeFile(tmp, text);
-        await fsp.rename(tmp, file);
+        await require('../settings/settings-file').writeTextAtomicAsync(file, text); // (its own temp name per write, fsync, .bak)
       }).catch(() => { dirty = true; });
       return writing;
     },
@@ -172,10 +170,7 @@ function create({ file, encrypt = (t) => t, decrypt = (t) => t, available = () =
       if (!file || !dirty || !available()) return false;
       dirty = false;
       try {
-        nodeFs.mkdirSync(path.dirname(file), { recursive: true });
-        const tmp = `${file}.${process.pid}.tmp`;
-        nodeFs.writeFileSync(tmp, JSON.stringify({ enc: encrypt(store.serialize()) }));
-        nodeFs.renameSync(tmp, file);
+        require('../settings/settings-file').writeTextAtomic(file, JSON.stringify({ enc: encrypt(store.serialize()) }));
         return true;
       } catch { dirty = true; return false; }
     },

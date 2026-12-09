@@ -1,11 +1,11 @@
 // Hidden run: the full-page chat's reading and reply polish (lumen://chat), with a stubbed provider (no CLI, no network, no key).
-//   - prose stops at 72ch while code and tables keep the column; speaker labels on every message
+//   - prose, code and tables share one reading measure (the column); speaker labels on every message
 //   - a long code block's header (language, Wrap, Copy) sticks to the top while it scrolls past
 //   - scrolled up during a streaming reply: the view is not pulled down, "Jump to latest" appears and works
 //   - Up in an empty composer edits the last message; Send replaces it and the reply follows
 //   - the polite status note says the reply finished while the list stays quiet (aria-busy flips)
 //   - an error is a card with an icon, role=alert and Try again
-//   - the composer's keys are said under the box
+//   - the composer's keys are said under an empty chat's box, and gone once it has messages
 //   - the stylesheet's reduced-motion rule switches animation, transitions and smooth scrolling off
 require('../helpers/_tmp-cleanup'); // removes the temp folders this suite makes when it exits, pass or fail
 const { _electron: electron } = require('playwright-core');
@@ -78,7 +78,7 @@ const CONTRAST = `(() => {
 
     // ---- composer hint, empty state
     const hint = await inPage(`(() => { const h = document.querySelector('.cp-hint'); return h && { text: h.textContent, shown: getComputedStyle(h).display !== 'none' }; })()`);
-    check('the composer\'s keys (Enter, Shift+Enter, Up) are said under the box', hint && /Enter to send/.test(hint.text) && /Shift\+Enter/.test(hint.text) && /Up/.test(hint.text) && hint.shown, JSON.stringify(hint));
+    check('the composer\'s keys (Enter, Shift+Enter) are said under the box', hint && /Enter to send/.test(hint.text) && /Shift\+Enter/.test(hint.text) && hint.shown, JSON.stringify(hint));
 
     // ---- a long reply: reading width, speaker labels, sticky code header
     await send('LONG please');
@@ -86,15 +86,17 @@ const CONTRAST = `(() => {
     await idle();
     await sleep(500);
     const width = await inPage(`(() => {
-      const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;width:72ch;font:' + getComputedStyle(document.querySelector('.msg.assistant p')).font; document.body.append(probe);
-      const limit = probe.getBoundingClientRect().width; probe.remove();
+      const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;width:75ch;font:' + getComputedStyle(document.querySelector('.msg.assistant p')).font; document.body.append(probe);
+      const limit75 = probe.getBoundingClientRect().width; probe.remove();
       const p = document.querySelector('.msg.assistant p').getBoundingClientRect().width;
       const code = document.querySelector('.msg.assistant .code-block').getBoundingClientRect().width;
       const msg = document.querySelector('.msg.assistant').getBoundingClientRect().width;
-      return { limit: Math.round(limit), p: Math.round(p), code: Math.round(code), msg: Math.round(msg) };
+      return { limit75: Math.round(limit75), p: Math.round(p), code: Math.round(code), msg: Math.round(msg) };
     })()`);
-    check('a paragraph is at most 72ch wide (a comfortable line)', width.p <= width.limit + 1 && width.p > 200, JSON.stringify(width));
-    check('code and tables keep the column\'s full width', width.code >= width.msg - 2 && width.code > width.p, JSON.stringify(width));
+    check('prose, code and tables share one reading measure (the column)', Math.abs(width.p - width.code) <= 2 && width.code >= width.msg - 2 && width.p > 200, JSON.stringify(width));
+    check('a paragraph is at most 75ch wide (a comfortable line)', width.p <= width.limit75 + 1, JSON.stringify(width));
+    const hintGone = await inPage(`getComputedStyle(document.querySelector('.cp-hint')).display`);
+    check('once the chat has messages the footer is only the disclaimer', hintGone === 'none', hintGone);
     const who = await inPage(`[...document.querySelectorAll('#messages > .msg')].map((m) => m.className.split(' ')[1] + ':' + m.getAttribute('role') + ':' + m.getAttribute('aria-label'))`);
     check('every message is a labelled group (You / Assistant) for screen readers', who.includes('user:group:You') && who.includes('assistant:group:Assistant') && who.every((w) => !/:null$/.test(w)), JSON.stringify(who));
     const head = await inPage(`(() => { const h = document.querySelector('.msg.assistant .code-head'); const b = h.querySelectorAll('button'); return { label: h.textContent.trim().slice(0, 40), buttons: [...b].map((x) => x.textContent.trim()), sticky: getComputedStyle(h).position }; })()`);

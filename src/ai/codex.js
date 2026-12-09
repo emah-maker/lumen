@@ -135,10 +135,11 @@ const AUTH_FILES = ['auth.json'];
 const copyIfNewer = authSync.copyIfNewer;
 // Every sign-in copy Lumen keeps for this Codex: the user's, the one in `home`, and the other chats' (and the shared home's) beside it.
 // Codex rotates its refresh token, so every copy must be the newest one: a chat whose copy is stale would refresh with a dead token.
-function authPeers({ userHome, home }) {
+// userData: a home outside codex-chats (the /btw one-shot's temp home) still shares with the chats' copies, where a running reply keeps the newest token.
+function authPeers({ userHome, home, userData = null }) {
   const out = [path.join(userHome, 'auth.json'), path.join(home, 'auth.json')];
-  const dir = path.dirname(path.resolve(home));
-  if (path.basename(dir) === 'codex-chats') {
+  const dir = userData ? path.join(path.resolve(userData), 'codex-chats') : path.dirname(path.resolve(home));
+  if (userData || path.basename(dir) === 'codex-chats') {
     out.push(path.join(path.dirname(dir), 'codex-home', 'auth.json'));
     try { for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) out.push(path.join(dir, e.name, 'auth.json')); } catch { /* none yet */ }
   }
@@ -146,8 +147,8 @@ function authPeers({ userHome, home }) {
 }
 // The sign-in goes in before a run and back after it, newest wins both ways and reaches every copy: contents never read.
 // (never creating a folder: a late copy-back from one chat must not bring back another chat's deleted home; a run makes its own home first)
-async function pullAuth({ userHome, home }) { return authSync.syncNewest(authPeers({ userHome, home }), { mkdir: false }); }
-async function returnAuth({ userHome, home }) { return authSync.syncNewest(authPeers({ userHome, home }), { mkdir: false }); }
+async function pullAuth({ userHome, home, userData = null }) { return authSync.syncNewest(authPeers({ userHome, home, userData }), { mkdir: false }); }
+async function returnAuth({ userHome, home, userData = null }) { return authSync.syncNewest(authPeers({ userHome, home, userData }), { mkdir: false }); }
 
 // TOML string literal (basic string, escaped): enough for the URLs, ids and paths written here.
 const q = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
@@ -242,7 +243,8 @@ async function seedModelsCache({ userHome, home }) {
 
 // config.toml of a run's Codex home (see ISOLATION and WHAT THE MODEL MAY DO above). run: { mcpUrl } from Lumen's HTTP MCP server;
 // bridge: { command, args, env } + tag, for the stdio form (LUMEN_CODEX_MCP=stdio). Nothing secret is in the file.
-function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true } = {}) {
+// mcp: false leaves out the MCP server (the tool-less one-shot, oneShot below).
+function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true } = {}) {
   const lines = [
     '# Written by Lumen before every message: a Codex home of Lumen\'s own. Edits are overwritten.',
     ...(model !== 'default' && validModel(model) ? [`model = ${q(model)}`] : []),
@@ -256,8 +258,9 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
     ...OFF_FEATURES.filter((k) => !(fullAccess && FULL_ON.includes(k))).map((k) => `${k} = false`),
     '',
     ...BUNDLED_SKILLS.flatMap((n) => ['[[skills.config]]', `name = ${q(n)}`, 'enabled = false', '']), // (see BUNDLED_SKILLS)
-    '[mcp_servers.lumen]',
   ];
+  if (!mcp) return lines.join('\n');
+  lines.push('[mcp_servers.lumen]');
   if (bridge) {
     lines.push(`command = ${q(bridge.command)}`, `args = [${(bridge.args || []).map(q).join(', ')}]`, `env = { ${Object.entries({ ...bridge.env, LUMEN_USERDATA: userData, LUMEN_ENGINE: tag }).map(([k, v]) => `${k} = ${q(v)}`).join(', ')} }`);
   } else {
@@ -521,6 +524,94 @@ class CodexEngine {
     }
   }
 
+  // [btw] One tool-less answer from the user's own Codex (the /btw side question), in a process and a Codex home of its own: it never
+  // waits for, shares a thread with, or disturbs the chat's run. The home has the user's sign-in and a config with no MCP server, the
+  // shell and other tools off, a read-only sandbox; the working folder is empty. Resolves { text, usage }; throws a readable Error.
+  async oneShot({ system, user, model = 'default', signal = null, timeoutMs = 60000 }) {
+    const spec = await this.ensureSpec();
+    if (!spec) throw new Error(`Codex isn't installed. ${INSTALL_HINT}`);
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    const userHome = this.userHome();
+    const home = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1h-'));
+    const dir = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1-'));
+    this.workDirs.add(dir);
+    this.workDirs.add(home);
+    try {
+      await pullAuth({ userHome, home, userData: this.userData }); // (with the chats' copies too: a running reply keeps the newest rotated token there)
+      await seedModelsCache({ userHome, home });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, mcp: false, webSearch: false, contextWindow: maxWindowIn(userHome, model) }), { mode: 0o600 });
+      const argv = buildArgs({ model });
+      const inv = locate.buildInvocation(spec, argv);
+      const env = buildEnv({ home, extra: inv.options.envExtra || {} });
+      const { child } = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } });
+      (this.oneShots ||= new Set()).add(child); // dispose() ends it with the app
+      let text = '';
+      let usage = null;
+      let failedMsg = null;
+      let lastError = null;
+      let stderr = '';
+      let completed = false;
+      let offItem = null;
+      const shown = new Map();
+      let answered;
+      const turnDone = new Promise((resolve) => { answered = () => resolve('done'); });
+      let buffer = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        let i;
+        while ((i = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, i).trim();
+          buffer = buffer.slice(i + 1);
+          if (!line) continue;
+          let ev = null;
+          try { ev = parseEvent(JSON.parse(line)); } catch { /* not an event */ }
+          if (!ev || offItem) continue;
+          if (ev.kind === 'item') { const bad = offItemOf(ev.item); if (bad) { offItem = bad; this.kill(child); } } // a tool that is not Lumen's: the aside has none, so it is stopped
+          else if (ev.kind === 'text') {
+            const had = shown.get(ev.id) ?? 0;
+            if (ev.text.length <= had) continue;
+            if (!shown.has(ev.id) && text && !/\n\n$/.test(text)) text += '\n\n';
+            shown.set(ev.id, ev.text.length);
+            text += ev.text.slice(had);
+          } else if (ev.kind === 'done') { completed = true; usage = ev.usage || usage; if (!failedMsg) answered(); }
+          else if (ev.kind === 'failed') failedMsg = ev.error || 'The turn failed.';
+          else if (ev.kind === 'error') lastError = ev.error;
+        }
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+      child.stdin.on('error', () => {});
+      const closed = new Promise((resolve) => {
+        child.on('error', (err) => { stderr += `\n${err.message}`; resolve(err.code === 'ENOENT' ? 'ENOENT' : -1); });
+        child.on('close', (c) => resolve(c));
+      });
+      let timedOut = false;
+      const stop = () => { try { this.kill(child); } catch { /* gone */ } };
+      const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+      signal?.addEventListener('abort', stop, { once: true });
+      try { child.stdin.end(promptFor({ prompt: user, systemPrompt: system, resume: false })); } catch { /* gone */ }
+      let code;
+      try { code = await Promise.race([closed, turnDone]); } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+      if (code === 'done') { stop(); await Promise.race([closed, new Promise((r) => setTimeout(r, EXIT_GRACE_MS))]); code = 0; }
+      this.oneShots?.delete(child);
+      if (offItem) throw new Error(`Codex tried to use ${offItem}, which a side question does not allow, so Lumen stopped it.`);
+      if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+      if (timedOut) throw new Error('Codex took too long to answer.');
+      if (completed && !failedMsg && (code === 0 || code === null)) return { text: text.trim(), usage };
+      if (code === 'ENOENT') { this.spec = undefined; throw new Error(`Codex isn't installed. ${INSTALL_HINT}`); }
+      const failure = describeFailure(failedMsg || lastError || stderr || '', code);
+      if (/not signed in/.test(failure.text)) { this.signedOut = true; this.statusCache = null; }
+      throw new Error(failure.text);
+    } finally {
+      this.workDirs.delete(dir);
+      this.workDirs.delete(home);
+      try { await returnAuth({ userHome, home, userData: this.userData }); } catch { /* the sign-in copy-back is best effort */ }
+      removeDir(dir);
+      removeDir(home);
+    }
+  }
+
   // Everything the earlier messages left running in this Codex home (processes still exiting, then their cleanup).
   async afterLast(home) {
     for (let i = 0; i < 3 && (exitsOf(home).size || cleaningOf(home).size); i++) await Promise.all([...exitsOf(home), ...cleaningOf(home)]);
@@ -710,6 +801,10 @@ class CodexEngine {
 }
 
 // A message's own engine (features/ai-agents.js leaseEngine) is let go: a run still going is ended.
-CodexEngine.prototype.dispose = function dispose() { if (this.active?.child) { try { this.kill(this.active.child); } catch { /* gone */ } } };
+CodexEngine.prototype.dispose = function dispose() {
+  if (this.active?.child) { try { this.kill(this.active.child); } catch { /* gone */ } }
+  for (const child of [...(this.oneShots || [])]) { try { this.kill(child); } catch { /* gone */ } } // [btw] a side question's process
+  this.oneShots?.clear();
+};
 
 module.exports = { maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };
