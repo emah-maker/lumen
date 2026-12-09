@@ -11,6 +11,24 @@ ipcRenderer.sendSync('ui-preload:loaded');
 const isUiPage = location.protocol === 'file:' && /\/renderer\/index\.html$/.test(location.pathname);
 contextBridge.exposeInMainWorld('lumenI18n', (isUiPage && ipcRenderer.sendSync('ui:strings')) || { locale: 'en', strings: {} });
 
+// The toolbar's extension buttons ask the main process for their state as soon as the page loads, but the extension library's handler for
+// that ('crx-msg-remote') is registered only when main.js has loaded it (setupExtensions, after the window opened). A call that comes first
+// failed with "No handler registered" in the UI's console. It is asked again until the handler is there, so the buttons' observer is
+// registered once it exists (a call that gets no answer would leave them blank), and no other channel is touched.
+{
+  const invoke = ipcRenderer.invoke.bind(ipcRenderer);
+  const waiting = (err) => /No handler registered for 'crx-msg-remote'/.test(String(err && err.message));
+  ipcRenderer.invoke = (channel, ...args) => {
+    if (channel !== 'crx-msg-remote') return invoke(channel, ...args);
+    const started = Date.now();
+    const attempt = () => invoke(channel, ...args).catch((err) => {
+      if (!waiting(err) || Date.now() - started > 30000) throw err;
+      return new Promise((resolve) => setTimeout(resolve, 50)).then(attempt);
+    });
+    return attempt();
+  };
+}
+
 // Defines <browser-action-list>, the row of extension buttons in the toolbar.
 injectBrowserAction();
 
