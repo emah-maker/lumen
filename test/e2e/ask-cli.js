@@ -1,0 +1,100 @@
+// [ask options] A question card on a CLI engine that takes nothing mid-reply (Grok Build here, a fake engine; Antigravity and a headless
+// Codex run the same way). The AI's ask_user call goes through Lumen's MCP path.
+//   A: a click on a chip reaches that waiting call as its result and the reply goes on (no new message).
+//   B: the engine's client limit passes while the card waits: the engine is told "waiting" and its reply keeps running. The pick must stop
+//      that reply and go as the next message at once, never sit queued ("sends when this reply ends") behind the reply that waits on it.
+// Hidden window, throwaway profile, no network. Run under the lock:  node scripts/test/e2e-lock.js run --owner ask-cli -- node test/e2e/ask-cli.js
+require('../helpers/_tmp-cleanup');
+const { _electron: electron } = require('playwright-core');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(100); } return v; };
+
+(async () => {
+  let failures = 0;
+  const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 700)}`}`); };
+  const profile = process.env.CLAUDE_BROWSER_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-ask-cli-'));
+  const fakeGrok = path.join(profile, 'fake-grok.cmd'); // (found, never run: the turn below is replaced)
+  fs.writeFileSync(fakeGrok, ['@exit /b 0', ''].join('\r\n'));
+  const app = await electron.launch({
+    args: [path.join(__dirname, '..', '..')],
+    env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test', LUMEN_TEST_BACKGROUND: '1', LUMEN_GROK_BIN: fakeGrok, LUMEN_GROK_SIDEBAR: '1' },
+  });
+  try {
+    await app.evaluate(() => global.__settings.backend.set('sidebarNewChat', false));
+    const ui = await app.firstWindow({ timeout: 90000 });
+    await ui.waitForSelector('.tab');
+    // The fake Grok turn: asks through the real MCP path. mode 'pick': waits for the card's pick and says what it got. 'hold': after the engine
+    // is told "waiting" it keeps the reply running until it is stopped. 'after': the next turn, which only records its prompt.
+    await app.evaluate(() => {
+      const agent = global.__agent;
+      global.__cli = { result: null, mode: 'pick', turns: [], stopped: false };
+      agent.grokBuildTurn = async (_m, turnPrompt, _i, signal, emit) => {
+        global.__cli.turns.push(String(turnPrompt));
+        if (global.__cli.mode === 'after') { emit({ type: 'text', text: 'Thanks, noted.' }); return; }
+        global.__fakeEngine = { owns: (t) => t === 'ask-cli-tag', kind: 'grokbuild', active: { emit, signal, scope: agent.runScope } };
+        const own = { engine: 'ask-cli-tag', approvedHosts: new Set(), clientName: 'Grok', controller: new AbortController() };
+        const r = await global.__mcpCallTool('ask_user', { questions: [{ question: 'How did you hear about Generate?', options: ['Word of mouth', 'COE website', 'Instagram'] }] }, own);
+        global.__cli.result = (r.content || []).map((b) => b.text).join(' ');
+        if (global.__cli.mode === 'hold') {
+          await new Promise((done) => { if (signal.aborted) done(); else signal.addEventListener('abort', done, { once: true }); });
+          global.__cli.stopped = true;
+          global.__fakeEngine = null;
+          return;
+        }
+        emit({ type: 'text', text: `Got it: ${global.__cli.result.includes('Word of mouth') ? 'Word of mouth' : 'nothing'}.` });
+        global.__fakeEngine = null;
+      };
+    });
+    const picked = await waitFor(() => ui.evaluate(async () => {
+      const sel = document.getElementById('model');
+      if (![...sel.options].some((o) => o.value === 'grokbuild:default')) { await window.assistant.getModels?.(); return false; }
+      sel.value = 'grokbuild:default';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }), 20000);
+    check('Grok Build is picked', picked === true && (await waitFor(async () => (await ui.evaluate(() => window.assistant.getSettings())).model === 'grokbuild:default', 5000)), picked);
+    await ui.evaluate(() => document.getElementById('toggle-sidebar').click());
+
+    // ---- A
+    await ui.fill('#prompt', 'fill in my form');
+    await ui.press('#prompt', 'Enter');
+    const card = await waitFor(() => ui.evaluate(() => !!document.querySelector('#messages .ask-card .ask-opt')));
+    check('A: the card shows while the CLI reply waits on it', card === true, 'no card');
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card .ask-opt')].find((b) => b.textContent === 'Word of mouth').click());
+    const got = await waitFor(() => app.evaluate(() => global.__cli.result), 8000);
+    check('A: the pick reached the waiting ask_user call as its result', /Word of mouth/.test(got || ''), got);
+    await sleep(500);
+    const info = await ui.evaluate(() => ({
+      queued: document.querySelectorAll('#messages .queued-bubble').length,
+      users: [...document.querySelectorAll('#messages .msg.user')].map((m) => m.textContent),
+    }));
+    check('A: no queued message was made from the pick', info.queued === 0 && info.users.length === 1, JSON.stringify(info));
+    check('A: the reply went on and finished', await waitFor(() => ui.evaluate(() => /Got it: Word of mouth/.test(document.getElementById('messages').textContent) && !document.getElementById('send').classList.contains('stop')), 8000), 'no');
+
+    // ---- B
+    await app.evaluate(() => { global.__cli.mode = 'hold'; global.__cli.result = null; global.__approvalWaitMs = 300; });
+    await ui.fill('#prompt', 'and another form');
+    await ui.press('#prompt', 'Enter');
+    const told = await waitFor(() => app.evaluate(() => global.__cli.result), 15000);
+    check('B: past the limit the engine is told the card is waiting', /Waiting for the user/.test(told || ''), told);
+    await app.evaluate(() => { global.__cli.mode = 'after'; });
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="COE website"]').click());
+    const sent = await waitFor(() => ui.evaluate(() => [...document.querySelectorAll('#messages .msg.user')].some((m) => /COE website/.test(m.textContent))), 15000);
+    const st = await ui.evaluate(() => ({ queued: document.querySelectorAll('#messages .queued-bubble').length, users: [...document.querySelectorAll('#messages .msg.user')].map((m) => m.textContent.slice(0, 80)) }));
+    check('B: the pick stopped the held reply', (await waitFor(() => app.evaluate(() => global.__cli.stopped), 10000)) === true, 'not stopped');
+    check('B: the pick went out as the next message, not queued', sent === true && st.queued === 0, JSON.stringify(st));
+    check('B: the next turn got the pick', Boolean(await waitFor(() => app.evaluate(() => global.__cli.turns.some((t) => /COE website/.test(t))), 10000)), 'no');
+  } catch (err) {
+    failures++;
+    console.log(`FAIL  the suite threw  -> ${err?.stack || err}`);
+  } finally {
+    await app.close().catch(() => {});
+    if (!process.env.CLAUDE_BROWSER_PROFILE) fs.rmSync(profile, { recursive: true, force: true });
+  }
+  console.log(failures ? `\n${failures} failed` : '\nALL PASSED');
+  process.exit(failures ? 1 : 0);
+})().catch((err) => { console.error(err); process.exit(1); });

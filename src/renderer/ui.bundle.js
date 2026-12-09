@@ -5250,6 +5250,13 @@ for (const q of merged.merged) { line.remove(q); q.bubble.remove(); }
 const { text, images, tabs, screen, chatId } = merged;
 sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 }
+
+
+
+window.askFromCard = (text) => {
+if (!running) { ask(text); return; }
+sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
+};
 function sendQueued() {
 if (running) return;
 

@@ -1402,6 +1402,13 @@ async function sendAllNow() {
   const { text, images, tabs, screen, chatId } = merged;
   sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 }
+// [ask options] A question card's pick that no waiting call took (the run's call to the AI was given up on, or its wait ran out): the pick is the
+// answer to what the reply is stuck on, so it never queues behind that reply. With a reply running it goes like Send now (the reply is stopped, the
+// pick is the next message); with none it is simply sent. Ordinary messages typed while the AI works keep queueing.
+window.askFromCard = (text) => {
+  if (!running) { ask(text); return; }
+  sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
+};
 function sendQueued() {
   if (running) return; // (a message typed in the meantime started its own turn: the line goes on when that one ends)
   // No AI connected (signed out, or its key gone while the reply ran): ask() would only park the text where nothing shows it. It is unsent text in the box instead.

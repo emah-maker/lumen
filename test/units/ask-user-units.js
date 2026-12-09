@@ -105,6 +105,41 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
   check('a bad input is an error for the model, and no card is shown', /at least 2/.test(bad.error?.message || '') && !bad.card);
   check('outside a run with a chat (no gate) it says so', await agent.askUserTool({ questions: [WHICH] }).then(() => false, (e) => /Nobody can answer/.test(e.message)));
 
+  // ---- a CLI engine's MCP call (features/ai-agents.js races it against its open cards, ai/approval-wait.js)
+  {
+    const aw = require('../../src/ai/approval-wait');
+    const viaMcp = (input, limit) => {
+      const ctrl = new AbortController();
+      const events = [];
+      const watch = aw.watch();
+      return agent.inTask(1, ctrl.signal, async () => {
+        const running = aw.within(watch, () => agent.askUserTool(input));
+        running.catch(() => {});
+        await sleep(10);
+        const card = events.find((e) => e.type === 'ask');
+        const got = limit ? await aw.race(running, [{ w: watch, from: 0 }], limit) : null; // (no limit: the engine is still waiting)
+        return { got, card, events, running, watch };
+      }, [], null, { hosts: new Set(), gate: { emit: (e) => events.push(e), signal: ctrl.signal } });
+    };
+    // The call is still waiting when the engine's time limit is reached: the engine is told "waiting", and a pick then has no call to go to.
+    const m1 = await viaMcp({ questions: [WHICH] }, 40);
+    const askId = m1.events.find((e) => e.type === 'ask')?.askId;
+    await sleep(60);
+    check('an engine call waiting past its client limit returns "waiting" (the card counts as an open card)', Boolean(m1.got.waiting) && /^The AI asks:/.test(m1.got.waiting.text), J(m1.got));
+    check('then a pick is NOT taken (the card sends it as the next message, never lost in a call nobody reads)', agent.answerAsk(askId, [['Waltham']]) === false);
+    check('the parked call ends with no answer', /has not answered yet/.test(await m1.running), 'running');
+    // The engine calls again before the pick: the same call is joined and takes it.
+    const m2 = await viaMcp({ questions: [WHICH] }, 40);
+    const id2 = m2.events.find((e) => e.type === 'ask')?.askId;
+    await sleep(60);
+    aw.rejoin({ watch: m2.watch });
+    check('a call that comes again (rejoined) takes the pick', agent.answerAsk(id2, [['Waltham']]) === true && /→ Waltham/.test(await m2.running));
+    // A pick before the limit goes to the call at once.
+    const m3 = await viaMcp({ questions: [WHICH] }, 0);
+    const id3 = m3.events.find((e) => e.type === 'ask')?.askId;
+    check('a pick before the limit is taken as before', id3 && agent.answerAsk(id3, [['Northport']]) === true && /→ Northport/.test(await m3.running));
+  }
+
   // ---- main and the renderer
   const main = src('src/main.js');
   check('main: agent:ask-answer hands the picks to the agent and is a UI channel', /ipcMain\.handle\('agent:ask-answer'.*agent\.answerAsk\(/.test(main) && /'agent:approve', 'agent:ask-answer'/.test(main) && /'agent:approve', 'agent:ask-answer'/.test(src('src/features/chat-page.js')));

@@ -145,7 +145,7 @@
       showAnswered(got);
       let taken = false;
       try { taken = Boolean(box.dataset.askId && (await window.assistant?.askAnswer?.(box.dataset.askId, got))); } catch { /* main gone: send it as a message */ }
-      if (!taken) window.ask?.(rules.answerText(qs, got, { message: true }));
+      if (!taken) (window.askFromCard || window.ask)?.(rules.answerText(qs, got, { message: true })); // (never queued behind the reply that waits on it: chat-core.js askFromCard)
     }
     send.onclick = submit;
     box.answer = (got) => { const c = rules.checkAnswers(qs, got); if (c && !box.classList.contains('answered')) showAnswered(c); };
