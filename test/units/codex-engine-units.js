@@ -246,6 +246,36 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
     check('expired: a thread Codex no longer has comes back { expired } with no error, for a quiet restart with the chat handed over', out.expired === true && out.sessionId === null, J(out));
   }
 
+  // ---------- [btw] oneShot: a tool-less answer in a process and home of its own, beside a run in progress ----------
+  {
+    spawned.length = 0;
+    const { engine, gate } = make([{ type: 'thread.started', thread_id: '0199aaaa-bbbb-cccc-dddd-eeeeffff0009' }, { type: 'turn.started' }, { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'It was the pricing page.' } }, { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 4 } }], { close: false });
+    engine.active = { tag: 'running-chat-run' }; // the chat's own run is in flight on this engine
+    const out = await engine.oneShot({ system: 'SIDE SYSTEM', user: 'Side question: which page?', model: 'gpt-6-luna', signal: new AbortController().signal });
+    const s = spawned[0];
+    const cfgHome = s.o.env.CODEX_HOME;
+    check('oneShot: answers with the agent message text, beside a run in progress, which it leaves alone', out.text === 'It was the pricing page.' && engine.active?.tag === 'running-chat-run' && gate.opened.length === 0, J(out));
+    check('oneShot: the picked model, read-only sandbox, prompt on stdin, in an empty folder and a Codex home of its own', s.argv.join(' ').includes('-m gpt-6-luna') && s.argv[s.argv.indexOf('--sandbox') + 1] === 'read-only' && !s.argv.includes('resume') && /<lumen_instructions>\nSIDE SYSTEM/.test(s.child.input()) && s.child.input().includes('which page?') && /lumen-cx1-/.test(s.o.cwd) && /lumen-cx1h-/.test(cfgHome) && !cfgHome.includes('codex-chats'), J([s.argv, s.o.cwd, cfgHome]));
+    check('oneShot: its process is ended once the answer is in (it does not wait for the CLI to exit)', killed.includes(s.child));
+    const t = cx.configFor({ model: 'gpt-6-luna', mcp: false, webSearch: false });
+    check('oneShot: its config has no MCP server at all and the tools off', !/mcp_servers/.test(t) && /shell_tool = false/.test(t) && /sandbox_mode = "read-only"/.test(t) && /\[\[skills\.config\]\]/.test(t), t);
+    check('oneShot: its folders are removed afterwards', await (async () => { for (let i = 0; i < 40; i++) { if (!fs.readdirSync(tmp).some((n) => n.startsWith('lumen-cx1'))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })());
+    engine.active = null;
+  }
+  {
+    const { engine } = make([{ type: 'turn.started' }, { type: 'error', message: 'Not logged in. Please log in.' }, { type: 'turn.failed', error: { message: 'Not logged in. Please log in.' } }], { code: 1 });
+    let err = null;
+    try { await engine.oneShot({ system: 's', user: 'u', signal: new AbortController().signal }); } catch (e) { err = e; }
+    check('oneShot: a Codex that is not signed in is a clear error', err && /not signed in/i.test(err.message), err && err.message);
+  }
+  {
+    const gate = gateOf();
+    const engine = new cx.CodexEngine({ userData, gate: async () => gate, locate: async () => ({ found: false }), userHome: () => userHome, tmp });
+    let err = null;
+    try { await engine.oneShot({ system: 's', user: 'u' }); } catch (e) { err = e; }
+    check('oneShot: not installed says how to install it', err && /Codex isn't installed/.test(err.message), err && err.message);
+  }
+
   {
     const gate = gateOf();
     const engine = new cx.CodexEngine({ userData, gate: async () => gate, locate: async () => ({ found: false }), userHome: () => userHome, tmp });

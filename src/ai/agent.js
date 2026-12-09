@@ -5086,9 +5086,14 @@ ${prompt}` : prompt), historyImages: [] };
     })();
     // No API model connected: the user's own Claude Code answers, when it is installed and signed in (btw.js plan, `local`).
     const cc = this.engines?.claudecode;
-    const local = !btwLib.plan({ chatModel, defaultModel: this.resolveAuto(this.getOptions().model || ''), options })
+    const local = !btwLib.planChat({ chatModel, defaultModel: this.resolveAuto(this.getOptions().model || '') }) && !btwLib.plan({ chatModel, defaultModel: this.resolveAuto(this.getOptions().model || ''), options })
       && Boolean(await cc?.status?.().then((st) => st?.installed && st.signedIn !== false).catch(() => false));
-    const call = async (model, { system, messages: sent, signal: sig, onText: text }) => {
+    const call = async (model, { system, messages: sent, signal: sig, onText: text, engine }) => {
+      if (engine) { // the chat is on an engine: that engine answers, in a one-shot process of its own (no tools, nothing shared with the chat's run)
+        const r = await this.engineOneShot(engine, { model, system, user: sent[0].content, signal: sig });
+        if (r.text) text(r.text);
+        return { content: [{ type: 'text', text: r.text }] }; // (no usage: it is the user's own plan, not an API bill)
+      }
       if (model === btwLib.LOCAL_MODEL) {
         const bin = await cc.detect();
         if (!bin) throw new Error('Claude Code isn’t installed.');
@@ -5127,8 +5132,23 @@ ${prompt}` : prompt), historyImages: [] };
       return provider === 'anthropic' ? pretty.replace(/(\d) (\d)(?!\d)/g, '$1.$2') : `${fallback.providerName(id, options)} ${pretty}`;
     };
     if (result.local) return { ...result, name: 'Claude Code (Haiku)' };
+    if (result.kind === 'cli') return { ...result, name: fallback.nameOf(result.own, options) || nice(result.own) };
     const shown = result.model || result.own;
     return { ...result, ...(shown ? { name: nice(shown) } : {}), ...(result.engine ? { engineName: nice(result.engine) } : {}) };
+  }
+  // One plain answer from the user's own CLI engine ('claudecode' | 'codex' | 'grokbuild' | 'antigravity'), on its model ('default': the
+  // engine's own pick): a separate tool-less process (cli-json.js, codex.js oneShot), never the chat's session. -> { text }.
+  async engineOneShot(engine, { model = 'default', system, user, signal }) {
+    const runner = this.engines?.[engine];
+    const names = { claudecode: 'Claude Code', codex: 'Codex', grokbuild: 'Grok Build', antigravity: 'Antigravity' };
+    if (!runner) throw new Error(`${names[engine] || engine} isn’t available.`);
+    if (engine === 'codex') return runner.oneShot({ system, user, model, signal, timeoutMs: btwLib.LOCAL_TIME_MS });
+    const bin = await runner.detect();
+    if (!bin) throw new Error(`${names[engine] || engine} isn’t installed.`);
+    const cliJson = require('./cli-json');
+    if (engine === 'claudecode') return cliJson.completeText({ bin, model, system, user, timeoutMs: btwLib.LOCAL_TIME_MS, signal });
+    const answer = await cliJson.completeJSON({ engine, bin, model, system, user, schema: btwLib.CLI_SCHEMA, userData: runner.userData, timeoutMs: btwLib.LOCAL_TIME_MS, signal });
+    return { text: String(answer?.answer ?? '').trim() };
   }
   // ---- [/btw]
 

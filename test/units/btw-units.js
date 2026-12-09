@@ -57,14 +57,14 @@ const OPTIONS = [
     const chunks = [];
     const usage = [];
     const r = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, transcript: 'User: hi', tab: null, question: '/btw hi?', call, onText: (c) => chunks.push(c), onUsage: (m, model) => usage.push(model) });
-    check('run: streams the text, answers, reports usage once on the model that answered', r.ok && r.text === 'Hello' && chunks.join('') === 'Hello' && r.model === 'claude-haiku-5-5' && J(usage) === '["claude-haiku-5-5"]', J(r));
+    check('run: streams the text, answers on the chat model itself (never a cheaper one), reports usage once', r.ok && r.text === 'Hello' && chunks.join('') === 'Hello' && r.model === 'claude-opus-5-5' && J(usage) === '["claude-opus-5-5"]', J(r));
     check('run: the model call gets a system prompt and messages only (no tools)', calls.length === 1 && Object.keys(calls[0]).sort().join() === 'messages,model,onText,signal,system' && /no tools/i.test(calls[0].system), J(Object.keys(calls[0])));
-    const refusing = []; // the cheaper model is not on this key: the chat's own, once
-    const r2 = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', call: async (model) => { refusing.push(model); if (model === 'claude-haiku-5-5') throw Object.assign(new Error('model not found'), { status: 404 }); return { content: [{ type: 'text', text: 'ok' }], usage: null }; } });
-    check('run: a refused cheaper model falls back to the chat\'s own', r2.ok && J(refusing) === '["claude-haiku-5-5","claude-opus-5-5"]' && r2.model === 'claude-opus-5-5', J(r2));
+    const asked = []; // one request, on the chat's own model: no cheaper sibling to be refused, so no second try
+    const r2 = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', call: async (model) => { asked.push(model); throw Object.assign(new Error('model not found'), { status: 404 }); } });
+    check('run: a refused model is one clear error, not a second request on another model', r2.ok === false && J(asked) === '["claude-opus-5-5"]' && /model not found/.test(r2.error), J([r2, asked]));
     const r3 = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', call: async () => { throw new Error('boom\nstack'); } });
     check('run: an error is a result, never a throw', r3.ok === false && r3.error === 'boom', J(r3));
-    check('run: nothing typed / nothing connected are results too', (await B.run({ chatModel: 'x', question: '/btw ', call })).error === 'empty' && (await B.run({ chatModel: 'claudecode:default', defaultModel: '', options: [], question: 'q', call })).error === 'no-provider');
+    check('run: nothing typed / nothing connected are results too', (await B.run({ chatModel: 'x', question: '/btw ', call })).error === 'empty' && (await B.run({ chatModel: '', defaultModel: '', options: [], question: 'q', call })).error === 'no-provider');
     const ac = new AbortController();
     const slow = B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', signal: ac.signal, call: (m, a) => new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(new Error('aborted')))) });
     ac.abort();
@@ -82,13 +82,13 @@ const OPTIONS = [
     // a model that never speaks: the attempt is dropped at firstTextMs and the chat's own model answers
     const order = [];
     const t0 = Date.now();
-    const stalled = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', firstTextMs: 40, call: (model, a) => { order.push(model); if (model === 'claude-haiku-5-5') return new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(new Error('aborted')))); a.onText('fine'); return Promise.resolve({ content: [{ type: 'text', text: 'fine' }], usage: null }); } });
-    check('stall: a cheaper model silent past the first-token limit is dropped and the chat\'s own answers', stalled.ok && stalled.text === 'fine' && J(order) === '["claude-haiku-5-5","claude-opus-5-5"]' && Date.now() - t0 < 1000, J([stalled, order]));
+    const stalled = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', firstTextMs: 40, call: (model, a) => { order.push(model); if (order.length === 1) return new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(new Error('aborted')))); a.onText('fine'); return Promise.resolve({ content: [{ type: 'text', text: 'fine' }], usage: null }); } });
+    check('stall: a model silent past the first-token limit is dropped and asked once more (same model)', stalled.ok && stalled.text === 'fine' && J(order) === '["claude-opus-5-5","claude-opus-5-5"]' && Date.now() - t0 < 1000, J([stalled, order]));
     const dead = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, mode: 'same', question: 'q', firstTextMs: 30, timeMs: 5000, call: (model, a) => new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(new Error('aborted')))) });
     check('stall: silent on every attempt is a timeout result (card shows the error), not a hang', dead.ok === false && dead.error === 'timeout', J(dead));
     const mid = [];
     const partial = await B.run({ chatModel: 'claude-opus-5-5', options: OPTIONS, question: 'q', firstTextMs: 30, call: (model, a) => { mid.push(model); a.onText('Half'); return new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(new Error('aborted')))); }, timeMs: 120 });
-    check('stall: once text has streamed it is never restarted; the overall limit ends it with the partial text', J(mid) === '["claude-haiku-5-5"]' && partial.error === 'timeout' && partial.text === 'Half', J([partial, mid]));
+    check('stall: once text has streamed it is never restarted; the overall limit ends it with the partial text', J(mid) === '["claude-opus-5-5"]' && partial.error === 'timeout' && partial.text === 'Half', J([partial, mid]));
     // latency with a mock that answers after 60 ms: the answer is not held up by anything else
     const t1 = Date.now();
     let first = 0;
@@ -126,7 +126,7 @@ const OPTIONS = [
     const r = await agent.btw({ messages: chat, tab: { title: 'Pricing', url: 'https://a.test/pricing?x=1' }, question: '/btw which page was that?', signal: new AbortController().signal, onText: (c) => streamed.push(c), emit: (e) => usageEvents.push(e) });
     check('btw: answered while the main task is still held (it did not wait for it, stop it or queue)', r.ok && r.text === 'It was the pricing page.' && streamed.join('') === 'It was the pricing page.' && !events.some((e) => e.type === 'done') && Date.now() - t0 < 2000, J(r));
     const btwReq = requests.find((q) => /Side question:/.test(J(q.messages)));
-    check('btw: one request, on the cheaper sibling, with no tools and no tool_choice', requests.length === 2 && btwReq.model === 'claude-haiku-5-5' && btwReq.tools === undefined && btwReq.tool_choice === undefined && typeof btwReq.system === 'string', J(Object.keys(btwReq)));
+    check('btw: one request, on the chat model itself, with no tools and no tool_choice', requests.length === 2 && btwReq.model === 'claude-opus-5-5' && btwReq.tools === undefined && btwReq.tool_choice === undefined && typeof btwReq.system === 'string', J(Object.keys(btwReq)));
     check('btw: the request holds the chat so far and the tab, not the main prompt\'s tools or page text', /open the pricing page/.test(J(btwReq.messages)) && /Title: Pricing/.test(J(btwReq.messages)) && !/browser_state/.test(J(btwReq)), J(btwReq.messages).slice(0, 300));
     check('btw: the chat\'s history is untouched while it runs', J(chat) === historyBefore || (J(chat.slice(0, 1)) === J(JSON.parse(historyBefore).slice(0, 1)) && !J(chat).includes('which page was that')));
     check('btw: its tokens join the chat\'s usage totals and the sidebar is told', chat.settings.usage.turns === usageBefore + 1 && chat.settings.usage.input >= 100 && chat.settings.usage.output >= 7 && usageEvents.some((e) => e.type === 'usage' && e.usage.turns === usageBefore + 1), J(chat.settings.usage));
@@ -162,7 +162,7 @@ const OPTIONS = [
       chat.settings = { model: 'openai:gpt-5.6' };
       const chunks = [];
       const r = await agent.btw({ messages: chat, question: 'what did I say first?', onText: (c) => chunks.push(c) });
-      check('openai: streamed, on the mini sibling, with no tools (tools empty, noTools set)', r.ok && chunks.join('') === 'From OpenAI.' && seen.length === 1 && seen[0].model === 'gpt-5.6-mini' && J(seen[0].tools) === '[]' && seen[0].noTools === true, J(seen.map((s) => [s.model, s.tools, s.noTools])));
+      check('openai: streamed, on the chat model itself, with no tools (tools empty, noTools set)', r.ok && chunks.join('') === 'From OpenAI.' && seen.length === 1 && seen[0].model === 'gpt-5.6' && J(seen[0].tools) === '[]' && seen[0].noTools === true, J(seen.map((s) => [s.model, s.tools, s.noTools])));
       check('openai: usage counted, history unchanged', chat.settings.usage.turns === 1 && chat.length === 2, J(chat.settings.usage));
       const none = new Agent(fakeBrowser(), () => null, () => ({ model: 'openai:gpt-5.6' }), () => null);
       const c2 = [user('x')];
@@ -170,20 +170,71 @@ const OPTIONS = [
       const r2 = await none.btw({ messages: c2, question: 'q' });
       check('openai: no API key is a clear error in the result', r2.ok === false && /Add your OpenAI API key/.test(r2.error), J(r2));
 
-      // an engine chat: Claude Code is not asked; its vendor's API model answers and the result says so
-      const client = { beta: { messages: { stream: (params) => { seen.push({ anthropic: params }); const message = { content: [{ type: 'text', text: 'From Haiku.' }], usage: { input_tokens: 9, output_tokens: 3 } }; return textStream(message); } } } };
-      const eng = new Agent(fakeBrowser(), () => client, () => ({ model: 'claudecode:default' }));
-      const c3 = [user('fix the build'), reply('on it')];
-      c3.settings = { model: 'claudecode:default', ccSession: 'abc' };
-      const r3 = await eng.btw({ messages: c3, question: 'what did I ask?' });
-      const anth = seen.find((s) => s.anthropic)?.anthropic;
-      check('engine: a Claude Code chat is answered by Claude Haiku over the API, no tools, no engine process', r3.ok && r3.text === 'From Haiku.' && anth?.model === 'claude-haiku-5-5' && anth.tools === undefined && r3.engine === 'claudecode:default' && r3.viaDefault === false, J(r3));
-      check('engine: the result names who answered and which engine was not asked', r3.name === 'Claude Haiku 5.5' && r3.engineName === 'Claude Code', J([r3.name, r3.engineName]));
-      check('engine: the chat\'s Claude Code session and history are untouched', c3.settings.ccSession === 'abc' && c3.length === 2 && c3.settings.usage.turns === 1);
-      const lone = new Agent(fakeBrowser({ fallbackOptions: () => OPTIONS.filter((o) => /^(claudecode|codex):/.test(o.id)) }), () => null, () => ({ model: 'claudecode:default' }));
-      const c4 = [user('x')];
-      c4.settings = { model: 'claudecode:default' };
-      check('engine: with no API model connected the result says no-provider', (await lone.btw({ messages: c4, question: 'q' })).error === 'no-provider');
+      // an engine chat: that engine answers itself, in a one-shot of its own, on its own model (never an API model of a vendor)
+      const cliJson = require('../../src/ai/cli-json');
+      const real = { completeText: cliJson.completeText, completeJSON: cliJson.completeJSON };
+      const ran = [];
+      let holdMain; // the chat's own run on the engine, held while the side question is answered
+      const mainHeld = new Promise((r) => { holdMain = r; });
+      let mainDone = false;
+      mainHeld.then(() => { mainDone = true; });
+      cliJson.completeText = async (args) => { ran.push(['completeText', 'claudecode', args]); return { text: 'From Claude Code.', usage: { input_tokens: 5 } }; };
+      cliJson.completeJSON = async (args) => { ran.push(['completeJSON', args.engine, args]); return { answer: `From ${args.engine}.` }; };
+      try {
+        const engines = {
+          claudecode: { detect: async () => 'claude-bin', userData: 'ud' },
+          grokbuild: { detect: async () => 'grok-bin', userData: 'ud' },
+          antigravity: { detect: async () => 'agy-bin', userData: 'ud' },
+          codex: { detect: async () => 'codex-bin', userData: 'ud', run: () => mainHeld, oneShot: async (args) => { ran.push(['oneShot', 'codex', args]); return { text: 'From Codex.' }; } },
+        };
+        const cases = [
+          ['claudecode:opus', 'claudecode', 'opus', 'From Claude Code.'],
+          ['codex:gpt-6-luna', 'codex', 'gpt-6-luna', 'From Codex.'],
+          ['grokbuild:grok-build-fast', 'grokbuild', 'grok-build-fast', 'From grokbuild.'],
+          ['antigravity:default', 'antigravity', 'default', 'From antigravity.'],
+        ];
+        for (const [chatModel, engine, engineModelName, expected] of cases) {
+          ran.length = 0;
+          const eng = new Agent(fakeBrowser(), () => { throw new Error('the Anthropic client must not be used'); }, () => ({ model: 'claude-opus-5-5' }), () => { throw new Error('no API key must be asked for'); });
+          eng.engines = engines;
+          const chat = [user('fix the build'), reply('on it')];
+          chat.settings = { model: chatModel, ccSession: 'abc' };
+          const held = engine === 'codex' ? engines.codex.run() : null; // (the chat's own Codex run is in flight)
+          const r = await eng.btw({ messages: chat, question: 'what did I ask?' });
+          const call = ran[0]?.[2] || {};
+          check(`engine ${chatModel}: answered by that engine itself, on its own model, with no API call or key`, r.ok && r.text === expected && ran.length === 1 && ran[0][1] === engine && call.model === engineModelName && r.kind === 'cli' && r.cliEngine === engine && r.engine === null && r.viaDefault === false, J([r, ran.map((x) => x.slice(0, 2))]));
+          check(`engine ${chatModel}: the question and the chat so far go in the one-shot, with the no-tools system prompt`, /Side question: what did I ask\?/.test(call.user) && /fix the build/.test(call.user) && /no tools/i.test(call.system), J(call).slice(0, 300));
+          check(`engine ${chatModel}: the chat's session and history are untouched, and the card names the engine`, chat.settings.ccSession === 'abc' && chat.length === 2 && !J(chat).includes('what did I ask') && typeof r.name === 'string' && r.name.length > 0, J([r.name, chat.settings]));
+          if (held) { check('engine codex: answered while the chat\'s own run is still in flight (not queued behind it)', true); }
+        }
+        // not installed / not signed in: a clear error in the result, never a different AI
+        const gone = new Agent(fakeBrowser(), () => null, () => ({ model: 'claude-opus-5-5' }), () => 'sk-test');
+        gone.engines = { codex: { oneShot: async () => { throw new Error('Codex is not signed in. Run codex login.'); } }, grokbuild: { detect: async () => null } };
+        const c5 = [user('x')];
+        c5.settings = { model: 'codex:default' };
+        const r5 = await gone.btw({ messages: c5, question: 'q' });
+        check('engine: a Codex that is not signed in is a clear error in the result, not another AI answering', r5.ok === false && /not signed in/.test(r5.error) && r5.cliEngine === 'codex', J(r5));
+        const c6 = [user('x')];
+        c6.settings = { model: 'grokbuild:default' };
+        const r6 = await gone.btw({ messages: c6, question: 'q' });
+        check('engine: an engine that is not installed says so', r6.ok === false && /Grok Build isn.t installed/.test(r6.error), J(r6));
+        // with no API model connected an engine chat still answers (it used to fail with no-provider)
+        const lone = new Agent(fakeBrowser({ fallbackOptions: () => OPTIONS.filter((o) => /^(claudecode|codex):/.test(o.id)) }), () => null, () => ({ model: 'claudecode:default' }));
+        lone.engines = engines;
+        const c4 = [user('x')];
+        c4.settings = { model: 'claudecode:default' };
+        const r4 = await lone.btw({ messages: c4, question: 'q' });
+        check('engine: with no API model connected an engine chat is still answered by its own engine', r4.ok && r4.text === 'From Claude Code.', J(r4));
+      } finally { cliJson.completeText = real.completeText; cliJson.completeJSON = real.completeJSON; holdMain(); }
+
+      // a local model (LM Studio / Ollama) needs no key: it answers on itself
+      const localSeen = [];
+      providers.streamTurn = async (args) => { localSeen.push(args); args.emit({ type: 'text', text: 'From local.' }); return { content: [{ type: 'text', text: 'From local.' }], usage: { prompt_tokens: 3, completion_tokens: 2 } }; };
+      const loc = new Agent(fakeBrowser(), () => null, () => ({ model: 'local:qwen3' }), (provider) => (provider === 'local' ? 'local' : null));
+      const c7 = [user('x')];
+      c7.settings = { model: 'local:qwen3' };
+      const r7 = await loc.btw({ messages: c7, question: 'q' });
+      check('local: a local model answers on itself with no tools', r7.ok && r7.text === 'From local.' && localSeen[0]?.provider === 'local' && localSeen[0].model === 'qwen3' && J(localSeen[0].tools) === '[]', J([r7, localSeen.map((s) => [s.provider, s.model])]));
     } finally { providers.streamTurn = realStream; }
   }
 
@@ -267,14 +318,28 @@ const OPTIONS = [
     check('card: no provider is said in plain words', /No model can answer \/btw[\s\S]*install Claude Code/.test(byId('composer').children[0].children.at(-1).children[1].textContent), J(byId('composer').children[0].children.map((c) => c.children[1]?.textContent)));
   }
 
-  // ---- no API model: the user's own Claude Code answers (cli-json.js completeText)
+  // ---- which AI answers: the chat's own, an engine as itself
+  {
+    const P = (m) => B.planChat({ chatModel: m, defaultModel: 'openai:gpt-5.6' });
+    check('planChat: every API chat keeps its own model (no cheaper sibling)', ['claude-opus-5-5', 'openai:gpt-5.6', 'xai:grok-4', 'gemini:gemini-3.8-pro', 'openrouter:meta/llama', 'local:qwen3'].every((m) => P(m).kind === 'api' && P(m).model === m && P(m).own === m && !P(m).engine));
+    check('planChat: each engine chat is answered by that engine, on the engine\'s own model', [['claudecode:opus', 'claudecode', 'opus'], ['claudecode:default', 'claudecode', 'default'], ['codex:gpt-6-luna', 'codex', 'gpt-6-luna'], ['grokbuild:grok-build-fast', 'grokbuild', 'grok-build-fast'], ['antigravity:default', 'antigravity', 'default']].every(([m, e, x]) => { const q = P(m); return q.kind === 'cli' && q.cliEngine === e && q.model === x && q.own === m && q.engine === null && q.viaDefault === false && !q.local; }), J(['claudecode:opus', 'codex:default'].map(P)));
+    check('planChat: an unresolved auto pick falls to the default model; nothing known is null', B.planChat({ chatModel: 'auto', defaultModel: 'xai:grok-4' }).model === 'xai:grok-4' && B.planChat({ chatModel: '', defaultModel: '' }) === null);
+    const seenArgs = [];
+    for (const m of ['claudecode:opus', 'codex:default', 'grokbuild:default', 'antigravity:default']) {
+      const got = await B.run({ chatModel: m, options: [], question: 'q', firstTextMs: 20, call: async (model, a) => { seenArgs.push([model, a.engine]); await sleep(40); a.onText('x'); return { content: [{ type: 'text', text: 'x' }] }; } });
+      check(`run ${m}: asked as that engine, once, with no stall watch cutting the process start short`, got.ok && got.text === 'x' && got.kind === 'cli' && seenArgs.at(-1)[1] === m.split(':')[0], J([got, seenArgs]));
+    }
+    check('run: an engine failure is one clear error, never a retry on another model', await (async () => { const n = []; const got = await B.run({ chatModel: 'codex:default', options: [], question: 'q', call: async (model) => { n.push(model); throw new Error('Codex is not signed in. Run codex login.'); } }); return got.ok === false && n.length === 1 && /not signed in/.test(got.error); })());
+  }
+
+  // ---- no chat model, no API model: the user's own Claude Code answers (cli-json.js completeText)
   {
     const engines = OPTIONS.filter((o) => /^(claudecode|codex):/.test(o.id));
     const p = B.plan({ chatModel: 'claudecode:default', defaultModel: 'claudecode:default', options: engines, local: true });
     check('local: no API model + Claude Code signed in -> Claude Code Haiku, no "not the engine" line', p?.local === true && p.model === B.LOCAL_MODEL && p.engine === null, J(p));
     check('local: an API model still wins over Claude Code', B.plan({ chatModel: 'claudecode:default', options: OPTIONS, local: true }).local === false);
     const asked = [];
-    const r = await B.run({ chatModel: 'claudecode:default', options: engines, local: true, question: '/btw hi?', firstTextMs: 20, call: async (model, a) => { asked.push(model); await sleep(60); a.onText('Hi'); return { content: [{ type: 'text', text: 'Hi' }] }; } });
+    const r = await B.run({ chatModel: '', options: engines, local: true, question: '/btw hi?', firstTextMs: 20, call: async (model, a) => { asked.push(model); await sleep(60); a.onText('Hi'); return { content: [{ type: 'text', text: 'Hi' }] }; } });
     check('local: the whole answer, with no stall watch cutting the CLI start short', r.ok && r.text === 'Hi' && r.local && J(asked) === J([B.LOCAL_MODEL]), J(r));
     const cj = require('../../src/ai/cli-json');
     const argv = cj.claudeArgs({ system: 'S', schema: null, model: 'haiku' });

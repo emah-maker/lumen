@@ -242,7 +242,8 @@ async function seedModelsCache({ userHome, home }) {
 
 // config.toml of a run's Codex home (see ISOLATION and WHAT THE MODEL MAY DO above). run: { mcpUrl } from Lumen's HTTP MCP server;
 // bridge: { command, args, env } + tag, for the stdio form (LUMEN_CODEX_MCP=stdio). Nothing secret is in the file.
-function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true } = {}) {
+// mcp: false leaves out the MCP server (the tool-less one-shot, oneShot below).
+function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true } = {}) {
   const lines = [
     '# Written by Lumen before every message: a Codex home of Lumen\'s own. Edits are overwritten.',
     ...(model !== 'default' && validModel(model) ? [`model = ${q(model)}`] : []),
@@ -256,8 +257,9 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
     ...OFF_FEATURES.filter((k) => !(fullAccess && FULL_ON.includes(k))).map((k) => `${k} = false`),
     '',
     ...BUNDLED_SKILLS.flatMap((n) => ['[[skills.config]]', `name = ${q(n)}`, 'enabled = false', '']), // (see BUNDLED_SKILLS)
-    '[mcp_servers.lumen]',
   ];
+  if (!mcp) return lines.join('\n');
+  lines.push('[mcp_servers.lumen]');
   if (bridge) {
     lines.push(`command = ${q(bridge.command)}`, `args = [${(bridge.args || []).map(q).join(', ')}]`, `env = { ${Object.entries({ ...bridge.env, LUMEN_USERDATA: userData, LUMEN_ENGINE: tag }).map(([k, v]) => `${k} = ${q(v)}`).join(', ')} }`);
   } else {
@@ -518,6 +520,89 @@ class CodexEngine {
         cleaningOf(home).add(after);
         after.then(() => cleaningOf(home).delete(after));
       } else await cleanup();
+    }
+  }
+
+  // [btw] One tool-less answer from the user's own Codex (the /btw side question), in a process and a Codex home of its own: it never
+  // waits for, shares a thread with, or disturbs the chat's run. The home has the user's sign-in and a config with no MCP server, the
+  // shell and other tools off, a read-only sandbox; the working folder is empty. Resolves { text, usage }; throws a readable Error.
+  async oneShot({ system, user, model = 'default', signal = null, timeoutMs = 60000 }) {
+    const spec = await this.ensureSpec();
+    if (!spec) throw new Error(`Codex isn't installed. ${INSTALL_HINT}`);
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    const userHome = this.userHome();
+    const home = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1h-'));
+    const dir = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1-'));
+    this.workDirs.add(dir);
+    this.workDirs.add(home);
+    try {
+      await pullAuth({ userHome, home });
+      await seedModelsCache({ userHome, home });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, mcp: false, webSearch: false, contextWindow: maxWindowIn(userHome, model) }), { mode: 0o600 });
+      const argv = buildArgs({ model });
+      const inv = locate.buildInvocation(spec, argv);
+      const env = buildEnv({ home, extra: inv.options.envExtra || {} });
+      const { child } = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } });
+      let text = '';
+      let usage = null;
+      let failedMsg = null;
+      let lastError = null;
+      let stderr = '';
+      let completed = false;
+      const shown = new Map();
+      let answered;
+      const turnDone = new Promise((resolve) => { answered = () => resolve('done'); });
+      let buffer = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        let i;
+        while ((i = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, i).trim();
+          buffer = buffer.slice(i + 1);
+          if (!line) continue;
+          let ev = null;
+          try { ev = parseEvent(JSON.parse(line)); } catch { /* not an event */ }
+          if (!ev) continue;
+          if (ev.kind === 'text') {
+            const had = shown.get(ev.id) ?? 0;
+            if (ev.text.length <= had) continue;
+            if (!shown.has(ev.id) && text && !/\n\n$/.test(text)) text += '\n\n';
+            shown.set(ev.id, ev.text.length);
+            text += ev.text.slice(had);
+          } else if (ev.kind === 'done') { completed = true; usage = ev.usage || usage; if (!failedMsg) answered(); }
+          else if (ev.kind === 'failed') failedMsg = ev.error || 'The turn failed.';
+          else if (ev.kind === 'error') lastError = ev.error;
+        }
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+      child.stdin.on('error', () => {});
+      const closed = new Promise((resolve) => {
+        child.on('error', (err) => { stderr += `\n${err.message}`; resolve(err.code === 'ENOENT' ? 'ENOENT' : -1); });
+        child.on('close', (c) => resolve(c));
+      });
+      let timedOut = false;
+      const stop = () => { try { this.kill(child); } catch { /* gone */ } };
+      const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+      signal?.addEventListener('abort', stop, { once: true });
+      try { child.stdin.end(promptFor({ prompt: user, systemPrompt: system, resume: false })); } catch { /* gone */ }
+      let code;
+      try { code = await Promise.race([closed, turnDone]); } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+      if (code === 'done') { stop(); await Promise.race([closed, new Promise((r) => setTimeout(r, EXIT_GRACE_MS))]); code = 0; }
+      if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+      if (timedOut) throw new Error('Codex took too long to answer.');
+      if (completed && !failedMsg && (code === 0 || code === null)) return { text: text.trim(), usage };
+      if (code === 'ENOENT') { this.spec = undefined; throw new Error(`Codex isn't installed. ${INSTALL_HINT}`); }
+      const failure = describeFailure(failedMsg || lastError || stderr || '', code);
+      if (/not signed in/.test(failure.text)) { this.signedOut = true; this.statusCache = null; }
+      throw new Error(failure.text);
+    } finally {
+      this.workDirs.delete(dir);
+      this.workDirs.delete(home);
+      try { await returnAuth({ userHome, home }); } catch { /* the sign-in copy-back is best effort */ }
+      removeDir(dir);
+      removeDir(home);
     }
   }
 
