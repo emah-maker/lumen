@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **Tests: the warm-tabs check reads the address bar as it is shown.** Since the tab strip polish (#1235) a new tab's address bar lets go of the keyboard once the page loads, so it shows the trimmed address (`127.0.0.1:port/one`), not the full `http://` one. The check now expects the trimmed form, which is what users see.
+- **Tests: the `feature-offers` and `first-run` release checks pass again.** The "New in Lumen" check did not count the new ad-blocker line (0.5.134), which pushed the switch it looks for off the card's first six lines, and the first-run check read Settings → AI before the page had revealed it. Both checks look for the same things as before.
 - **Tests: no warning at quit.** Lumen had 11 `before-quit` listeners, one past Node's limit of 10, so the `no-errors` check failed with a MaxListenersExceededWarning. The small "save this on quit" steps (ad blocker lookups, screen recording, reading list, Word, desktop apps, Files) now share one handler, each in its own try/catch so one that fails does not skip the rest. A new unit test counts the listeners in `src/` and says to add to that shared handler.
 
 ## 0.5.134 (2026-12-09)
