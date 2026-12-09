@@ -140,7 +140,7 @@ function createLog({ file, now = Date.now, maxPerHour = MAX_PER_HOUR, secrets = 
     }
     if (!Array.isArray(d?.sends)) throw new Error('the send log has no list of sends');
     return { sends: clean(d.sends), sealed: false };
-  }); // no file yet: no sends so far
+  }, { backup: false }); // no file yet: no sends so far (a broken log is never swapped for an older copy: the daily limit fails closed)
   if (r.failed) unreadable = true;
   else if (r.data) entries = r.data.sends;
   const save = () => {

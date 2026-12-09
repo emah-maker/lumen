@@ -139,3 +139,8 @@ body:not(.chat-page) .chat-usage[hidden] { display: block !important; visibility
   .chat-view.on { border: 1px solid CanvasText; }
   .chat-stop-wait { color: LinkText; border-color: LinkText; forced-color-adjust: none; }
 }
+
+/* The first-project button, drawn while no project exists (chats.js); sidebar-projects.css only loads once there is one. */
+.chat-project-hint { flex: none; align-self: flex-start; height: 26px; margin: 0 var(--sp-6) var(--sp-3) var(--sp-8); padding: 0 var(--sp-5); border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.chat-project-hint:hover { color: var(--text); background: var(--hover); }
+.chat-project-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
