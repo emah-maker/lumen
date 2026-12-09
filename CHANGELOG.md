@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
+
 - **Tests: no warning at quit.** Lumen had 11 `before-quit` listeners, one past Node's limit of 10, so the `no-errors` check failed with a MaxListenersExceededWarning. The small "save this on quit" steps (ad blocker lookups, screen recording, reading list, Word, desktop apps, Files) now share one handler, each in its own try/catch so one that fails does not skip the rest. A new unit test counts the listeners in `src/` and says to add to that shared handler.
 
 - **No more 'No handler registered' error in the toolbar at start-up.** The extension buttons asked for their state before the extension library had finished loading, which logged an error in the window's console on a slow start. They now ask again until it is ready.

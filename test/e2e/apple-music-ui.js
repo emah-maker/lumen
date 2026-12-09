@@ -55,7 +55,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       { id: 'wspotweb1', type: 'spotify', mode: 'web', x: 6, y: 0, w: 4, h: 4 },
     ];
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ homeWidgets: widgets, newTabFavorites: false, newTabFrequent: false, newTabPrivacy: false }));
-    const app = await electron.launch({ args: [path.join(__dirname, '..', '..'), '--ignore-certificate-errors'], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_TEST_BACKGROUND: '1' } });
+    const app = await electron.launch({ args: [path.join(__dirname, '..', '..'), '--ignore-certificate-errors'], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_TEST_BACKGROUND: '1', LUMEN_TEST_APPLEMUSIC_WEB_URL: `${base}/web`, LUMEN_TEST_SPOTIFY_WEB_URL: `${base}/spotify` } }); // (named at launch: set later, a fast start loads the real sites first)
     const ui = await app.firstWindow();
     await ui.waitForSelector('.tab');
     await app.evaluate((_e, b) => { global.__appleMusicWebUrl = `${b}/web`; global.__appleMusicDrmProbe = async () => false; global.__spotifyWebUrl = `${b}/spotify`; global.__spotifyDrmProbe = async () => true; }, base);

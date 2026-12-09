@@ -11509,6 +11509,7 @@ const musicWebDeps = (hasWidget, testUrl, drmProbe, keepAlive, onAuth) => ({
 });
 // Tests only: the stand-in for the Spotify site can be named at launch, so the card's view never starts on the real site while the test sets it later.
 if (TEST && process.env.LUMEN_TEST_SPOTIFY_WEB_URL) global.__spotifyWebUrl = process.env.LUMEN_TEST_SPOTIFY_WEB_URL;
+if (TEST && process.env.LUMEN_TEST_APPLEMUSIC_WEB_URL) global.__appleMusicWebUrl = process.env.LUMEN_TEST_APPLEMUSIC_WEB_URL; // (same for Apple Music)
 // [widgets] The music cards' players and engines (spotify-web, apple-music-web, web-player, the two engines, music-engine, the bridges,
 // apple-music-native/-view): modules no first window needs. They are made with the first music card (musicIf: a layout or a card's
 // look finds one) or the first engine call, never at startup; before that no view exists, so no page is a music page (musicOwns).
