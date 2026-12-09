@@ -71,8 +71,8 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
 {
   const now = clock(); const rec = hr.create({ now }); const lines = [];
   const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e), version: '9.9.9' });
-  let mono = 0; const wallOf = () => 5e11 + mono;
-  const look = () => { mono += 200; dog.tick(mono, wallOf()); };
+  let mono = 0; const wallOf = () => now(); // (main's beats and the worker's wall clock are one clock, as in the app)
+  const look = () => { mono += 200; now.add(200); dog.tick(mono, wallOf()); };
   const step = (ms) => { for (let t = 0; t < ms; t += 200) look(); }; // main silent
   const heart = (ms) => { for (let t = 0; t < ms; t += 200) { rec.beat(); look(); } }; // main beating
   dog.tick(mono, wallOf());
@@ -90,7 +90,7 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   check('watchdog: still only one provisional line', lines.length === 1, lines.length);
   rec.end(s2); rec.end(s); rec.beat(); look();
   const fin = lines[1] || {};
-  check('watchdog: main answering writes the final line with the same id, the duration and the labels', lines.length === 2 && !fin.provisional && fin.id === lines[0].id && fin.durationMs >= 4400 && fin.open.join() === 'ipc:test:block,layout', JSON.stringify(lines));
+  check('watchdog: main answering writes the final line with the same id, the duration and the labels', lines.length === 2 && !fin.provisional && fin.id === lines[0].id && fin.durationMs >= 4100 && fin.open.join() === 'ipc:test:block,layout', JSON.stringify(lines));
   check('watchdog: the line holds only time, labels and the version', Object.keys(fin).sort().join() === 'durationMs,id,open,recent,slow,time,v' && fin.recent.every((e) => /^[\w:.\- /]+$/.test(e.l)), Object.keys(fin));
   const before = lines.length; heart(2000);
   check('watchdog: back to quiet after the hang', lines.length === before, lines.length);
@@ -135,14 +135,20 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   pulse.resume(); pulse.resume();
   check('pulse: resume beats first, tells the worker, restarts the timer, once', beats === 2 && timers.size === 1 && posts.length === 2 && posts[1].pause === false, `${beats} ${timers.size} ${JSON.stringify(posts)}`);
   const idle = hr.createPulse({ beat: () => { beats++; }, post: (m) => posts.push(m), setTimer: setT, clearTimer: clearT });
-  idle.resume();
-  check('pulse: a resume that follows no pause does nothing', timers.size === 1 && posts.length === 2, `${timers.size} ${posts.length}`);
-  pulse.stop(); check('pulse: stop clears the timer', timers.size === 0, timers.size);
+  pulse.resume();
+  check('pulse: a resume while beating does nothing', timers.size === 1 && posts.length === 2, `${timers.size} ${posts.length}`);
+  // A recorder told to pause before it started (a window minimised during load) and then to resume must beat: the pulse knows it is paused.
+  const before = beats; idle.pause(); idle.resume();
+  check('pulse: pause before start, then resume: the beat starts and the worker is told both', beats === before + 1 && timers.size === 2 && posts.length === 4 && posts[2].pause === true && posts[3].pause === false, `${beats} ${timers.size} ${JSON.stringify(posts)}`);
+  const never = hr.createPulse({ beat: () => { beats++; }, post: (m) => posts.push(m), setTimer: setT, clearTimer: clearT });
+  never.resume();
+  check('pulse: a resume on a pulse that was never started or paused starts it (a beat that cannot get stuck)', timers.size === 3 && never.state().running, `${timers.size}`);
+  pulse.stop(); idle.stop(); never.stop(); check('pulse: stop clears the timer', timers.size === 0, timers.size);
 }
 { // the worker's poll: stopped while paused, and a long quiet stretch (even with a beat that stopped) writes no hang after resume
-  const rec = hr.create({ now: clock() }); const lines = [];
+  let wall = 5e11; const rec = hr.create({ now: () => wall }); const lines = [];
   const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e) });
-  let mono = 0; let wall = 5e11; const timers = new Set();
+  let mono = 0; const timers = new Set();
   const poll = hr.createPoll({ dog, mono: () => mono, wall: () => wall, setTimer: (fn) => { const t = { fn }; timers.add(t); return t; }, clearTimer: (t) => timers.delete(t) });
   const run = (ms) => { for (let t = 0; t < ms; t += 200) { mono += 200; wall += 200; for (const x of [...timers]) x.fn(); } };
   poll.start(); poll.start();
@@ -151,8 +157,7 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   poll.pause();
   check('poll: pause stops the timer', timers.size === 0 && !poll.running(), timers.size);
   mono += 600e3; wall += 600e3; // ten minutes with nothing beating and nothing looking
-  poll.resume(); run(200); // (no beat yet: main wakes a moment later)
-  run(600);
+  rec.beat(); poll.resume(); run(800); // (main beats first, then tells the worker: the pulse's resume; a silent main after that would be a real freeze)
   check('no false hang after resume: the stopped stretch is not a freeze', lines.length === 0 && dog.state().ep === null, JSON.stringify(lines));
   rec.beat(); run(400);
   run(1600); // a real freeze after the resume is still seen (a final line comes when main answers)
@@ -160,13 +165,43 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   check('watchdog: a real freeze after a resume is still recorded', lines.length === 1 && !lines[0].provisional && lines[0].durationMs >= 1600, JSON.stringify(lines));
 }
 { // reset forgets a freeze that was under way, so a recorder paused and resumed starts clean
-  const rec = hr.create({ now: clock() }); const lines = [];
+  let wall = 1e12; const rec = hr.create({ now: () => wall }); const lines = [];
   const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e) });
-  dog.tick(0, 1e12); for (let t = 200; t <= 1600; t += 200) dog.tick(t, 1e12 + t);
+  rec.beat(); dog.tick(0, wall); for (let t = 200; t <= 1600; t += 200) { wall = 1e12 + t; dog.tick(t, wall); }
   const had = dog.state().ep !== null;
   dog.reset();
-  rec.beat(); dog.tick(1800, 1e12 + 1800); dog.tick(2000, 1e12 + 2000); rec.beat(); dog.tick(2200, 1e12 + 2200);
+  wall = 1e12 + 1800; rec.beat(); dog.tick(1800, wall); wall = 1e12 + 2000; dog.tick(2000, wall); wall = 1e12 + 2200; rec.beat(); dog.tick(2200, wall);
   check('watchdog: reset drops a freeze under way and its next look is a new baseline', had && dog.state().ep === null && lines.length === 0, JSON.stringify(lines));
+}
+
+// ---- phase sweep: a block of main against 250 ms beats and 200 ms looks, over every phase of both
+{
+  const trial = (beatMs, D, a, p, drift) => { // a: where in a beat interval the block starts; p: the worker's look phase
+    let wallNow = 1e12;
+    const rec = hr.create({ now: () => wallNow }); const lines = [];
+    const dog = hr.createWatchdog({ sab: rec.sab, sink: (e) => lines.push(e), beatMs });
+    const B = Math.ceil(2000 / beatMs) * beatMs; const X = B + a; const E = X + D;
+    const beats = [];
+    for (let t = 0; t <= B; t += beatMs) beats.push(t);
+    for (let t = E; t < E + 3000; t += beatMs) beats.push(t); // one overdue beat when main is free again, then regular ones
+    const polls = []; for (let pt = (B + p) - 2000; pt < E + 3000; pt += 200 + drift) polls.push(pt);
+    const ev = [...beats.map((t) => ({ t, kind: 'b' })), ...polls.map((t) => ({ t, kind: 'p' }))].sort((x, y) => x.t - y.t || (x.kind === 'b' ? -1 : 1));
+    for (const e of ev) { wallNow = 1e12 + e.t; if (e.kind === 'b') rec.beat(); else dog.tick(e.t, wallNow); }
+    return lines.filter((l) => !l.provisional);
+  };
+  let shortHits = 0; let longMisses = 0; let n = 0; let badDuration = 0;
+  for (let a = 0; a < hr.BEAT_MS; a += 5) for (let p = 0; p < 200; p += 5) {
+    n++;
+    if (trial(hr.BEAT_MS, 900, a, p, 0.5).length) shortHits++;
+    const r = trial(hr.BEAT_MS, 1500, a, p, 0.5);
+    if (r.length !== 1) longMisses++; else if (r[0].durationMs < 1000 || r[0].durationMs > 1600) badDuration++;
+  }
+  check(`sweep (${n} phases): a 900 ms block never writes a line`, shortHits === 0, `${shortHits} of ${n}`);
+  check(`sweep (${n} phases): a 1.5 s block is caught in every phase, with one line`, longMisses === 0, `${longMisses} of ${n}`);
+  check('sweep: the line for a 1.5 s block is between 1 s and 1.6 s long', badDuration === 0, `${badDuration} of ${n}`);
+  let band = 0; let m = 0;
+  for (let a = 0; a < hr.BEAT_MS; a += 5) for (let p = 0; p < 200; p += 5) { m++; if (trial(hr.BEAT_MS, 1100, a, p, 0.5).length) band++; }
+  console.log(`INFO  a 1.1 s block is caught in ${(100 * band / m).toFixed(0)}% of phases (blocks of 1.0 to 1.4 s depend on the phase: the cost of a 250 ms beat)`);
 }
 
 // ---- the file: the last 200 lines, a final line replaces its provisional one
@@ -203,5 +238,29 @@ const clock = () => { let t = 1e6; const f = () => t; f.add = (d) => { t += d; }
   check('cost: a breadcrumb is far below a microsecond', withBc - base < 1000 && withMark - base < 1000, `${withBc - base} ${withMark - base}`);
 }
 
-if (failures) { console.log(`\n${failures} FAILED`); process.exit(1); }
-console.log('\nall passed');
+// ---- install: quiet before the recorder starts (a window minimised or the screen locked during startup), then awake
+{
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-hang-')), 'hangs.jsonl');
+  const rec = hr.install({ app: null, ipcMain: {}, BrowserWindow: null, file, version: 't' });
+  const count = () => Atomics.load(new Int32Array(rec.sab), 0);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  (async () => {
+    rec.pause(); // the scheduler says quiet before rec.start() has run
+    rec.start();
+    await sleep(3600); // longer than the 3 s of silence that writes a provisional line
+    const quietBeats = count();
+    check('install: paused before start: no beat and no false freeze while quiet', quietBeats === 0 && !fs.existsSync(file), `${quietBeats} ${fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''}`);
+    rec.resume();
+    const c0 = count();
+    await sleep(1500);
+    check('install: resume after a pause-before-start: the beat runs (about four a second)', count() - c0 >= 4, count() - c0);
+    check('install: ...and still no line', !fs.existsSync(file), fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+    rec.stop();
+    try { fs.rmSync(path.dirname(file), { recursive: true, force: true }); } catch { /* temp */ }
+  })().then(() => {
+    if (failures) { console.log('\n' + failures + ' FAILED'); process.exit(1); }
+    console.log('\nall passed');
+    process.exit(0);
+  });
+}

@@ -16,5 +16,5 @@ const write = (entry) => {
 };
 const dog = hr.createWatchdog({ sab, sink: write, version: workerData.version });
 const poll = hr.createPoll({ dog, mono: () => performance.now(), wall: Date.now });
-poll.start();
+if (!workerData.paused) poll.start(); // (quiet from the start: main resumes it)
 parentPort.on('message', (m) => { if (m && m.pause === true) poll.pause(); else if (m && m.pause === false) poll.resume(); }); // (main: quiet, and awake again)

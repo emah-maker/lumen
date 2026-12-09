@@ -32,7 +32,7 @@ const RING_AT = 16; // index (Float64) where the ring starts: the 128-byte heade
 const LABEL_AT = RING_AT * 8 + RING * SLOT * 8; // byte offset of the label table
 const SIZE = LABEL_AT + LABELS * LABEL_BYTES;
 const F_BEAT_AT = 8; // header: wall time of main's last beat (Float64 index; the beat count is Int32 index 0)
-const BEAT_MS = 250; // (a freeze must exceed HANG_MS = 1 s, four beats; main's own idle gap of 250 ms plus the worker's 200 ms look stays well under it)
+const BEAT_MS = 250; // main beats this often. The watchdog counts a stall from when the next beat was due (last beat + BEAT_MS), so a block under HANG_MS is never recorded, whatever the phase; a 1.0 to 1.4 s block is caught in some phases only (the cost of beating slower than every 100 ms).
 const POLL_MS = 200;
 const HANG_MS = 1000;
 const PROVISIONAL_MS = 3000;
@@ -184,13 +184,13 @@ function install({ app, ipcMain, BrowserWindow, file, version }) {
       const { Worker } = require('worker_threads');
       const where = file || (() => path.join(app.getPath('userData'), 'diagnostics', 'hangs.jsonl'));
       const worker = new Worker(path.join(__dirname, 'hang-recorder-worker.js'), {
-        workerData: { sab: rec.sab, file: typeof where === 'function' ? where() : where, version: version || (app && app.getVersion()) || '' },
+        workerData: { sab: rec.sab, file: typeof where === 'function' ? where() : where, version: version || (app && app.getVersion()) || '', paused: quiet },
         resourceLimits: { maxOldGenerationSizeMb: 24 },
       });
       worker.unref();
       worker.on('error', () => {}); // a recorder that fails is a recorder that is off, never a crash
       pulse = createPulse({ beat: rec.beat, post: (m) => { try { worker.postMessage(m); } catch { /* the worker is gone */ } } });
-      if (!quiet) pulse.start();
+      if (quiet) pulse.pause(); else pulse.start(); // (quiet before the start: the pulse must know it is paused, or the resume later would do nothing)
       started = { worker, stop() { pulse.stop(); worker.terminate(); } };
     } catch { /* no recorder */ }
     return started;
@@ -207,14 +207,14 @@ function install({ app, ipcMain, BrowserWindow, file, version }) {
 
 // Main's side of quiet: the beat timer and the worker's look, stopped and started together. post(msg) reaches the worker.
 // start() beats at once and every BEAT_MS; pause() stops both; resume() beats first (so the worker's new baseline is a fresh count), tells
-// the worker, and restarts the timer. All three are idempotent.
+// the worker, and restarts the timer. All three are idempotent (a resume while beating does nothing).
 function createPulse({ beat, post, ms = BEAT_MS, setTimer = setInterval, clearTimer = clearInterval }) {
   let timer = null; let paused = false;
   const run = (first = true) => { if (timer) return; if (first) beat(); timer = setTimer(beat, ms); timer?.unref?.(); };
   return {
     start() { paused = false; run(); },
     pause() { if (paused) return; paused = true; clearTimer(timer); timer = null; post({ pause: true }); },
-    resume() { if (!paused) return; paused = false; beat(); post({ pause: false }); run(false); },
+    resume() { paused = false; if (timer) return; beat(); post({ pause: false }); run(false); }, // (also starts a pulse that was never started or paused)
     stop() { clearTimer(timer); timer = null; },
     state: () => ({ running: Boolean(timer), paused }),
   };
@@ -233,7 +233,7 @@ function createPoll({ dog, mono, wall, ms = POLL_MS, setTimer = setInterval, cle
 }
 
 // The watchdog, as a pure state machine the worker calls every POLL_MS with its two clocks: tick(mono, wall). sink(entry) writes a line.
-function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisionalMs = PROVISIONAL_MS, stallMs = STALL_MS, slowMs = SLOW_MS }) {
+function createWatchdog({ sab, sink, version = '', beatMs = BEAT_MS, hangMs = HANG_MS, provisionalMs = PROVISIONAL_MS, stallMs = STALL_MS, slowMs = SLOW_MS }) {
   const { i32, f64, u8 } = view(sab);
   const nameOf = (id) => labelOf(u8, id);
   let lastMono = null; let lastWall = 0; let count = 0; let changedAt = 0;
@@ -244,6 +244,12 @@ function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisional
     if (provisional) e.provisional = true; else if (ep.slow) e.slow = ep.slow;
     return e;
   };
+  // How long main has been silent beyond what a beat allows: from when the next beat was due (main's last beat time plus one beat), so the
+  // gap between two beats is never part of it and a block shorter than hangMs is never a hang. Before the first beat time: from what the worker saw.
+  const stallOf = (mono, wall) => { const b = f64[F_BEAT_AT]; return b > 0 ? wall - b - beatMs : mono - changedAt; };
+  // The same measure when main answers: the new beat's time against the old one's, minus one beat.
+  let beatBefore = 0;
+  const stallAtAnswer = (mono) => { const b = f64[F_BEAT_AT]; return beatBefore > 0 && b > 0 ? b - beatBefore - beatMs : mono - changedAt; };
   function capture() {
     const a = analyze(readRing(f64), nameOf);
     for (const l of a.open) if (!ep.open.includes(l)) ep.open.push(l);
@@ -255,17 +261,18 @@ function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisional
     lastMono = mono; lastWall = wall;
     if (gap > stallMs || Math.abs(wallGap - gap) > 1000) voided = true; // slept, starved or the clock stepped
     const c = Atomics.load(i32, 0);
+    if (c === count) beatBefore = f64[F_BEAT_AT];
     if (c !== count) { // main answered
       count = c;
       if (ep && !voided) {
         ep.slow = slowOf(readRing(f64), nameOf, ep.wall - 500, slowMs);
-        sink(line(mono - changedAt, false));
+        sink(line(stallAtAnswer(mono), false));
       }
       ep = null; voided = false; changedAt = mono;
       return;
     }
     if (voided) return;
-    const stalled = mono - changedAt;
+    const stalled = stallOf(mono, wall);
     if (stalled <= hangMs) return;
     if (!ep) { const w = wall - stalled; ep = { id: Math.round(w), wall: w, open: [], recent: null, provisional: false }; }
     capture();
