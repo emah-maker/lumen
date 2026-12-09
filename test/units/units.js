@@ -829,6 +829,35 @@ check('model names that could read as a flag are refused', !validModel('--tools'
   check('preload bundle: needs nothing a sandboxed preload can\'t load', requires.length === 0, requires.join(', '));
 }
 
+// ---- The ad blocker library is one committed bundle; it must match the packages and read/write the same engine files
+{
+  const { bundle, OUT } = require('../../scripts/build/bundle-main-deps');
+  const committed = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') : '';
+  check('ghostery bundle: ghostery-electron.bundle.js is up to date (run node scripts/build/bundle-main-deps.js)', committed === bundle(), `${committed.length} vs ${bundle().length} chars`);
+  const Mod = require('module');
+  const outside = []; const realRequire = Mod.prototype.require; delete require.cache[OUT];
+  Mod.prototype.require = function spy(id) { if (this.filename === OUT) outside.push(id); return realRequire.apply(this, arguments); };
+  try { const fresh = require(OUT); void fresh.electron; void fresh.core; } finally { Mod.prototype.require = realRequire; }
+  check('ghostery bundle: only electron, node built-ins and tldts-experimental stay outside', outside.every((id) => id === 'electron' || id === 'tldts-experimental' || Mod.isBuiltin(id)), outside.join(', '));
+  check('ghostery bundle: the main process and the worker use it, not the loose packages', /ghostery-electron\.bundle'\)\.electron/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'adblock.js'), 'utf8')) && /ghostery-electron\.bundle'\)\.core/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'adblock-worker.js'), 'utf8')));
+  const packed = require('../../src/vendor/ghostery-electron.bundle');
+  const pkgCore = require('@ghostery/adblocker');
+  const lists = ['||ads.example.com^', '||tracker.example.net^$third-party', '@@||ads.example.com/ok.js^', 'example.org##.banner', '||cname.example^$cname'];
+  const fromPackage = require('@ghostery/adblocker-electron').ElectronBlocker.parse(lists.join('\n'));
+  const fromBundle = packed.electron.ElectronBlocker.parse(lists.join('\n'));
+  const bytes = (b) => Buffer.from(b.serialize()).toString('base64');
+  check('ghostery bundle: serializing gives the same engine bytes as the package', bytes(fromPackage) === bytes(fromBundle), `${bytes(fromPackage).length} vs ${bytes(fromBundle).length}`);
+  const a = packed.electron.ElectronBlocker.deserialize(new Uint8Array(fromPackage.serialize()));
+  const b = require('@ghostery/adblocker-electron').ElectronBlocker.deserialize(new Uint8Array(fromBundle.serialize()));
+  const probe = (blocker, Request) => [
+    'https://ads.example.com/x.js', 'https://ads.example.com/ok.js', 'https://tracker.example.net/p.gif', 'https://fine.example.com/',
+  ].map((url) => { const r = blocker.match(Request.fromRawDetails({ url, type: 'script', sourceUrl: 'https://page.example/' })); return `${r.match}:${r.exception ? 'e' : ''}`; }).join(',');
+  check('ghostery bundle: an engine saved by the package loads in the bundle and blocks the same', probe(a, packed.core.Request) === probe(fromPackage, pkgCore.Request) && probe(a, packed.core.Request).startsWith('true:'), probe(a, packed.core.Request));
+  check('ghostery bundle: an engine saved by the bundle loads in the package and blocks the same', probe(b, pkgCore.Request) === probe(fromBundle, packed.core.Request), probe(b, pkgCore.Request));
+  const w = packed.core.FiltersEngine.deserialize(new Uint8Array(fromPackage.serialize()));
+  check('ghostery bundle: the worker\'s FiltersEngine reads an engine saved by the package', !!w && w.match(packed.core.Request.fromRawDetails({ url: 'https://ads.example.com/x.js', type: 'script', sourceUrl: 'https://page.example/' })).match === true);
+}
+
 // ---- The main window's page is a committed bundle of index.src.html's scripts and stylesheets
 {
   const out = require('../../scripts/build/bundle-renderer').bundle();
