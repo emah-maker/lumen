@@ -269,6 +269,41 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
     check('oneShot: a Codex that is not signed in is a clear error', err && /not signed in/i.test(err.message), err && err.message);
   }
   {
+    // the sign-in: a reply that is running keeps the newest rotated token in its codex-chats copy; the one-shot must start from that one
+    const chatDir = path.join(userData, 'codex-chats', 'chat-live');
+    fs.mkdirSync(chatDir, { recursive: true });
+    fs.writeFileSync(path.join(userHome, 'auth.json'), '{"token":"old"}');
+    fs.utimesSync(path.join(userHome, 'auth.json'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+    fs.writeFileSync(path.join(chatDir, 'auth.json'), '{"token":"rotated"}');
+    let seenAuth = null;
+    const gate = gateOf();
+    const engine = new cx.CodexEngine({ userData, gate: async () => gate, locate: async () => spec, userHome: () => userHome, tmp, watchdogMs: 0, spawn: (bin, argv, o) => { seenAuth = fs.readFileSync(path.join(o.env.CODEX_HOME, 'auth.json'), 'utf8'); return fakeChild([{ type: 'turn.started' }, { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'ok' } }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }], { close: false }); }, kill: (c) => { setImmediate(() => { c.exitCode = 1; c.emit('close', 1); }); } });
+    await engine.oneShot({ system: 's', user: 'u', signal: new AbortController().signal });
+    check('oneShot: starts from the newest sign-in, the one a running reply keeps in its chat home (not the user\'s older copy)', seenAuth === '{"token":"rotated"}', seenAuth);
+    check('oneShot: a token it refreshed would go back to the user\'s copy and the chats\' (same peers as a chat run)', fs.readFileSync(path.join(userHome, 'auth.json'), 'utf8') === '{"token":"rotated"}');
+    fs.rmSync(chatDir, { recursive: true, force: true });
+  }
+  {
+    // a tool of Codex's own is never allowed in a side question
+    const { engine } = make([{ type: 'turn.started' }, { type: 'item.started', item: { id: 'c', type: 'command_execution', command: 'dir' } }, { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'done anyway' } }, { type: 'turn.completed', usage: {} }], { close: false });
+    const before = killed.length;
+    let err = null;
+    let out = null;
+    try { out = await engine.oneShot({ system: 's', user: 'u', signal: new AbortController().signal }); } catch (e) { err = e; }
+    check('oneShot: a shell command in its stream stops the aside with a clear error and ends the process', !out && err && /shell command/.test(err.message) && killed.length > before, err && err.message);
+  }
+  {
+    // quitting Lumen ends a side question's process
+    const { engine } = make([{ type: 'turn.started' }], { close: false });
+    const before = killed.length;
+    const pending = engine.oneShot({ system: 's', user: 'u', signal: new AbortController().signal, timeoutMs: 30000 }).catch((e) => e);
+    for (let i = 0; i < 100 && !(engine.oneShots && engine.oneShots.size); i++) await new Promise((r) => setTimeout(r, 20));
+    const tracked = engine.oneShots ? engine.oneShots.size : 0;
+    engine.dispose();
+    const res = await pending;
+    check('oneShot: its process is tracked, and dispose() (quitting Lumen) ends it', tracked === 1 && killed.length > before && res instanceof Error && engine.oneShots.size === 0, String(res && res.message));
+  }
+  {
     const gate = gateOf();
     const engine = new cx.CodexEngine({ userData, gate: async () => gate, locate: async () => ({ found: false }), userHome: () => userHome, tmp });
     let err = null;

@@ -5090,7 +5090,7 @@ ${prompt}` : prompt), historyImages: [] };
       && Boolean(await cc?.status?.().then((st) => st?.installed && st.signedIn !== false).catch(() => false));
     const call = async (model, { system, messages: sent, signal: sig, onText: text, engine }) => {
       if (engine) { // the chat is on an engine: that engine answers, in a one-shot process of its own (no tools, nothing shared with the chat's run)
-        const r = await this.engineOneShot(engine, { model, system, user: sent[0].content, signal: sig });
+        const r = await this.engineOneShot(engine, { model, system, user: sent[0].content, signal: sig, settings: { ...settings, model: chatModel } });
         if (r.text) text(r.text);
         return { content: [{ type: 'text', text: r.text }] }; // (no usage: it is the user's own plan, not an API bill)
       }
@@ -5138,7 +5138,7 @@ ${prompt}` : prompt), historyImages: [] };
   }
   // One plain answer from the user's own CLI engine ('claudecode' | 'codex' | 'grokbuild' | 'antigravity'), on its model ('default': the
   // engine's own pick): a separate tool-less process (cli-json.js, codex.js oneShot), never the chat's session. -> { text }.
-  async engineOneShot(engine, { model = 'default', system, user, signal }) {
+  async engineOneShot(engine, { model = 'default', system, user, signal, settings = null }) {
     const runner = this.engines?.[engine];
     const names = { claudecode: 'Claude Code', codex: 'Codex', grokbuild: 'Grok Build', antigravity: 'Antigravity' };
     if (!runner) throw new Error(`${names[engine] || engine} isn’t available.`);
@@ -5147,6 +5147,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (!bin) throw new Error(`${names[engine] || engine} isn’t installed.`);
     const cliJson = require('./cli-json');
     if (engine === 'claudecode') return cliJson.completeText({ bin, model, system, user, timeoutMs: btwLib.LOCAL_TIME_MS, signal });
+    if (engine === 'antigravity') model = (await this.agyPick(settings || { model: `antigravity:${model}` }, runner).catch(() => null))?.model || model; // a grouped pick (antigravity:<base>) becomes the real variant for the Settings level
     const answer = await cliJson.completeJSON({ engine, bin, model, system, user, schema: btwLib.CLI_SCHEMA, userData: runner.userData, timeoutMs: btwLib.LOCAL_TIME_MS, signal });
     return { text: String(answer?.answer ?? '').trim() };
   }

@@ -210,6 +210,14 @@ const OPTIONS = [
         // not installed / not signed in: a clear error in the result, never a different AI
         const gone = new Agent(fakeBrowser(), () => null, () => ({ model: 'claude-opus-5-5' }), () => 'sk-test');
         gone.engines = { codex: { oneShot: async () => { throw new Error('Codex is not signed in. Run codex login.'); } }, grokbuild: { detect: async () => null } };
+        // Antigravity: a grouped pick (antigravity:<base>) is a real variant for the run, as in the chat itself
+        ran.length = 0;
+        const agy = new Agent(fakeBrowser(), () => null, () => ({ model: 'claude-opus-5-5' }));
+        agy.engines = { antigravity: { detect: async () => 'agy-bin', userData: 'ud', modelList: async () => ({ models: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'], names: {} }) } };
+        const ca = [user('x')];
+        ca.settings = { model: 'antigravity:gemini-4-hydrogen' };
+        const ra = await agy.btw({ messages: ca, question: 'q' });
+        check('engine antigravity: a grouped pick runs its real variant, not the bare base name', ra.ok && ran[0]?.[2].model === 'gemini-4-hydrogen-medium', J([ra, ran.map((x) => x[2].model)]));
         const c5 = [user('x')];
         c5.settings = { model: 'codex:default' };
         const r5 = await gone.btw({ messages: c5, question: 'q' });
@@ -268,7 +276,7 @@ const OPTIONS = [
     check('menu: /btw is registered with a one-line description and an argument field', cmd && cmd.takesInput === true && cmd.description && !/\n/.test(cmd.description) && cmd.hint, J(cmd));
     check('menu: typing /bt finds it', slashMatch.rank([...registered.values()], 'bt')[0]?.name === 'btw' && slashMatch.parse('/btw what now', (n) => registered.has(n)).kind === 'chip');
     const en = JSON.parse(src('src/locales/en.json'));
-    const keys = ['slash.btw', 'slash.btw.description', 'slash.btw.hint', 'btw.tag', 'btw.thinking', 'btw.dismiss', 'btw.needQuestion', 'btw.noProvider', 'btw.timeout', 'btw.failed', 'btw.via', 'btw.via.engine', 'btw.via.engineDefault'];
+    const keys = ['slash.btw', 'slash.btw.description', 'slash.btw.hint', 'btw.tag', 'btw.thinking', 'btw.dismiss', 'btw.needQuestion', 'btw.noProvider', 'btw.timeout', 'btw.failed', 'btw.via'];
     check('strings: every /btw string is in locales/en.json', keys.every((k) => typeof en[k] === 'string' && en[k]), keys.filter((k) => !en[k]).join());
     check('menu: the description in en.json is what the menu shows (the code\'s fallback is the same text)', cmd.description === en['slash.btw.description']);
     const asked = [];
@@ -284,9 +292,9 @@ const OPTIONS = [
     check('card: streamed text appears as it arrives', card.children[1].textContent === 'Part one.' && !card.children[1].className.includes('btw-waiting'));
     const r2 = cmd.run({ input: 'and another?', ask: () => {} });
     check('card: several can be open at once', r2.ok && tray.children.length === 2 && calls.length === 2);
-    finishers[0]({ ok: true, text: 'Part one.', name: 'Claude Haiku 5.5', engineName: 'Claude Code', engine: 'claudecode:default', viaDefault: false });
+    finishers[0]({ ok: true, text: 'Part one.', name: 'Claude Code' });
     await sleep(5);
-    check('card: when done it renders the answer and says which model answered, and why not the engine', card.children[1].innerHTML === '<p>Part one.</p>' && /Answered by Claude Haiku 5.5, not Claude Code/.test(card.children[2].textContent) && card.children[2].hidden === false, J([card.children[1].innerHTML, card.children[2].textContent]));
+    check('card: when done it renders the answer and says which AI answered', card.children[1].innerHTML === '<p>Part one.</p>' && /^Answered by Claude Code$/.test(card.children[2].textContent) && card.children[2].hidden === false, J([card.children[1].innerHTML, card.children[2].textContent]));
     // dismiss: the close button cancels one still running and removes the card; Esc in the empty composer takes the newest
     const second = tray.children[1];
     const closeBtn = second.children[0].children[2];
