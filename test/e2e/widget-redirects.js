@@ -109,7 +109,7 @@ const TOKEN = 'tok_secretsecretsecretsecretsecret';
     check('302 to another site: the first site did get the token', hits.some((h) => h.host === 'a.test' && h.auth === `Bearer ${TOKEN}`), JSON.stringify(hits));
 
     // 6. the answer for a token is not cached; a body that stalls ends with the timeout
-    const probe = (mode) => app.evaluate(async (electronMod, [root, base]) => {
+    const probe = (mode) => app.evaluate(async (electronMod, [root, base, mode]) => {
       const req = process.mainModule.require('module').createRequire(`${root}/package.json`);
       const { hopFetch } = req(`${root}/src/features/widgets.js`);
       const f = hopFetch(electronMod.net, () => electronMod.session.defaultSession);
@@ -126,7 +126,7 @@ const TOKEN = 'tok_secretsecretsecretsecretsecret';
       const first = await reader.read();
       setTimeout(() => ctl.abort(), 300);
       return { status: res.status, first: Buffer.from(first.value || []).toString(), second: await wait(reader.read(), 4000) };
-    }, [ROOT, `https://a.test:${ports.a}`]);
+    }, [ROOT, `https://a.test:${ports.a}`, mode]);
     hits.length = 0;
     const cached = await probe('cached');
     check('cache: two calls of a max-age answer reach the server twice (nothing kept for a token)', hits.filter((h) => h.path === '/cached').length === 2 && cached.a !== cached.b, JSON.stringify([cached, hits.length]));
