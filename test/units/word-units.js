@@ -1340,12 +1340,15 @@ const NASTY = ['say "hi" and \'bye\'', '$(whoami) ${env:USERNAME} `n `" $x', 'li
     const { execSync } = require('child_process');
     const wordPids = () => { try { return execSync('tasklist /FI "IMAGENAME eq WINWORD.EXE" /FO CSV /NH', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').map((l) => (l.match(/"WINWORD.EXE","(\d+)"/) || [])[1]).filter(Boolean); } catch { return []; } };
     let installed = false;
-    if (process.platform === 'win32' && process.env.LUMEN_SKIP_WORD !== '1') {
+    // Starts a real WINWORD.EXE, so it runs only when asked: LUMEN_REAL_WORD=1 (unit tests open no apps by default).
+    if (process.env.LUMEN_REAL_WORD !== '1') console.log('SKIP  real Word: set LUMEN_REAL_WORD=1 to run the live checks (they start a hidden Word)');
+    else if (process.platform === 'win32') {
       const probe = createWordHost({ test: { hidden: true, fresh: true } });
       try { installed = (await probe.status()).installed === true; } catch { installed = false; }
       probe.destroy();
     }
-    if (!installed) check('real Word: (skipped: Word is not installed here, or this is not Windows)', true);
+    if (process.env.LUMEN_REAL_WORD !== '1') { /* skipped above */ }
+    else if (!installed) check('real Word: (skipped: Word is not installed here, or this is not Windows)', true);
     else {
       const beforePids = new Set(wordPids());
       const host = createWordHost({ test: { hidden: true, fresh: true } });

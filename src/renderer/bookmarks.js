@@ -128,8 +128,9 @@ $('export').onclick = async () => {
 };
 $('import').onclick = async () => {
   const r = await api.importFile();
-  if (r?.error) say(r.error);
-  else if (r?.ok) { say(t(r.added === 1 ? 'bookmarksPage.imported.one' : 'bookmarksPage.imported.other', { count: r.added })); await load(); }
+  if (r?.tooLarge) say(t('bookmarksPage.importTooLarge'));
+  else if (r?.error) say(r.error);
+  else if (r?.ok) { say(r.trimmed ? t('bookmarksPage.imported.trimmed', { count: r.added, max: r.max }) : t(r.added === 1 ? 'bookmarksPage.imported.one' : 'bookmarksPage.imported.other', { count: r.added })); await load(); }
 };
 query.addEventListener('input', render);
 api?.onChange(() => { if (editing === null) load(); });

@@ -1,5 +1,5 @@
 // /btw in the app, hidden (LUMEN_TEST_BACKGROUND=1), with a mocked Anthropic client (no network):
-//   - the main reply is held mid-run; /btw answers anyway, within a second, in a card, on the cheaper model, while the main reply is untouched
+//   - the main reply is held mid-run; /btw answers anyway, within a second, in a card, on the chat's own model, while the main reply is untouched
 //   - the main reply then finishes normally; the question and the answer never became chat messages
 //   - a failing model shows a clear error with Retry in the card; Retry in the same card gets the answer
 require('../helpers/_tmp-cleanup');
@@ -63,7 +63,7 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
     check('btw: fast (answer under 1.5 s with a mocked instant model)', ms < 1500, ms);
     check('btw: the main reply is still running (not stopped, not waited for)', await ui.evaluate(() => document.body.classList.contains('agent-active')) && !(await ui.evaluate(() => /Main task finished/.test(document.body.innerText))));
     const log = await app.evaluate(() => global.__log);
-    check('btw: one extra request, on the cheaper model, no tools', log.length === 2 && log[1].btw && log[1].model === 'claude-haiku-5-5' && log[1].tools === 0, JSON.stringify(log));
+    check('btw: one extra request, on the same model as the chat, no tools', log.length === 2 && log[1].btw && log[1].model === log[0].model && log[1].tools === 0, JSON.stringify(log));
     check('btw: the card names the model that answered', /Answered by/.test(list[0]?.foot || ''), JSON.stringify(list));
 
     // Failure: a clear error and Retry in the same card.

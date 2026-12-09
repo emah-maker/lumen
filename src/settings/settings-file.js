@@ -59,7 +59,8 @@ async function loadJsonAsync(file) {
 // For a store with its own format (encrypted, or a list). A missing file is { missing: true }: starting empty is right. A file that
 // can't be read, parsed or decrypted is copied to <file>.corrupt-<time> and answers { failed: true }: the caller must not treat the
 // empty state as real, nor save over the original (and nothing may be purged because of it).
-function readStoreFile(file, parse = (text) => JSON.parse(text)) {
+// `backup: false` (the send log, which must fail closed): a broken file is never replaced by an older copy.
+function readStoreFile(file, parse = (text) => JSON.parse(text), { backup = true } = {}) {
   const failed = (error) => {
     try {
       // One copy per distinct content: a file that stays broken is not copied again on every launch.
@@ -73,7 +74,16 @@ function readStoreFile(file, parse = (text) => JSON.parse(text)) {
   };
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (error) { return error?.code === 'ENOENT' ? { missing: true } : failed(error); }
-  try { return { data: parse(text) }; } catch (error) { return failed(error); }
+  try { return { data: parse(text) }; } catch (error) {
+    // The main file is broken: a copy is kept, and the last good file (.bak, written by writeJsonAtomic / writeTextAtomic) is used if it reads.
+    const kept = failed(error);
+    if (!backup) return kept;
+    try {
+      const data = parse(fs.readFileSync(`${file}.bak`, 'utf8'));
+      console.error(`[lumen] ${path.basename(file)} was unreadable; restored the backup`);
+      return { data, restored: true };
+    } catch { return kept; }
+  }
 }
 
 // `space`: the JSON indent (settings.json is read by people; the big data files pass 0). `mode`: the file's permissions (a store
@@ -142,4 +152,41 @@ function writeJsonAtomicAsync(file, data, stillLatest = () => true, space = 2) {
   return chain;
 }
 
-module.exports = { readStoreFile, loadJson, loadJsonAsync, writeJsonAtomic, writeJsonAtomicAsync };
+// The same for text that is not plain JSON data (an encrypted store's wrapper): tmp file, fsync, the last good file kept as
+// .bak (only when it still parses as JSON), rename with a direct-write fallback, and no temp file left behind on a failure.
+let textSeq = 0;
+function writeTextAtomic(file, text, mode = 0o666) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${++textSeq}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, 'w', mode);
+    try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { JSON.parse(fs.readFileSync(file, 'utf8')); fs.copyFileSync(file, `${file}.bak`); } catch { /* no good file to keep */ }
+    try { fs.renameSync(tmp, file); } catch {
+      fs.writeFileSync(file, text, { mode }); // (Windows can refuse the rename while a scanner has the file open)
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+async function writeTextAtomicAsync(file, text, mode = 0o666) {
+  const fsp = fs.promises;
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${++textSeq}.tmp`;
+  try {
+    const fh = await fsp.open(tmp, 'w', mode);
+    try { await fh.writeFile(text); await fh.sync(); } finally { await fh.close(); }
+    try { JSON.parse(await fsp.readFile(file, 'utf8')); await fsp.copyFile(file, `${file}.bak`); } catch { /* no good file to keep */ }
+    try { await fsp.rename(tmp, file); } catch {
+      await fsp.writeFile(file, text, { mode });
+      await fsp.unlink(tmp).catch(() => {});
+    }
+  } catch (err) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+module.exports = { readStoreFile, loadJson, loadJsonAsync, writeJsonAtomic, writeJsonAtomicAsync, writeTextAtomic, writeTextAtomicAsync };

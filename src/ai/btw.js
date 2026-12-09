@@ -4,16 +4,12 @@
 // sidebar shows (renderer/chat-commands.js), apart from the tokens, which join the chat's usage totals (agent.js btw).
 // Electron-free (the model call is injected), so test/units/btw-units.js covers it in plain Node.
 //
-// Which model answers:
-//  - an API chat: the chat's own provider, on its cheaper sibling when one is known (subagents.helperModel, the same mapping
-//    the delegate helpers use; Settings → AI → helpers "same model" keeps the chat's model). A refused sibling falls back to
-//    the chat's own model.
-//  - a chat on an engine (Claude Code, Grok Build, Antigravity, Codex): Lumen does not make that model call itself and an
-//    engine's one-shot is neither cheap nor isolated (it would start the CLI with its tools and session), so an API model
-//    answers: the engine's own vendor when its key is connected, else the user's default model, else any connected one.
-//    The card says which answered, and why it was not the engine.
-//  - no API model connected at all: Claude Code answers when it is installed and signed in (`local`), as a one-shot run with no
-//    tools, no MCP servers and an empty folder (cli-json.js completeText), on Haiku. Its answer comes whole, not streamed.
+// Which AI answers: always the one the chat is on (planChat).
+//  - an API chat (Claude, OpenAI, Gemini, xAI, OpenRouter, a local model): the chat's own model, one streamed call.
+//  - a chat on an engine (Claude Code, Codex, Grok Build, Antigravity): that engine and model, as a separate one-shot process with no
+//    tools, no MCP servers and an empty folder (cli-json.js completeText / completeJSON, codex.js oneShot), so it neither waits for
+//    nor disturbs the chat's own run. Its answer comes whole, not streamed.
+//  - no chat model at all: `plan` (an API model: the user's default, else any connected one, else Claude Code when it is signed in).
 const { helperModel } = require('./subagents');
 const fallback = require('./fallback');
 const autoModel = require('./auto-model');
@@ -26,7 +22,9 @@ const RECENT_MESSAGES = 24; // how much of the chat is read at all (agent.js btw
 const TRANSCRIPT_CHARS = 6000; // ...and how much of that text is sent
 const SUMMARY_CHARS = 1500; // the chat's /compact summary, clipped
 const LOCAL_MODEL = 'claudecode:haiku'; // no API model: the user's own Claude Code answers
-const LOCAL_TIME_MS = 60000; // ...which starts a process and sends no text until it is done
+const LOCAL_TIME_MS = 60000; // ...which starts a process and sends no text until it is done (every engine one-shot)
+// The JSON shape the engines that cannot answer in plain text (Grok Build, Antigravity) are asked for.
+const CLI_SCHEMA = { type: 'object', properties: { answer: { type: 'string', description: 'The reply to the side question.' } }, required: ['answer'], additionalProperties: false };
 
 const SYSTEM = `You answer one quick side question ("/btw") from a person using the Lumen browser's AI sidebar. Another assistant may still be working on their main task in the same chat.
 - You have no tools. You cannot browse, search, click, read other pages or change anything, and you must not claim or promise that you did or will.
@@ -76,7 +74,18 @@ function buildMessages({ transcript = '', tab = null, question }) {
   return [{ role: 'user', content: text }];
 }
 
-// Which model answers. `chatModel`: the chat's concrete model id; `options`: the connected models (main.js modelOptions());
+// Which AI answers /btw: the chat's own, an engine as itself. `chatModel`: the chat's concrete model id; `defaultModel`: the user's
+// default (only when the chat has none). -> { kind: 'api', model, own } or { kind: 'cli', cliEngine, model (the engine's own model name,
+// 'default' for its default), own (the chat's id) }, each with engine: null, viaDefault: false, local: false; null when neither is known.
+function planChat({ chatModel, defaultModel = '' }) {
+  const chat = [chatModel, defaultModel].map((m) => String(m || '')).find((m) => m && !autoModel.isAuto(m)) || '';
+  if (!chat) return null;
+  if (!fallback.isEngine(chat)) return { kind: 'api', model: chat, own: chat, engine: null, viaDefault: false, local: false };
+  const named = chat.split(':').slice(1).join(':');
+  return { kind: 'cli', cliEngine: chat.split(':')[0], model: !named || named === 'auto' ? 'default' : named, own: chat, engine: null, viaDefault: false, local: false };
+}
+
+// The older pick, for a chat with no model of its own (and Humanize's Codex fallback). `chatModel`: the chat's concrete model id; `options`: the connected models (main.js modelOptions());
 // `defaultModel`: the user's default. Returns { model (the cheaper sibling), own (the model it is a sibling of), engine
 // (the engine the chat is on, when it was not asked), viaDefault, local } or null when no model can answer. `local`: Claude Code
 // is installed and signed in, and answers when no API model is connected.
@@ -104,9 +113,9 @@ function plan({ chatModel, defaultModel = '', options = [], mode = 'auto', local
 async function run({ chatModel, defaultModel, options, mode, local = false, transcript, tab, question, call, onText = () => {}, onUsage = () => {}, signal, timeMs = TIME_MS, firstTextMs = FIRST_TEXT_MS }) {
   const q = parseQuestion(question);
   if (!q) return { ok: false, error: 'empty', text: '' };
-  const picked = plan({ chatModel, defaultModel, options, mode, local });
+  const picked = planChat({ chatModel, defaultModel }) || plan({ chatModel, defaultModel, options, mode, local });
   if (!picked) return { ok: false, error: 'no-provider', text: '' };
-  if (picked.local) { timeMs = Math.max(timeMs, LOCAL_TIME_MS); firstTextMs = timeMs; } // (no stall watch: nothing streams)
+  if (picked.local || picked.kind === 'cli') { timeMs = Math.max(timeMs, LOCAL_TIME_MS); firstTextMs = timeMs; } // (no stall watch: nothing streams)
   const ctrl = new AbortController();
   const outer = () => ctrl.abort();
   if (signal?.aborted) return { ok: false, error: 'stopped', text: '', ...picked };
@@ -126,7 +135,7 @@ async function run({ chatModel, defaultModel, options, mode, local = false, tran
     let stalled = false;
     const watch = setTimeout(() => { if (!seen) { stalled = true; sub.abort(); } }, firstTextMs);
     try {
-      return await call(model, { system: SYSTEM, messages, signal: sub.signal, onText: (chunk) => { seen = true; stream(chunk); } });
+      return await call(model, { system: SYSTEM, messages, signal: sub.signal, ...(picked.kind === 'cli' ? { engine: picked.cliEngine } : {}), onText: (chunk) => { seen = true; stream(chunk); } });
     } catch (err) {
       if (stalled && !ctrl.signal.aborted) throw Object.assign(new Error('no first token'), { stalled: true });
       throw err;
@@ -138,7 +147,7 @@ async function run({ chatModel, defaultModel, options, mode, local = false, tran
       message = await attempt(used);
     } catch (err) { // the cheaper model is not on this key (refused), or said nothing in time: the chat's own, once
       const refused = err?.status === 404 || err?.status === 400 || err?.status === 403 || /model/i.test(String(err?.message));
-      if (ctrl.signal.aborted || streamed || !(err?.stalled || (refused && used !== picked.own))) throw err;
+      if (ctrl.signal.aborted || streamed || picked.kind === 'cli' || !(err?.stalled || (refused && used !== picked.own))) throw err;
       used = picked.own;
       message = await attempt(used);
     }
@@ -155,4 +164,4 @@ async function run({ chatModel, defaultModel, options, mode, local = false, tran
   }
 }
 
-module.exports = { LOCAL_MODEL, LOCAL_TIME_MS, SYSTEM, QUESTION_CHARS, MAX_TOKENS, TIME_MS, FIRST_TEXT_MS, RECENT_MESSAGES, TRANSCRIPT_CHARS, SUMMARY_CHARS, clipTail, parseQuestion, plainUrl, buildMessages, plan, run };
+module.exports = { CLI_SCHEMA, planChat, LOCAL_MODEL, LOCAL_TIME_MS, SYSTEM, QUESTION_CHARS, MAX_TOKENS, TIME_MS, FIRST_TEXT_MS, RECENT_MESSAGES, TRANSCRIPT_CHARS, SUMMARY_CHARS, clipTail, parseQuestion, plainUrl, buildMessages, plan, run };
