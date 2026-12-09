@@ -16,7 +16,7 @@ full license texts are in the linked projects and, for npm packages, in each pac
 
 | Package | License | Source |
 |---|---|---|
-| electron-chrome-extensions | GPL-3.0 | https://github.com/samuelmaddock/electron-browser-shell |
+| electron-chrome-extensions | MIT | https://github.com/samuelmaddock/electron-browser-shell |
 | electron-chrome-web-store | MIT | https://github.com/samuelmaddock/electron-browser-shell |
 | @ghostery/adblocker, adblocker-electron, adblocker-electron-preload, adblocker-content, adblocker-extended-selectors, url-parser | MPL-2.0 | https://github.com/ghostery/adblocker |
 | @remusao/guess-url-type, small, smaz, smaz-compress, smaz-decompress, trie | MPL-2.0 | https://github.com/remusao/mono |

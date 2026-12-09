@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('browser', {
   showSuggestions: (rect, payload) => ipcRenderer.send('suggest:show', rect, payload),
   hideSuggestions: () => ipcRenderer.send('suggest:hide'),
   addressTouched: () => ipcRenderer.send('address:touched'),
+  takeKeyboard: () => ipcRenderer.send('page:take-keyboard'), // an untouched, autofocused address bar hands the keyboard to the page it opened
   prepareSettings: () => ipcRenderer.send('prepare-settings'), // [settings intent] the menu button was pressed: Settings starts loading
   onSuggestionPicked: on('suggest:picked'),
   onPageFocused: on('page:focused'),
