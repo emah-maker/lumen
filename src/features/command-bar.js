@@ -16,7 +16,7 @@ const SECTION_IDS = ['general', 'appearance', 'accessibility', 'ai', 'apps', 'ho
 // (the names are the ids with the dashes made camelCase), main.js fills it with the same functions the menus and keys call.
 function create(d) {
   const camel = (id) => id.replace(/-(\w)/g, (_m, c) => c.toUpperCase());
-  const COMMANDS = ['new-tab', 'new-window', 'new-private-window', 'close-tab', 'reopen-tab', 'toggle-sidebar', 'new-chat', 'chat-page', 'pin-tab', 'unpin-tab',
+  const COMMANDS = ['new-tab', 'new-window', 'new-private-window', 'close-tab', 'reopen-tab', 'copy-tabs-markdown', 'copy-all-tabs-markdown', 'toggle-sidebar', 'new-chat', 'chat-page', 'pin-tab', 'unpin-tab',
     'mute-tab', 'unmute-tab', 'bookmark-tab', 'unbookmark-tab', 'find', 'reload', 'history', 'bookmarks', 'downloads', 'clear-data', 'theme-light', 'theme-dark',
     'theme-system', 'settings', 'shortcuts', 'record-tab', 'record-screen', 'stop-recording'];
 
