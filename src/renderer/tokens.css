@@ -26,14 +26,16 @@
   --on-warning: #ffffff; /* text on a --warning fill (5.9:1 on #b25000); dark mode below */
   --warning-fill: #ff9f0a; /* a bar or dot (the text colour is --warning) */
   --warn: var(--warning); --accent-contrast: var(--on-accent); --text-2: var(--muted);
-  /* Icon-tile palette (settings icons) beside the --g-* tab-group colours */
-  --g-indigo: #5856d6; --g-cyan: #5ac8fa; --g-teal: #30b0c7; --g-graphite: #636366;
+  /* System colours for tab groups and Settings icon tiles (--g-*). Every page that uses them links this file. */
+  --g-indigo: #5856d6; --g-brown: #8a6a45; --g-teal: #30b0c7; --g-graphite: #636366;
+  --g-blue: #007aff; --g-purple: #af52de; --g-pink: #ff2d55; --g-red: #ff3b30; --g-orange: #ff9500; --g-yellow: #ffcc00; --g-green: #34c759; --g-gray: #8e8e93;
   /* Motion and focus. */
   --t-press: 90ms; --t-fast: 140ms; --t-base: 240ms; --t-smooth: 420ms; --t-snappy: 520ms;
   --focus-ring: 0 0 0 2px var(--accent); /* one focus ring for every control that removes its outline */
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --g-blue: #0a84ff; --g-purple: #bf5af2; --g-pink: #ff375f; --g-red: #ff453a; --g-orange: #ff9f0a; --g-yellow: #ffd60a; --g-green: #30d158; --g-gray: #98989d;
     --bg: #1c1c1e; --surface: #2c2c2e; --field: rgba(255, 255, 255, 0.08); --hover: rgba(255, 255, 255, 0.07);
     --text: #f5f5f7; --muted: #a1a1a6; --accent: #f9a60f; --accent-deep: #905e00; --accent-text: #f9a60f; --on-warning: #1c1c1e; /* accent as text: 7.0:1 on #2c2c2e */ --hairline: rgba(255, 255, 255, 0.12);
   }
