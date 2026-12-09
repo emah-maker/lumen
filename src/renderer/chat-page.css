@@ -6,7 +6,7 @@
 
 body.chat-page {
   --cp-1: var(--sp-2); --cp-2: var(--sp-4); --cp-3: var(--sp-8); --cp-4: var(--sp-12); --cp-5: var(--sp-16); /* the shared scale (tokens.css), named for this page */
-  --cp-col: 38rem; /* 608px, about 86 characters of 15px text a line: the one measure for the conversation (prose, code, tables) and the composer */
+  --cp-col: 38rem; /* the page's rem is 13px, so this is 494px, about 70-75 characters of 15px text a line: the one measure for the conversation (prose, code, tables) and the composer */
   --cp-rail: 260px;
   --cp-bottom: 40px; /* the composer's distance from the window's bottom: the disclaimer lives under it */
   --cp-row: color-mix(in srgb, var(--text) 8%, transparent);
@@ -199,9 +199,9 @@ body.chat-page .composer {
   transform: translate(-50%, 0);
   transition: box-shadow var(--t-smooth) var(--ease-out), transform var(--t-smooth) var(--ease-out);
 }
-/* focus: a thin accent edge and a soft halo, not the sidebar's heavy ring */
-body.chat-page .composer:focus-within { box-shadow: 0 0 0 1px var(--border), 0 0 0 4px var(--accent-soft), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
-body.chat-page .composer:has(textarea:focus-visible) { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
+/* focus: one thin accent edge, no halo (it autofocuses, so a double ring would be on all the time) */
+body.chat-page .composer:focus-within { box-shadow: 0 0 0 1px var(--border), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
+body.chat-page .composer:has(textarea:not([data-how="auto"]):focus-visible) { box-shadow: 0 0 0 1.5px var(--accent), 0 14px 32px -16px rgb(0 0 0 / calc(0.7 * var(--shadow-k))); }
 /* the message box on its own row, roomy; the toolbar (+, model, mic, send) on the row under it */
 body.chat-page .composer textarea { flex: 1 1 100%; min-width: 0; font-size: 15px; line-height: 1.5; padding: var(--sp-2) 0; min-height: 64px; max-height: max(64px, 40vh); }
 body.chat-page .composer .dictation-bar { padding: 0 var(--cp-1); }
@@ -229,7 +229,7 @@ body.chat-page #empty .empty-title {
   text-align: center; font-size: 28px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; color: var(--text); animation: cp-rise var(--t-smooth) var(--ease-out);
 }
 body.chat-page #empty .chips {
-  position: absolute; left: 50%; top: calc(46vh + var(--composer-h) / 2 + var(--cp-3)); transform: translateX(-50%); width: min(var(--cp-col), calc(100% - 2 * var(--cp-4))); box-sizing: border-box;
+  position: absolute; left: 50%; top: calc(46vh + var(--composer-h) / 2 + var(--cp-3)); transform: translateX(-50%); width: min(calc(var(--cp-col) + 12rem), calc(100% - 2 * var(--cp-4))); /* a little wider than the composer, so the four starters share a row (the column is narrow) */ box-sizing: border-box;
   flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--cp-2);
 }
 body.chat-page #empty .chip { padding: 0 var(--sp-8); height: var(--sp-16); display: inline-flex; align-items: center; border-radius: var(--r-pill); border: 1px solid var(--border); color: var(--text); font-size: 13.5px; }
