@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 
 - **Tests: the warm-tabs check reads the address bar as it is shown.** Since the tab strip polish (#1235) a new tab's address bar lets go of the keyboard once the page loads, so it shows the trimmed address (`127.0.0.1:port/one`), not the full `http://` one. The check now expects the trimmed form, which is what users see.

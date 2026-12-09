@@ -12,7 +12,7 @@ const { openSettingsTab } = require('../helpers/settings-tab');
 
 (async () => {
   let failures = 0;
-  const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 400)}`}`); };
+  const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 900)}`}`); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(60); } return false; };
   const hardStop = setTimeout(() => { console.error('hard timeout'); process.exit(2); }, 280000);
@@ -59,6 +59,16 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     await T(() => global.__patchSettings({ performanceMode: 'off' })); // (a hidden test window can have no GPU, which turns Performance mode on by itself)
     const inSettings = await openSettingsTab(app, 'tabs-sleep');
     const settingsId = inSettings.id;
+    // A failing unload check prints one line per tab: its name, id, asleep / view / loading, why canSleep would keep it (keep), and what the page check answered (hold).
+    const names = new Map([[front, 'front'], [settingsId, 'Settings']]);
+    const tabLines = async () => {
+      const lines = [];
+      for (const s of await state()) {
+        const w = await T((_e, id) => global.__tabSleep.why(id), s.id);
+        lines.push(`\n${names.get(s.id) || 'tab'}#${s.id} asleep=${s.sleeping ? 'y' : 'n'} view=${s.view ? 'y' : 'n'} loading=${w?.loading ? 'y' : 'n'} keep=${w?.keep || '-'} hold=${w ? JSON.stringify(w.hold) : '?'}`);
+      }
+      return lines.join('');
+    };
     const q = (expr) => inSettings(expr);
     const section = await waitFor(async () => (await q('Boolean(document.getElementById("pref-tabSleep") && document.getElementById("unload-status"))')) === true, 8000);
     check('the Page unloading section is on the Tabs page', section, await q('document.title'));
@@ -147,6 +157,7 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     await setSelect('pref-tabSleepPressure', 'off');
     const p1 = await open(`${A}/p1`);
     const p2 = await open(`${A}/p2`);
+    names.set(p1, 'p1'); names.set(p2, 'p2');
     await sweep();
     check('a fresh background tab stays loaded', !(await isAsleep(p1)) && !(await isAsleep(p2)));
     await age(p1, 6);
@@ -201,6 +212,7 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     await persisted('tabSleepNever', []);
     // typed text
     const pf = await open(`${A}/form1`);
+    names.set(pf, 'pf');
     const typed = () => T(async (_e, id) => { const t = global.__pageTools.tab(id); await t.view.webContents.executeJavaScript('document.getElementById("f").value = "unsent draft"'); return true; }, pf);
     await typed();
     await age(pf, 30);
@@ -209,7 +221,8 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     check('exception: a tab with typed, unsent text does not unload', !(await isAsleep(pf)));
     await clickEl('pref-tabSleepKeepForms');
     await sweep();
-    check('...and does when "unsaved input" is turned off (live)', await waitFor(() => isAsleep(pf), 8000));
+    const formUnloaded = await waitFor(() => isAsleep(pf), 8000);
+    check('...and does when "unsaved input" is turned off (live)', formUnloaded, formUnloaded ? '' : await tabLines());
     await clickEl('pref-tabSleepKeepForms');
     // the master switch
     await reloadAll();
@@ -265,6 +278,7 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     await reloadAll();
     const c1 = await open(`${A}/c1`);
     const c2 = await open(`${A}/c2`);
+    names.set(c1, 'c1'); names.set(c2, 'c2');
     for (const id of [p1, p2, c1, c2]) await age(id, 2);
     await age(p1, 4); await age(p2, 3);
     await setSelect('pref-tabSleepMaxAwake', 'custom');
@@ -272,7 +286,7 @@ const { openSettingsTab } = require('../helpers/settings-tab');
     await persisted('tabSleepMaxAwake', 2);
     await waitFor(async () => (await state()).filter((t) => !t.sleeping && t.view).length <= 3, 10000);
     const awake = (await state()).filter((t) => !t.sleeping && t.view).map((t) => t.id);
-    check('a cap of 2 leaves at most 2 background tabs loaded (plus the front one), the longest idle gone first', awake.length <= 3 && (await isAsleep(p1)) && (await isAsleep(p2)), JSON.stringify(await state()));
+    check('a cap of 2 leaves at most 2 background tabs loaded (plus the front one), the longest idle gone first', awake.length <= 3 && (await isAsleep(p1)) && (await isAsleep(p2)), await tabLines());
     await setSelect('pref-tabSleepMaxAwake', 0);
     await reloadAll();
 
