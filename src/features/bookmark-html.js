@@ -45,6 +45,11 @@ function toNetscape(list, layout) {
 // The folders browsers keep at the top of their own tree. They are not folders the person made, so what they hold goes on
 // Lumen's bar. Only at the top: a folder of the person's own called "Favorites bar" deeper down stays a folder.
 const ROOT_FOLDERS = /^(bookmarks bar|bookmarks toolbar|favorites bar|favourites bar|other bookmarks|other favorites|other favourites|bookmarks menu|mobile bookmarks)$/i;
+const MAX_IMPORT = 20000; // bookmarks read from one file
+const MAX_RAW = 50 * 1024 * 1024; // the biggest file read at all (a Chrome export with an icon on every bookmark is several MB)
+const MAX_TEXT = 5 * 1024 * 1024; // what is parsed once the icons are cut out
+// The pictures a browser writes into each link (ICON="data:image/png;base64,...", ICON_URI="...") are not used, and are most of a big export.
+const stripIcons = (html) => String(html).replace(/\s(?:ICON|ICON_URI)\s*=\s*(?:"[^"]{0,400000}"|'[^']{0,400000}'|[^\s>]{0,400000})/gi, '');
 const ROOT_ATTR = /\b(PERSONAL_TOOLBAR_FOLDER|UNFILED_BOOKMARKS_FOLDER)\s*=\s*["']?true/i;
 
 // Reads the file in order, tracking folders from <H3> headings and <DL>/</DL>. Only http(s) links are kept (no javascript:,
@@ -57,16 +62,39 @@ function parseNetscapeTree(html) {
   const seen = new Set();
   const folders = [];
   const order = {};
-  const push = (path, key) => { const o = (order[path] ||= []); if (!o.includes(key)) o.push(key); };
+  const inOrder = new Map(); // path -> Set of keys (a Set, not includes(): thousands of links in one folder)
+  const push = (path, key) => { const o = (order[path] ||= []); const k = inOrder.get(path) || inOrder.set(path, new Set()).get(path); if (!k.has(key)) { k.add(key); o.push(key); } };
+  const seenFolders = new Set();
   // Each open <DL> is a level: { path } where path is the Lumen folder it fills ('' for the bar), or null for the file's own root.
   const stack = [];
   let pending = null; // an <H3> seen, waiting for its <DL>: { name, root }
   const current = () => { for (let i = stack.length - 1; i >= 0; i--) if (stack[i] !== null) return stack[i]; return ''; };
-  const re = /<h3([^>]*)>([\s\S]*?)<\/h3>|<a\s[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>|<dl[^>]*>|<\/dl>/gi;
-  for (let m; (m = re.exec(String(html)));) {
+  // Every piece is bounded. The regex finds opening tags only; the text of a link or heading is then looked for by hand and ends at the
+  // next <a, <dt, <dl or <h3, so a tag that is never closed costs only its own few characters and a file of thousands of them is
+  // read in linear time.
+  const text = String(html);
+  const re = new RegExp(String.raw`<h3([^<>]{0,2000})>|<a\s[^<>]{0,2000}?href\s*=\s*("([^"<]{0,8000})"|'([^'<]{0,8000})'|([^\s<>"'][^\s<>]{0,8000}))[^<>]{0,2000}>|<dl[^<>]{0,2000}>|<\/dl>`, 'gi');
+  const STOP = /<(?:a[\s>]|dt|dl|h3)/iy;
+  const bodyEnd = (from, name) => { // where the closing </name> of text starting at `from` is, or -1
+    const limit = from + 1000;
+    for (let j = from; ;) {
+      j = text.indexOf('<', j);
+      if (j === -1 || j > limit) return -1;
+      if (text.charCodeAt(j + 1) === 47 && text.substr(j + 2, name.length + 1).toLowerCase() === `${name}>`) return j;
+      STOP.lastIndex = j;
+      if (STOP.test(text)) return -1;
+      j++;
+    }
+  };
+  let trimmed = false;
+  for (let m; (m = re.exec(text));) {
     const tag = m[0].slice(0, 3).toLowerCase();
-    if (m[2] !== undefined) {
-      const name = BB.cleanName(unescape(m[2].replace(/<[^>]*>/g, '')));
+    if (tag === '<h3') {
+      const end = bodyEnd(re.lastIndex, 'h3');
+      if (end === -1) continue; // never closed: not a heading
+      const inner = text.slice(re.lastIndex, end);
+      re.lastIndex = end + 5;
+      const name = BB.cleanName(unescape(inner.replace(/<[^>]*>/g, '')));
       const atTop = stack.every((s) => s === null);
       pending = { name, root: atTop && (ROOT_ATTR.test(m[1]) || ROOT_FOLDERS.test(name)) };
     } else if (tag === '<dl') {
@@ -78,24 +106,29 @@ function parseNetscapeTree(html) {
       else {
         path = parent ? `${parent}${BB.SEP}${pending.name}` : pending.name;
         push(parent, BB.folderKey(pending.name));
-        if (!folders.includes(path)) folders.push(path);
+        if (!seenFolders.has(path)) { seenFolders.add(path); folders.push(path); }
       }
       stack.push(path);
       pending = null;
     } else if (tag === '</d') {
       stack.pop();
       pending = null;
-    } else if (m[3] !== undefined) {
-      const url = unescape((m[4] ?? m[5] ?? m[6] ?? '').trim());
+    } else if (m[2] !== undefined) {
+      const end = bodyEnd(re.lastIndex, 'a');
+      if (end === -1) continue; // never closed: not a link
+      const inner = text.slice(re.lastIndex, end);
+      re.lastIndex = end + 4;
+      const url = unescape((m[3] ?? m[4] ?? m[5] ?? '').trim());
       if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      if (list.length >= MAX_IMPORT) { trimmed = true; break; } // (a file with hundreds of thousands of links would fill settings.json)
       seen.add(url);
-      const title = unescape(m[7].replace(/<[^>]*>/g, '').trim()).replace(/\s+/g, ' ');
+      const title = unescape(inner.replace(/<[^>]*>/g, '').trim()).replace(/\s+/g, ' ');
       const folder = current();
       list.push({ url, title: title || url, ...(folder ? { folder } : {}) });
       push(folder, BB.linkKey(url));
     }
   }
-  return { list, folders, order };
+  return { list, folders, order, trimmed };
 }
 
 const parseNetscape = (html) => parseNetscapeTree(html).list;
@@ -132,4 +165,4 @@ function mergeImport(list0, layout0, parsed) {
   return { list, layout: { folders, order }, added: added.size, emptyAdded: empty.length };
 }
 
-module.exports = { toNetscape, parseNetscape, parseNetscapeTree, mergeImport };
+module.exports = { MAX_IMPORT, MAX_RAW, MAX_TEXT, stripIcons, toNetscape, parseNetscape, parseNetscapeTree, mergeImport };

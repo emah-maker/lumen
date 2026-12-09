@@ -10,7 +10,6 @@
 //   5. the tracker: what was filled and submitted, exported as CSV;
 //   6. the store (<userData>/automations.json, encrypted with the OS keychain when it can be).
 // The runner (features/automations-runtime.js) opens the tabs and runs the page scripts (ai/automation-page.js).
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const macros = require('./macros');
@@ -598,10 +597,7 @@ function createStore({ file, encrypt = null, decrypt = null, available = () => f
     const s = load();
     const body = JSON.stringify({ format: FORMAT, version: 1, ...s });
     const out = encrypt && available() ? JSON.stringify({ format: FORMAT, version: 1, enc: encrypt(body) }) : body;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, out);
-    fs.renameSync(tmp, file); // never a half-written file
+    require('../settings/settings-file').writeTextAtomic(file, out); // never a half-written file
     return true;
   }
   return {

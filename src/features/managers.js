@@ -107,8 +107,12 @@ function createManagers(deps) {
   // Adds bookmarks from a Netscape file, skipping addresses already bookmarked. Folders inside folders, the file's order and its
   // empty folders come along (bookmark-html.js mergeImport, into settings.bookmarkLayout).
   const stored = () => list().map((b) => ({ url: b.url, title: b.title, ...(b.folder ? { folder: b.folder } : {}) }));
-  function importHtml(html) {
+  // Returns { added, trimmed, tooLarge }: trimmed when the file held more links than one import takes, tooLarge when what is left after
+  // the icons are cut out is still over the limit (nothing is read then).
+  function importDetailed(raw) {
     const lib = bookmarkHtml();
+    const html = lib.stripIcons(raw);
+    if (html.length > lib.MAX_TEXT) return { added: 0, trimmed: false, tooLarge: true };
     const parsed = lib.parseNetscapeTree(html);
     const urls = new Map();
     const items = [];
@@ -123,8 +127,9 @@ function createManagers(deps) {
     for (const [p, keys] of Object.entries(parsed.order)) order[p] = keys.map((k) => (k.startsWith('u:') ? (urls.has(k.slice(2)) ? `u:${urls.get(k.slice(2))}` : null) : k)).filter(Boolean);
     const merged = lib.mergeImport(stored(), deps.bookmarkLayout?.(), { list: items, folders: parsed.folders, order });
     if (merged.added || merged.emptyAdded) save(merged.list, deps.bookmarkLayout ? merged.layout : undefined);
-    return merged.added;
+    return { added: merged.added, trimmed: Boolean(parsed.trimmed), tooLarge: false };
   }
+  const importHtml = (raw) => importDetailed(raw).added;
   const exportHtml = () => bookmarkHtml().toNetscape(stored(), deps.bookmarkLayout?.());
 
   function pushBookmarks() {
@@ -162,8 +167,10 @@ function createManagers(deps) {
       });
       if (canceled || !filePaths?.[0]) return { ok: false };
       const stat = await fs.promises.stat(filePaths[0]);
-      if (stat.size > 20 * 1024 * 1024) return { ok: false, error: 'That file is too large.' };
-      return { ok: true, added: importHtml(await fs.promises.readFile(filePaths[0], 'utf8')) };
+      if (stat.size > bookmarkHtml().MAX_RAW) return { ok: false, tooLarge: true };
+      const r = importDetailed(await fs.promises.readFile(filePaths[0], 'utf8'));
+      if (r.tooLarge) return { ok: false, tooLarge: true };
+      return { ok: true, added: r.added, ...(r.trimmed ? { trimmed: true, max: bookmarkHtml().MAX_IMPORT } : {}) };
     }, { ok: false });
 
     // The Reading list page. Opening a page marks it read; every change reaches the page through the store's own change event (main.js).
