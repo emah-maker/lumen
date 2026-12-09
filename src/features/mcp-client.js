@@ -463,10 +463,7 @@ function create({ userData, version, secrets, fetchImpl = globalThis.fetch, open
     return Array.isArray(data.servers) ? data.servers.filter((s) => s && typeof s.id === 'string' && cleanName(s.name)) : [];
   }
   function persist() {
-    fs.mkdirSync(userData, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ servers }, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, file); // never a half-written file
+    require('../settings/settings-file').writeTextAtomic(file, JSON.stringify({ servers }, null, 2), 0o600); // never a half-written file
   }
   const seal = (value) => {
     if (!secrets?.available()) throw new Error('This computer’s secure storage isn’t available, so secrets can’t be saved.');

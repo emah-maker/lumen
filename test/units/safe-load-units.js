@@ -54,6 +54,7 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
   check('tasks: after that write the store saves normally again', wrongKey.save([task]) === true);
   const back = bg.createTaskStore({ file, encrypt: enc, decrypt: dec });
   check('tasks: with the keychain back the new task is read', bg.createTaskStore({ file, encrypt: enc, decrypt: dec }).load().length === 1);
+  fs.rmSync(`${file}.bak`, { force: true }); // (no good copy to fall back on: the unreadable-file case)
   fs.writeFileSync(file, GARBAGE);
   const bad = bg.createTaskStore({ file, encrypt: enc, decrypt: dec });
   quiet(() => bad.load());
