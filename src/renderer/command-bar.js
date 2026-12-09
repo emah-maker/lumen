@@ -85,6 +85,8 @@ const commandBar = (() => {
     ['new-private-window', 'commandBar.act.newPrivateWindow', 'New private window', 'incognito'],
     ['close-tab', 'commandBar.act.closeTab', 'Close tab', 'shut remove', hasTab],
     ['reopen-tab', 'commandBar.act.reopenTab', 'Reopen closed tab', 'undo restore'],
+    ['copy-tabs-markdown', 'commandBar.act.copyTabsMarkdown', 'Copy this window\'s tabs as Markdown', 'copy tabs links list export notes'],
+    ['copy-all-tabs-markdown', 'commandBar.act.copyAllTabsMarkdown', 'Copy all windows\' tabs as Markdown', 'copy tabs links list export notes every'],
     ['toggle-sidebar', 'commandBar.act.toggleSidebar', 'Show or hide the sidebar', 'assistant chat ai panel'],
     ['new-chat', 'commandBar.act.newChat', 'New chat in the sidebar', 'ai assistant conversation'],
     ['chat-page', 'commandBar.act.chatPage', 'Open the chat as a page', 'ai full'],
