@@ -429,6 +429,20 @@ ipcRenderer.sendSync('ui-preload:loaded');
 const isUiPage = location.protocol === 'file:' && /\/renderer\/index\.html$/.test(location.pathname);
 contextBridge.exposeInMainWorld('lumenI18n', (isUiPage && ipcRenderer.sendSync('ui:strings')) || { locale: 'en', strings: {} });
 
+{
+  const invoke = ipcRenderer.invoke.bind(ipcRenderer);
+  const waiting = (err) => /No handler registered for 'crx-msg-remote'/.test(String(err && err.message));
+  ipcRenderer.invoke = (channel, ...args) => {
+    if (channel !== 'crx-msg-remote') return invoke(channel, ...args);
+    const started = Date.now();
+    const attempt = () => invoke(channel, ...args).catch((err) => {
+      if (!waiting(err) || Date.now() - started > 30000) throw err;
+      return new Promise((resolve) => setTimeout(resolve, 50)).then(attempt);
+    });
+    return attempt();
+  };
+}
+
 injectBrowserAction();
 
 const on = (channel) => (callback) => ipcRenderer.on(channel, (_e, payload) => callback(payload));
