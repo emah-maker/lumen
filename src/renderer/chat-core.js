@@ -1402,6 +1402,14 @@ async function sendAllNow() {
   const { text, images, tabs, screen, chatId } = merged;
   sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 }
+// [ask options] A question card's pick that no waiting call took. `opts.turn` is the reply the card belongs to. When the reply running now is
+// that one, the pick is the answer to what it is stuck on (its call was given up on, or its wait ran out), so it never queues behind it: it
+// goes like Send now (the reply is stopped, the pick is the next message). A card of an earlier reply (its run ended, Stop, a reopened chat) is
+// an ordinary message, whatever main said: it queues or steers as any typed one. With no reply running it is simply sent.
+window.askFromCard = (text, opts = {}) => {
+  if (!running || !(opts.turn && opts.turn === turn)) { ask(text); return; }
+  sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
+};
 function sendQueued() {
   if (running) return; // (a message typed in the meantime started its own turn: the line goes on when that one ends)
   // No AI connected (signed out, or its key gone while the reply ran): ask() would only park the text where nothing shows it. It is unsent text in the box instead.
@@ -2178,9 +2186,11 @@ function onAgentEvent(event) {
       chatHost.needSidebar?.();
       announce(event.questions?.[0]?.question || t('chat.approvalWaiting'));
       const slot = appendToTurn(Object.assign(document.createElement('div'), { className: 'ask-slot' }));
+      const askTurn = turn; // (the reply this card belongs to: askFromCard)
       loadAskCard().then(() => {
         const box = window.askCard?.card({ askId: event.askId, questions: event.questions, live: true });
         if (!box) { slot.remove(); return; }
+        box.askTurn = askTurn;
         slot.replaceWith(box);
         askCards.set(event.askId, box);
         scrollToBottom();
@@ -3514,7 +3524,7 @@ function drawItems(items, userEntries, replyEntries) {
         summary.firstChild.textContent = t(item.steps === 1 ? 'chat.usedActions.one' : 'chat.usedActions.other', { count: item.steps });
         append(summary);
       }
-      if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
+      if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
       // [quiet run] A turn that ended while its run went on: what it said was the card's line then, so no bubble now (unless it asked something).
       if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
       bubble.className = 'msg assistant';

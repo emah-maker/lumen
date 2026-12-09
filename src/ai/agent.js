@@ -6546,12 +6546,17 @@ ${prompt}` : prompt), historyImages: [] };
     emit({ type: 'ask', askId, questions: checked.questions });
     const answers = await new Promise((resolve, reject) => {
       let timer = null;
+      let closeCard = () => {};
       const onAbort = () => { finish(); try { emit({ type: 'ask_done', askId, stopped: true }); } catch { /* a closed view */ } reject(new (sdk().APIUserAbortError)()); };
-      const finish = () => { clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); this.pendingAsks.delete(askId); };
+      const finish = () => { clearTimeout(timer); closeCard(); signal?.removeEventListener?.('abort', onAbort); this.pendingAsks.delete(askId); };
       if (signal?.aborted) { onAbort(); return; }
       signal?.addEventListener?.('abort', onAbort, { once: true });
       timer = setTimeout(() => { finish(); try { emit({ type: 'ask_done', askId, waiting: true }); } catch { /* a closed view */ } resolve(null); }, Math.max(50, Number(this.askWaitMs) || lib.WAIT_MS));
-      this.pendingAsks.set(askId, { questions: checked.questions, answer: (a) => { finish(); resolve(a); } });
+      const pending = { questions: checked.questions, orphan: false, answer: (a) => { finish(); resolve(a); } };
+      this.pendingAsks.set(askId, pending);
+      // [approval wait] On an MCP call (a CLI engine's) the card counts as an open card: past the client's limit the engine gets "waiting for the
+      // user" and the call is parked. A pick then has no call to go to unless the engine calls again (rejoined), so it is not taken (answerAsk).
+      closeCard = require('./approval-wait').opened(`The AI asks: ${checked.questions[0].question}`, { gaveUp: () => { pending.orphan = true; }, rejoined: () => { pending.orphan = false; } });
     });
     if (!answers) return 'The user has not answered yet. Stop here and end your turn with one short sentence; their answer will come as their next message.';
     emit({ type: 'ask_done', askId, answers });
@@ -6566,6 +6571,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (!pending) return false;
     const checked = askUser().checkAnswers(pending.questions, answers);
     if (!checked) return false;
+    if (pending.orphan) { pending.answer(null); return 'later'; } // 'later': the engine was told "waiting" and may never call again, so the card sends the pick as a message; the abandoned call ends with no answer, so the AI gets the pick one way only
     pending.answer(checked);
     return true;
   }
