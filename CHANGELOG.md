@@ -6,7 +6,11 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 
+- **Tests: the warm-tabs check reads the address bar as it is shown.** Since the tab strip polish (#1235) a new tab's address bar lets go of the keyboard once the page loads, so it shows the trimmed address (`127.0.0.1:port/one`), not the full `http://` one. The check now expects the trimmed form, which is what users see.
+- **Tests: the `feature-offers` and `first-run` release checks pass again.** The "New in Lumen" check did not count the new ad-blocker line (0.5.134), which pushed the switch it looks for off the card's first six lines, and the first-run check read Settings → AI before the page had revealed it. Both checks look for the same things as before.
 - **Tests: no warning at quit.** Lumen had 11 `before-quit` listeners, one past Node's limit of 10, so the `no-errors` check failed with a MaxListenersExceededWarning. The small "save this on quit" steps (ad blocker lookups, screen recording, reading list, Word, desktop apps, Files) now share one handler, each in its own try/catch so one that fails does not skip the rest. A new unit test counts the listeners in `src/` and says to add to that shared handler.
+
+## 0.5.134 (2026-12-09)
 
 - **No more 'No handler registered' error in the toolbar at start-up.** The extension buttons asked for their state before the extension library had finished loading, which logged an error in the window's console on a slow start. They now ask again until it is ready.
 - **New-tab widgets no longer send your sign-in token to a different site when an API redirects.** Lumen now follows a redirect of a card’s request one step at a time: only over https, at most five steps, and a step to another site goes without your token (and a request that carries data is not sent there at all). Before, the token and the data of a redirected request could travel on to the new address.
