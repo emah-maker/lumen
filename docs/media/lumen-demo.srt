@@ -1,0 +1,123 @@
+1
+00:00:00,300 --> 00:00:01,220
+This is Lumen.
+
+2
+00:00:01,220 --> 00:00:02,665
+Every AI, one browser.
+
+3
+00:00:02,665 --> 00:00:06,804
+A free, open-source browser, with an AI built into the sidebar.
+
+4
+00:00:07,504 --> 00:00:10,242
+Lumen's AI doesn't just chat, it does things.
+
+5
+00:00:10,242 --> 00:00:17,908
+Ask for the top stories on Hacker News, and Claude takes over the tab, reads the page, and answers, with Stop always in reach.
+
+6
+00:00:17,908 --> 00:00:21,558
+It clicks, types, fills in forms, and opens and groups tabs.
+
+7
+00:00:22,258 --> 00:00:24,760
+Start with Claude, and pick up with Codex.
+
+8
+00:00:24,760 --> 00:00:28,810
+Switch models mid-conversation, and keep every page in front of you.
+
+9
+00:00:28,810 --> 00:00:34,230
+Sign in with an app you already use, paste an API key, or run a model on your own computer.
+
+10
+00:00:34,230 --> 00:00:37,148
+Or pick Auto, and Lumen chooses for each message.
+
+11
+00:00:37,848 --> 00:00:38,971
+And it asks first.
+
+12
+00:00:38,971 --> 00:00:42,776
+Before the first click on any site, a card waits for your OK.
+
+13
+00:00:42,776 --> 00:00:46,332
+Pages are read signed out, unless you allow your account.
+
+14
+00:00:46,332 --> 00:00:50,387
+It stops before purchases or messages, and never types passwords.
+
+15
+00:00:51,087 --> 00:00:52,494
+Power tools ride along.
+
+16
+00:00:52,494 --> 00:00:55,858
+Reader mode can read an article aloud, or summarize it.
+
+17
+00:00:55,858 --> 00:01:03,809
+Save any page as a PDF, watch videos frame by frame, ask across your open tabs, or type slash research for answers with citations.
+
+18
+00:01:04,509 --> 00:01:07,997
+Tabs organize themselves by topic, with names and colors.
+
+19
+00:01:07,997 --> 00:01:15,402
+Use vertical tabs or split view, keep work and home in separate profiles, and stay signed in to two accounts on one site.
+
+20
+00:01:16,102 --> 00:01:25,663
+Underneath is a real browser: a calm start page with widgets, Chrome extensions, a built-in ad and tracker blocker, and import from Chrome, Edge, Brave, or Firefox.
+
+21
+00:01:26,362 --> 00:01:28,457
+Lumen keeps working while you're away.
+
+22
+00:01:28,457 --> 00:01:33,364
+Schedule routines, send tasks from your phone over Telegram, or drop files in over Wi-Fi.
+
+23
+00:01:33,364 --> 00:01:36,341
+And one activity page shows everything that's running.
+
+24
+00:01:37,041 --> 00:01:43,401
+Developers can drive Lumen from Claude Code, Codex, or Antigravity over MCP, with forty-five browser tools.
+
+25
+00:01:43,401 --> 00:01:46,314
+Compact page reads cost a fraction of the tokens.
+
+26
+00:01:47,015 --> 00:01:49,690
+It's free, open source, and private by default.
+
+27
+00:01:49,690 --> 00:01:50,429
+No telemetry.
+
+28
+00:01:50,429 --> 00:01:54,982
+Tracking protection is on, and your keys stay encrypted in your system keychain.
+
+29
+00:01:55,682 --> 00:01:56,086
+Lumen.
+
+30
+00:01:56,086 --> 00:01:57,566
+Every AI, one browser.
+
+31
+00:01:57,566 --> 00:02:00,123
+Download it free, for Mac and Windows.
