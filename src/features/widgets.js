@@ -218,6 +218,81 @@ function netError(err) {
   // (Not "check your internet": the connection is often fine and the trouble is on the way; the card keeps trying by itself.)
   return Object.assign(new Error('Couldn’t connect. Lumen keeps trying in the background.'), { transient: true, why: bits.slice(0, 80) });
 }
+// ---- redirects (request() below follows them itself, one hop at a time, so every hop is checked) ----
+// session.fetch and net.fetch follow redirects without saying where they went (res.url is ""), and keep every header, an
+// Authorization token included, on a cross-origin hop; a 307/308 also sends the body again. So request() asks for
+// redirect: 'manual' and calls nextHop() for each 3xx answer.
+const MAX_HOPS = 5;
+// What a request still carries to a different site: nothing that identifies the person or the account.
+const PLAIN_HEADERS = new Set(['accept', 'accept-language', 'user-agent', 'cache-control']);
+const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+// The request that follows a redirect answer, or an Error saying why it must not be sent.
+// { url, method, headers, body, crossOrigin }: the next hop. Same origin keeps the headers; another origin keeps only the plain ones
+// and is refused when it would send a body again (a 307/308 of a POST, or any redirect of a method that has one).
+function nextHop(from, status, location) {
+  let to;
+  try { to = new URL(location, from.url); } catch { return new Error('The address redirected to something Lumen can’t open.'); }
+  if (to.protocol !== 'https:' || to.username || to.password) return new Error('The address redirected away from https.');
+  const keepsMethod = status === 307 || status === 308;
+  const method = keepsMethod ? from.method : (from.method === 'HEAD' ? 'HEAD' : 'GET'); // (301/302/303: a browser asks again with GET)
+  const body = keepsMethod ? from.body : undefined;
+  const crossOrigin = to.origin !== originOf(from.url);
+  if (crossOrigin && body !== undefined && body !== null) return new Error('The address redirected a request with data to another site, so Lumen did not send it.');
+  const headers = crossOrigin ? Object.fromEntries(Object.entries(from.headers).filter(([k]) => PLAIN_HEADERS.has(k.toLowerCase()))) : { ...from.headers };
+  if (!keepsMethod) for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
+  return { url: to.href, method, headers, body, crossOrigin };
+}
+// One hop through electron's net.request, which (unlike fetch) reports a redirect with its Location instead of following it.
+// Resolves a Response; a 3xx comes back with its status and Location header and no body. `ses`: a session or a function that gives one.
+// (init: { method, headers, body, signal } like fetch; credentials are never sent.)
+function hopFetch(netMod, ses) {
+  return (url, init = {}) => new Promise((resolve, reject) => {
+    const signal = init.signal;
+    if (signal?.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    let done = false;
+    const req = netMod.request({ url, method: init.method || 'GET', session: typeof ses === 'function' ? ses() : ses, redirect: 'manual', useSessionCookies: false, credentials: 'omit', cache: init.cache || 'no-store' }); // (no-store: an answer for a token is not kept in the session's cache)
+    const finish = (err, value) => {
+      if (done) return;
+      done = true;
+      if (err) { try { req.abort(); } catch { /* already over */ } reject(err); } else resolve(value);
+    };
+    let bodyCtl = null; // the answer's stream, once it began
+    const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    // After the answer began, a timeout cuts the body short: electron then reports nothing more on the response, so the stream is failed here.
+    const onAbort = () => { if (done) { try { req.abort(); } catch { /* already over */ } try { bodyCtl?.error(abortError()); } catch { /* already over */ } } else finish(abortError()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    for (const [k, v] of Object.entries(init.headers || {})) { try { req.setHeader(k, String(v)); } catch { /* a header electron refuses */ } }
+    const toHeaders = (raw) => { const h = new Headers(); for (const [k, v] of Object.entries(raw || {})) { for (const one of Array.isArray(v) ? v : [v]) { try { h.append(k, String(one)); } catch { /* not a valid header */ } } } return h; };
+    req.on('redirect', (status, _method, to, raw) => {
+      const headers = toHeaders(raw);
+      if (!headers.get('location')) headers.set('location', to);
+      finish(null, new Response(null, { status, headers }));
+      try { req.abort(); } catch { /* already over */ }
+    });
+    req.on('error', (err) => finish(err));
+    req.on('abort', () => finish(Object.assign(new Error('Aborted'), { name: 'AbortError' })));
+    req.on('response', (res) => {
+      try {
+      const bodyless = [101, 204, 205, 304].includes(res.statusCode);
+      const stream = bodyless ? null : new ReadableStream({
+        start(ctl) {
+          res.on('data', (c) => { try { ctl.enqueue(new Uint8Array(c)); } catch { /* cancelled */ } });
+          bodyCtl = ctl;
+          let ended = false;
+          res.on('end', () => { ended = true; try { ctl.close(); } catch { /* cancelled */ } });
+          res.on('close', () => { if (!ended) { try { ctl.error(new Error('net::ERR_CONNECTION_RESET')); } catch { /* cancelled */ } } }); // (closed before the body ended)
+          res.on('error', (e) => { try { ctl.error(e); } catch { /* cancelled */ } });
+          res.on('aborted', () => { try { ctl.error(new Error('net::ERR_CONNECTION_RESET')); } catch { /* cancelled */ } });
+        },
+        cancel() { try { req.abort(); } catch { /* already over */ } },
+      });
+      finish(null, new Response(stream, { status: res.statusCode, statusText: res.statusMessage || '', headers: toHeaders(res.headers) }));
+      } catch (err) { finish(err); } // (a status line or header the Response refuses must not throw out of the event)
+    });
+    if (init.body !== undefined && init.body !== null) req.write(typeof init.body === 'string' || Buffer.isBuffer(init.body) ? init.body : Buffer.from(init.body));
+    req.end();
+  });
+}
 // Network failures that happen before a request leaves the computer (the name didn't resolve, the connection was refused, no network):
 // a POST that failed this way certainly never reached the server.
 const NOT_SENT_NET = /ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/;
@@ -1715,29 +1790,44 @@ function createWidgets(deps) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     let res;
-    const init = { method, headers: { Accept: '*/*', ...headers }, body, signal: controller.signal, credentials: 'omit', redirect: 'follow', cache: 'no-store' };
+    const init = { method, headers: { Accept: '*/*', ...headers }, body, signal: controller.signal, credentials: 'omit', redirect: 'manual', cache: 'no-store' };
+    // Redirects are followed here, one hop at a time (nextHop above): https only, MAX_HOPS at most, and a hop to another site
+    // carries no sign-in header and no body. `send` is the session's fetch (it answers a 3xx as it is, with its Location).
+    let finalUrl = url;
+    const follow = async (send) => {
+      let hop = { url, method, headers: init.headers, body };
+      for (let n = 0; ; n++) {
+        const r = await send(hop.url, { ...init, method: hop.method, headers: hop.headers, body: hop.body });
+        finalUrl = hop.url;
+        const loc = r.status >= 300 && r.status < 400 && r.status !== 304 ? r.headers?.get?.('location') : null;
+        if (!loc) return r;
+        await r.body?.cancel?.().catch(() => {});
+        const next = n >= MAX_HOPS ? new Error('The address redirected too many times.') : nextHop(hop, r.status, loc);
+        if (next instanceof Error) throw Object.assign(next, { redirectRefused: true });
+        hop = next;
+      }
+    };
     // After some network glitches the browser's own session stays broken (every request fails at once with net::ERR_FAILED
     // until Lumen restarts; dropping its sockets and DNS cache is not enough). A request that fails that way is sent once
     // more through a fresh session of its own (deps.freshFetch: the cards send no cookies, so nothing is lost), and the
     // cards keep using that one for FRESH_NET_MS before trying the browser's session again.
     const viaFresh = deps.freshFetch && now() < freshUntil;
     try {
-      res = await (viaFresh ? deps.freshFetch(url, init, { renew: false }) : deps.fetch(url, init));
+      res = await follow((u, i) => (viaFresh ? deps.freshFetch(u, i, { renew: false }) : deps.fetch(u, i)));
     } catch (err) {
+      if (err?.redirectRefused) { clearTimeout(timer); throw err; }
       const why = netError(err);
       if (!retry || !deps.freshFetch || !why.transient || why.why === 'timeout' || controller.signal.aborted) { clearTimeout(timer); throw why; }
       try {
-        res = await deps.freshFetch(url, init, { renew: viaFresh }); // already on it and it failed too: a new one
+        let renew = viaFresh; // already on it and it failed too: a new one (once, not for every hop)
+        res = await follow((u, i) => { const r = deps.freshFetch(u, i, { renew }); renew = false; return r; });
         freshUntil = now() + FRESH_NET_MS;
       } catch (err2) {
         clearTimeout(timer);
-        throw netError(err2);
+        throw err2?.redirectRefused ? err2 : netError(err2);
       }
     }
     try {
-      // NOTE: session.fetch reports no final URL (res.url is ""), so this check does not run. It also keeps Authorization, and the body
-      // of a 307, on cross-origin redirects. Known gap, to be fixed in a follow-up; this check is not a protection.
-      if (res.url && !/^https:\/\//.test(res.url)) throw new Error('The address redirected away from https.');
       if (res.status === 429 && budget !== 'auth') {
         const wait = Number(res.headers.get('retry-after'));
         backoffUntil = now() + Math.min(120e3, Math.max(5e3, Number.isFinite(wait) && wait > 0 ? wait * 1000 : 60e3));
@@ -1754,7 +1844,7 @@ function createWidgets(deps) {
         chunks.push(value);
       }
       const bytes = Buffer.concat(chunks);
-      return { ok: res.ok, status: res.status, headers: res.headers, url: res.url, body: bytes.toString('utf8'), bytes, truncated: size > max };
+      return { ok: res.ok, status: res.status, headers: res.headers, url: finalUrl, body: bytes.toString('utf8'), bytes, truncated: size > max };
     } finally {
       clearTimeout(timer);
     }
@@ -2303,8 +2393,8 @@ function createWidgets(deps) {
       // Which account this is (Gmail's profile: the read-only scope allows it), so Settings can say so.
       let email = '';
       try {
-        const res = await deps.fetch(`${deps.endpoints?.().gmail || ENDPOINTS.gmail}/users/me/profile`, { headers: { Authorization: `Bearer ${t.access}` } });
-        if (res.ok) email = String((await res.json())?.emailAddress || '').slice(0, 320);
+        const res = await request(`${deps.endpoints?.().gmail || ENDPOINTS.gmail}/users/me/profile`, { headers: { Authorization: `Bearer ${t.access}` }, max: 65536, budget: 'auth', retry: false });
+        if (res.ok) email = String(JSON.parse(res.body)?.emailAddress || '').slice(0, 320);
       } catch { /* shown as "a Google account" */ }
       // Allow drafts is for the account already signed in. Google's page lets the user pick another one: then the sign-in Lumen had
       // stays as it was (not replaced, not revoked), and the new grant, for a different account, is given back to Google. When Google
@@ -3232,4 +3322,4 @@ function createWidgets(deps) {
   return { retryNow, flush, aiStatusChanged, aiStatusSoon, routinesChanged, routinesSoon, engineChanged, spotifyReconnect, list, forPage, refresh, refreshAll, test, save: saveWidget, remove, setServiceSecret, restore, move, place, resize, layout, resetLayout, projects, tradingviewLists, search, setSavedPlaces, setLocationConsent, relocate, state, actionFrom, act, cache, spotifyStart, spotifyDisconnect, gmailConnect, gmailAuthState, gmailApi, gmailCancel, gmailDisconnect, gmailOpenSignIn, gmailAccounts, googleSessionChanged, slackStatus, githubStart, githubCli, githubCancel, githubSignOut, githubStatus, slackStart, slackFinish, slackCancel, slackDisconnect, slackChannels, slackConnectToken, slackPaste, slackAuto, gmailAllowDrafts, gmailCompose, gmailSend };
 }
 
-module.exports = { gmailRequest, GMAIL_JSON_MAX, INLINE, createWidgets, cleanList, cleanWidget, cleanSizes, httpsUrl, CONNECTORS, ENDPOINTS, SPANS, HEIGHTS, MAX_WIDGETS };
+module.exports = { hopFetch, nextHop, gmailRequest, GMAIL_JSON_MAX, INLINE, createWidgets, cleanList, cleanWidget, cleanSizes, httpsUrl, CONNECTORS, ENDPOINTS, SPANS, HEIGHTS, MAX_WIDGETS };
