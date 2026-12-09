@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.134 (2026-12-09)
+
 - **No more 'No handler registered' error in the toolbar at start-up.** The extension buttons asked for their state before the extension library had finished loading, which logged an error in the window's console on a slow start. They now ask again until it is ready.
 - **New-tab widgets no longer send your sign-in token to a different site when an API redirects.** Lumen now follows a redirect of a card’s request one step at a time: only over https, at most five steps, and a step to another site goes without your token (and a request that carries data is not sent there at all). Before, the token and the data of a redirected request could travel on to the new address.
 - **Picking an answer on the AI's question card no longer leaves the reply stuck.** With Grok Build, Antigravity or Codex, a click on a chip could show "You answered" while the AI went on waiting and your answer sat as a queued message ("sends when this reply ends") behind the reply that needed it, so you had to press Send to interrupt. The AI is now told after about a minute that the card is still waiting, and a pick that no waiting call can take stops the reply and goes out as your next message at once, also for "Other…" with typed text. Messages you type while the AI works still queue as before. Tests: `test/e2e/ask-cli.js` and `test/units/ask-user-units.js`.
