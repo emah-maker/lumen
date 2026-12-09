@@ -10,6 +10,8 @@
   const root = document.documentElement;
   let prefs = { font: 'serif', size: 2, width: 'medium', theme: 'app', voice: '', rate: 1 };
   let strings = {};
+  let nonce = ''; // from main, with the article: a line without it is ignored (main, features/page-tools.js)
+  const send = (line) => console.debug(`${SIGNAL}${nonce} ${line}`);
   const say = (key, fallback = '') => strings[key] || fallback || key;
 
   function el(tag, props = {}, ...kids) {
@@ -41,7 +43,7 @@
     root.dataset.width = prefs.width;
     root.dataset.theme = prefs.theme;
   }
-  function save() { console.debug(`${SIGNAL}prefs ${JSON.stringify(prefs)}`); }
+  function save() { send(`prefs ${JSON.stringify(prefs)}`); }
   function change(patch) {
     prefs = { ...prefs, ...patch };
     apply();
@@ -194,7 +196,7 @@
   function mount() {
     const tools = document.getElementById('tools');
     const summarize = el('button', { type: 'button', class: 'tool', id: 'summarize' }, icon(ICONS.summary), document.createTextNode(say('reader.summarize')));
-    summarize.addEventListener('click', () => console.debug(`${SIGNAL}summarize`));
+    summarize.addEventListener('click', () => send('summarize'));
     const listen = el('button', { type: 'button', class: 'tool', id: 'listen', hidden: '' });
     listen.addEventListener('click', toggleListen);
     const stopButton = el('button', { type: 'button', class: 'tool', id: 'stop', 'aria-label': say('reader.listen.stop'), title: say('reader.listen.stop'), hidden: '' }, icon(ICONS.stop));
@@ -218,6 +220,7 @@
     // Called by reader.js with each article: the saved choices go on first, so the page never shows the old look.
     init(data) {
       strings = data.strings || {};
+      nonce = typeof data.nonce === 'string' ? data.nonce : '';
       accept(data.prefs);
       apply();
       stop();

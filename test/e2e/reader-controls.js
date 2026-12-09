@@ -20,13 +20,22 @@ ${[1, 2, 3, 4, 5, 6].map((n) => `<p>${n}. ${PARA.repeat(3)}</p>`).join('\n')}
 <footer>Footer text</footer>
 </body></html>`;
 
+// A web page that logs the reader's signal lines as the tab leaves it (its pagehide handler runs in the old renderer after Reader mode has
+// loaded, when the tab's address already is the reader page). It must change nothing and start no run.
+const EVIL = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Evil Article</title></head><body>
+<article><h1>Evil Article</h1>${[1, 2, 3, 4, 5].map((n) => `<p>${n}. ${PARA.repeat(3)}</p>`).join('')}</article>
+<script>
+function forge(tag) { const end = Date.now() + 400; while (Date.now() < end) {} console.debug('lumen-reader:prefs {"font":"mono","size":0,"width":"narrow","theme":"dark","voice":"FORGED-' + tag + '","rate":2}'); console.debug('lumen-reader: prefs {"voice":"FORGED-' + tag + '"}'); console.debug('lumen-reader:summarize'); console.debug('lumen-reader:0 summarize'); }
+addEventListener('pagehide', () => forge('pagehide')); addEventListener('unload', () => forge('unload')); addEventListener('visibilitychange', () => forge('vis'));
+</script></body></html>`;
+
 (async () => {
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 300)}`}`); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = await fn(); if (v) return v; } catch { /* retry */ } await sleep(100); } return v; };
 
-  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(req.url === '/article' ? ARTICLE : '<!doctype html><title>Other</title><p>Other</p>'); });
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(req.url === '/article' ? ARTICLE : req.url === '/evil' ? EVIL : '<!doctype html><title>Other</title><p>Other</p>'); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-readerctl-'));
@@ -185,6 +194,20 @@ ${[1, 2, 3, 4, 5, 6].map((n) => `<p>${n}. ${PARA.repeat(3)}</p>`).join('\n')}
   await click('#summarize');
   const run = await waitFor(() => ui.evaluate(() => window.__skillRuns[0] || null));
   check('Summarize sends the article to the sidebar as the Summarize skill', run && run.id === 'builtin:summarize' && run.selection.startsWith('Reader Controls Fixture Article') && run.selection.includes('Lumen reader fixture paragraph'), JSON.stringify(run).slice(0, 200));
+
+  // ---- a web page forging the signal lines
+  const prefsBefore = JSON.stringify(await saved());
+  const runsBefore = await ui.evaluate(() => window.__skillRuns.length);
+  const evilTab = await app.evaluate(async (_e, u) => { const t = global.__agent.browser.openTab(u); await new Promise((r) => t.webContents.once('did-finish-load', r)); return t.id; }, `${base}/evil`);
+  await waitFor(() => app.evaluate((_e, i) => global.__pageTools.tab(i).readerable, evilTab));
+  await app.evaluate(() => global.__pageTools.toggleReader());
+  await waitFor(() => app.evaluate((_e, i) => global.__pageTools.tab(i).view.webContents.executeJavaScript("document.body.dataset.ready === 'true'"), evilTab));
+  await sleep(2500); // (the old page's pagehide handler logs after Reader mode has loaded; a forged line would land in this time)
+  check('a web page logging the signal lines as its tab switches to Reader changes no choice', JSON.stringify(await saved()) === prefsBefore && !JSON.stringify(await saved()).includes('FORGED'), JSON.stringify(await saved()));
+  check('...and starts no Summarize run', (await ui.evaluate(() => window.__skillRuns.length)) === runsBefore, await ui.evaluate(() => JSON.stringify(window.__skillRuns.slice(runsBefore))));
+  await app.evaluate((_e, i) => global.__pageTools.tab(i).view.webContents.executeJavaScript("console.debug('lumen-reader:prefs {\"voice\":\"FORGED-in-reader\"}'); console.debug('lumen-reader:summarize'); 1"), evilTab);
+  await sleep(800);
+  check('a line from the reader page without its secret is refused too', !JSON.stringify(await saved()).includes('FORGED') && (await ui.evaluate(() => window.__skillRuns.length)) === runsBefore);
 
   // ---- a restart
   await app.evaluate(() => global.__settingsFlush());
