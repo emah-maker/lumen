@@ -151,12 +151,7 @@
     card.text = r.text || card.text;
     if (typeof window.renderMarkdown === 'function') card.body.innerHTML = window.renderMarkdown(card.text); else card.body.textContent = card.text;
     const model = r.name || r.model || '';
-    const engine = r.engineName || r.engine || '';
-    card.foot.textContent = !model ? ''
-      : engine ? (r.viaDefault
-        ? tr('btw.via.engineDefault', 'Answered by {model} (your default API model), not {engine}: it can’t take a side question mid-task.', { model, engine })
-        : tr('btw.via.engine', 'Answered by {model}, not {engine}: it can’t take a side question mid-task.', { model, engine }))
-        : tr('btw.via', 'Answered by {model}', { model });
+    card.foot.textContent = model ? tr('btw.via', 'Answered by {model}', { model }) : '';
     card.foot.hidden = !card.foot.textContent;
   }
   // One call for a card (also the Retry button): the card goes back to its spinner and asks main again.

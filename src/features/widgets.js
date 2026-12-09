@@ -2605,6 +2605,7 @@ function createWidgets(deps) {
     setPrivate: (v) => { if ((deps.readSettings().githubPrivateRepos === true) !== v) deps.writeSettings({ ...deps.readSettings(), githubPrivateRepos: v }); },
     openUrl: (url) => deps.openGithubSignIn?.(url),
     scale: Number(deps.githubPollScale?.()) || 1,
+    sleep: deps.githubSleep, // (tests record the waits instead of timing them)
     now,
     onChange: (what) => githubChanged(what),
   }));

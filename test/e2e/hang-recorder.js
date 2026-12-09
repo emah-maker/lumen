@@ -2,7 +2,7 @@
 // (features/hang-recorder.js), and ordinary use writes nothing.
 //   - tabs opened, the sidebar toggled, the main process answering: no hangs.jsonl, no line
 //   - mark('test:block') busy for 2.5 s: one line, durationMs >= 2000, 'test:block' in open (and in slow), only labels in it
-//   - an ipcMain.on handler busy for 3.7 s: a provisional line appears while main is still stuck, names 'ipc:test:block-on', and the final
+//   - an ipcMain.on handler busy for 4 s (a stall is counted from when the next beat was due, up to 250 ms less than the block): a provisional line appears while main is still stuck, names 'ipc:test:block-on', and the final
 //     line (same id) replaces it, so the file holds one line for the hang
 require('../helpers/_tmp-cleanup');
 const { _electron: electron } = require('playwright-core');
@@ -44,7 +44,7 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
     check('exactly one line so far', lines().length === 1, lines().length);
 
     // ---- an ipcMain handler that blocks: provisional at 3 s while main is stuck, replaced by the final line
-    await app.evaluate(({ ipcMain }) => { ipcMain.on('test:block-on', () => { const e = Date.now() + 3700; while (Date.now() < e); }); });
+    await app.evaluate(({ ipcMain }) => { ipcMain.on('test:block-on', () => { const e = Date.now() + 4000; while (Date.now() < e); }); });
     const pending = app.evaluate(({ ipcMain }) => { ipcMain.emit('test:block-on', {}); return 1; });
     const prov = await waitFor(() => lines().find((l) => l.provisional), 9000);
     check('a provisional line is written at 3 s, while main is still blocked', Boolean(prov) && prov.durationMs >= 3000 && prov.open.includes('ipc:test:block-on'), JSON.stringify(lines()));
