@@ -17,7 +17,10 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 700)}`}`); };
   const profile = process.env.CLAUDE_BROWSER_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-ask-cli-'));
-  const fakeGrok = path.join(profile, 'fake-grok.cmd'); // (found, never run: the turn below is replaced)
+  // The fake engine goes in a folder of its own, not in the profile: a release gives each suite a profile folder that does not exist yet.
+  fs.mkdirSync(os.tmpdir(), { recursive: true });
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-ask-cli-bin-'));
+  const fakeGrok = path.join(binDir, 'fake-grok.cmd'); // (found, never run: the turn below is replaced)
   fs.writeFileSync(fakeGrok, ['@exit /b 0', ''].join('\r\n'));
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
@@ -153,6 +156,7 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
     console.log(`FAIL  the suite threw  -> ${err?.stack || err}`);
   } finally {
     await app.close().catch(() => {});
+    fs.rmSync(binDir, { recursive: true, force: true });
     if (!process.env.CLAUDE_BROWSER_PROFILE) fs.rmSync(profile, { recursive: true, force: true });
   }
   console.log(failures ? `\n${failures} failed` : '\nALL PASSED');
