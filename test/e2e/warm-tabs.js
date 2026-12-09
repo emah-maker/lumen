@@ -52,7 +52,7 @@ const os = require('os');
   check('...and to its scripts', /Google Chrome/.test(brands), brands);
   await waitFor(async () => (await stripActive()).label === 'Warm /one');
   let s = await stripActive();
-  check('...its title and address in the strip, and no Back', s.label === 'Warm /one' && s.address === `${base}/one` && !s.back, JSON.stringify(s));
+  check('...its title and address in the strip, and no Back', s.label === 'Warm /one' && s.address === `${base.replace(/^http:\/\//, '')}/one` && !s.back, JSON.stringify(s));
   check('another warm view is made for the next page', await waitFor(() => app.evaluate(() => global.__warmTabs.ready()), 8000) && (await warmId()) !== warm, String(await warmId()));
 
   // ---- 2. an address typed into the new-tab page ----
