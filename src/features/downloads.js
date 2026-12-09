@@ -17,14 +17,14 @@ const settingsFile = require('../settings/settings-file'); // tmp + rename + .ba
 
 // Programs, installers and scripts Windows runs on open, and shortcut/settings files that launch them (a .url, .scf,
 // .inf or .diagcab file runs something when opened). Not disk images or documents: those are ordinary downloads.
-const RISKY_EXTS = 'exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms'.split('|');
+const RISKY_EXTS = 'exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms|appref-ms|library-ms|search-ms|searchconnector-ms|iqy|slk|xll|xbap|website|ws|mmc|shb|shs|xnk|mof|job|ps2|psc1|psc2|msh|msh1|msh2|mshxml|msh1xml|msh2xml'.split('|');
 // A name that ends in dots or spaces ("x.exe.") is the same file to Windows: they are dropped before the type is read.
 const typeOf = (name) => path.extname(String(name || '').replace(/[. ]+$/, ''));
 const RISKY_TYPES = new RegExp(`^\\.(${RISKY_EXTS.join('|')})$`, 'i');
 // Everything the system would run on "open" (the risky types plus Unix and Mac programs and help files): file cards and the Files list never offer Open for these.
-// Beyond the download prompt's list: more launchers and scripts (Chromium's download_file_types), Access files, Mac and Linux programs.
+// Beyond the download prompt's list: Python, Perl and Ruby scripts, Access files, Mac and Linux programs (blocked on Open only).
 // (.js and .py still open in a tab through TAB_EXTS: that is Lumen's viewer, not the system.)
-const MORE_RUNS_CODE = ['appref-ms', 'library-ms', 'search-ms', 'searchconnector-ms', 'iqy', 'slk', 'xll', 'xbap', 'website', 'ws', 'mmc', 'shb', 'shs', 'xnk', 'mof', 'job', 'ps2', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml', 'py', 'pyw', 'pyz', 'pyzw', 'pl', 'rb',
+const MORE_RUNS_CODE = ['py', 'pyw', 'pyz', 'pyzw', 'pl', 'rb',
   'mdb', 'mde', 'accdb', 'accde', 'mad', 'maf', 'mag', 'mam', 'maq', 'mar', 'mas', 'mat', 'maw',
   'pkg', 'mpkg', 'terminal', 'workflow', 'scpt', 'applescript', 'osax', 'mobileconfig', 'fileloc', 'desktop', 'run'];
 const RUNS_CODE = new Set([...RISKY_EXTS, 'sh', 'bash', 'command', 'app', 'dmg', 'appimage', 'deb', 'rpm', 'apk', 'chm', ...MORE_RUNS_CODE]);
