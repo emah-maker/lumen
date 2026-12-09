@@ -144,8 +144,8 @@
       if (!got) { sending = false; return; }
       showAnswered(got);
       let taken = false;
-      try { taken = Boolean(box.dataset.askId && (await window.assistant?.askAnswer?.(box.dataset.askId, got))); } catch { /* main gone: send it as a message */ }
-      if (!taken) window.ask?.(rules.answerText(qs, got, { message: true }));
+      try { taken = (box.dataset.askId ? await window.assistant?.askAnswer?.(box.dataset.askId, got) : false) === true; } catch { /* main gone: send it as a message */ } // ('later': the AI's call was given up on; the pick goes as a message too)
+      if (!taken) (window.askFromCard || window.ask)?.(rules.answerText(qs, got, { message: true }), { turn: box.askTurn }); // (chat-core.js askFromCard: never queued behind the reply that waits on it)
     }
     send.onclick = submit;
     box.answer = (got) => { const c = rules.checkAnswers(qs, got); if (c && !box.classList.contains('answered')) showAnswered(c); };
