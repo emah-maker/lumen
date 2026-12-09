@@ -25,9 +25,7 @@
   --warning: #b25000;
   --shadow-k: 0.3; /* Apple keeps elevation shadows soft in light mode */
   --glass: rgba(255, 255, 255, 0.72);
-  /* Tab-group colours. */
-  --g-blue: #007aff; --g-purple: #af52de; --g-pink: #ff2d55; --g-red: #ff3b30;
-  --g-orange: #ff9500; --g-yellow: #ffcc00; --g-green: #34c759; --g-gray: #8e8e93;
+  /* Tab-group colours (--g-*) come from tokens.css. */
   --radius: 8px;
   --sidebar-width: 360px;
   --composer-h: 44px;
@@ -103,8 +101,6 @@
     --warning: #ffb340;
     --shadow-k: 1;
     --glass: rgba(44, 44, 46, 0.72);
-    --g-blue: #0a84ff; --g-purple: #bf5af2; --g-pink: #ff375f; --g-red: #ff453a;
-    --g-orange: #ff9f0a; --g-yellow: #ffd60a; --g-green: #30d158; --g-gray: #98989d;
   }
 }
 
