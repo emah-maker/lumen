@@ -16,7 +16,7 @@ full license texts are in the linked projects and, for npm packages, in each pac
 
 | Package | License | Source |
 |---|---|---|
-| electron-chrome-extensions | GPL-3.0 | https://github.com/samuelmaddock/electron-browser-shell |
+| electron-chrome-extensions | MIT | https://github.com/samuelmaddock/electron-browser-shell |
 | electron-chrome-web-store | MIT | https://github.com/samuelmaddock/electron-browser-shell |
 | @ghostery/adblocker, adblocker-electron, adblocker-electron-preload, adblocker-content, adblocker-extended-selectors, url-parser | MPL-2.0 | https://github.com/ghostery/adblocker |
 | @remusao/guess-url-type, small, smaz, smaz-compress, smaz-decompress, trie | MPL-2.0 | https://github.com/remusao/mono |
@@ -31,7 +31,7 @@ full license texts are in the linked projects and, for npm packages, in each pac
 | Bergamot translator 0.6.0 (`vendor/bergamot/`: the WebAssembly engine behind Firefox Translations and its loader, copied unmodified with its license; runs on-device translation. MPL-2.0 is compatible with GPL-3.0-or-later) | MPL-2.0 | https://github.com/mozilla/bergamot-translator, https://github.com/mozilla/translations |
 | Other transitive dependencies | MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, Unlicense | run `npx license-checker --production` for the full list |
 
-MPL-2.0 source for the packages above is available at the linked repositories; Lumen does not modify them.
+MPL-2.0 source for the packages above is available at the linked repositories; Lumen does not modify them. The Ghostery ad blocker packages (`@ghostery/*`, `@remusao/*`) are packed into one file, `src/vendor/ghostery-electron.bundle.js`, by `scripts/build/bundle-main-deps.js`, with only their comments removed; the file names its sources and its MPL-2.0 license, and the unmodified source is at the links above.
 
 ## Data
 
