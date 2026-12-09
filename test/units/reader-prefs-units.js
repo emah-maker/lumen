@@ -52,7 +52,7 @@ const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
 const setOf = (name) => { const body = new RegExp(`:root\\[data-theme="${name}"\\]\\s*\\{([^}]*)\\}`).exec(css)[1]; const v = (k) => new RegExp(`--rd-${k}:\\s*([^;]+);`).exec(body)[1].trim(); return { bg: v('bg'), surface: v('surface'), text: v('text'), muted: v('muted'), accent: v('accent') }; };
 const tokenSets = (() => {
   const light = /:root \{[^}]*--bg: (#\w+); --surface: (#\w+);[^}]*--text: (#\w+); --muted: (#\w+);[^}]*--accent-text: (#\w+);/.exec(tokens);
-  const dark = /prefers-color-scheme: dark\) \{\s*:root \{\s*--bg: (#\w+); --surface: (#\w+);[^}]*--text: (#\w+); --muted: (#\w+);[^}]*--accent-text: (#\w+);/.exec(tokens);
+  const dark = /prefers-color-scheme: dark\) \{\s*:root \{[^}]*?--bg: (#\w+); --surface: (#\w+);[^}]*--text: (#\w+); --muted: (#\w+);[^}]*--accent-text: (#\w+);/.exec(tokens);
   const to = (m) => ({ bg: m[1], surface: m[2], text: m[3], muted: m[4], accent: m[5] });
   return { light: to(light), dark: to(dark) };
 })();
