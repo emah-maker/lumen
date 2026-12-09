@@ -1511,8 +1511,17 @@ const screenRecorder = () => (screenRec ||= require('./features/screen-recorder'
   t, toast,
   hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
 }));
-app.on('before-quit', () => { try { adblock.flushCname(); } catch { /* nothing pending */ } }); // [cname] the host -> CNAME answers not written yet
-app.on('before-quit', () => { try { screenRec?.shutdown(); } catch { /* nothing recording */ } }); // (what was recorded so far is kept)
+// One shared before-quit handler for the small "flush X on quit" steps (a listener each passed Node's limit of 10: MaxListenersExceededWarning).
+// Add new ones to this list, not a new before-quit listener. Each keeps its own try/catch so one that throws never skips the rest.
+const quitFlushes = [
+  () => adblock.flushCname(), // [cname] the host -> CNAME answers not written yet
+  () => screenRec?.shutdown(), // (what was recorded so far is kept)
+  () => readingListStore?.flushSync(),
+  () => wordCtl?.destroy(), // [word] the helper ends with Lumen (a Word it started is quit only when no document is open)
+  () => desktopWired?.controller.destroy(), // [desktop apps] the helper and the banner end with Lumen
+  () => filesRt?.store.flushSync(),
+];
+app.on('before-quit', () => { for (const flush of quitFlushes) { try { flush(); } catch { /* nothing pending or started */ } } });
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
   const r = await screenRecorder().start({ kind, wc, mic: recordOptions.mic, sound: recordOptions.sound, format: recordOptions.mp4 && recordMp4 === true ? 'mp4' : 'webm' });
@@ -6140,7 +6149,6 @@ function readingList() {
   }
   return readingListStore;
 }
-app.on('before-quit', () => { try { readingListStore?.flushSync(); } catch { /* nothing pending */ } });
 const readingIcon = (host) => (host ? faviconStore.get(host) || '' : ''); // a data: URL (the page's CSP allows only those), kept for hosts the new-tab page or the list shows
 function saveForLaterUrl(url, title, icons) {
   const r = isWebUrl(url) ? readingList().add({ url, title }) : { ok: false };
@@ -10291,8 +10299,6 @@ const wordLazy = () => (wordCtl ||= require('./word').createWord({
   ...(TEST && process.env.LUMEN_WORD_HIDDEN === '1' ? { hostTest: { hidden: true, fresh: true } } : {}),
 }));
 if (TEST) global.__word = { ctl: () => wordLazy() };
-app.on('before-quit', () => { try { wordCtl?.destroy(); } catch { /* nothing started */ } }); // [word] the helper ends with Lumen (a Word it started is quit only when no document is open)
-app.on('before-quit', () => { try { desktopWired?.controller.destroy(); } catch { /* nothing started */ } }); // [desktop apps] the helper and the banner end with Lumen
 if (TEST) global.__desktop = { wired: () => desktopLazy(), settings: desktopSettings };
 const signedInSites = require('./features/signed-in-sites').createSignedInSites({ readSettings, writeSettings });
 signedInSites.register(ipcMain);
@@ -12012,7 +12018,6 @@ function noteFileTab(tab, url) {
 }
 // Start-up: with a list on disk, the pinned folders are indexed a little after the window is up (never during start-up itself).
 setTimeout(() => { fs.promises.access(path.join(app.getPath('userData'), 'files.json')).then(() => filesApi().load()).catch(() => {}); }, 12000).unref?.();
-app.on('before-quit', () => { try { filesRt?.store.flushSync(); } catch { /* nothing pending */ } });
 {
   // (the same names as files.js OPS / channelFor, spelled here so this file need not load it at start-up)
   const OPS = ['list', 'pin', 'unpin', 'remove', 'clear', 'open', 'show', 'find', 'relocate', 'search', 'attach', 'thumb', 'scan', 'restore'];
