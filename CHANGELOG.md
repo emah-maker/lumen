@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Tests: the `feature-offers` and `first-run` release checks pass again.** The "New in Lumen" check did not count the new ad-blocker line (0.5.134), which pushed the switch it looks for off the card's first six lines, and the first-run check read Settings → AI before the page had revealed it. Both checks look for the same things as before.
 - **Tests: no warning at quit.** Lumen had 11 `before-quit` listeners, one past Node's limit of 10, so the `no-errors` check failed with a MaxListenersExceededWarning. The small "save this on quit" steps (ad blocker lookups, screen recording, reading list, Word, desktop apps, Files) now share one handler, each in its own try/catch so one that fails does not skip the rest. A new unit test counts the listeners in `src/` and says to add to that shared handler.
 
 - **No more 'No handler registered' error in the toolbar at start-up.** The extension buttons asked for their state before the extension library had finished loading, which logged an error in the window's console on a slow start. They now ask again until it is ready.
