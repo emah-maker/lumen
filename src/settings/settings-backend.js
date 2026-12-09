@@ -119,6 +119,7 @@ const DEFAULTS = {
   projectsDir: '', // [projects] the folder new projects' folders are made in; empty: <Documents>Lumen Projects (main.js projectsParent)
   askWhereToSave: false,
   pdfViewer: 'lumen', // lumen | chrome: which viewer a PDF opens in (features/pdf-viewer.js)
+  readerPrefs: { font: 'serif', size: 2, width: 'medium', theme: 'app', voice: '', rate: 1 }, // [reader] Reader mode's Aa popover and Listen (features/reader-prefs.js)
   spellcheck: true,
   spellcheckLanguages: [],
   languages: [], // Accept-Language, most preferred first; empty = Chromium's default
@@ -355,6 +356,7 @@ function validate(key, value) {
     case 'performanceMode': return pick(value, ['auto', 'on', 'off'], null);
     case 'graphicsMode': return pick(value, ['auto', 'full', 'light'], null);
     case 'pdfViewer': return pick(value, ['lumen', 'chrome'], null);
+    case 'readerPrefs': return value && typeof value === 'object' ? require('../features/reader-prefs').clean(value) : null;
     case 'startupPages':
       return Array.isArray(value) ? value.map((u) => String(u).trim()).filter(webUrl).slice(0, 20) : null;
     case 'aiSharedFiles': return require('../features/shared-files').clean(value);
