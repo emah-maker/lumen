@@ -29,6 +29,7 @@ color-scheme:light dark;
 @media (prefers-reduced-motion:reduce){
 *, *::before, *::after{animation-duration:0.01ms !important;animation-iteration-count:1 !important;transition-duration:0.01ms !important;scroll-behavior:auto !important;}
 }
+::placeholder{color:color-mix(in srgb, var(--muted) 80%, var(--text));opacity:1;}
 :root{--brand-tile:oklch(30% 0.115 12);--brand-door:oklch(96.8% 0.025 95);--brand-floor:oklch(79.5% 0.165 72);}
 .brand-mark{position:relative;display:block;flex:none;width:40px;height:40px;border-radius:var(--r-lg);overflow:hidden;background:var(--brand-tile);}
 .brand-mark::before, .brand-mark::after{content:"";position:absolute;inset:0;}
