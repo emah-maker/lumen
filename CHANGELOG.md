@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the warm-tabs check reads the address bar as it is shown.** Since the tab strip polish (#1235) a new tab's address bar lets go of the keyboard once the page loads, so it shows the trimmed address (`127.0.0.1:port/one`), not the full `http://` one. The check now expects the trimmed form, which is what users see.
 - **Tests: no warning at quit.** Lumen had 11 `before-quit` listeners, one past Node's limit of 10, so the `no-errors` check failed with a MaxListenersExceededWarning. The small "save this on quit" steps (ad blocker lookups, screen recording, reading list, Word, desktop apps, Files) now share one handler, each in its own try/catch so one that fails does not skip the rest. A new unit test counts the listeners in `src/` and says to add to that shared handler.
 
