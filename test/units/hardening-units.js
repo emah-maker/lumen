@@ -42,6 +42,9 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     check('.js and .py open in a tab but never in the system', js.canTab && py.canTab && !js.canSystem && !py.canSystem && FILES.TAB_EXTS.has('js') && FILES.TAB_EXTS.has('py'));
     const risky = fs.readFileSync(path.join(__dirname, '../../src/features/downloads.js'), 'utf8').match(/RISKY_EXTS = '([^']+)'/)[1].split('|');
     check('every RISKY_TYPES extension is in RUNS_CODE', risky.every((e) => DL.RUNS_CODE.has(e) && DL.RISKY_TYPES.test(`.${e}`)));
+    const launchers = ['appref-ms', 'library-ms', 'search-ms', 'searchconnector-ms', 'website', 'xbap', 'iqy', 'slk', 'xll', 'mmc', 'shb', 'shs', 'xnk', 'ws', 'mof', 'job', 'ps2', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml'];
+    check('Windows launchers and scripts are held for approval like .exe', launchers.every((e) => DL.RISKY_TYPES.test(DL.typeOf(`a.${e}`)) && DL.RUNS_CODE.has(e)));
+    check('Python, Perl, Ruby, Access, Mac and Linux types are block-on-Open only', ['py', 'pl', 'rb', 'mdb', 'accdb', 'pkg', 'desktop', 'run'].every((e) => DL.RUNS_CODE.has(e) && !DL.RISKY_TYPES.test(`.${e}`)));
     check('a document is not in the list', !['docx', 'xlsx', 'pptx', 'pdf', 'txt', 'png', 'zip'].some((e) => DL.RUNS_CODE.has(e)));
   }
 
