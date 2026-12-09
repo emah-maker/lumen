@@ -1,7 +1,8 @@
 // Redirects of the new-tab cards' API calls (run on its own with `node test/units/widget-redirect-units.js`, or by
 // scripts/test/test-units.js): widgets.js request() follows a redirect itself, one hop at a time, with a scripted fake network.
 // The sign-in token and a request's body must never reach another site; only https, at most five hops. No Electron, no network.
-const { createWidgets, nextHop } = require('../../src/features/widgets');
+const { EventEmitter } = require('events');
+const { createWidgets, nextHop, hopFetch } = require('../../src/features/widgets');
 
 const TOKEN = 'tok_aaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const API = 'https://api.a.test/api/v1';
@@ -46,6 +47,38 @@ module.exports = async function widgetRedirectUnits(check) {
   check('nextHop: a 307 of a POST on the same site keeps the method, body and headers', !(n instanceof Error) && n.method === 'POST' && n.body === 'x=1' && n.headers.Authorization, JSON.stringify(n));
   n = nextHop(post, 302, 'https://b.test/y');
   check('nextHop: a 302 of a POST becomes a GET with no body (and no token, no content type) even on another site', !(n instanceof Error) && n.method === 'GET' && n.body === undefined && !n.headers.Authorization && !n.headers['Content-Type'], JSON.stringify(n));
+
+  // ---- hopFetch on a fake net.request: a body that stalls, the cache option, a bad status line ----
+  const fakeNet = (onResponse) => {
+    const made = [];
+    return { made, request(opts) {
+      const req = Object.assign(new EventEmitter(), { opts, aborted: 0, setHeader() {}, write() {}, end() { setImmediate(() => onResponse(req)); }, abort() { req.aborted++; } });
+      made.push(req);
+      return req;
+    } };
+  };
+  {
+    const net = fakeNet((req) => { const res = new EventEmitter(); res.statusCode = 200; res.statusMessage = 'OK'; res.headers = {}; req.emit('response', res); res.emit('data', Buffer.from('partial')); }); // (then silence, as electron does after req.abort())
+    const ctl = new AbortController();
+    const res = await hopFetch(net, {})('https://a.test/x', { signal: ctl.signal });
+    const reader = res.body.getReader();
+    const first = await reader.read();
+    setTimeout(() => ctl.abort(), 20);
+    const second = await Promise.race([reader.read().then(() => 'settled', (e) => `rejected ${e.name}`), new Promise((r) => setTimeout(() => r('hung'), 1000))]);
+    check('hopFetch: headers sent, body stalls, the timeout fires: the read rejects (it does not hang)', Buffer.from(first.value).toString() === 'partial' && /^rejected/.test(second), second);
+    check('hopFetch: net.request is asked for cache no-store by default', net.made[0].opts.cache === 'no-store', JSON.stringify(net.made[0].opts));
+  }
+  {
+    const net = fakeNet((req) => { const res = new EventEmitter(); res.statusCode = 200; res.headers = { ok: 'x' }; req.emit('response', res); res.emit('data', Buffer.from('half')); res.emit('close'); });
+    const res = await hopFetch(net, {})('https://a.test/x', {});
+    const out = await res.text().then(() => 'ok', (e) => `rejected ${e.message}`);
+    check('hopFetch: a connection that closes before the body ended fails the read', /^rejected/.test(out), out);
+  }
+  {
+    const net = fakeNet((req) => { const res = new EventEmitter(); res.statusCode = 99; res.headers = {}; req.emit('response', res); }); // (a status Response refuses)
+    const out = await hopFetch(net, {})('https://a.test/x', {}).then(() => 'resolved', () => 'rejected');
+    check('hopFetch: a status line that Response refuses rejects the call instead of throwing out of the event', out === 'rejected', out);
+  }
 
   // ---- through request() ----
   {

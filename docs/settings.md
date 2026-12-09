@@ -228,6 +228,7 @@ Settings → Macros (`lumen://settings/macros`): saved step lists you run from t
 |---|---|---|---|
 | Theme | `theme` | `system` | `system`, `light` or `dark`. Websites see it as `prefers-color-scheme`. |
 | Dark mode for all websites (experimental) | `forceDarkWebsites` | off | Chromium darkens sites that have no dark theme. Takes effect after a relaunch. |
+| Reader mode text | `readerPrefs` | `{font: serif, size: 2, width: medium, theme: app, voice: "", rate: 1}` | Set from the Aa button in Reader mode, not on this page. `font`: `serif`, `sans` or `mono`. `size`: 0 to 4 (2 is normal). `width`: `narrow`, `medium` or `wide`. `theme`: `app`, `light`, `sepia` or `dark`. `voice` and `rate` (0.75 to 2) are for Listen, which uses voices already on this computer. |
 | Page zoom | `defaultZoom` | `1` | 50% to 200%. Sites you zoom by hand keep their own level. |
 | Pinch to zoom | `pinchZoom` | on | A trackpad or touch pinch magnifies the page in place, as in Chrome. `Ctrl`/`Cmd` plus + or - still change page zoom. |
 | Zoom per site | `siteZoom` | none | `{ host: level }` for the sites you zoomed by hand (Chromium zoom levels, each a factor of 1.2), kept across restarts, at most 500. Actual Size (`Ctrl+0`) or the site's page info removes one; Reset settings clears them. |

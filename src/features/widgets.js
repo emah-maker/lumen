@@ -250,13 +250,16 @@ function hopFetch(netMod, ses) {
     const signal = init.signal;
     if (signal?.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
     let done = false;
-    const req = netMod.request({ url, method: init.method || 'GET', session: typeof ses === 'function' ? ses() : ses, redirect: 'manual', useSessionCookies: false, credentials: 'omit' });
+    const req = netMod.request({ url, method: init.method || 'GET', session: typeof ses === 'function' ? ses() : ses, redirect: 'manual', useSessionCookies: false, credentials: 'omit', cache: init.cache || 'no-store' }); // (no-store: an answer for a token is not kept in the session's cache)
     const finish = (err, value) => {
       if (done) return;
       done = true;
       if (err) { try { req.abort(); } catch { /* already over */ } reject(err); } else resolve(value);
     };
-    const onAbort = () => { if (done) { try { req.abort(); } catch { /* already over */ } } else finish(Object.assign(new Error('Aborted'), { name: 'AbortError' })); }; // (after the answer began: cuts the body short)
+    let bodyCtl = null; // the answer's stream, once it began
+    const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    // After the answer began, a timeout cuts the body short: electron then reports nothing more on the response, so the stream is failed here.
+    const onAbort = () => { if (done) { try { req.abort(); } catch { /* already over */ } try { bodyCtl?.error(abortError()); } catch { /* already over */ } } else finish(abortError()); };
     signal?.addEventListener('abort', onAbort, { once: true });
     for (const [k, v] of Object.entries(init.headers || {})) { try { req.setHeader(k, String(v)); } catch { /* a header electron refuses */ } }
     const toHeaders = (raw) => { const h = new Headers(); for (const [k, v] of Object.entries(raw || {})) { for (const one of Array.isArray(v) ? v : [v]) { try { h.append(k, String(one)); } catch { /* not a valid header */ } } } return h; };
@@ -269,17 +272,22 @@ function hopFetch(netMod, ses) {
     req.on('error', (err) => finish(err));
     req.on('abort', () => finish(Object.assign(new Error('Aborted'), { name: 'AbortError' })));
     req.on('response', (res) => {
+      try {
       const bodyless = [101, 204, 205, 304].includes(res.statusCode);
       const stream = bodyless ? null : new ReadableStream({
         start(ctl) {
           res.on('data', (c) => { try { ctl.enqueue(new Uint8Array(c)); } catch { /* cancelled */ } });
-          res.on('end', () => { try { ctl.close(); } catch { /* cancelled */ } });
+          bodyCtl = ctl;
+          let ended = false;
+          res.on('end', () => { ended = true; try { ctl.close(); } catch { /* cancelled */ } });
+          res.on('close', () => { if (!ended) { try { ctl.error(new Error('net::ERR_CONNECTION_RESET')); } catch { /* cancelled */ } } }); // (closed before the body ended)
           res.on('error', (e) => { try { ctl.error(e); } catch { /* cancelled */ } });
           res.on('aborted', () => { try { ctl.error(new Error('net::ERR_CONNECTION_RESET')); } catch { /* cancelled */ } });
         },
         cancel() { try { req.abort(); } catch { /* already over */ } },
       });
       finish(null, new Response(stream, { status: res.statusCode, statusText: res.statusMessage || '', headers: toHeaders(res.headers) }));
+      } catch (err) { finish(err); } // (a status line or header the Response refuses must not throw out of the event)
     });
     if (init.body !== undefined && init.body !== null) req.write(typeof init.body === 'string' || Buffer.isBuffer(init.body) ? init.body : Buffer.from(init.body));
     req.end();

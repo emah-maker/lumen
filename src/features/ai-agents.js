@@ -634,6 +634,7 @@ function setupAiAgents(deps) {
       parks.delete(parkKey);
       clearTimeout(parked.timer);
       finished = true;
+      aw.rejoin(parked);
       const out = await settle(parked, Date.now());
       toUi({ type: 'tool_done', id: stepId, ok: !out.isError, ...(out.isError ? { error: String(out.content?.[0]?.text || '').split('\n')[0] } : {}) });
       return out;

@@ -105,6 +105,42 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
   check('a bad input is an error for the model, and no card is shown', /at least 2/.test(bad.error?.message || '') && !bad.card);
   check('outside a run with a chat (no gate) it says so', await agent.askUserTool({ questions: [WHICH] }).then(() => false, (e) => /Nobody can answer/.test(e.message)));
 
+  // ---- a CLI engine's MCP call (features/ai-agents.js races it against its open cards, ai/approval-wait.js)
+  {
+    const aw = require('../../src/ai/approval-wait');
+    const viaMcp = (input, limit) => {
+      const ctrl = new AbortController();
+      const events = [];
+      const watch = aw.watch();
+      return agent.inTask(1, ctrl.signal, async () => {
+        const running = aw.within(watch, () => agent.askUserTool(input));
+        running.catch(() => {});
+        await sleep(10);
+        const card = events.find((e) => e.type === 'ask');
+        const got = limit ? await aw.race(running, [{ w: watch, from: 0 }], limit) : null; // (no limit: the engine is still waiting)
+        return { got, card, events, running, watch };
+      }, [], null, { hosts: new Set(), gate: { emit: (e) => events.push(e), signal: ctrl.signal } });
+    };
+    // The call is still waiting when the engine's time limit is reached: the engine is told "waiting", and a pick then has no call to go to.
+    const m1 = await viaMcp({ questions: [WHICH] }, 40);
+    const askId = m1.events.find((e) => e.type === 'ask')?.askId;
+    await sleep(60);
+    check('an engine call waiting past its client limit returns "waiting" (the card counts as an open card)', Boolean(m1.got.waiting) && /^The AI asks:/.test(m1.got.waiting.text), J(m1.got));
+    check('then a pick is answered "later" (the card sends it as the next message, never lost in a call nobody reads)', agent.answerAsk(askId, [['Waltham']]) === 'later');
+    const parkedText = await m1.running;
+    check('the parked call ends with no answer: the AI gets the pick one way only (the card sends it as a message)', /has not answered yet/.test(parkedText) && !/Waltham/.test(parkedText), parkedText);
+    // The engine calls again before the pick: the same call is joined and takes it.
+    const m2 = await viaMcp({ questions: [WHICH] }, 40);
+    const id2 = m2.events.find((e) => e.type === 'ask')?.askId;
+    await sleep(60);
+    aw.rejoin({ watch: m2.watch });
+    check('a call that comes again (rejoined) takes the pick', agent.answerAsk(id2, [['Waltham']]) === true && /→ Waltham/.test(await m2.running));
+    // A pick before the limit goes to the call at once.
+    const m3 = await viaMcp({ questions: [WHICH] }, 0);
+    const id3 = m3.events.find((e) => e.type === 'ask')?.askId;
+    check('a pick before the limit is taken as before', id3 && agent.answerAsk(id3, [['Northport']]) === true && /→ Northport/.test(await m3.running));
+  }
+
   // ---- main and the renderer
   const main = src('src/main.js');
   check('main: agent:ask-answer hands the picks to the agent and is a UI channel', /ipcMain\.handle\('agent:ask-answer'.*agent\.answerAsk\(/.test(main) && /'agent:approve', 'agent:ask-answer'/.test(main) && /'agent:approve', 'agent:ask-answer'/.test(src('src/features/chat-page.js')));
@@ -154,6 +190,24 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
   send.click();
   await sleep(0);
   check('Send: the run is no longer waiting, so the picks go as the next message', sent.length === 1 && sent[0] === '1. What month in 2029 do you expect to graduate? → December 2029\n2. Which application did you mean? → Northport, Waltham', J(sent));
+
+  // A pick main did not take goes to askFromCard with what it needs to decide (chat-core.js): "later" (the AI's call was given up on) or the card's reply.
+  const fromCard = [];
+  win.askFromCard = (text, opts) => fromCard.push({ text, opts });
+  const mine = {};
+  const later = C.card({ askId: 'ask-12', questions: [WHICH] });
+  later.askTurn = mine;
+  taken = 'later';
+  later.querySelectorAll('.ask-opt[data-label]')[0].click();
+  await sleep(0);
+  check('card: a pick main answers "later" goes to askFromCard with its own reply', fromCard.length === 1 && fromCard[0].opts.turn === mine, J(fromCard));
+  const stale = C.card({ askId: '', questions: [WHICH] });
+  taken = false;
+  stale.querySelectorAll('.ask-opt[data-label]')[1].click();
+  await sleep(0);
+  check('card: an old card (no waiting call) says so: not later, no reply of its own', fromCard.length === 2 && fromCard[1].opts.turn === undefined, J(fromCard));
+  check('chat-core: askFromCard stops a reply only for the reply of its own card (never for "later" alone); any other card is an ordinary message', /!\(opts\.turn && opts\.turn === turn\)/.test(core) && !/opts\.later/.test(core) && /box\.askTurn = askTurn/.test(core));
+  delete win.askFromCard;
 
   const other = C.card({ askId: 'ask-11', questions: [GRAD] });
   taken = true;

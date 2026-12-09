@@ -105,6 +105,7 @@ const QUIET = {
   connectorAlways: 'added from an approval card only',
   aiWordAlways: 'added from the Word edit card only',
   telegramFiles: 'only matters with Telegram, whose setup shows it',
+  readerPrefs: 'changed from the Aa button in Reader mode itself, which is where it is found',
   featureOffersSeen: 'this card\'s own record',
   featureCardNever: 'this card\'s own record',
 };
