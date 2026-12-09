@@ -49,7 +49,7 @@ for (const typed of ['alp', 'github', 'weather today', 'what is 3.5', 'c++', 'no
 }
 
 // ---- menu labels are sentence case (one convention: first word capitalized, proper nouns as they are)
-const PROPER = new Set(['AI', 'Lumen', 'GitHub', 'QR', 'Google', 'Settings', 'Files', 'Translate', 'OpenRouter', 'PNG']);
+const PROPER = new Set(['AI', 'Lumen', 'GitHub', 'QR', 'Google', 'Settings', 'Files', 'Translate', 'OpenRouter', 'PNG', 'Markdown']);
 const menuKeys = Object.keys(EN).filter((k) => /^(menu\.|private\.menu\.|private\.download\.(show|cancel|clear|folder|open|none)$|macros\.menu\.|spelling\.)/.test(k));
 const titleCased = menuKeys.filter((k) => EN[k].split(/\s+/).slice(1).some((w, i, all) => /^[A-Z][a-z’']+$/.test(w) && !PROPER.has(w) && !(all[i - 1] === 'Google' && w === 'Translate') && !/^[“{(]/.test(w)));
 check('menus: no Title Case labels left (' + menuKeys.length + ' checked)', titleCased.length === 0, titleCased.map((k) => k + ': ' + EN[k]).join(' | '));
@@ -77,7 +77,7 @@ check('private window: a loopback http page is "local", not "Not secure"', /isLo
 // ---- polish pass: the suggestion list's selected row keeps its icon, History's time doesn't wrap, History reuses its tab, the Chrome DevTools key
 const suggestSrc = read('renderer/suggest.html');
 check("suggestions: --accent is defined in the list's own page (the selected row's icon uses it)", (suggestSrc.match(/--accent: #/g) || []).length === 2 && /li\.selected svg \{ stroke: var\(--accent\)/.test(suggestSrc), '');
-check('History: the time column fits "12:49 AM" on one line', /\.time \{[^}]*width: 68px;[^}]*white-space: nowrap/.test(read('renderer/history.html')), '');
+check('History: the time column fits "12:49 AM" on one line', Number(/\.time \{[^}]*width: (\d+)px;[^}]*white-space: nowrap/.exec(read('renderer/managers.css'))?.[1]) >= 68, ''); // (the time column moved from history.html's inline CSS to managers.css)
 check('History: Ctrl+H goes back to the open History tab instead of opening another', /function openHistoryPage\(\) \{[\s\S]*?existing[\s\S]*?switchTab\(existing\.id\)/.test(mainSrc), '');
 check('DevTools: Ctrl+Shift+I opens them on Windows / Linux, and the shortcuts sheet lists it', /key === 'i'\) wc\?\.toggleDevTools\(\)/.test(mainSrc) && /\{ other: 'mod\+shift\+i' \}/.test(read('features/shortcuts-help.js')), '');
 check('tab strip: an address of numbers keeps the globe (no "1" tile)', /!\/\^\[\\d\.\]\+\$\/\.test\(host\)/.test(appSrc) && /!host\.startsWith\('\['\)/.test(appSrc), '');
@@ -123,6 +123,24 @@ check('warning pages: certificate, HTTPS-only and Safe Browsing wording is in en
   const tpl = mainSrc.slice(mainSrc.indexOf('function tabMenuTemplate(id)'), mainSrc.indexOf('function cascadedWindowPoint'));
   check('tab menu: Add to group, Move tab, AI and More are submenus (the long tail), Reload and Close stay on top', ['menu.addToGroup', 'menu.moveTab', 'menu.tabAi', 'menu.tabMore'].every((k) => new RegExp(String.raw`label: t\('${k}'\),\s*submenu`).test(tpl)) && /\{ label: t\('menu\.reload'\)/.test(tpl) && /\{ label: t\('menu\.closeTab'\)/.test(tpl), '');
   check('tab menu: the new submenu names are strings', ['menu.moveTab', 'menu.tabAi', 'menu.tabMore'].every((k) => typeof EN[k] === 'string' && EN[k]), '');
+}
+
+// ---- tab strip and focus polish (renderer/styles.css, app.js)
+{
+  const R = path.join(__dirname, '..', '..', 'src', 'renderer');
+  const css = fs.readFileSync(path.join(R, 'styles.css'), 'utf8');
+  const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
+  check('focus: the address bar and the composer draw one thin accent ring, not on autofocus, with no soft halo', /\.omnibox:not\(\[data-focus="auto"\]\):has\(input:focus-visible\) \{ box-shadow: 0 0 0 1\.5px var\(--accent\)/.test(css) && /\.composer:has\(textarea:not\(\[data-how="auto"\]\):focus-visible\) \{ box-shadow: 0 0 0 1\.5px/.test(css) && !/\.composer:has\([^)]*\) \{[^}]*accent-soft/.test(css), '');
+  check('focus: a fresh tab or page focuses the address without selecting it, and hands the keyboard to the page it opens', /setHow\(auto \? 'auto' : 'key'\)/.test(app) && /if \(!auto\) address\.select\(\)/.test(app) && /if \(!autoFocused\(\)\) address\.select\(\)/.test(app) && /window\.browser\.takeKeyboard\?\.\(\)/.test(app), '');
+  const tokens = fs.readFileSync(path.join(R, 'tokens.css'), 'utf8');
+  check('placeholders: one rule in tokens.css (every page loads it), at full opacity', /^::placeholder \{ color: color-mix\([^}]*opacity: 1; \}/m.test(tokens), '');
+  check('focus-how.js is on every page that autofocuses a field', ['index.src.html', 'chat-page.html', 'history.html', 'downloads.html', 'bookmarks.html'].every((f) => fs.readFileSync(path.join(R, f), 'utf8').includes('src="focus-how.js"')), '');
+  const mainSrc = fs.readFileSync(path.join(R, '..', 'main.js'), 'utf8');
+  check('main says why it focuses the address: a new tab sends { auto: true }, a shortcut sends nothing', /focusAddress\(\{ auto: true \}\);\s*return;/.test(mainSrc) && /send\('focus-address', auto \? \{ auto: true \} : undefined\)/.test(mainSrc) && /onFocusAddress\(\(how\) =>/.test(app) && !/lastNavAt/.test(app), '');
+  check('the field-specific placeholder colours are gone (they overrode tokens.css)', !/\.omnibox input::placeholder|\.composer textarea::placeholder \{ color/.test(css), '');
+  check('compact tabs: the group chip has no margin, so its rail meets the tabs line', /\.pref-compact-tabs \.group-label \{ margin-block: 0; \}/.test(css), '');
+  check('tab titles fade out before the close button (22px cut on hover and the active tab)', /\.tab:hover \.tab-title, \.tab\.active \.tab-title \{ --title-cut: 22px/.test(css), '');
+  check('a group chip and its label width agree on the margins (groupLabelWidth adds 10)', /margin: var\(--sp-1\) var\(--sp-3\) var\(--sp-1\) var\(--sp-2\)/.test(css) && /getBoundingClientRect\(\)\.width\) \+ 10;/.test(app), '');
 }
 
 process.exit(failures ? 1 : 0);

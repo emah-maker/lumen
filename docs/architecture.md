@@ -62,7 +62,7 @@ Lumen.exe (main process: main.js)
 
 ## Updates
 
-`src/features/updates.js` looks for a new version on GitHub Releases (`electron-updater` only reads `latest.yml` / `latest-mac.yml`; it downloads and installs nothing). It checks the download's SHA-512 against the release's entry for the zip.
+`src/features/updates.js` looks for a new version on GitHub Releases (`release-feed.js` only reads `latest.yml` / `latest-mac.yml`; it downloads and installs nothing). It checks the download's SHA-512 against the release's entry for the zip.
 
 - Every copy that can write to its install location (Windows setup per-user install, zip or hand-copied folder; the Mac app in a writable Applications folder) downloads the release zip for its platform in the app, unpacks it next to the install, and swaps it in on restart (`src/features/zip-update.js`). Windows runs the swap with a byte-identical copy of the signed `Lumen.exe` in Node mode running `src/features/swap-helper.js`, so Smart App Control has no script or unsigned binary to block; macOS uses a shell script that also clears quarantine flags. The profile is never touched, the NSIS uninstaller is carried over, and a failed swap keeps the old version and shows why in Settings.
 - Per-machine installs, unwritable Mac apps, the portable exe and Linux show a Download button (zip, dmg or the releases page) instead. Lumen never runs an installer.

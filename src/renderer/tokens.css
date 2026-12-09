@@ -44,6 +44,8 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+/* A placeholder is --muted at full strength, a touch toward the text colour (the dark fields #2c2c2e and #3a3a3c leave plain --muted at 4.2 and 4.4:1): 4.5:1 or better on every field fill in both themes. */
+::placeholder { color: color-mix(in srgb, var(--muted) 80%, var(--text)); opacity: 1; }
 /* Lumen's own mark, the Threshold icon (an oxblood tile, a cream doorway, an amber floor), drawn from three brand tokens. Only brand surfaces
    carry it (the welcome card, the sign-in result page); light and dark keep neutral surfaces and the accent stays --accent. */
 :root { --brand-tile: oklch(30% 0.115 12); --brand-door: oklch(96.8% 0.025 95); --brand-floor: oklch(79.5% 0.165 72); }

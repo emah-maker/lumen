@@ -13,6 +13,30 @@ return e.key === 'Enter' && (e.timeStamp || 0) - imeCompositionEnd >= 0 && (e.ti
 if (typeof window !== 'undefined') window.addEventListener('compositionend', (e) => { imeCompositionEnd = e.timeStamp || 0; }, true);
 if (typeof module !== 'undefined' && module.exports) module.exports = { isImeEnter, markCompositionEnd: (t) => { imeCompositionEnd = t; } };
 ;
+// ---- focus-how.js
+
+
+
+
+(() => {
+const FIELD = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), textarea';
+const MODS = ['Shift', 'Control', 'Alt', 'Meta'];
+let last = -1e9;
+const mark = () => { last = performance.now(); };
+document.addEventListener('pointerdown', mark, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') mark(); }, true);
+const tag = (el) => {
+if (!el || !el.matches || !el.matches(FIELD)) return;
+if (performance.now() - last < 600) delete el.dataset.how; else el.dataset.how = 'auto';
+};
+document.addEventListener('focusin', (e) => tag(e.target), true);
+document.addEventListener('keydown', (e) => {
+const el = e.target;
+if (el && el.dataset && el.dataset.how === 'auto' && !MODS.includes(e.key)) delete el.dataset.how;
+}, true);
+if (document.activeElement && document.activeElement !== document.body) tag(document.activeElement);
+})();
+;
 // ---- i18n.js
 
 
@@ -3937,7 +3961,7 @@ note.textContent = r.ok ? t('welcome.import.done', {
 browser: r.label,
 bookmarks: t(r.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: r.bookmarks.toLocaleString() }),
 history: t(r.history === 1 ? 'import.history.one' : 'import.history.other', { count: r.history.toLocaleString() }),
-}) : t('welcome.import.failed', { error: r.error });
+}) + (r.warning ? ` ${t(r.warning.endsWith('access') ? 'import.warning.access' : r.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(r.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : '') : t('welcome.import.failed', { error: r.error });
 note.classList.toggle('err', !r.ok);
 if (r.ok) $('welcome-step-import').classList.add('done');
 };
@@ -9090,12 +9114,15 @@ mute.connect(s.ctx.destination);
 s.proc = proc;
 }
 
+let startSeq = 0;
 async function start() {
 if (state !== 'idle') return;
 state = 'starting';
+const mine = ++startSeq;
+const current = () => mine === startSeq && state === 'starting';
 render();
 const status = await api.status().catch(() => null);
-if (state !== 'starting') return;
+if (!current()) return;
 if (!status?.provider) {
 state = 'idle';
 render();
@@ -9108,12 +9135,13 @@ let stream;
 try {
 stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
 } catch (err) {
+if (!current()) return;
 state = 'idle';
 render();
 note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocked'));
 return;
 }
-if (state !== 'starting') { stream.getTracks().forEach((track) => track.stop()); return; }
+if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; }
 const s = { live, stream, recorder: null, chunks: [], ctx: null, proc: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false, readOnly: box.readOnly };
 session = s;
 place = null;
@@ -10102,7 +10130,7 @@ const probe = Object.assign(document.createElement('div'), { className: 'group-l
 probe.append(Object.assign(document.createElement('span'), { className: 'group-name', textContent: name }), Object.assign(document.createElement('span'), { className: 'group-count', textContent: '9' }));
 Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', left: '-9999px' });
 $('tabs').append(probe);
-const w = Math.ceil(probe.getBoundingClientRect().width) + 4;
+const w = Math.ceil(probe.getBoundingClientRect().width) + 10;
 probe.remove();
 labelWidths.set(name, w);
 return w;
@@ -11655,12 +11683,15 @@ addressDirty = false;
 
 if (document.activeElement === address) {
 if (address.value !== currentUrl) {
-const all = address.selectionStart === 0 && address.selectionEnd === address.value.length;
+const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !autoFocused();
 address.value = currentUrl;
 if (all) address.select();
 }
 } else showAddress();
 }
+
+activeHasPage = Boolean(active && (active.url || active.page));
+handKeyboardToPage();
 $('loadbar').hidden = !active?.loading;
 document.body.classList.toggle('tab-loading', Boolean(active?.loading));
 $('back').disabled = !state.canGoBack;
@@ -11673,7 +11704,32 @@ $('reload').setAttribute('aria-label', active?.loading ? t('toolbar.stop') : t('
 }
 
 window.browser.onTabs(renderTabs);
-window.browser.onFocusAddress(() => { window.browser.addressTouched?.(); address.focus(); address.select(); });
+
+
+
+
+let activeHasPage = false;
+const omniEl = $('omnibox');
+const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
+const autoFocused = () => omniEl.dataset.focus === 'auto';
+document.addEventListener('pointerdown', () => setHow(null), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
+address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
+address.addEventListener('blur', () => setHow(null));
+function handKeyboardToPage() {
+if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
+setHow(null);
+address.blur();
+window.browser.takeKeyboard?.();
+}
+
+window.browser.onFocusAddress((how) => {
+window.browser.addressTouched?.();
+const auto = how?.auto === true;
+setHow(auto ? 'auto' : 'key');
+address.focus();
+if (!auto) address.select();
+});
 
 
 
@@ -11870,7 +11926,7 @@ address.addEventListener('focus', () => {
 draftShowing = false;
 if (addressDirty) return;
 address.value = currentUrl;
-address.select();
+if (!autoFocused()) address.select();
 });
 
 

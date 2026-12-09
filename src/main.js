@@ -348,7 +348,7 @@ const UI_ONLY_IPC = new Set([
   'bookmarks-bar:get', 'bookmarks-bar:folder-menu', 'bookmarks-bar:overflow-menu', 'bookmarks-bar:context-menu', 'bookmarks-bar:save', 'bookmarks-bar:move', 'bookmarks-bar:drop', 'bookmarks-bar:open', 'bookmarks-bar:toggle', 'bookmarks-bar:rect', // [bookmarks bar] features/bookmark-bar-main.js
   'bookmark:toggle', 'zoom:reset', 'downloads:menu', 'downloads:warm', 'page:reader', 'files:open',
   'nav:go', 'nav:go-com', 'nav:back', 'nav:forward', 'nav:history-menu', 'nav:reload', 'find:start', 'find:stop', 'address:menu',
-  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched',
+  'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched', 'page:take-keyboard',
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
@@ -437,7 +437,7 @@ ipcMain.on('ui-preload:loaded', (event) => { uiContents.add(event.sender); event
 let accentCss = null;
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.on('dom-ready', () => accentCss?.apply(contents)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
+  contents.on('dom-ready', () => accentCss?.apply(contents, true)); // [look] Lumen's own pages take the accent colour (features/accent-css.js)
   // The UI window is registered when it's made, and preload.js registers any other view it runs in
   // (ui-preload:loaded). Failing both, a view showing the UI's own page is treated the same.
   const usesUiPreload = () => uiContents.has(contents) || isUiUrl(contents.getURL());
@@ -482,6 +482,7 @@ let nextTabId = 1;
 let contentBounds = { x: 0, y: 0, width: 800, height: 600 };
 const closedChipTabs = new Map(); // [tab chips] id -> { t, u }: the last title and address of a tab that closed (a chip for it still reads)
 const closedTabs = []; // URLs, most recent last
+let closedSeq = 0; // counts every closed tab (the lists are capped, so their length cannot tell what was closed after what)
 const closedInfo = []; // what each closedTabs entry was besides its address: pinned, group, place, back/forward (features/closed-tabs.js)
 const closedTabsKept = require('./features/closed-tabs');
 const tabTools = require('./features/tab-tools').create({ onChange: () => { sendTabs(); if (mediaHub[LOADED] || allTabsEverywhere().some((t) => alive(t) && tabTools.state(t, true).audible)) mediaHub.refresh(); }, isWebUrl }); // tab search, tab audio
@@ -1584,6 +1585,17 @@ async function pickScreenToShare(request, callback, owner = null) {
 // ---------- Chrome extensions (installed from the Chrome Web Store) ----------
 
 let extensions = null;
+let extensionCommands = null; // browser/extension-commands.js, once an extension with commands is loaded
+// A key Lumen did not use itself (handleShortcut left the event alone), for an extension's chrome.commands shortcut: true when one took it.
+// Only the extensions of the tab's own session hear it (an account tab's are its own copy), and none for a research tab or a page that is not a tab.
+const extensionCommandKey = (event, wc, input) => {
+  if (!extensionCommands || event.defaultPrevented || input.type !== 'keyDown') return false;
+  const tab = tabByContents(wc);
+  if (!tab || tab.isolated) return false;
+  if (!extensionCommands.handleKey(extOf(wc), wc, input)) return false;
+  event.preventDefault();
+  return true;
+};
 // A tab whose page was destroyed (e.g. it called window.close()) has no webContents any more.
 const mediaPages = new WeakSet(); // pages given the camera, microphone or screen since their last navigation
 const alive = (tab) => Boolean(tab?.view?.webContents) && !tab.view.webContents.isDestroyed();
@@ -1934,7 +1946,6 @@ async function setupExtensions() {
   // requests' tab ids (uBlock Origin; see the file).
   process.nextTick(() => ses.registerPreloadScript({ id: 'lumen-mv2', type: 'frame', filePath: path.join(__dirname, 'preload', 'extensions-mv2-preload.js') }));
   extensions = new ElectronChromeExtensions({
-    license: 'GPL-3.0',
     session: ses,
     createTab: async (details) => {
       const tab = openTab(details.url || undefined, { background: details.active === false });
@@ -1954,6 +1965,20 @@ async function setupExtensions() {
     const call = (op) => (...args) => (css ||= require('./browser/extension-css').handlers((id) => extensions.ctx.store.getTabById(id)))[op](...args);
     extensions.ctx.router.handle('tabs.insertCSS', call('insertCSS'));
     extensions.ctx.router.handle('tabs.removeCSS', call('removeCSS'));
+  }
+  // chrome.commands keys (browser/extension-commands.js): the module loads with the first extension that has commands, and
+  // extensionCommandKey() below hears keys only after that. (The check is inline: the module itself is not loaded for an extension without commands.)
+  {
+    const wanted = (ext) => !extensionCommands && ext?.manifest?.commands && typeof ext.manifest.commands === 'object' && Object.keys(ext.manifest.commands).length > 0;
+    // _execute_action's popup opens under the extension's toolbar button, or the puzzle button when it is not pinned (renderer/extensions-bar.js).
+    const anchor = (wc, id) => {
+      const host = tabByContents(wc)?.rec?.win?.webContents || ui();
+      if (!host || host.isDestroyed()) return null;
+      return host.executeJavaScript(`((id) => { const n = [...(document.getElementById('extension-actions')?.shadowRoot?.querySelectorAll('.action') || [])].find((x) => x.id === id); const p = document.getElementById('actions-overflow'); const el = n && !n.hidden && n.getBoundingClientRect().width > 0 ? n : p && !p.hidden ? p : null; if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height, alignment: document.getElementById('extension-actions')?.alignment }; })(${JSON.stringify(id)})`).catch(() => null);
+    };
+    const start = () => { extensionCommands = require('./browser/extension-commands').create({ extensions: () => extensions, anchor }); };
+    ses.extensions.on('extension-loaded', (_e, ext) => { if (wanted(ext)) start(); });
+    if (ses.extensions.getAllExtensions().some(wanted)) start();
   }
   extensions.on('browser-action-popup-created', (popup) => {
     const place = popup.updatePosition.bind(popup);
@@ -3578,6 +3603,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     // the page claims the key only while the dashboard shows (features/chat-page.js claimsPaletteKey). Elsewhere, and from the address bar, it stays the command bar.
     if (input.type === 'keyDown' && !input.shift && !input.alt && shortcutMod(input) && shortcutKey(input) === 'k' && chatPageRt?.claimsPaletteKey?.(wc)) { wc.executeJavaScript("document.dispatchEvent(new CustomEvent('cp:shortcut', { detail: 'palette' }))").catch(() => {}); event.preventDefault(); return; }
     handleShortcut(event, input);
+    extensionCommandKey(event, wc, input);
   });
   wc.on('focus', () => { if (tab.showGuardUntil > Date.now() && handsOff.mayFocus(tab.rec)) ui()?.focus(); }); // see layout()
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
@@ -3602,6 +3628,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     if (allowNextUnload || !tab.closing) { allowNextUnload = false; event.preventDefault(); return; }
     if (tab.aiClosing) { // [ai manners] closing a tab the AI opened never asks "Leave site?" (that would pull the tab to the front): the page keeps it, the tab stays open
       tab.aiCloseKept = true;
+      tab.pendingCloseUrl = tab.pendingCloseTitle = tab.pendingCloseHistory = undefined; // (the close did not happen: a later close reads the page as it is then)
       tab.closing = false; // (no preventDefault: that would let the page unload anyway; left alone, the handler keeps the tab open)
       sendTabs();
       return;
@@ -3619,7 +3646,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
       bringToFront: true, // the user asked to close this tab, so show it with its question
     }).then(({ response }) => {
       tab.unloadAsked = false;
-      if (response !== 1) { tab.closing = false; sendTabs(); return; }
+      if (response !== 1) { tab.closing = false; tab.pendingCloseUrl = tab.pendingCloseTitle = tab.pendingCloseHistory = undefined; sendTabs(); return; }
       allowNextUnload = true;
       if (tabs.some((t) => t.id === id)) requestCloseTab(id); // the main case: retry the close, this time it goes through
     });
@@ -3754,7 +3781,7 @@ async function freezeTab(tab) {
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     wc.setBackgroundThrottling(true);
     await wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'frozen' });
-    if (!alive(tab) || tab.id === activeId) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile
+    if (!alive(tab) || withWindow(tab.rec, () => tab.id === activeId)) { await thawTab(tab, { quiet: true }); return false; } // the user came to it meanwhile (read in the tab's own window: another may be in front by now)
     tab.frozen = true;
     return true;
   } catch {
@@ -3768,7 +3795,7 @@ function thawTab(tab, { quiet = false } = {}) {
   tab.lastActiveAt = Date.now(); // its idle clock starts again
   if (!alive(tab)) return Promise.resolve();
   const wc = tab.view.webContents;
-  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) sendTabs(); }) : Promise.resolve();
+  return wc.debugger.isAttached() ? wc.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {}).then(() => { if (wasFrozen && !quiet) withWindow(tab.rec, () => sendTabs()); }) : Promise.resolve();
 }
 
 // `placeholder`: wake into the Reload page instead of the page itself (Settings → Tabs and browsing > Page unloading); the page loads when its button is pressed (leavePlaceholder).
@@ -3945,29 +3972,37 @@ async function sweepSleep() {
   sweeping = true;
   try {
     const memory = s.useMemory ? await pressureCheck() : null;
-    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: tabs.map(sleepFacts), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
+    // Every window's tabs, as unloadBackgroundTabs does (tab ids are global, so the max-awake cap counts them all). Each tab is read and acted on
+    // inside its own window (withWindow): the window in front can change during the awaits below.
+    const recs = [...winRecs].filter((r) => rcAlive(r) && !r.agent);
+    const allTabs = recs.flatMap((r) => tabsOf(r));
+    const { sleep, capExcess, low } = tabSleep.decideSleep({ tabs: recs.flatMap((r) => withWindow(r, () => tabsOf(r).map(sleepFacts))), settings, now: Date.now(), memory, limits: perfMode.active() ? perfMode.limits() : {} }); // Performance mode: sooner, and fewer kept (its normal limits must not cap the user's own time at 20 minutes)
     let capLeft = capExcess;
     for (const { id, why } of sleep) {
       if (why === 'cap' && capLeft <= 0) continue; // (the cap is reached: the rest of the list is for the other reasons)
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !(await canSleep(tab, s))) continue;
+      const at = tabAnywhere(id);
+      const tab = at?.t;
+      if (!tab || !recs.includes(at.rec) || !(await canSleep(tab, s))) continue;
       // The page check (inside canSleep) is an async round trip (over a second): re-check the fast,
       // synchronous conditions in case the user switched to (or closed) this exact tab, or it started playing, meanwhile.
-      if (!alive(tab) || tab.sleeping || tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible() || tab.view.webContents.isLoading()) continue;
+      // The tab may also have moved to another window meanwhile (dragged, torn off): its window is read again here, not kept from the lookup.
+      const rec = tab.rec;
+      if (!rec || !recs.includes(rec) || !rcAlive(rec) || !tabsOf(rec).includes(tab)) continue;
+      if (!withWindow(rec, () => alive(tab) && !tab.sleeping && !tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible() && !tab.view.webContents.isLoading())) continue;
       // Freeze first (Settings → Tabs and browsing > Memory, off by default): an idle tab that would unload is frozen instead for a while, so
       // coming back to it is instant; it unloads once that time has passed (below) or memory runs low.
-      const how = sleepFacts(tab).newTab ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
+      const how = withWindow(rec, () => sleepFacts(tab).newTab) ? 'unload' : tabWake.sleepHow({ how: s.how, why, freezeFirstMin: s.freezeFirst, low }); // (a new-tab page is cheap to build again: always unloaded)
       if (how === 'freeze-first') {
-        if (await freezeTab(tab)) { tab.frozenFirst = true; tab.frozenAt = Date.now(); sendTabs(); continue; }
+        if (await withWindow(rec, () => freezeTab(tab))) { tab.frozenFirst = true; tab.frozenAt = Date.now(); withWindow(rec, () => sendTabs()); continue; }
       }
-      if (await putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload')) { sendTabs(); if (why === 'cap') capLeft--; }
+      if (await withWindow(rec, () => putToSleep(tab, how === 'freeze' ? 'freeze' : 'unload'))) { withWindow(rec, () => sendTabs()); if (why === 'cap') capLeft--; }
     }
-    const due = tabWake.dueToUnload({ frozen: tabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
+    const due = tabWake.dueToUnload({ frozen: allTabs.filter((t) => t.frozen && t.frozenFirst).map((t) => ({ id: t.id, frozenAt: t.frozenAt, first: true })), now: Date.now(), freezeFirstMin: s.freezeFirst, low });
     for (const id of due) {
-      const tab = tabs.find((t) => t.id === id);
-      if (!tab || !alive(tab) || !tab.frozen || tab.id === activeId || tab.view.webContents.isCurrentlyAudible()) continue;
+      const tab = allTabs.find((t) => t.id === id);
+      if (!tab || !withWindow(tab.rec, () => alive(tab) && tab.frozen && tab.id !== activeId && !tab.view.webContents.isCurrentlyAudible())) continue;
       await thawTab(tab, { quiet: true });
-      if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); }
+      withWindow(tab.rec, () => { if (alive(tab) && tab.id !== activeId && !tab.sleeping) { sleepTab(tab); sendTabs(); } });
     }
   } finally {
     sweeping = false;
@@ -4349,6 +4384,18 @@ ipcMain.on('address:touched', (event) => {
   if (wc && isNewTab(wc.getURL())) wc.executeJavaScript('document.activeElement?.blur()').catch(() => {});
 });
 
+// The address bar was only autofocused (a new tab) and never touched, and the tab has gone to a real page (Settings from a new tab):
+// the keyboard goes to the page, as in Chrome, so typing doesn't append to the address.
+ipcMain.on('page:take-keyboard', (event) => {
+  const rec = recOfSender(event?.sender);
+  if (!rec) return;
+  const tab = tabsOf(rec).find((t) => t.id === activeIdOf(rec)); // (the sender's own window, not whichever is current)
+  const wc = tab?.view?.webContents;
+  if (!wc || wc.isDestroyed() || isNewTab(wc.getURL())) return;
+  tab.endFocusGuard?.();
+  wc.focus();
+});
+
 // A tab behind the one in front must never hold the keyboard. Chromium hands a new view focus when it is added or
 // first loads (even hidden), so typing in the address bar or a page went to a tab nobody could see: a link opened in a
 // new tab, an AI tab. Whoever had the keyboard in this window (the UI or the tab in front, as last seen) gets it back.
@@ -4407,7 +4454,7 @@ function guardFirstLoadFocus(tab, url) {
     // loaded says nothing about whether the user has chosen to use it. Leaving the tab or the page ends it.
     wc.on('did-navigate', onNavigate);
     wc.once('destroyed', end);
-    focusAddress();
+    focusAddress({ auto: true });
     return;
   }
   wc.once('did-finish-load', () => {
@@ -4769,9 +4816,9 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
     tabChipsRt?.changed();
   }
   const reopenUrl = isInternal(url) ? sessionFiles.savedUrl(url) : url; // (a file in its viewer reopens from the file's own address)
-  if (reopenUrl && !tab.isolated) { // a research tab would reopen in the user's session with their cookies: not offered
+  if (reopenUrl && !tab.isolated && !tab.rec?.agent) { // a research tab or a tab in an outside agent's window would reopen in the user's session with their cookies: not offered
     closedTabs.push(reopenUrl);
-    closedInfo.push({ ...closedTabsKept.snapshot({ pinned: tab.pinned, groupId: tab.groupId, index, history: tab.pendingCloseHistory ?? navSnapshot(tab) }), account: tab.account || null }); // [account tabs] reopens in its account
+    closedInfo.push({ ...closedTabsKept.snapshot({ pinned: tab.pinned, groupId: tab.groupId, index, history: tab.pendingCloseHistory ?? navSnapshot(tab) }), account: tab.account || null, seq: ++closedSeq }); // [account tabs] reopens in its account
     tabTools.noteClosed(reopenUrl, alive(tab) ? tab.view.webContents.getTitle() : tab.sleepTitle); // for tab search
   }
   if (closedTabs.length > 50) { closedTabs.splice(0, closedTabs.length - 50); closedInfo.splice(0, closedInfo.length - 50); } // Reopen Closed Tab goes back 50
@@ -5518,6 +5565,7 @@ function tabMenuTemplate(id) {
             ...pinToFilesItem(url), // [files] a file tab: Pin to Files
             { label: marked ? t('menu.removeBookmark') : t('menu.bookmarkTab'), ...shortcutHint('CmdOrCtrl+D'), enabled: isWebUrl(url), click: () => toggleBookmarkFor(tab) },
             { label: t('menu.bookmarkAllTabs'), ...shortcutHint('CmdOrCtrl+Shift+D'), enabled: tabs.some((x) => isWebUrl(tabUrl(x))), click: bookmarkAllTabs },
+            { label: t('menu.copyMarkdown'), click: () => copyTabsMarkdown({ ids: tabsActedOn(curRec, id) }) },
             { label: t('menu.saveForLater'), ...shortcutHint('CmdOrCtrl+Shift+Y'), enabled: isWebUrl(url) && !tab.isolated, click: () => saveForLater(tab) },
             ...projectMenuItems(tab), // [project workspace] Add to project
           ],
@@ -5571,11 +5619,11 @@ function closeTabs(keepId, list) {
 }
 
 // Ctrl+Shift+T brings back whichever was closed last, a tab or a whole window (as Chrome does): a window closed while others stayed open,
-// with its tabs, their order, groups, pins and the file tabs among them. `after` is how many closed tabs there were when it closed.
+// with its tabs, their order, groups, pins and the file tabs among them. `after` is the closed-tab counter (closedSeq) when it closed.
 const closedWindows = [];
 function reopenLastClosed() {
   const last = closedWindows[closedWindows.length - 1];
-  if (last && closedTabs.length <= last.after) { closedWindows.pop(); createWindow({ restore: last.entry }); return; }
+  if (closedTabsKept.windowComesFirst(last, closedInfo[closedInfo.length - 1])) { closedWindows.pop(); createWindow({ restore: last.entry }); return; }
   if (closedTabs.length) reopenClosedTab(closedTabs.pop(), closedInfo.pop());
 }
 
@@ -5676,19 +5724,37 @@ function aiSiteMenu(tab) {
   return [{ label: off ? t('menu.turnOnAi', { site }) : t('menu.turnOffAi', { site }), click: () => { aiSites.set(site, !off); sendTabs(); } }, { type: 'separator' }];
 }
 
+// Copy as Markdown (features/tabs-markdown.js formats it): { ids } the tabs of this window, { groupId } one group, { all: true } every normal window, else this window.
+function copyTabsMarkdown({ ids, groupId, all } = {}) {
+  const read = (rec) => withWindow(rec, () => ({ tabs: tabs.map((x) => ({ id: x.id, title: tabTitle(x), url: tabUrl(x), group: x.groupId || null, groupName: x.groupId ? tabGroups.groups.get(x.groupId)?.name : '', hidden: Boolean(x.closing) || aiTabHidden(x), account: Boolean(x.account || x.signIn), isolated: Boolean(x.isolated) })) }));
+  const recs = all ? [...winRecs].filter((r) => rcAlive(r) && !isSpare(r) && !r.agent) : curRec ? [curRec] : [];
+  const windows = recs.map(read);
+  if (ids || groupId) for (const w of windows) w.tabs = w.tabs.filter((x) => (ids ? ids.includes(x.id) : x.group === groupId));
+  const { text, count } = require('./features/tabs-markdown').format(windows, { windows: Boolean(all), groups: !ids });
+  if (!count) { toast(t('tabsMarkdown.none')); return 0; }
+  clipboard.writeText(text);
+  toast(t(count === 1 ? 'tabsMarkdown.copied.one' : 'tabsMarkdown.copied', { n: count }));
+  return count;
+}
+
 function groupMenu(groupId, { x, y }) {
+  const items = groupMenuTemplate(groupId);
+  if (items) Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(x), y: Math.round(y) });
+}
+function groupMenuTemplate(groupId) {
   const group = tabGroups.groups.get(groupId);
-  if (!group) return;
-  Menu.buildFromTemplate([
+  if (!group) return null;
+  return [
     { label: t('menu.rename'), click: () => ui()?.send('group:rename-start', groupId) },
     { label: t('menu.colour'), submenu: tabGroups.GROUP_COLORS.map((c) => ({ label: colorLabel(c), type: 'radio', checked: group.color === c, click: () => { group.color = c; group.colorLocked = true; sendTabs(); } })) },
     { label: t('menu.newTabInGroup'), click: () => openTab(undefined, { groupId }) },
     ...moveGroupItems(groupId),
+    { label: t('menu.copyGroupMarkdown'), click: () => copyTabsMarkdown({ groupId }) },
     { type: 'separator' },
-    { label: t('menu.ungroup'), click: () => { tabGroups.ungroupAll(groupId); sendTabs(); } },
+    { label: t('menu.ungroup'), click: () => { tabGroups.ungroupByUser(groupId); sendTabs(); } },
     { type: 'separator' },
     { label: t('menu.closeGroup'), click: () => tabGroups.members(groupId).map((t) => t.id).forEach((id) => requestCloseTab(id)) }, // (each tab through requestCloseTab, as every other close item: a page's "Leave site?" still runs)
-  ]).popup({ window: win, x: Math.round(x), y: Math.round(y) });
+  ];
 }
 
 // "Move Group to New Window" / "Move Group to Window": the whole group goes, and stays a group there.
@@ -5778,7 +5844,7 @@ function importBrowser(id, profilePath) {
   }
   saveHistorySoon();
   sendTabs();
-  return { label: data.label, bookmarks: addedBookmarks, history: addedHistory };
+  return { label: data.label, bookmarks: addedBookmarks, history: addedHistory, ...(data.warning ? { warning: data.warning } : {}) };
 }
 
 async function runImport(id) {
@@ -5790,10 +5856,10 @@ async function runImport(id) {
       detail: t('import.detail', {
         bookmarks: t(result.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: result.bookmarks }),
         history: t(result.history === 1 ? 'import.history.one' : 'import.history.other', { count: result.history.toLocaleString() }),
-      }),
+      }) + (result.warning ? ` ${t(result.warning.endsWith('access') ? 'import.warning.access' : result.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(result.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : ''),
     });
   } catch (err) {
-    await dialog.showMessageBox(win, { type: 'warning', message: t('import.failed'), detail: err.message });
+    await dialog.showMessageBox(win, { type: 'warning', message: t('import.failed'), detail: importer.isLocked(err) ? t('import.locked') : err.message }); // (a locked file is not shown as its raw system error)
   }
 }
 
@@ -6656,10 +6722,12 @@ function toggleMeetingHelper() {
   ui()?.send('meeting:toggle');
 }
 
-function focusAddress() {
+// { auto: true }: Lumen puts the cursor there itself (a new tab), not the user (Ctrl+L, F6, the menu): the UI shows no focus ring for it (app.js)
+function focusAddress(opts) {
+  const auto = opts?.auto === true; // (a menu click passes its own arguments: only this flag counts)
   ui()?.focus();
-  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = true; // (sent again once the UI has loaded: createWindow)
-  ui()?.send('focus-address');
+  if (curRec && !curRec.uiLoaded) curRec.focusAddressPending = auto && !curRec.focusAddressPending ? 'auto' : true; // (sent again once the UI has loaded: createWindow)
+  ui()?.send('focus-address', auto ? { auto: true } : undefined);
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
@@ -7952,7 +8020,7 @@ function restoreTabsFrom(saved) {
     openTab();
     return;
   }
-  tabGroups.restore(saved.groups);
+  const groupRemap = tabGroups.restore(saved.groups, { fresh: true }); // (crash recovery: a saved group never lands on a live group of the same id)
   if (saved.urls.some((u) => chatPage.isChatUrl(u))) chatPageUsedAt = Date.now(); // (the spare is made once start-up is over: firstTabLoaded)
   const active = Math.min(Math.max(0, saved.active || 0), saved.urls.length - 1);
   const live = require('./features/session-restore').liveIndices(saved.urls.length, active);
@@ -7968,7 +8036,7 @@ function restoreTabsFrom(saved) {
       if (saved.titles?.[i]) tab.pendingTitle = saved.titles[i]; // (shown until the page has its own: see the tab info's `pending`)
       if (!tab.favicon && saved.favicons?.[i]) tab.favicon = saved.favicons[i];
     } else tab = addRestoredTab(url, saved.titles?.[i], saved.favicons?.[i], accountOfPartition(restoredPartition(saved, i)));
-    const groupId = saved.groupIds?.[i];
+    const groupId = groupRemap.get(saved.groupIds?.[i]) ?? saved.groupIds?.[i];
     if (groupId && tabGroups.groups.has(groupId)) tab.groupId = groupId;
     else tab.userRemoved = true; // restore the session as it was: don't regroup tabs left loose
     if (saved.pinned?.[i] && !tab.groupId) tab.pinned = true;
@@ -9361,7 +9429,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   }
   if (firstWindow) Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu() : null);
   else refreshWindowMenu(); // a window opened: "Merge All Windows" may now be possible
-  w.webContents.on('before-input-event', (event, input) => handleShortcut(event, input));
+  w.webContents.on('before-input-event', (event, input) => { handleShortcut(event, input); extensionCommandKey(event, activeTab()?.webContents, input); });
   // The mouse's back / forward buttons and a keyboard's browser keys (Windows, Linux: 'app-command'), and macOS's
   // two-finger swipe, move through the page's history, as in Chrome. Only for the window the event came from.
   const navigateFrom = (action) => {
@@ -9403,7 +9471,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
     const several = [...winRecs].filter((r) => rcAlive(r) && !isSpare(r) && !r.agent).length > 1;
     if (several && !rec.agent && !isSpare(rec) && !rec.mergedAway && !rec.pendingRestore) { // kept for Reopen Closed Window (Ctrl+Shift+T)
       const entry = withWindow(rec, sessionEntry);
-      if (entry.urls.length) { closedWindows.push({ entry, rec, after: closedTabs.length }); if (closedWindows.length > 10) closedWindows.shift(); }
+      if (entry.urls.length) { closedWindows.push({ entry, rec, after: closedSeq }); if (closedWindows.length > 10) closedWindows.shift(); }
     }
     saveSession({ excluding: several ? rec : null });
   });
@@ -9420,7 +9488,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
     dropDeadWindowViews();
     winRecs.delete(rec);
     const kept = closedWindows.find((c) => c.rec === rec);
-    if (kept) kept.after = closedTabs.length; // (its own tabs closing with it are not "closed after" it)
+    if (kept) kept.after = closedSeq; // (its own tabs closing with it are not "closed after" it)
     if (rec === spareRec) spareRec = null;
     if (![...winRecs].some((r) => rcAlive(r) && !isSpare(r))) { closeSpare(); closeDragCard(); } // no windows left to tear a tab off
     const next = [...winRecs].find((r) => rcAlive(r) && !isSpare(r) && !r.agent) || [...winRecs].find((r) => rcAlive(r) && !isSpare(r));
@@ -9558,8 +9626,14 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
         contentBounds = { x: 0, y: top, width, height: Math.max(0, height - top) };
       }
     }
-    if (rec.agent) openTab('about:blank'); else restoreSession(restore); // [agent window] one blank tab; the agent opens the rest
-    rec.pendingRestore = false;
+    try {
+      if (rec.agent) openTab('about:blank'); else restoreSession(restore); // [agent window] one blank tab; the agent opens the rest
+    } catch (e) {
+      console.error('restoring the saved tabs failed:', e); // (a bad session entry: the window still opens, and session saving must not stay off for the whole run)
+      try { if (!tabs.length) openTab(); else if (!tabs.some((x) => x.id === activeId)) switchTab(tabs[0].id); } catch { /* nothing more to try */ } // (some tabs opened before it threw: one of them is shown)
+    } finally {
+      rec.pendingRestore = false;
+    }
     refreshWindowMenu(); // its tabs are back: it may take part in a merge now
     if (uiLoaded) finishSettle();
   }
@@ -9568,7 +9642,7 @@ function createWindow({ size = null, position = null, adopt = null, restore = nu
   function finishSettle() {
     if (rec.holdViews) { rec.holdViews = false; layout(); }
     sendTabs();
-    if (rec.focusAddressPending) { rec.focusAddressPending = false; focusAddress(); } // a new tab asked for it while the UI loaded
+    if (rec.focusAddressPending) { const auto = rec.focusAddressPending === 'auto'; rec.focusAddressPending = false; focusAddress({ auto }); } // a new tab asked for it while the UI loaded
     afterSettle();
   }
   // A torn-off tab's window (adopt): its tab moves in once its UI has loaded.
@@ -10786,7 +10860,8 @@ if (TEST) {
     if (label) items.find((r) => r.item.label === label)?.item.click();
     return items.map(({ item: i, depth }) => ({ label: i.label, enabled: i.enabled !== false, depth }));
   };
-  global.__tabMenuFull = (id) => flatMenu(tabMenuTemplate(id)).map(({ item: i, depth }) => ({ label: i.type === 'separator' ? '---' : i.label, depth, accelerator: i.accelerator, registerAccelerator: i.registerAccelerator })); // (test/e2e/chrome-ux.js: separators and shortcut hints too)
+  global.__groupMenu = (groupId, label) => { const items = (groupMenuTemplate(groupId) || []).filter((i) => i.label); if (label) items.find((i) => i.label === label)?.click(); return items.map((i) => i.label); }; // (test/e2e/tabs-markdown.js)
+  global.__tabMenuFull =(id) => flatMenu(tabMenuTemplate(id)).map(({ item: i, depth }) => ({ label: i.type === 'separator' ? '---' : i.label, depth, accelerator: i.accelerator, registerAccelerator: i.registerAccelerator })); // (test/e2e/chrome-ux.js: separators and shortcut hints too)
   global.__macMenuLabels = () => macMenu().items.map((m) => ({ label: m.label, items: m.submenu ? m.submenu.items.map((i) => i.label) : [] }));
   global.__mcpClient = mcpClient;
   global.__connectors = connectorsFacade;
@@ -11664,7 +11739,7 @@ const profilesUi = require('./features/profiles-ui').createProfilesUi({
   isUi: () => true, // (profile:info and profile:menu are in UI_ONLY_IPC: the gate has checked the sender)
   confirm: async ({ message, detail, okLabel }) => (await dialogs.showMessageBox(win, { type: 'warning', message, detail, buttons: [t('profiles.cancel'), okLabel], defaultId: 0, cancelId: 0 })).response === 1,
   notice: ({ message, detail }) => { dialogs.showMessageBox(win, { type: 'info', message, detail, buttons: [t('dialog.ok')] }).catch(() => {}); },
-  openNewWindow: () => openNewWindow(), sendAllUis, pageReady: (wc) => accentCss?.apply(wc),
+  openNewWindow: () => openNewWindow(), sendAllUis,
   trash: (dir) => shell.trashItem(dir),
   editorPaths: { html: path.join(__dirname, 'renderer', 'profile-editor.html'), preload: path.join(__dirname, 'preload', 'profile-editor-preload.js') },
 });
@@ -12122,6 +12197,8 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     newPrivateWindow: () => privateWindows.open(),
     closeTab: () => { if (activeId) requestCloseTab(activeId); },
     reopenTab: () => reopenLastClosed(),
+    copyTabsMarkdown: () => copyTabsMarkdown(),
+    copyAllTabsMarkdown: () => copyTabsMarkdown({ all: true }),
     toggleSidebar: () => toggleSidebarFromKeys(),
     newChat: () => newSidebarChat(),
     chatPage: () => toggleChatPage(),

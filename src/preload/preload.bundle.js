@@ -554,6 +554,7 @@ contextBridge.exposeInMainWorld('browser', {
   showSuggestions: (rect, payload) => ipcRenderer.send('suggest:show', rect, payload),
   hideSuggestions: () => ipcRenderer.send('suggest:hide'),
   addressTouched: () => ipcRenderer.send('address:touched'),
+  takeKeyboard: () => ipcRenderer.send('page:take-keyboard'),
   prepareSettings: () => ipcRenderer.send('prepare-settings'),
   onSuggestionPicked: on('suggest:picked'),
   onPageFocused: on('page:focused'),
