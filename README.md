@@ -6,6 +6,8 @@
 
 <sub>A real, unedited run (about 18 seconds) of "Claude · your account (Claude Code)" with a Claude Code login. The capture profile auto-allows actions, so the approval card you'd normally see before the AI first acts on a site isn't shown. [MP4 version](docs/media/agent-task.mp4).</sub>
 
+**Two-minute tour:** [watch the demo video](docs/media/lumen-demo.mp4) ([captions](docs/media/lumen-demo.srt)). It covers the sidebar AI, switching models, approval cards, reader mode, tab groups, MCP and privacy, captured from Lumen 0.5.133. Narration voiced with [ElevenLabs](https://elevenlabs.io).
+
 - **An AI that does things, not just chats.** It reads the page you're on and acts on it: clicks, types, fills in forms, opens and groups tabs, and researches several pages at once. It asks before acting on a new site, and a form that doesn't fill completely is never submitted.
 - **Your choice of model.** Claude (Opus, Sonnet, Haiku, Fable), OpenAI, Grok, Gemini and OpenRouter. Use your Claude account through Claude Code, add a key, sign in to Anthropic with its CLI, or sign in with OpenRouter. The toolbar button takes on each company's mark.
 - **A real browser underneath.** Tabs that group themselves by site or by topic, a bookmarks menu, a searchable history page, a downloads menu (with a list in Settings), find, zoom, Chrome Web Store extensions, a built-in ad and tracker blocker, fingerprinting and tracking protection on by default, and import from Chrome, Edge, Brave, Vivaldi, Opera or Firefox. Unused background tabs unload to free memory; **Settings → Tabs and browsing → Page unloading** sets when (a timer, low memory, a cap), which tabs and sites never unload, and what an unloaded tab shows. Your latest tabs, and the one under your pointer, are kept ready so switching back is quick (**Keep the latest tabs ready**).
@@ -396,7 +398,7 @@ To check DRM playback manually (not part of `npm test`): `node test/e2e/drm.js`.
 
 ### Screenshots and GIFs
 
-The images in this README are captured from a throwaway profile by `node scripts/measure/capture-media.js` (needs `ffmpeg` on PATH for the GIFs and the MP4; Windows only for the screen recording).
+The images in this README are captured from a throwaway profile by `node scripts/measure/capture-media.js` (needs `ffmpeg` on PATH for the GIFs and the MP4; Windows only for the screen recording). The two-minute tour (`docs/media/lumen-demo.mp4`) was made separately, from footage of a throwaway profile, with narration from ElevenLabs.
 
 ## Report an issue
 
