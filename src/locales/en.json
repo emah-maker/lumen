@@ -1098,8 +1098,6 @@
   "slash.humanize.description": "Rewrite the last reply, or text you paste after it, so it reads like a person wrote it.",
   "slash.humanize.hint": "Paste the text to humanize (or leave empty for the last reply), then press Enter",
   "btw.via": "Answered by {model}",
-  "btw.via.engine": "Answered by {model}, not {engine}: it can’t take a side question mid-task.",
-  "btw.via.engineDefault": "Answered by {model} (your default API model), not {engine}: it can’t take a side question mid-task.",
   "slash.context.description": "How full this chat’s context window is.",
   "slash.cost": "Cost of this chat",
   "slash.cost.description": "Tokens and estimated cost of this chat.",

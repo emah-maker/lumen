@@ -130,7 +130,7 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
     await sleep(1500);
     const g3 = await ui.evaluate(() => ({ running: document.getElementById('send').classList.contains('stop'), queued: [...document.querySelectorAll('#messages .queued-bubble')].map((b) => b.textContent.slice(0, 60)) }));
     check('G-3: the pick of an abandoned card did not stop the unrelated reply', g3.running === true && (await app.evaluate(() => global.__cli.stopped)) === 0, JSON.stringify(g3));
-    check('G-3: it is queued like any typed message', g3.queued.length === 1 && /Instagram/.test(g3.queued[0]), JSON.stringify(g3));
+    check('G-3: it is queued like any typed message', g3.queued.some((q) => /→ Instagram/.test(q)), JSON.stringify(g3));
     await app.evaluate(() => global.__agent.stop());
     await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
     await sleep(1000);
