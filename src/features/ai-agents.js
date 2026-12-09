@@ -1060,7 +1060,10 @@ function setupAiAgents(deps) {
         const engine = new (grokBuildModule().GrokBuildEngine)({ userData, gate: startGrokGate, background: true, home: path.join(root, 'home'), dir: path.join(root, 'dir'), spawn: cliSpawn() });
         engine.bin = await grokBuildEngine().detect();
         bgEngines.add(engine);
-        return { engine, release: () => { bgEngines.delete(engine); fs.rm(root, { recursive: true, force: true }, () => {}); } };
+        return { engine, release: () => { // (Grok's process is still going down when the run ends and holds the folder, which Windows will not delete: wait for it first)
+          bgEngines.delete(engine);
+          Promise.all([...engine.exits]).catch(() => {}).then(() => fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }, () => {}));
+        } };
       }
       return null;
     },
