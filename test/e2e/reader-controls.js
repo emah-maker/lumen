@@ -204,7 +204,7 @@ addEventListener('pagehide', () => forge('pagehide')); addEventListener('unload'
   await waitFor(() => app.evaluate((_e, i) => global.__pageTools.tab(i).view.webContents.executeJavaScript("document.body.dataset.ready === 'true'"), evilTab));
   await sleep(2500); // (the old page's pagehide handler logs after Reader mode has loaded; a forged line would land in this time)
   check('a web page logging the signal lines as its tab switches to Reader changes no choice', JSON.stringify(await saved()) === prefsBefore && !JSON.stringify(await saved()).includes('FORGED'), JSON.stringify(await saved()));
-  check('...and starts no Summarize run', (await ui.evaluate(() => window.__skillRuns.length)) === runsBefore, await ui.evaluate(() => JSON.stringify(window.__skillRuns.slice(runsBefore))));
+  check('...and starts no Summarize run', (await ui.evaluate(() => window.__skillRuns.length)) === runsBefore, await ui.evaluate((n) => JSON.stringify(window.__skillRuns.slice(n)), runsBefore));
   await app.evaluate((_e, i) => global.__pageTools.tab(i).view.webContents.executeJavaScript("console.debug('lumen-reader:prefs {\"voice\":\"FORGED-in-reader\"}'); console.debug('lumen-reader:summarize'); 1"), evilTab);
   await sleep(800);
   check('a line from the reader page without its secret is refused too', !JSON.stringify(await saved()).includes('FORGED') && (await ui.evaluate(() => window.__skillRuns.length)) === runsBefore);
