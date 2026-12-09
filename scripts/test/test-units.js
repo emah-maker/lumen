@@ -83,6 +83,8 @@ function runParallel() {
           clearTimeout(timer);
           tmp.done();
           process.stdout.write(`\n=== ${name}\n${out}`);
+          // A suite that ends non-zero without a FAIL line was ended from outside (on Windows another process's kill reads as exit 1) or crashed unseen: say so.
+          if (status !== 0 && !error && !err && !/^FAIL /m.test(out)) process.stdout.write(`FAIL  ${name}: ended with ${status ?? signal} after ${((Date.now() - started) / 1000).toFixed(1)}s and printed no FAIL line (ended from outside, or crashed without a message)\n`);
           results.push(summarize(name, started, status, error || err, signal));
           active--;
           next();

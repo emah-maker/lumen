@@ -3,7 +3,7 @@
 // built here, saved, and main loads the saved file (~15 ms).
 const { parentPort, workerData } = require('worker_threads');
 const fs = require('fs');
-const { FiltersEngine } = require('@ghostery/adblocker');
+const { FiltersEngine } = require('../vendor/ghostery-electron.bundle').core;
 const lists = require('./adblock-lists');
 
 async function writeAtomic(file, data) {
