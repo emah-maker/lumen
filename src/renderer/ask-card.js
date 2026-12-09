@@ -144,9 +144,8 @@
       if (!got) { sending = false; return; }
       showAnswered(got);
       let taken = false;
-      let later = false; // main: the AI's call was given up on (its client limit passed), so this pick is for the reply that is stuck on it
-      try { const r = box.dataset.askId ? await window.assistant?.askAnswer?.(box.dataset.askId, got) : false; taken = r === true; later = r === 'later'; } catch { /* main gone: send it as a message */ }
-      if (!taken) (window.askFromCard || window.ask)?.(rules.answerText(qs, got, { message: true }), { later, turn: box.askTurn }); // (chat-core.js askFromCard: never queued behind the reply that waits on it)
+      try { taken = (box.dataset.askId ? await window.assistant?.askAnswer?.(box.dataset.askId, got) : false) === true; } catch { /* main gone: send it as a message */ } // ('later': the AI's call was given up on; the pick goes as a message too)
+      if (!taken) (window.askFromCard || window.ask)?.(rules.answerText(qs, got, { message: true }), { turn: box.askTurn }); // (chat-core.js askFromCard: never queued behind the reply that waits on it)
     }
     send.onclick = submit;
     box.answer = (got) => { const c = rules.checkAnswers(qs, got); if (c && !box.classList.contains('answered')) showAnswered(c); };

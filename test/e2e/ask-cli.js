@@ -39,8 +39,10 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
         if (mode === 'plain-hold') { emit({ type: 'text', text: 'Working on the other thing.' }); await hold(); return; }
         if (mode === 'after') { emit({ type: 'text', text: 'Thanks, noted.' }); return; }
         global.__fakeEngine = { owns: (t) => t === 'ask-cli-tag', kind: 'grokbuild', active: { emit, signal, scope: agent.runScope } };
-        const own = { engine: 'ask-cli-tag', approvedHosts: new Set(), clientName: 'Grok', controller: new AbortController() };
-        const r = await global.__mcpCallTool('ask_user', { questions: [{ question: 'How did you hear about Generate?', options: ['Word of mouth', 'COE website', 'Instagram'] }] }, own);
+        const mk = () => ({ engine: 'ask-cli-tag', approvedHosts: new Set(), clientName: 'Grok', controller: new AbortController() });
+        const own = global.__keepSession ? (global.__own ||= mk()) : mk(); // (a kept process: one MCP session over several turns)
+        const r = await global.__mcpCallTool('ask_user', { questions: [{ question: global.__cli.q || 'How did you hear about Generate?', options: ['Word of mouth', 'COE website', 'Instagram'] }] }, own);
+        if (mode === 'recall') { global.__cli.recall = (r.content || []).map((b) => b.text).join(' ') || '(empty)'; global.__fakeEngine = null; emit({ type: 'text', text: 'ok' }); return; }
         global.__cli.result = (r.content || []).map((b) => b.text).join(' ');
         if (mode === 'hold') { await hold(); return; }
         emit({ type: 'text', text: `Got it: ${global.__cli.result.includes('Word of mouth') ? 'Word of mouth' : 'nothing'}.` });
@@ -112,7 +114,41 @@ const waitFor = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; 
     check('C: the pick of an old card did not stop the unrelated reply', c.running === true && (await app.evaluate(() => global.__cli.stopped)) === 0, JSON.stringify(c));
     check('C: it is queued like any typed message', c.queued.length === 1 && /Instagram/.test(c.queued[0]), JSON.stringify(c));
     await app.evaluate(() => global.__agent.stop());
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+
+    // ---- G-3: an abandoned card. The engine's limit passes (it is told "waiting") and that reply ends; the call stays parked in main. The user
+    // sends something else, that reply runs, and then the old card is clicked: an ordinary message, it must not stop the unrelated reply.
+    await app.evaluate(() => { global.__agent.askWaitMs = 0; global.__approvalWaitMs = 300; global.__cli.modes = ['pick', 'plain-hold', 'after']; global.__cli.result = null; global.__cli.stopped = 0; global.__cli.turns = []; });
+    await ui.fill('#prompt', 'a fifth form');
+    await ui.press('#prompt', 'Enter');
+    await waitFor(() => app.evaluate(() => global.__cli.result), 10000);
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+    await ui.fill('#prompt', 'summarise this page instead');
+    await ui.press('#prompt', 'Enter');
+    await waitFor(() => app.evaluate(() => global.__cli.turns.length === 2), 10000);
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="Instagram"]').click());
+    await sleep(1500);
+    const g3 = await ui.evaluate(() => ({ running: document.getElementById('send').classList.contains('stop'), queued: [...document.querySelectorAll('#messages .queued-bubble')].map((b) => b.textContent.slice(0, 60)) }));
+    check('G-3: the pick of an abandoned card did not stop the unrelated reply', g3.running === true && (await app.evaluate(() => global.__cli.stopped)) === 0, JSON.stringify(g3));
+    check('G-3: it is queued like any typed message', g3.queued.length === 1 && /Instagram/.test(g3.queued[0]), JSON.stringify(g3));
+    await app.evaluate(() => global.__agent.stop());
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+    await sleep(1000);
+
+    // ---- G-4: the AI gets the pick one way only. The limit passes, the reply ends, the pick is sent as a message; the next turn calls the same
+    // ask_user again in the same MCP session (a kept process): it must not get the pick as the tool's result too.
+    await app.evaluate(() => { global.__keepSession = true; global.__cli.q = 'Which campus are you on?'; global.__cli.modes = ['pick', 'recall']; global.__cli.result = null; global.__cli.recall = null; global.__cli.turns = []; });
+    await ui.fill('#prompt', 'a sixth form');
+    await ui.press('#prompt', 'Enter');
+    await waitFor(() => app.evaluate(() => global.__cli.result), 10000);
+    await waitFor(() => ui.evaluate(() => !document.getElementById('send').classList.contains('stop')), 10000);
+    await sleep(300);
+    await ui.evaluate(() => [...document.querySelectorAll('#messages .ask-card')].at(-1).querySelector('.ask-opt[data-label="COE website"]').click());
+    const recall = await waitFor(() => app.evaluate(() => global.__cli.recall), 10000);
+    check('G-4: the next turn got the pick as a message', Boolean(await app.evaluate(() => global.__cli.turns.some((t) => /COE website/.test(t)))), 'no');
+    check('G-4: the same ask_user called again is not handed the pick as a tool result too', Boolean(recall) && !/COE website/.test(recall), recall);
   } catch (err) {
+    failures++;
     failures++;
     console.log(`FAIL  the suite threw  -> ${err?.stack || err}`);
   } finally {

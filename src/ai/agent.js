@@ -6550,8 +6550,9 @@ ${prompt}` : prompt), historyImages: [] };
     if (!pending) return false;
     const checked = askUser().checkAnswers(pending.questions, answers);
     if (!checked) return false;
-    pending.answer(checked); // (an abandoned call keeps the pick as its result: an engine that calls again gets it)
-    return pending.orphan ? 'later' : true; // 'later': the engine was told "waiting" and may never call again, so the card sends the pick as a message (it stops the stuck reply)
+    if (pending.orphan) { pending.answer(null); return 'later'; } // 'later': the engine was told "waiting" and may never call again, so the card sends the pick as a message; the abandoned call ends with no answer, so the AI gets the pick one way only
+    pending.answer(checked);
+    return true;
   }
   // ---- [/ask options]
 

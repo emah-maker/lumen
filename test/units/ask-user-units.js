@@ -127,7 +127,8 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
     await sleep(60);
     check('an engine call waiting past its client limit returns "waiting" (the card counts as an open card)', Boolean(m1.got.waiting) && /^The AI asks:/.test(m1.got.waiting.text), J(m1.got));
     check('then a pick is answered "later" (the card sends it as the next message, never lost in a call nobody reads)', agent.answerAsk(askId, [['Waltham']]) === 'later');
-    check('the parked call keeps the pick as its result (an engine that calls again gets it)', /→ Waltham/.test(await m1.running), 'running');
+    const parkedText = await m1.running;
+    check('the parked call ends with no answer: the AI gets the pick one way only (the card sends it as a message)', /has not answered yet/.test(parkedText) && !/Waltham/.test(parkedText), parkedText);
     // The engine calls again before the pick: the same call is joined and takes it.
     const m2 = await viaMcp({ questions: [WHICH] }, 40);
     const id2 = m2.events.find((e) => e.type === 'ask')?.askId;
@@ -199,13 +200,13 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
   taken = 'later';
   later.querySelectorAll('.ask-opt[data-label]')[0].click();
   await sleep(0);
-  check('card: a pick main answers "later" goes to askFromCard with later set and its reply', fromCard.length === 1 && fromCard[0].opts.later === true && fromCard[0].opts.turn === mine, J(fromCard));
+  check('card: a pick main answers "later" goes to askFromCard with its own reply', fromCard.length === 1 && fromCard[0].opts.turn === mine, J(fromCard));
   const stale = C.card({ askId: '', questions: [WHICH] });
   taken = false;
   stale.querySelectorAll('.ask-opt[data-label]')[1].click();
   await sleep(0);
-  check('card: an old card (no waiting call) says so: not later, no reply of its own', fromCard.length === 2 && fromCard[1].opts.later === false && fromCard[1].opts.turn === undefined, J(fromCard));
-  check('chat-core: askFromCard stops a reply only for "later" or its own card\'s reply; any other card is an ordinary message', /opts\.later \|\| \(opts\.turn && opts\.turn === turn\)/.test(core) && /box\.askTurn = askTurn/.test(core));
+  check('card: an old card (no waiting call) says so: not later, no reply of its own', fromCard.length === 2 && fromCard[1].opts.turn === undefined, J(fromCard));
+  check('chat-core: askFromCard stops a reply only for the reply of its own card (never for "later" alone); any other card is an ordinary message', /!\(opts\.turn && opts\.turn === turn\)/.test(core) && !/opts\.later/.test(core) && /box\.askTurn = askTurn/.test(core));
   delete win.askFromCard;
 
   const other = C.card({ askId: 'ask-11', questions: [GRAD] });

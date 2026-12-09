@@ -5255,7 +5255,7 @@ sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 
 
 window.askFromCard = (text, opts = {}) => {
-if (!running || !(opts.later || (opts.turn && opts.turn === turn))) { ask(text); return; }
+if (!running || !(opts.turn && opts.turn === turn)) { ask(text); return; }
 sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
 };
 function sendQueued() {

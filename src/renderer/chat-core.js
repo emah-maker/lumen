@@ -1402,12 +1402,12 @@ async function sendAllNow() {
   const { text, images, tabs, screen, chatId } = merged;
   sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 }
-// [ask options] A question card's pick that no waiting call took. `later`: main says the AI's call was given up on (its client limit passed), and
-// `opts.turn` is the reply the card belongs to. When the reply running now is that one (or main said later), the pick is the answer to what it is
-// stuck on, so it never queues behind it: it goes like Send now (the reply is stopped, the pick is the next message). A card of an earlier reply
-// (its wait ran out, Stop, a reopened chat) is an ordinary message: it queues or steers as any typed one. With no reply running it is simply sent.
+// [ask options] A question card's pick that no waiting call took. `opts.turn` is the reply the card belongs to. When the reply running now is
+// that one, the pick is the answer to what it is stuck on (its call was given up on, or its wait ran out), so it never queues behind it: it
+// goes like Send now (the reply is stopped, the pick is the next message). A card of an earlier reply (its run ended, Stop, a reopened chat) is
+// an ordinary message, whatever main said: it queues or steers as any typed one. With no reply running it is simply sent.
 window.askFromCard = (text, opts = {}) => {
-  if (!running || !(opts.later || (opts.turn && opts.turn === turn))) { ask(text); return; }
+  if (!running || !(opts.turn && opts.turn === turn)) { ask(text); return; }
   sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
 };
 function sendQueued() {
