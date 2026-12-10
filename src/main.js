@@ -2239,6 +2239,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.printSystem'), accelerator: 'CmdOrCtrl+Shift+P', enabled: Boolean(wc), click: () => printSystem(wc) },
         { label: t('menu.savePageAs'), accelerator: 'CmdOrCtrl+S', enabled: web, click: () => pageTools.savePage(wc).catch(() => {}) },
         { label: t('menu.viewSource'), accelerator: 'CmdOrCtrl+U', enabled: web, click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: activeId }) },
+        { label: t('menu.linkHints'), accelerator: 'CmdOrCtrl+Shift+.', enabled: web, click: () => startLinkHints(wc) }, // [link hints]
         { label: t('menu.screenshot'), accelerator: 'CmdOrCtrl+Shift+S', enabled: web, click: () => takeScreenshot(wc) },
         { label: t('menu.record'), submenu: recordMenu(wc) }, // [screen recording]
         { label: t('menu.qrCode'), enabled: web, click: () => showQrCode(wc) },
