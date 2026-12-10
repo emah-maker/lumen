@@ -32,8 +32,9 @@ const PAGE_SCRIPT = `(() => {
   const jsonld = [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 8).map((s) => (s.textContent || '').slice(0, 60000));
   const canonical = document.querySelector('link[rel="canonical"]')?.href || '';
   const doiLinks = [...document.querySelectorAll('a[href*="doi.org/10."]')].slice(0, 5).map((a) => a.href);
+  const links = [...new Set([...document.querySelectorAll('main a[href^="http"], article a[href^="http"], a[href^="http"]')].map((a) => a.href).filter((h) => !h.startsWith(location.origin)))].slice(0, 150).map((h) => h.slice(0, 400));
   const body = (document.body?.innerText || '').slice(0, 8000);
-  return JSON.stringify({ url: location.href, title: document.title || '', canonical, lang: document.documentElement.lang || '', metas, jsonld, doiLinks, body });
+  return JSON.stringify({ url: location.href, title: document.title || '', canonical, lang: document.documentElement.lang || '', metas, jsonld, doiLinks, links, body });
 })()`;
 
 // ---------- raw facts from HTML (tests; also any saved page) ----------
@@ -57,7 +58,12 @@ function rawFromHtml(html, url = '') {
   const title = unescapeHtml((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || '');
   const canonical = attrOf((/<link\b[^>]*rel\s*=\s*["']?canonical["']?[^>]*>/i.exec(src) || [''])[0], 'href');
   const body = unescapeHtml(src.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<head[\s\S]*?<\/head>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').slice(0, 8000);
-  return { url, title, canonical, lang: attrOf((/<html\b[^>]*>/i.exec(src) || [''])[0], 'lang'), metas, jsonld, doiLinks: [], body };
+  // Outbound links, as the page script collects them (ai/primary-source.js looks for the paper a news story links).
+  let origin = '';
+  try { origin = new URL(url).origin; } catch { /* no base: keep absolute links only */ }
+  const hrefs = [...src.matchAll(/<a\b[^>]*>/gi)].map((m) => unescapeHtml(attrOf(m[0], 'href'))).filter((h) => /^https?:\/\//i.test(h) && !(origin && h.startsWith(origin)));
+  const links = [...new Set(hrefs)].slice(0, 150).map((h) => h.slice(0, 400));
+  return { url, title, canonical, lang: attrOf((/<html\b[^>]*>/i.exec(src) || [''])[0], 'lang'), metas, jsonld, doiLinks: links.filter((h) => /doi\.org\/10\./i.test(h)).slice(0, 5), links, body };
 }
 
 // ---------- reading the raw facts ----------
@@ -188,6 +194,7 @@ function fromRaw(raw, { now = new Date() } = {}) {
   if (!source.title) source.title = cut(r.title, 400);
   source.metaFound = Boolean(one('citation_title') || ld || one('dc.title') || authors.length);
   source.doiFromText = !doiMeta && !doiUrl && !doiLink && Boolean(doiText);
+  source.doiFromLink = !doiMeta && !doiUrl && Boolean(doiLink); // a link on the page: on a news story, the study it reports on
   return source;
 }
 

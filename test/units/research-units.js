@@ -527,6 +527,54 @@ const src = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'u
     check('the panel builds everything with textContent (no innerHTML from data) and only offers addresses via the board\'s own open call', !/innerHTML\s*=\s*[^'"<]/.test(rs.replace(/b\.innerHTML = svg/, '')) && /api\.open\(/.test(rs) && !/window\.open|location\./.test(rs));
   }
 
+  // ---------- [primary source] a news story is followed back to the study it reports on ----------
+  {
+    const primary = require('../../src/ai/primary-source');
+    const study = { title: 'Short sleep and memory consolidation in adults', authors: [{ family: 'Rivera', given: 'Ana' }], year: 2024, venue: 'Nature Neuroscience', doi: '10.1038/s41593-024-01234-5', url: 'https://doi.org/10.1038/s41593-024-01234-5', type: 'journal-article' };
+    const lookups = [];
+    const lookup = async (c) => { lookups.push(c); return c.doi === study.doi ? study : null; };
+    const storyHtml = '<html><head><title>Sleep less, forget more</title><meta property="og:site_name" content="ScienceDaily"></head><body><nav><a href="https://www.sciencedaily.com/news/">News</a></nav>'
+      + '<article><p>Researchers found that adults who slept under six hours remembered less.</p><a href="https://www.nature.com/articles/s41593-024-01234-5">the study</a> <a href="https://twitter.com/share">share</a></article></body></html>';
+
+    check('secondaryKind: news (incl. science news like ScienceDaily), blogs, forums and Wikipedia are secondary; papers, agencies and plain pages are not',
+      primary.secondaryKind({ url: 'https://www.sciencedaily.com/releases/2024/x.htm' }) === 'news' && primary.secondaryKind({ url: 'https://phys.org/news/a.html' }) === 'news'
+      && primary.secondaryKind({ url: 'https://en.wikipedia.org/wiki/Sleep' }) === 'wikipedia' && primary.secondaryKind({ url: 'https://someone.substack.com/p/x' }) === 'blog'
+      && primary.secondaryKind({ url: 'https://www.cdc.gov/sleep' }) === '' && primary.secondaryKind({ url: 'https://www.nature.com/articles/x', doi: '10.1/x', venue: 'Nature' }) === '' && primary.secondaryKind({ url: 'https://lab.example/papers' }) === '');
+    check('doiOfUrl: a DOI in a publisher path, and a nature.com article id, become DOIs; other links do not',
+      primary.doiOfUrl('https://onlinelibrary.wiley.com/doi/full/10.1111/jsr.13000') === '10.1111/jsr.13000' && primary.doiOfUrl('https://www.nature.com/articles/s41593-024-01234-5') === '10.1038/s41593-024-01234-5'
+      && primary.doiOfUrl('https://www.sciencedaily.com/releases/2024/x.htm') === '', primary.doiOfUrl('https://onlinelibrary.wiley.com/doi/full/10.1111/jsr.13000'));
+    const raw = meta.rawFromHtml(storyHtml, 'https://www.sciencedaily.com/releases/2024/06/240601.htm');
+    check('rawFromHtml: outbound links are kept in page order, links back to the same site are not', raw.links[0] === 'https://www.nature.com/articles/s41593-024-01234-5' && !raw.links.some((h) => h.includes('sciencedaily.com')), J(raw.links));
+    const cands = primary.candidates({ url: raw.url }, { raw, texts: [{ text: 'See also arXiv:2401.01234 and doi:10.1016/j.sleep.2023.01.002.' }] });
+    check('candidates: the linked paper first, then DOIs and arXiv ids named in the text the AI read; a share link is not a paper', cands[0].doi === '10.1038/s41593-024-01234-5' && cands.some((c) => c.arxivId === '2401.01234') && cands.some((c) => c.doi === '10.1016/j.sleep.2023.01.002') && !cands.some((c) => /twitter/.test(c.url || '')), J(cands));
+
+    const chat = [];
+    chat.settings = { model: 'm' };
+    const b = tools.boardOf(chat);
+    const deps = { chat, board: b, lookup };
+    const cur = await tools.boardTool({ action: 'add', url: 'current' }, { ...deps, capture: async () => raw });
+    const st = b.sources.find((s) => s.title === study.title);
+    check('research_board add (a news story in the tab): the study it links is looked up, added as its own source, and the AI is told to cite that number',
+      b.sources.length === 2 && st && st.doi === study.doi && new RegExp(`not the original[\\s\\S]*cite as \\[\\[${st.n}\\]\\]`).test(cur) && new RegExp(`Cite \\[${st.n}\\] for the findings`).test(cur), cur);
+    check('research_board add: a DOI read off a news story\'s link is not given to the story itself', (() => { const story = meta.fromRaw(meta.rawFromHtml('<title>Story</title><a href="https://doi.org/10.5555/study1">paper</a>', 'https://www.theguardian.com/science/x')); return story.doi === '10.5555/study1' && story.doiFromLink === true; })()
+      && !b.sources.find((s) => /sciencedaily/.test(s.url)).doi);
+
+    lookups.length = 0;
+    chat.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r', content: '<untrusted_page_content url="https://www.bbc.com/news/health-1">\nTitle: Coffee and the heart\nThe paper, doi:10.9999/unknown.1, followed 2,000 people.\n</untrusted_page_content>' }] });
+    const byHand = await tools.boardTool({ action: 'add', url: 'https://www.bbc.com/news/health-1', title: 'Coffee and the heart' }, deps);
+    check('research_board add (a story added by URL, study not in any database): the DOI from the text the AI read is offered to follow up, nothing invented', lookups.length === 1 && lookups[0].doi === '10.9999/unknown.1' && /not the original source\. It points at doi:10\.9999\/unknown\.1/.test(byHand) && b.sources.length === 3, byHand);
+    const bare = await tools.boardTool({ action: 'add', url: 'https://www.reddit.com/r/science/comments/abc', title: 'A thread' }, deps);
+    check('research_board add (a forum post naming no paper): the AI is told to find the original rather than cite the post', /a forum post, not the original source\. Find the paper/.test(bare), bare);
+    const pages = [];
+    chat.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r2', content: '<untrusted_page_content url="https://www.npr.org/2024/sleep">\nTitle: Sleep\nA new study says sleep matters.\n</untrusted_page_content>' }] });
+    const refetched = await tools.boardTool({ action: 'add', url: 'https://www.npr.org/2024/sleep', title: 'Sleep' }, { ...deps, fetchPage: async (u) => { pages.push(u); return storyHtml; } });
+    const neverRead = await tools.boardTool({ action: 'add', url: 'https://www.cnn.com/never-read', title: 'Unread' }, { ...deps, fetchPage: async (u) => { pages.push(u); return storyHtml; } });
+    check('fetchPage: a story the chat already read is re-read for its links (and the study found); one it never read is not fetched', pages.length === 1 && pages[0] === 'https://www.npr.org/2024/sleep' && /Already on the board|already on the board/.test(refetched) && /not the original source/.test(neverRead), `${J(pages)}\n${refetched}`);
+    const offline = await tools.boardTool({ action: 'add', url: 'https://www.cnn.com/other', title: 'Other' }, { chat, board: b });
+    check('without a lookup or a fetch (plain Node), add still works and never touches the network', /Added: \[\d+\] Other/.test(offline));
+    check('the /research skill tells the AI to cite the study, not the story', /follow its link or DOI to the study/.test(skills.BUILTIN?.find?.((s) => s.name === 'research')?.prompt || src('src/features/skills.js')));
+  }
+
   // ---------- budgets ----------
   {
     const f = JSON.stringify({ ...tools.FIND_SOURCES_TOOL, eager_input_streaming: true }).length;
