@@ -65,6 +65,7 @@ const RULES = [
   ['hide-activity:config', ['web']], // preload/activity-preload.js
   ['media-hub:report', ['web']], // preload/media-hub-preload.js (features/media-hub.js parses and caps what a page sends)
   ['lumen-adblock:scriptlets', ['web']], // features/adblock-preload.js
+  ['lumen-autoconsent:script', ['web']], // features/autoconsent-preload.js
   ['webauthn:*', ['web']], // preload/webauthn-preload.js (features/passkeys.js checks the frame's origin)
   // libraries' own channels (registered through the same ipcMain, so gated the same way)
   ['crx-msg', ['web']], // electron-chrome-extensions: the chrome.* API bridge of the UI's toolbar, extension pages and content scripts (the library checks the extension)

@@ -26,6 +26,7 @@
     "@anthropic-ai/sdk": "^0.135.0",
     "@citation-js/core": "0.9.0",
     "@citation-js/plugin-csl": "0.9.0",
+    "@duckduckgo/autoconsent": "^18.22.0",
     "@ghostery/adblocker-electron": "^2.20.1",
     "electron-chrome-extensions": "^4.10.0",
     "electron-chrome-web-store": "^0.13.0",
@@ -81,6 +82,10 @@
       "!**/node_modules/@koromix/koffi-*/*/*.lib",
       "!**/node_modules/{@ghostery,@remusao}/*/dist/esm/**",
       "!**/node_modules/@ghostery/*/dist/*.umd.min.js",
+      "!**/node_modules/@duckduckgo/autoconsent/{lib,docs,data,ci,tests,tests-wtr,playwright,standalone,scripts,dist/addon-firefox,dist/addon-mv3,dist/types}/**",
+      "!**/node_modules/@duckduckgo/autoconsent/dist/{autoconsent.esm.js,autoconsent.standalone.js,heuristics.cjs.js,heuristics.mjs}",
+      "!**/node_modules/@duckduckgo/autoconsent/rules/{autoconsent,generated}/**",
+      "!**/node_modules/@duckduckgo/autoconsent/rules/{rules.json,rule-index.json,*.ts,*.mjs}",
       "!**/node_modules/{tldts-core,tldts-experimental}/dist/es6/**",
       "!**/node_modules/tldts-experimental/dist/index.{esm,umd}.min.js",
       "!**/node_modules/{electron-chrome-extensions,electron-chrome-web-store}/dist/esm/**"

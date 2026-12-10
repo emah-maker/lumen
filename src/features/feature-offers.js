@@ -27,6 +27,12 @@
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
   // ---- 0.5.136
+  // [cookie pop-ups] features/autoconsent.js: Lumen refuses a site's cookie pop-up for the person (on by default: the card says it is there)
+  { id: 'cookieConsent', key: 'cookieConsent', since: '0.5.136', kind: 'toggle', section: 'privacy-adblock' },
+  // [warm connections] features/warm-connections.js: a link's site is connected to when the pointer rests on it, before the click (on by default: the card says it is there)
+  { id: 'warmConnections', key: 'warmConnections', since: '0.5.136', kind: 'toggle', section: 'privacy-tracking' },
+  // [bangs] browser/bangs.js: "!yt cats" in the address bar searches YouTube; the user's own keywords are made in Settings → General
+  { id: 'searchKeywords', key: 'searchKeywords', since: '0.5.136', kind: 'setup', section: 'general' },
   // [link hints] features/link-hints.js: F shows a label on every link and button (off by default: sites such as YouTube use F; Ctrl+Shift+. always works)
   { id: 'linkHintsKey', key: 'linkHintsKey', since: '0.5.136', value: true, kind: 'toggle', section: 'accessibility' },
   // ---- 0.5.134
@@ -100,6 +106,7 @@ const OFFERS = [
 
 // Settings keys added since the card learned to list settings (0.5.65) that it leaves out on purpose, and why.
 const QUIET = {
+  bangUsage: 'Lumen counts the bangs used itself, to rank them while typing',
   secretsMigrated: 'Lumen records it itself, once its secrets are saved in the new format',
   secureDnsCustom: 'only matters with a custom secure DNS server, typed in its row',
   newTabHiddenTiles: 'the new-tab page records the tiles removed from it',

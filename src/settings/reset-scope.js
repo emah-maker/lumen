@@ -11,13 +11,13 @@ const AREAS = [
     'compactTabs', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'linkHintsKey', 'screenReaderSupport',
     'graphicsMode', 'pinchZoom',
   ], stored: ['siteZoom'] },
-  { id: 'search', label: 'search engine', keys: [], stored: ['searchEngine'] },
+  { id: 'search', label: 'search engine', keys: ['searchKeywords', 'bangUsage'], stored: ['searchEngine'] },
   { id: 'startup', label: 'startup', keys: [
     'startup', 'startupPages',
   ] },
   { id: 'privacy', label: 'privacy', keys: [
     'blockThirdPartyCookies', 'sendDoNotTrack', 'sendGpc', 'hideTabActivity', 'hideWindowSize', 'stripTrackingParams', 'fingerprintProtection',
-    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname',
+    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname', 'cookieConsent', 'warmConnections',
   ] },
   { id: 'permissions', label: 'site permissions', keys: [
     'permissionDefaults',

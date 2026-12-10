@@ -96,6 +96,8 @@ const DEFAULTS = {
   sideTabsCollapsed: false, // [tabs] the side list shows icons only (it opens out while the pointer is over it)
   startup: 'restore', // restore | newtab | pages
   startupPages: [],
+  searchKeywords: [], // [bangs] the user's own address-bar keywords: [{ name, keyword, url with %s }] (browser/bangs.js)
+  bangUsage: {}, // [bangs] how often each bang was used, local only: ranks the bangs offered while typing "!y"
   blockThirdPartyCookies: false,
   sendDoNotTrack: false,
   sendGpc: true, // Sec-GPC: 1, and navigator.globalPrivacyControl (preload/activity-preload.js)
@@ -112,8 +114,10 @@ const DEFAULTS = {
   focusSchedules: [], // [focus] recurring focus: { id, days, from, to, on } (features/focus.js)
   adblock: true,
   adblockAllow: [],
+  warmConnections: true, // [warm connections] a link's site (hovered ~65 ms) and the address bar's top suggestion are connected to before the click: DNS, TCP, TLS only (features/warm-connections.js)
   adblockCname: true, // [cname] the built-in blocker also checks the real host behind a first-party subdomain that is a CNAME for a tracker (features/cname-uncloak.js)
-  adBlocker: 'lumen', // [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
+  cookieConsent: true, // [cookie pop-ups] refuse optional cookies on a site's consent pop-up for the person (features/autoconsent.js); a site in adblockAllow is left alone
+  adBlocker: 'lumen',// [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
   permissionDefaults: {}, // permission -> 'ask' | 'block'
   downloadDir: '',
   projectsDir: '', // [projects] the folder new projects' folders are made in; empty: <Documents>Lumen Projects (main.js projectsParent)
@@ -358,6 +362,8 @@ function validate(key, value) {
     case 'graphicsMode': return pick(value, ['auto', 'full', 'light'], null);
     case 'pdfViewer': return pick(value, ['lumen', 'chrome'], null);
     case 'readerPrefs': return value && typeof value === 'object' ? require('../features/reader-prefs').clean(value) : null;
+    case 'searchKeywords': return require('../browser/bangs').cleanKeywords(value);
+    case 'bangUsage': return require('../browser/bangs').cleanUsage(value);
     case 'startupPages':
       return Array.isArray(value) ? value.map((u) => String(u).trim()).filter(webUrl).slice(0, 20) : null;
     case 'aiSharedFiles': return require('../features/shared-files').clean(value);
@@ -966,7 +972,7 @@ function create(deps) {
       case 'routineWebhooks': case 'routineWebhookPort': return deps.onRoutineWebhooksChange?.(); // [routines] the web links' listener starts, stops or moves
       // The blocker reads these on every request, so the change applies to whatever loads next.
       // Open tabs are left alone: reloading every one of them lost whatever was typed in their forms.
-      case 'adblock': case 'adblockAllow': case 'adblockCname': break;
+      case 'adblock': case 'adblockAllow': case 'adblockCname': case 'cookieConsent': case 'warmConnections': break;
       case 'safeBrowsing': deps.onSafeBrowsingChange?.(); break;
       case 'focusSites': case 'focusSchedules': deps.onFocusChange?.(); break; // [focus]
       case 'telegramChannel': deps.onTelegramChange?.(); break; // [telegram]
