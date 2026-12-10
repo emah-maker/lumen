@@ -27,6 +27,8 @@
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
   // ---- 0.5.136
+  // [cookie pop-ups] features/autoconsent.js: Lumen refuses a site's cookie pop-up for the person (on by default: the card says it is there)
+  { id: 'cookieConsent', key: 'cookieConsent', since: '0.5.136', kind: 'toggle', section: 'privacy-adblock' },
   // [warm connections] features/warm-connections.js: a link's site is connected to when the pointer rests on it, before the click (on by default: the card says it is there)
   { id: 'warmConnections', key: 'warmConnections', since: '0.5.136', kind: 'toggle', section: 'privacy-tracking' },
   // ---- 0.5.134

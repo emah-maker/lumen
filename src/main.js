@@ -13215,7 +13215,7 @@ function researchChanged(chat) {
 }
 function researchState() {
   const b = agent.researchBoard(agent.messages) || researchLib.board.emptyBoard();
-  return { chat: chatId, ...researchLib.board.view(b), styles: researchLib.citations.STYLES.concat(researchLib.citations.EXPORTS).map((id) => ({ id, name: researchLib.citations.STYLE_NAMES[id] })) };
+  return { chat: chatId, ...researchLib.board.view(b), styles: researchLib.citations.ALL_STYLES.map((id) => ({ id, name: researchLib.citations.STYLE_NAMES[id] })) };
 }
 const researchBoardForWrite = () => agent.researchBoard(agent.messages, true);
 const researchSource = (n) => researchLib.board.byNumber(researchBoardForWrite(), n);
@@ -13298,7 +13298,7 @@ ipcMain.handle('research:cite', (event, n, style) => {
   const b = researchBoardForWrite();
   const whole = n === null || n === undefined;
   const chosen = whole ? b.sources : [researchLib.board.byNumber(b, n)].filter(Boolean);
-  const st = researchLib.citations.STYLES.concat(researchLib.citations.EXPORTS).includes(style) ? style : 'apa';
+  const st = researchLib.citations.ALL_STYLES.includes(style) ? style : 'apa';
   if (!chosen.length) return { ok: false, reason: 'empty' };
   try {
     const out = whole ? researchLib.citations.bibliography(chosen, st) : { ...researchLib.citations.format(chosen[0], st), count: 1 };
@@ -15641,6 +15641,7 @@ app.whenReady().then(async () => {
   }
   setAboutPanel();
   wireSchedulerPower();
+  adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
   startMemoryLog();
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));

@@ -302,8 +302,8 @@ const src = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'u
     let e1 = '';
     let e2 = '';
     try { cite.bibliography([], 'apa'); } catch (e) { e1 = e.message; }
-    try { cite.format({ title: 'x' }, 'harvard'); } catch (e) { e2 = e.message; }
-    check('an empty bibliography and an unknown style are refused with a message', /Nothing to cite/.test(e1) && /Unknown citation style: harvard/.test(e2), `${e1} | ${e2}`);
+    try { cite.format({ title: 'x' }, 'turabian'); } catch (e) { e2 = e.message; }
+    check('an empty bibliography and an unknown style are refused with a message', /Nothing to cite/.test(e1) && /Unknown citation style: turabian/.test(e2), `${e1} | ${e2}`);
     check('a record straight from an API (OpenAlex) cites without any conversion', /^Zülfiqar, N\., Habib, A\., & Akram, H\. \(2024\)\./.test(cite.format(scholar.parseOpenAlex(json('openalex-search.json'))[0], 'apa').text));
   }
 
@@ -456,6 +456,8 @@ const src = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'u
     check('research_board list: numbers, labels, stars, user notes and quotes, inside untrusted_page_content', /^<untrusted_page_content>/.test(listed) && /\[3\] About sleep/.test(listed) && /starred/.test(listed) && /verified/.test(listed) && /NOT FOUND in source/.test(listed), listed);
     const mla = await tools.boardTool({ action: 'cite', style: 'mla', ids: ['3'] }, deps);
     check('research_board cite: one source in MLA, with the caveat about capitalisation', /MLA 9, 1 source/.test(mla) && /“About Sleep\.”/.test(mla) && /check capitalisation/.test(mla), mla);
+    const vanc = await tools.boardTool({ action: 'cite', style: 'vancouver', ids: ['3'] }, deps);
+    check('research_board cite: an extra (citation-js) style works through the tool, named, with the caveat', /^Vancouver, 1 source/.test(vanc) && /\[1\] .*About sleep/.test(vanc) && /check capitalisation/.test(vanc), vanc);
     const bibtex = await tools.boardTool({ action: 'cite', style: 'bibtex' }, deps);
     check('research_board cite: with no ids the whole board, in any style including BibTeX', /@article\{/.test(bibtex) && /@misc\{|@article\{/.test(bibtex) && (bibtex.match(/@\w+\{/g) || []).length === b.sources.length, bibtex);
     // AI off for a site: hidden from the AI everywhere
@@ -497,7 +499,7 @@ const src = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'u
     chat.settings = { model: 'claude-sonnet-5-5', adhdMode: true };
     const req = agent.requestFor ? agent.requestFor(chat.settings, chat) : null;
     check('the request offers find_sources and research_board to the API chat, with and without helpers', !req || (req.tools.some((t) => t.name === 'find_sources') && req.tools.some((t) => t.name === 'research_board') && agent.requestFor(chat.settings, chat, undefined, { delegate: false }).tools.some((t) => t.name === 'research_board')));
-    check('both tools are validated against their schemas (research_board needs an action; the style is one of the known ones)', agent.validateInput('research_board', {}) === 'Missing required field: action' && /one of/.test(agent.validateInput('research_board', { action: 'cite', style: 'harvard' }) || '') && agent.validateInput('find_sources', { query: 'x', from_year: 2020 }) === null && /must be/.test(agent.validateInput('find_sources', { query: 5 }) || ''));
+    check('both tools are validated against their schemas (research_board needs an action; the style is one of the known ones)', agent.validateInput('research_board', {}) === 'Missing required field: action' && /one of/.test(agent.validateInput('research_board', { action: 'cite', style: 'turabian' }) || '') && agent.validateInput('find_sources', { query: 'x', from_year: 2020 }) === null && /must be/.test(agent.validateInput('find_sources', { query: 5 }) || ''));
     check('find_sources in a chat that has read a page asks first, once, naming the words that leave (like web_search)', /DESTINATION_TOOLS = new Set\(\[[^\]]*'find_sources'/.test(agentSrc) && /wants to search scholarly databases/.test(agentSrc) && /if \(name === 'find_sources'\) return \[SCHOLAR_HOST\]/.test(agentSrc));
     check('both tools are tab-free (they do not act in the task\'s tab), parallel and static reads where they only read, and counted by the loop guard', /TAB_FREE_TOOLS = new Set\(\['find_sources', 'research_board'/.test(agentSrc) && /STATIC_READS = new Set\(\['find_sources'/.test(src('src/ai/loop-guard.js')) && /PARALLEL_READS = new Set\(\['find_sources'/.test(src('src/ai/loop-guard.js')) && /READ_ONLY_TOOLS = new Set\(\['find_sources'/.test(src('src/automation/mcp.js')) && /NEEDS_NO_WINDOW = new Set\(\['find_sources'/.test(src('src/features/agent-windows.js')));
     check('helpers (delegate) can use find_sources but still not research_board or anything that acts', require('../../src/ai/subagents').isHelperTool('find_sources') && !require('../../src/ai/subagents').isHelperTool('research_board') && !require('../../src/ai/subagents').isHelperTool('click'));
