@@ -93,8 +93,10 @@ const PAGE = `<!doctype html><title>Hints</title><style>body{font:16px sans-seri
   await typeLabel(l2[2], true);
   check('Shift on the last letter opens a new tab', await waitFor(async () => (await tabCount()) === n0 + 1), `${n0} -> ${await tabCount()}`);
   check('it opens in the background (same tab still in front, same page)', (await app.evaluate(() => global.__agent.browser.activeTab().id)) === front && (await url()).startsWith(base + '/') && !(await url()).includes('/page/'), await url());
-  const urls = await app.evaluate(() => global.__agent.browser.listTabs().map((t) => t.url));
-  check('the new tab is the third link', urls.some((u) => u.endsWith('/page/3')), JSON.stringify(urls));
+  // (a background tab has no address until its page starts loading: wait for it rather than read it once)
+  const tabUrls = () => app.evaluate(() => global.__agent.browser.listTabs().map((t) => t.url));
+  const third = await waitFor(async () => (await tabUrls()).some((u) => u.endsWith('/page/3')));
+  check('the new tab is the third link', third, JSON.stringify(await tabUrls()));
 
   // button and field
   await chord(); await waitFor(active);
