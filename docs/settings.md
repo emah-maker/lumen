@@ -275,6 +275,8 @@ Settings → Macros (`lumen://settings/macros`): saved step lists you run from t
 | Setting | Key | Default | What it does |
 |---|---|---|---|
 | Search engine used in the address bar | `searchEngine` | `google` | `google`, `duckduckgo`, `bing`, `brave`, `ecosia` or `startpage`. Also used by the new-tab page and "Search for…" in the context menu. |
+| Search keywords | `searchKeywords` | none | Your own address-bar shortcuts, up to 30: `{ name, keyword, url }`. The address is https and has `%s` where the search words go. `keyword words` or `!keyword words` searches that site; a keyword of yours beats a built-in bang (`!yt`, `!w`, `!gh`…, listed in the README) with the same name. Not used by the AI's own searches. |
+| Bang use counts | `bangUsage` | none | How often each bang was used, kept on this computer (not in private windows) to list the most used first while you type `!y`. Lumen writes it; there is no row for it. |
 
 ## On startup
 

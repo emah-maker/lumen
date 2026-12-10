@@ -11,7 +11,7 @@ const AREAS = [
     'compactTabs', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'screenReaderSupport',
     'graphicsMode', 'pinchZoom',
   ], stored: ['siteZoom'] },
-  { id: 'search', label: 'search engine', keys: [], stored: ['searchEngine'] },
+  { id: 'search', label: 'search engine', keys: ['searchKeywords', 'bangUsage'], stored: ['searchEngine'] },
   { id: 'startup', label: 'startup', keys: [
     'startup', 'startupPages',
   ] },

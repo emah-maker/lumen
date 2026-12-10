@@ -14,7 +14,8 @@ function fill(node, text, query) {
   bold.textContent = text.slice(at, at + query.length);
   node.append(text.slice(0, at), bold, text.slice(at + query.length));
 }
-const ICONS = { search: SEARCH, site: GLOBE, tab: TAB };
+const BANG = '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3M7 5v2.4M7 9v.01"/></svg>';
+const ICONS = { search: SEARCH, site: GLOBE, tab: TAB, bang: BANG };
 
 window.suggest.onItems(({ items, selected, listId, query }) => {
   // Animate when the list opens (first use, after the view was hidden, or after a long pause), not per keystroke.
@@ -29,7 +30,7 @@ window.suggest.onItems(({ items, selected, listId, query }) => {
     if (index === selected) li.className = 'selected';
     li.innerHTML = ICONS[item.kind] || CLOCK;
     li.setAttribute('aria-label', [item.badge, item.title, item.detail].filter(Boolean).join(', '));
-    const bold = item.kind === 'search' ? '' : query; // (the search row repeats what was typed: nothing to pick out)
+    const bold = item.kind === 'search' || item.kind === 'bang' ? '' : query; // (the search row repeats what was typed: nothing to pick out)
     const title = document.createElement('span');
     title.className = 'title';
     fill(title, item.title, bold);

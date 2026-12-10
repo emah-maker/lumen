@@ -96,6 +96,8 @@ const DEFAULTS = {
   sideTabsCollapsed: false, // [tabs] the side list shows icons only (it opens out while the pointer is over it)
   startup: 'restore', // restore | newtab | pages
   startupPages: [],
+  searchKeywords: [], // [bangs] the user's own address-bar keywords: [{ name, keyword, url with %s }] (browser/bangs.js)
+  bangUsage: {}, // [bangs] how often each bang was used, local only: ranks the bangs offered while typing "!y"
   blockThirdPartyCookies: false,
   sendDoNotTrack: false,
   sendGpc: true, // Sec-GPC: 1, and navigator.globalPrivacyControl (preload/activity-preload.js)
@@ -359,6 +361,8 @@ function validate(key, value) {
     case 'graphicsMode': return pick(value, ['auto', 'full', 'light'], null);
     case 'pdfViewer': return pick(value, ['lumen', 'chrome'], null);
     case 'readerPrefs': return value && typeof value === 'object' ? require('../features/reader-prefs').clean(value) : null;
+    case 'searchKeywords': return require('../browser/bangs').cleanKeywords(value);
+    case 'bangUsage': return require('../browser/bangs').cleanUsage(value);
     case 'startupPages':
       return Array.isArray(value) ? value.map((u) => String(u).trim()).filter(webUrl).slice(0, 20) : null;
     case 'aiSharedFiles': return require('../features/shared-files').clean(value);
