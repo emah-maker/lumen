@@ -86,7 +86,7 @@ check('a package that fails to load gives no script and no throw', createAutocon
 // ---------- the setting is wired everywhere a setting must be ----------
 check('default: on', DEFAULTS.cookieConsent === true, '');
 const offer = FO.OFFERS.find((o) => o.key === 'cookieConsent');
-check('"New in Lumen" offers it as a switch in the ad-blocking section', offer && offer.kind === 'toggle' && offer.section === 'privacy-adblock' && offer.since === '0.5.135', JSON.stringify(offer));
+check('"New in Lumen" offers it as a switch in the ad-blocking section', offer && offer.kind === 'toggle' && offer.section === 'privacy-adblock' && offer.since === '0.5.136', JSON.stringify(offer));
 const en = JSON.parse(read('src/locales/en.json'));
 check('strings: the card, the settings row and its description', ['offers.cookieConsent', 'offers.cookieConsent.desc', 'settings.row.cookieConsent', 'settings.row.cookieConsentDesc'].every((k) => typeof en[k] === 'string' && en[k].length > 5), '');
 check('Settings has the row, outside the rows uBlock mode hides', /toggle\('cookieConsent'/.test(read('src/renderer/settings.js')) && /\.\.\.lumenRows,\s*\n\s*\/\/ \[cookie pop-ups\][^\n]*\n\s*withKeywords\(toggle\('cookieConsent'/.test(read('src/renderer/settings.js').replace(/\r\n/g, '\n')), '');
@@ -94,7 +94,11 @@ check('the settings bundle has it too', read('src/renderer/settings.bundle.js').
 check('the reset button for Privacy and security covers it', keysOf(AREAS.find((a) => a.id === 'privacy')).includes('cookieConsent'), '');
 check('docs/settings.md has its row', /\| Refuse cookie pop-ups \| `cookieConsent` \| on \|/.test(read('docs/settings.md')), '');
 const adblock = read('src/features/adblock.js');
-check('the preload is registered for the main session and for the extra ones', (adblock.match(/registerPreloadScript\([^\n]*autoconsent-preload\.js/g) || []).length === 2, '');
+check('the preload is registered for the main session and for the extra ones', /const CONSENT_PRELOAD = path\.join\(__dirname, 'autoconsent-preload\.js'\)/.test(adblock) && (adblock.match(/registerPreloadScript\(\{ type: 'frame', filePath: CONSENT_PRELOAD \}\)/g) || []).length === 2, '');
+// Wired before any page loads, not at the end of setup() (after the filter engine): pages of a first run, and tabs restored behind a
+// chat page, load before the engine and were missed (test/e2e/cookie-consent.js's first page).
+const mainSrc = read('src/main.js');
+check('main wires it before the first window, independent of the filter engine', mainSrc.indexOf('adblock.startConsent();') > 0 && mainSrc.indexOf('adblock.startConsent();') < mainSrc.indexOf('  createWindow(); // (first: the ad blocker') && /function attachSession\(ses\) \{[\s\S]{0,200}registerPreloadScript\(\{ type: 'frame', filePath: CONSENT_PRELOAD \}\)[\s\S]{0,80}if \(blocker\) enableIn\(ses\)/.test(adblock), '');
 check('the library is loaded lazily from the handler, never at the top of the blocker', !/^const .*require\('\.\/autoconsent'\)/m.test(adblock) && /require\('\.\/autoconsent'\)/.test(adblock), '');
 check('the channel is allowed from web pages only', /\['lumen-autoconsent:script', \['web'\]\]/.test(read('src/browser/ipc-gate.js')), '');
 const pkg = JSON.parse(read('package.json'));

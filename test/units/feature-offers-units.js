@@ -89,7 +89,7 @@ const BEFORE_0_5_65 = new Set([
     p = FO.plan({ settings: user, defaults: DEFAULTS });
     check('an update shows only the lines not seen yet', p.show.length === FO.OFFERS.length - SIX.length && !p.show.some((o) => SIX.includes(FO.seenKey(o))) && J(p.seen) === J(SIX), J(p.show.map((o) => o.id)));
     const rel = (v) => v.split('.').map(Number).reduce((n, x) => n * 1000 + x, 0);
-    check('newest release first', p.show[0].since === '0.5.135' && p.show[0].id === 'cookieConsent' && p.show.every((o, i) => i === 0 || rel(p.show[i - 1].since) >= rel(o.since)), J(p.show.map((o) => o.since)));
+    check('newest release first', p.show[0].since === '0.5.136' && p.show[0].id === 'cookieConsent' && p.show.every((o, i) => i === 0 || rel(p.show[i - 1].since) >= rel(o.since)), J(p.show.map((o) => o.since)));
     p = FO.plan({ settings: { ...user, autoNewChat: false, chatAutoDeleteDays: 30, adBlocker: 'lumen' }, defaults: DEFAULTS });
     check('a key changed by hand counts as seen (and one saved at its default does not)', !p.show.some((o) => ['autoNewChat', 'chatAutoDelete'].includes(o.id)) && p.seen.includes('autoNewChat') && p.seen.includes('chatAutoDeleteDays') && p.show.some((o) => o.id === 'adBlocker'), J({ show: p.show.map((o) => o.id), seen: p.seen }));
     p = FO.plan({ settings: { lastSeenVersion: '0.5.88', featureOffersSeen: ALL_SEEN }, defaults: DEFAULTS });

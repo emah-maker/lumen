@@ -178,6 +178,7 @@ function createAdblock(deps) {
   const ENGINE_PATCH = [...SIGN_IN_EXCEPTIONS, ...lists.HUMAN_CHECK_EXCEPTIONS, ...lists.SITE_FIXES, ...youtube.YOUTUBE_FILTERS];
   const LISTS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   async function setup() {
+    startConsent(); // (main.js wires it before the first window; this covers a caller that only runs setup)
     const { ElectronBlocker, fromElectronDetails } = require('../vendor/ghostery-electron.bundle').electron; // (one packed file instead of ~87: scripts/build/bundle-main-deps.js)
     const base = path.join(deps.app.getPath('userData'), 'adblock-engine.bin');
     const patched = path.join(deps.app.getPath('userData'), 'adblock-engine-signin.bin');
@@ -365,16 +366,6 @@ function createAdblock(deps) {
     };
     const scriptletCache = { engine: null, map: new Map() };
     electron.ipcMain.on('lumen-adblock:scriptlets', (event, url) => { event.returnValue = scriptletsFor(event, url); });
-    // [cookie pop-ups] The script that refuses a page's consent pop-up, asked for by autoconsent-preload.js (features/autoconsent.js: not loaded until a page asks).
-    let consent = null;
-    electron.ipcMain.on('lumen-autoconsent:script', (event, url, mainFrame) => {
-      let script = null;
-      try {
-        consent = consent || require('./autoconsent').createAutoconsent({ readSettings: deps.peekSettings || deps.readSettings, skipUrl: (u) => isProviderUrl(u, true) });
-        script = consent.scriptFor(url, mainFrame === true);
-      } catch { /* the page keeps its pop-up */ }
-      event.returnValue = script;
-    });
     // Ghostery's own preload still brings the CSS (and DOM-based updates); its scripts are dropped
     // here because adblock-preload.js already ran them, earlier.
     let cosmetics = blocker.onInjectCosmeticFilters;
@@ -403,7 +394,6 @@ function createAdblock(deps) {
     blocker.enableBlockingInSession(deps.session.defaultSession);
     wireRequests(deps.session.defaultSession); // (replaces the library's all-URLs listeners with the narrow ones)
     deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'adblock-preload.js') });
-    deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'autoconsent-preload.js') });
     for (const ses of extraSessions) enableIn(ses);
   }
 
@@ -438,12 +428,32 @@ function createAdblock(deps) {
     wireRequests(ses);
     try { ses.registerPreloadScript({ type: 'frame', filePath: require.resolve('@ghostery/adblocker-electron-preload') }); } catch { /* cosmetic CSS only */ }
     ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'adblock-preload.js') });
-    ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'autoconsent-preload.js') });
   }
   function attachSession(ses) {
     if (extraSessions.has(ses)) return;
     extraSessions.add(ses);
+    ses.registerPreloadScript({ type: 'frame', filePath: CONSENT_PRELOAD }); // [cookie pop-ups] at once, not once the engine has loaded
     if (blocker) enableIn(ses);
+  }
+
+  // [cookie pop-ups] The script that refuses a page's consent pop-up, asked for by autoconsent-preload.js (features/autoconsent.js: not
+  // loaded until a page asks). It doesn't need the filter engine, so it is wired as the app starts (main.js, before the first window):
+  // wired at the end of setup() instead, the pages that load before the engine (a first run's, tabs restored behind a chat page) were missed.
+  const CONSENT_PRELOAD = path.join(__dirname, 'autoconsent-preload.js');
+  let consent = null;
+  let consentWired = false;
+  function startConsent() {
+    if (consentWired) return;
+    consentWired = true;
+    electron.ipcMain.on('lumen-autoconsent:script', (event, url, mainFrame) => {
+      let script = null;
+      try {
+        consent = consent || require('./autoconsent').createAutoconsent({ readSettings: deps.peekSettings || deps.readSettings, skipUrl: (u) => isProviderUrl(u, true) });
+        script = consent.scriptFor(url, mainFrame === true);
+      } catch { /* the page keeps its pop-up */ }
+      event.returnValue = script;
+    });
+    deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: CONSENT_PRELOAD });
   }
   // A private window's session, as that window closes: no longer kept in the list.
   function detachSession(ses) {
@@ -481,6 +491,7 @@ function createAdblock(deps) {
 
   return {
     setup,
+    startConsent,
     attachSession,
     detachSession,
     sync,
