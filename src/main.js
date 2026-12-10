@@ -15609,6 +15609,7 @@ app.whenReady().then(async () => {
   }
   setAboutPanel();
   wireSchedulerPower();
+  adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
   startMemoryLog();
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));
