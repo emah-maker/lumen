@@ -20,7 +20,8 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
   const server = http.createServer((req, res) => {
     loads[req.url] = (loads[req.url] || 0) + 1;
     res.setHeader('Content-Type', 'text/html');
-    if (req.url.startsWith('/target')) return res.end(`<!doctype html><title>Target ${req.url}</title><body><input id=box><p>The peeked page.</p></body>`);
+    const target = { '/target-a': 'Target A', '/target-b': 'Target B' }[req.url.split('?')[0]]; // a fixed title: the request path is never echoed into the page
+    if (target) return res.end(`<!doctype html><title>${target}</title><body><input id=box><p>The peeked page.</p></body>`);
     res.end('<!doctype html><title>Links</title><body style="margin:0"><a id=a href="/target-a" style="position:absolute;left:20px;top:20px;width:300px;height:60px;background:#ccc">A</a><a id=b href="/target-b" style="position:absolute;left:20px;top:120px;width:300px;height:60px;background:#ccc">B</a></body>');
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
