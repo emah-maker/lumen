@@ -5,6 +5,9 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **Reader mode and the page text the AI reads now come from Defuddle first.** Lumen uses [Defuddle](https://github.com/kepano/defuddle) (MIT) to pull the article out of a page: it keeps more of what belongs to the article (footnotes, code blocks, math, captions) and drops more page furniture than Mozilla Readability alone. If Defuddle fails or finds less than a short paragraph of text, Lumen falls back to Readability, so a page that read before still reads. It runs inside the page and fetches nothing, so no new data leaves your computer. Test: `reader-defuddle-units`.
+
+## 0.5.135 (2026-12-10)
+
 - **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 
