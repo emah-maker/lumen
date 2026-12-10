@@ -5244,6 +5244,15 @@ ${prompt}` : prompt), historyImages: [] };
       capture,
       hidden: (s) => Boolean(s.url && this.browser.aiOff?.(s.url)),
       changed: () => { try { this.browser.boardChanged?.(chat); } catch { /* the panel is cosmetic */ } },
+      // [primary source] a news story added to the board is followed to the study it reports on (research-tools originalNote):
+      // the study's DOI goes to Crossref / arXiv; a page is re-read (no cookies) only when this chat already read it.
+      fetchImpl: this.fetchImpl || require('../browser/net-fetch').netFetch(),
+      signal: scope?.gate?.signal,
+      fetchPage: async (url) => {
+        if (!/^https?:/i.test(url) || this.browser.aiOff?.(url)) return '';
+        const res = await (this.fetchImpl || require('../browser/net-fetch').netFetch())(url, { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+        return res.ok && /html/i.test(res.headers.get('content-type') || '') ? res.text() : '';
+      },
     });
   }
   // ---- [/research]

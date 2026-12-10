@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Research cites the study, not the story about it.** When the AI adds a news story, blog post, forum thread or Wikipedia article to the Research board, Lumen looks for the paper it reports on (a DOI or arXiv link in the page, a nature.com or publisher link, or a DOI in the text the AI read), looks it up in Crossref or arXiv, adds it to the board as its own source, and tells the AI to cite that number for the findings and the story only for what it adds itself. When no paper can be found, the AI is told to find the original instead of citing the story. Science news sites (ScienceDaily, Phys.org, EurekAlert, The Conversation and others) now show as News. `/research` says the same. Tests in `test/units/research-units.js`.
 - **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 
