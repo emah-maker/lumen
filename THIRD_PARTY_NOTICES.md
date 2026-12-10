@@ -20,6 +20,7 @@ full license texts are in the linked projects and, for npm packages, in each pac
 | electron-chrome-web-store | MIT | https://github.com/samuelmaddock/electron-browser-shell |
 | @ghostery/adblocker, adblocker-electron, adblocker-electron-preload, adblocker-content, adblocker-extended-selectors, url-parser | MPL-2.0 | https://github.com/ghostery/adblocker |
 | @remusao/guess-url-type, small, smaz, smaz-compress, smaz-decompress, trie | MPL-2.0 | https://github.com/remusao/mono |
+| @duckduckgo/autoconsent (the browser bundle `dist/autoconsent.playwright.js` and `rules/compact-rules.json`, read from `node_modules` at run time and not modified; features/autoconsent.js refuses cookie pop-ups; MPL-2.0 is compatible with GPL-3.0-or-later) | MPL-2.0 | https://github.com/duckduckgo/autoconsent |
 | @anthropic-ai/sdk | MIT | https://github.com/anthropics/anthropic-sdk-typescript |
 | openai | Apache-2.0 | https://github.com/openai/openai-node |
 | tldts-experimental (includes data from the Public Suffix List, MPL-2.0) | MIT | https://github.com/remusao/tldts |

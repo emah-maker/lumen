@@ -145,6 +145,7 @@ const PRELOADS = {
   'src/preload/activity-preload.js': ['web'],
   'src/preload/media-hub-preload.js': ['web'],
   'src/features/adblock-preload.js': ['web'],
+  'src/features/autoconsent-preload.js': ['web'],
   'src/preload/extension-css-preload.js': ['web'],
   'src/preload/extensions-mv2-preload.js': ['extension'], // crx-msg: electron-chrome-extensions' own channel, not ipcMain's
 };

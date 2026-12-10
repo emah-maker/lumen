@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Lumen now refuses cookie pop-ups for you.** When a site shows a cookie consent pop-up, Lumen clicks “Reject all” or “Only necessary” itself, so a pop-up that blocks the page clears instead of only being hidden. It uses DuckDuckGo’s open-source autoconsent rules (MPL-2.0, a new dependency, listed in the third-party notices), which ship with Lumen: no network request, nothing reported. It never accepts, skips a site you allowed ads on and sign-in and captcha pages, and starts after the page is parsed and idle so it does not slow loading. Switch it off in Settings → Privacy and security → **Refuse cookie pop-ups** (`cookieConsent`, on by default). New: `src/features/autoconsent.js`, `autoconsent-preload.js`, `test/units/autoconsent-units.js`.
 - **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 

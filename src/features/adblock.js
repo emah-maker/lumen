@@ -365,6 +365,16 @@ function createAdblock(deps) {
     };
     const scriptletCache = { engine: null, map: new Map() };
     electron.ipcMain.on('lumen-adblock:scriptlets', (event, url) => { event.returnValue = scriptletsFor(event, url); });
+    // [cookie pop-ups] The script that refuses a page's consent pop-up, asked for by autoconsent-preload.js (features/autoconsent.js: not loaded until a page asks).
+    let consent = null;
+    electron.ipcMain.on('lumen-autoconsent:script', (event, url, mainFrame) => {
+      let script = null;
+      try {
+        consent = consent || require('./autoconsent').createAutoconsent({ readSettings: deps.peekSettings || deps.readSettings, skipUrl: (u) => isProviderUrl(u, true) });
+        script = consent.scriptFor(url, mainFrame === true);
+      } catch { /* the page keeps its pop-up */ }
+      event.returnValue = script;
+    });
     // Ghostery's own preload still brings the CSS (and DOM-based updates); its scripts are dropped
     // here because adblock-preload.js already ran them, earlier.
     let cosmetics = blocker.onInjectCosmeticFilters;
@@ -393,6 +403,7 @@ function createAdblock(deps) {
     blocker.enableBlockingInSession(deps.session.defaultSession);
     wireRequests(deps.session.defaultSession); // (replaces the library's all-URLs listeners with the narrow ones)
     deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'adblock-preload.js') });
+    deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'autoconsent-preload.js') });
     for (const ses of extraSessions) enableIn(ses);
   }
 
@@ -427,6 +438,7 @@ function createAdblock(deps) {
     wireRequests(ses);
     try { ses.registerPreloadScript({ type: 'frame', filePath: require.resolve('@ghostery/adblocker-electron-preload') }); } catch { /* cosmetic CSS only */ }
     ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'adblock-preload.js') });
+    ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'autoconsent-preload.js') });
   }
   function attachSession(ses) {
     if (extraSessions.has(ses)) return;
