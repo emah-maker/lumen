@@ -7507,6 +7507,8 @@ slots.get('privacy-adblock').append(
 withKeywords(row(tr('settings.row.adBlocker', 'Ad blocker'), tr('settings.row.lumenSOwnBlocker', 'Lumen’s own blocker, or uBlock Origin Lite or uBlock Origin installed as an extension for you. Open pages reload with the one you choose.'), blockerSel, blockerNote), 'ublock ublock origin lite extension'),
 ublockAbout,
 ...lumenRows,
+
+withKeywords(toggle('cookieConsent', tr('settings.row.cookieConsent', 'Refuse cookie pop-ups'), tr('settings.row.cookieConsentDesc', 'When a site asks about cookies, Lumen clicks “Reject all” or “Only necessary” for you, so the pop-up goes away and the site gets only the cookies it needs. It never accepts. It uses rules that ship with Lumen (DuckDuckGo’s autoconsent) and sends nothing anywhere. A site in Sites allowed to show ads is left as it is.')), 'cookie consent banner popup gdpr reject decline autoconsent'),
 );
 
 
