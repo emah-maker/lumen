@@ -1,7 +1,7 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.5.134",
+  "version": "0.5.135",
   "description": "Lumen: an AI browser that works with Claude, ChatGPT, Grok and Gemini, and with any AI agent through MCP",
   "main": "src/main.js",
   "type": "commonjs",
@@ -24,6 +24,8 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
+    "@citation-js/core": "0.9.0",
+    "@citation-js/plugin-csl": "0.9.0",
     "@duckduckgo/autoconsent": "^18.22.0",
     "@ghostery/adblocker-electron": "^2.20.1",
     "electron-chrome-extensions": "^4.10.0",

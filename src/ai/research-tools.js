@@ -2,13 +2,14 @@
 //   find_sources    scholarly search + snowballing (ai/scholar.js) with quality labels; results get ids S1, S2, ... per chat
 //   research_board  the chat's source list (ai/research-board.js): add, pin a verified quote, star, remove, list, cite
 // agent.js wires the second one to the chat (settings.research) and to the sidebar panel; find_sources works for every engine.
-// Both only ever talk to public scholarly APIs or the chat's own board: no tabs are driven, nothing is sent but the AI's query.
+// Both only ever talk to public scholarly APIs or the chat's own board: no tabs are driven, nothing is sent but the AI's query
+// (and, to follow a news story to its study, a DOI or arXiv id from that story, or a re-read of a page the chat already read).
 const scholar = require('./scholar');
 const board = require('./research-board');
 const citations = require('./citations');
 const quality = require('./source-quality');
 
-const STYLE_ENUM = [...citations.STYLES, ...citations.EXPORTS];
+const STYLE_ENUM = citations.ALL_STYLES;
 
 const FIND_SOURCES_TOOL = {
   name: 'find_sources',
@@ -29,7 +30,7 @@ const FIND_SOURCES_TOOL = {
 
 const BOARD_TOOL = {
   name: 'research_board',
-  description: 'The chat\'s source list. add: ids from find_sources, or url ("current": this tab) with title/authors/year/venue you read. quote: pin an exact quote of source n (checked against pages you read). Also star, remove, list, cite (style). Cite [[n]](url).',
+  description: 'This chat\'s sources. add: ids from find_sources, or url ("current": this tab) with title/authors/year/venue read. quote: pin an exact quote of source n (checked on pages read). Also star/remove/list/cite. Cite [[n]](url).',
   input_schema: {
     type: 'object',
     properties: {
@@ -107,8 +108,38 @@ const line = (s) => {
   return `[${s.n}] ${s.title}${who ? ` — ${who}` : ''}${s.year ? ` (${s.year})` : ''} ${quality.shortLabel(s)}${s.retracted ? ' WARNING: this work is retracted, do not rely on it.' : s.retractionFlag?.length ? ' NOTE: unconfirmed retraction flag (Crossref does not confirm); check the publisher\'s page.' : ''}`;
 };
 
+// [primary source] A news story, blog post, forum thread or Wikipedia article just added: find the work it reports on
+// (ai/primary-source.js), add that too, and tell the AI to cite it for the findings. deps.lookup overrides the database lookup
+// (tests); without it the lookup runs only when deps.fetchImpl is given (the app), so plain-Node callers never touch the network.
+// deps.fetchPage(url) re-reads a page's HTML for its links, and only a page this chat has already read: nothing new leaves.
+const SECONDARY_WORDS = { news: 'a news story', blog: 'a blog post', forum: 'a forum post', wikipedia: 'a Wikipedia article' };
+async function originalNote(record, source, deps) {
+  const primary = require('./primary-source'); // lazy: the startup module budget has no headroom
+  const { chat, hidden = () => false, raw = null } = deps;
+  if (hidden(source)) return '';
+  const texts = board.collectTexts(chat).filter((t) => t.url && primary.sameUrl(t.url, source.url));
+  const lookup = deps.lookup || (deps.fetchImpl ? (c) => scholar.lookup(c, { fetchImpl: deps.fetchImpl, signal: deps.signal }) : null);
+  const res = await primary.follow(record, { raw, texts, lookup, fetchPage: texts.length ? deps.fetchPage : null });
+  if (!res) return '';
+  const what = SECONDARY_WORDS[res.kind] || 'a page about other work';
+  if (res.original) {
+    let orig;
+    try { orig = board.addSource(deps.board, { ...res.original, accessed: new Date().toISOString().slice(0, 10) }, { by: 'ai' }); } catch (err) {
+      return `   [${source.n}] is ${what} about ${primary.hintText(res.via)}, which could not be added (${err.message}). Cite that work, not the story.`;
+    }
+    const o = orig.source;
+    const link = o.url || (o.doi ? `https://doi.org/${o.doi}` : '');
+    return `   [${source.n}] is ${what}, not the original. It reports on this work (${orig.added ? 'added' : 'already on the board'}): ${line(o)}${link ? `\n   cite as [[${o.n}]](${link})` : ''}`
+      + `\n   Cite [${o.n}] for the findings (read it before quoting it). Cite [${source.n}] only for what the story adds itself (an interview, its own reporting), or remove it.`;
+  }
+  const leads = res.hints.length
+    ? ` It points at ${res.hints.map(primary.hintText).join(', ')}: read that, add it and cite it for the findings.`
+    : ' Find the paper, report or data it is based on (its title, authors or journal with find_sources, or the link in the story), read it, add it and cite that for the findings.';
+  return `   [${source.n}] is ${what}, not the original source.${leads}`;
+}
+
 // Runs one research_board call. deps: { chat, board (the chat's board), changed(board), capture(): raw page facts | null (the task's tab),
-// hidden(source): AI must not see it (AI off for its site), cite? }. Returns the tool's text.
+// hidden(source): AI must not see it (AI off for its site), lookup / fetchImpl / signal / fetchPage (primary sources, above) }. Returns the tool's text.
 async function boardTool(input, deps) {
   const { chat, changed = () => {}, capture, hidden = () => false } = deps;
   const b = deps.board;
@@ -125,13 +156,16 @@ async function boardTool(input, deps) {
         if (!w) { lines.push(`Unknown id ${id}: it must be an S-number find_sources returned in this chat.`); continue; }
         records.push(w);
       }
+      const rawOf = new Map(); // record -> the tab's page facts (url "current"): its links name the study a news story is about
       if (input.url || input.title || input.doi) {
         if (String(input.url).toLowerCase() === 'current') {
           const raw = capture ? await capture() : null;
           if (!raw) throw new Error('There is no page in this tab to add.');
           const pm = require('./page-meta');
           const meta = pm.fromRaw(raw);
-          records.push({ ...meta, title: input.title || meta.title, ...(input.authors?.length ? { authors: input.authors } : {}) });
+          const rec = { ...meta, title: input.title || meta.title, ...(input.authors?.length ? { authors: input.authors } : {}) };
+          records.push(rec);
+          rawOf.set(rec, raw);
         } else {
           records.push({ title: input.title, url: input.url, doi: input.doi, authors: input.authors, year: input.year, venue: input.venue, accessed: new Date().toISOString().slice(0, 10) });
         }
@@ -139,8 +173,11 @@ async function boardTool(input, deps) {
       if (!records.length && !lines.length) throw new Error('add needs ids from find_sources, or url / title / doi.');
       for (const r of records) {
         try {
-          const { source, added } = board.addSource(b, r, { by: 'ai' });
+          const kind = require('./primary-source').secondaryKind(r); // lazy, like originalNote
+          // A DOI page-meta read from a link or the text of a news story is the study's, not the story's: the story keeps none.
+          const { source, added } = board.addSource(b, kind && (r.doiFromLink || r.doiFromText) ? { ...r, doi: '' } : r, { by: 'ai' });
           lines.push(`${added ? 'Added' : 'Already on the board'}: ${line(source)}${source.url ? `\n   cite as [[${source.n}]](${source.url})` : ''}`);
+          if (kind && added) { const note = await originalNote(r, source, { ...deps, raw: rawOf.get(r) || null }); if (note) lines.push(note); }
         } catch (err) { lines.push(`Not added: ${err.message}`); }
       }
       return done(lines.join('\n'));
