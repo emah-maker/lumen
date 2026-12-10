@@ -7405,6 +7405,7 @@ withKeywords(toggle('fingerprintProtection', tr('settings.privacy.fingerprint', 
 withKeywords(toggle('webrtcIpProtection', tr('settings.privacy.webrtc', 'Hide your IP address from WebRTC'), tr('settings.privacy.webrtcDesc', '')), 'webrtc ip address leak vpn local network'),
 withKeywords(toggle('stripTrackingParams', tr('settings.privacy.stripParams', 'Remove tracking from links'), tr('settings.privacy.stripParamsDesc', '')), 'utm fbclid gclid query parameters url clean'),
 withKeywords(toggle('blockTrackingPings', tr('settings.privacy.pings', 'Block tracking pings'), tr('settings.privacy.pingsDesc', '')), 'beacon sendbeacon ping hyperlink auditing analytics'),
+withKeywords(toggle('warmConnections', tr('settings.row.warmConnections', 'Connect to links before you click'), tr('settings.row.warmConnectionsDesc', 'When the pointer rests on a link, or the address bar suggests a site, Lumen opens a connection to that site so the page loads sooner. Nothing is requested and no page is loaded, but the site can see your IP address before you click. Off: nothing is contacted until you open the page.')), 'preconnect prefetch speed faster hover link connection dns'),
 withKeywords(toggle('httpsOnly', tr('settings.row.alwaysUseSecureConnections', 'Always use secure connections'), tr('settings.row.upgradesHttpAddressesTo', 'Upgrades http:// addresses to https:// and warns before loading a site that has no secure version. Local addresses are left alone.')), 'https only ssl tls certificate encryption insecure http'),
 );
 

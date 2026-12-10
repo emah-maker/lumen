@@ -3597,7 +3597,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   wc.on('found-in-page', (_e, result) => {
     if (tab.id === activeId) ui()?.send('find:result', result);
   });
-  wc.on('update-target-url', (_e, url) => linkHover(tab, url)); // the hovered link's address, bottom-left over the page (features/link-status.js)
+  wc.on('update-target-url', (_e, url) => { linkHover(tab, url); warmLink(tab, url); }); // the hovered link's address, bottom-left over the page (features/link-status.js), and its site's connection opened early ([warm connections])
   wc.on('did-start-navigation', (_e, _u, inPlace, isMain) => { if (isMain && !inPlace) linkHover(tab, ''); });
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params));
   for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) {
@@ -4154,10 +4154,26 @@ function wakeAhead(tab, why) {
   sendTabs();
   return true;
 }
+// [warm connections] features/warm-connections.js (loaded on the first hover or typed address, never at startup): the connection to a
+// hovered link's site, or the address bar's top suggestion, is opened a moment before the click (DNS, TCP, TLS: no request, no page).
+// It goes through the tab's own session (an account tab's cookies and connections stay its own). Research tabs are left out.
+let warmer = null;
+const warmOn = () => readSettings().warmConnections !== false;
+const getWarmer = () => (warmer ||= require('./features/warm-connections').createWarmer({ isOn: warmOn }));
+const tabSession = (tab) => {
+  const part = tabPartition(tab);
+  return part ? session.fromPartition(part) : session.defaultSession;
+};
+function warmLink(tab, url) {
+  if (!url && !warmer) return;
+  if (!tab || tab.isolated || tab.settings || tab.managerPage || !alive(tab) || !warmOn()) { if (warmer) warmer.forget(tab?.id); return; }
+  const wc = tab.view.webContents;
+  getWarmer().hover(tab.id, wc.session, wc.getURL(), url);
+}
 function preconnectTo(tab) {
   const url = tab?.sleepUrl || '';
   if (!tab?.sleeping || !isWebUrl(url) || tab.isolated) return;
-  try { session.defaultSession.preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ }
+  try { tabSession(tab).preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ } // (a sleeping account tab wakes in its own session: that is the one to warm)
 }
 const hoverIntents = new WeakMap(); // window record -> hover intent
 function hoverIntentFor(rec) {
@@ -4812,7 +4828,7 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
   const index = tabs.findIndex((t) => t.id === id);
   if (index === -1) return;
   const tabsBefore = { all: tabs.length, closing: tabs.filter((x) => x.closing).length, asleep: tabs.filter((x) => x.sleeping).length, hiddenAi: tabs.filter((x) => aiTabHidden(x)).length, aiClosing: Boolean(tabs[index].aiClosing) };
-  if (chatFullTab === id) chatFullTab = null;
+  if (chatFullTab === id) chatFullTab = null; warmer?.forget(id);
   const mate = tabs[index].split ? splitPartner(tabs[index]) : null; // [split view] the other side of its pair stays, and takes the page area
   if (tabs[index].split) splitLayout.unlink(tabs, id);
   const [tab] = tabs.splice(index, 1);
@@ -12346,12 +12362,28 @@ ipcMain.on('nav:reload', reloadActive);
 
 // The address bar's list for what is typed: History rows, the top row (where Enter goes: the URL, or a search for the text exactly
 // as typed) and the inline completion, only ever from a site typed before (browser/omnibox.js).
-ipcMain.handle('suggest:query', async (_e, query) => {
+ipcMain.handle('suggest:query', async (e, query) => {
   const typed = String(query ?? '');
   if (/^\s*(lumen:\/\/)?settings\b/i.test(typed)) prepareSettings(); // [settings intent]
   await historyReady; // (a query in the first moments waits for the past pages)
-  return { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  const out = { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  warmAddress(e, typed, out);
+  return out;
 });
+// [warm connections] The address bar warms the site Enter would most likely open: the inline completion or the first History row (a
+// site visited before), and for a search the search engine's own site. A typed address that is not in History is not contacted
+// until it is opened (half-typed text must not reach a server).
+function warmAddress(e, typed, out) {
+  if (!warmOn() && !warmer) return;
+  const rec = recOfSender(e.sender);
+  if (!rec || !warmOn()) return;
+  const tab = withWindow(rec, () => tabs.find((t) => t.id === activeId));
+  if (!tab || !alive(tab) || tab.isolated || tab.settings || tab.managerPage) return;
+  let target = out.inline?.url || (out.rows[0] && !out.rows[0].seed ? out.rows[0].url : '');
+  if (!target && out.top?.kind === 'search') { try { target = new URL(out.top.url).origin; } catch { target = ''; } }
+  if (!typed.trim()) return;
+  getWarmer().address(tab.id, tab.view.webContents.session, target);
+}
 // Shift+Delete on a History row in the address bar's list: that page leaves History.
 ipcMain.handle('suggest:remove', async (_e, url) => {
   await historyReady;
