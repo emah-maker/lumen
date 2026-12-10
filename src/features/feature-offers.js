@@ -26,6 +26,9 @@
 // on the card first), setup ("Set up…": opens `section`; nothing is changed here), tip (a new thing to know about, with
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
+  // ---- 0.5.136
+  // [link hints] features/link-hints.js: F shows a label on every link and button (off by default: sites such as YouTube use F; Ctrl+Shift+. always works)
+  { id: 'linkHintsKey', key: 'linkHintsKey', since: '0.5.136', value: true, kind: 'toggle', section: 'accessibility' },
   // ---- 0.5.134
   // [cname] features/cname-uncloak.js: the built-in blocker looks up first-party subdomains that are CNAMEs for a listed tracker (on by default: the card says it is there)
   { id: 'adblockCname', key: 'adblockCname', since: '0.5.134', kind: 'toggle', section: 'privacy-adblock' },

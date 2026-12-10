@@ -235,6 +235,7 @@ On a sign-in page (Microsoft, Google, Apple, GitHub, Amazon and others) that pic
 | History | `Ctrl+H` (macOS: `Cmd+Y`) |
 | Settings | `Ctrl+,` |
 | Clear browsing data | `Ctrl+Shift+Delete` (macOS: `Shift+Cmd+Backspace`) |
+| Link hints: a short label on every link and button you can see; type it to click it (a field gets the cursor), `Shift` on the last letter opens a link in a new background tab, `Esc`, a click, scrolling or any other key puts the labels away. Works on web pages and the new-tab page, in the page and its same-origin frames (not cross-origin frames, the PDF viewer or Lumen's other pages) | `Ctrl+Shift+.` (`Cmd+Shift+.` on a Mac), the command bar's **Link hints**, or `F` when you are not typing, after turning on **Settings → Accessibility → Press F for link hints when not typing** (off by default, since sites such as YouTube use `F`) |
 | Every shortcut, in a sheet | `Ctrl+Shift+/` (or ⋯ → Keyboard shortcuts) |
 | Print | `Ctrl+P` |
 | Full screen | `F11` (Windows, Linux) |

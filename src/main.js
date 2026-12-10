@@ -1237,6 +1237,16 @@ const pageFirstKeys = lazy(() => require('./features/page-first-keys').create({ 
 ipcMain.on('page-first-keys:ready', (event) => { if (event.senderFrame) { if (pageFirstReady.size > 4000) pageFirstReady.clear(); pageFirstReady.add(frameKey(event.senderFrame)); } });
 ipcMain.on('page-first-keys:done', (event, report) => pageFirstKeys.done(event.sender, report));
 const PAGE_FIRST_PRELOAD = path.join(__dirname, 'preload', 'page-first-keys-preload.js');
+// [link hints] features/link-hints.js: a label on every visible link and button, typed to click it. Loaded on first use.
+const linkHints = lazy(() => require('./features/link-hints').create({
+  eligible: (wc) => { const u = wc.getURL(); return isWebUrl(u) || isNewTab(u); }, // (not the PDF viewer, Settings, History, the chat page: they have their own keys)
+  colors: () => { const TC = require('./features/theme-colors'); const a = settingsBackend.uiPrefs().accent; const dark = nativeTheme.shouldUseDarkColors; const t = TC.tokensFor(dark ? a.dark : a.light, dark ? 'dark' : 'light'); return { bg: t.accentDeep, fg: t.onAccent }; }, // the accent button's fill and its readable text
+  openBackground: (wc, url) => { const t = tabs.find((x) => x.view?.webContents === wc); openTab(url, { background: true, openerId: t?.id ?? null }); },
+}));
+if (TEST) global.__linkHints = linkHints;
+const startLinkHints = (wc) => { if (wc && !wc.isDestroyed()) { wc.focus(); linkHints.start(wc).catch(() => {}); } };
+// The page-first-keys preload reports an F typed outside any field and left alone by the page.
+ipcMain.on('page-first-keys:f', (event) => { const wc = event.sender; if (settingsBackend.prefs().linkHintsKey === true && activeTab()?.webContents === wc && isWebUrl(wc.getURL()) && !(linkHints[LOADED] && linkHints.active(wc))) startLinkHints(wc); });
 if (TEST) global.__pageFirst = { ready: () => [...pageFirstReady], keys: pageFirstKeys, frameKey };
 
 // ---------- page dialogs: window.alert/confirm/prompt (page-dialogs-preload.js) ----------
@@ -3609,6 +3619,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     // The AI's own key (press_key) is for the page, never for the browser: Ctrl+F, Ctrl+H and Ctrl+Alt+1-6 are Google Docs' Find, Find and replace
     // and heading styles, and here they would open Lumen's find bar, History, or switch to tab 3.
     if (input.type === 'keyDown' && manners.isAgentInput(wc)) return;
+    if (linkHints[LOADED] && linkHints.active(wc) && linkHints.key(wc, input)) { event.preventDefault(); return; } // [link hints] typing a label
     // Esc while the page itself is still loading stops it, as in Chrome (the reload button shows Stop meanwhile).
     // Only the main frame counts: a loaded page whose iframes are still busy gets its Esc (closing its own dialogs).
     if (input.type === 'keyDown' && input.key === 'Escape' && !input.control && !input.meta && !input.alt && !input.shift && wc.isLoadingMainFrame() && isWebUrl(wc.getURL())) { wc.stop(); event.preventDefault(); return; }
@@ -3625,6 +3636,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
   // A real click in the page is the user choosing it: the guard above must not take focus back.
   wc.on('before-mouse-event', (_e, mouse) => {
+    if (linkHints[LOADED] && (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel')) linkHints.cancel(wc); // [link hints] a click or the wheel puts the labels away
     if (mouse.type !== 'mouseDown') return;
     if (!manners.isAgentInput(wc)) { manners.userInput.click(wc); userTookOver(tab); if (tab.split) activateSplitSide(tab); } // [ai manners] a click of the AI's own tool is not the user's // [split view] the side clicked is the one the toolbar, the AI and the shortcuts follow
     tab.showGuardUntil = 0;
@@ -4557,6 +4569,7 @@ function switchTab(id, { wake = true } = {}) {
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
+    if (linkHints[LOADED]) linkHints.cancelAll(); // [link hints]
     leaving?.endFocusGuard?.(); // a new tab left before it was used no longer holds the cursor in the address bar
   }
   // Shown in the strip only. Waking a sleeping tab reloads it, and a drag that is then cancelled
@@ -6640,6 +6653,7 @@ function handleShortcut(event, input) {
   else if (mod && key === 'w') closeFrontTabByKey(input);
   else if (mod && key === 'l') focusAddress();
   else if (mod && !input.shift && !input.alt && key === 'k') openCommandBar(); // the command bar (a page that uses Ctrl+K itself keeps it: page-first-keys.js)
+  else if (mod && input.shift && !input.alt && (input.code === 'Period' || key === '.' || key === '>')) startLinkHints(wc); // [link hints] Ctrl+Shift+. / Cmd+Shift+.: a label on every link and button
   else if (mod && !input.shift && !input.alt && key === 'e') focusAddress(); // Chrome's "search from the address bar"
   else if (mod && key === 'f' && pdfViewer.isViewerUrl(wc?.getURL())) pdfRt.command(wc, 'find'); // the PDF viewer's own find bar searches every page
   else if (mod && key === 'f' && tabs.find((t) => t.id === activeId)?.settings) { wc.focus(); wc.executeJavaScript("{ const s = document.getElementById('search'); s?.focus(); s?.select(); }").catch(() => {}); } // [settings] Ctrl+F searches settings
@@ -12232,6 +12246,7 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     themeSystem: () => settingsBackend.set('theme', 'system'),
     settings: (section) => openSettingsPage(section || ''),
     shortcuts: () => shortcutsHelp.open(),
+    linkHints: () => startLinkHints(activeTab()?.webContents),
     recordTab: () => { const wc = activeTab()?.webContents; if (wc) startRecording('tab', wc); }, // [screen recording]
     recordScreen: () => { startRecording('screen'); },
     stopRecording: () => { screenRec?.stop(); },

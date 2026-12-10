@@ -126,6 +126,7 @@ const DEFAULTS = {
   reduceMotion: false,
   minimumFontSize: 0,
   focusRings: false,
+  linkHintsKey: false, // [link hints] F (outside a field) shows a label on every link and button (features/link-hints.js); Ctrl+Shift+. and the command bar always do
   screenReaderSupport: 'auto', // [a11y mode] auto | on | off: how much accessibility another program may switch on (features/a11y-mode.js)
   hardwareAcceleration: true, // restart
   tabSleep: true, // free memory from long-unused background tabs (main.js sweepSleep); false = off, whatever the mode
