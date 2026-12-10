@@ -121,6 +121,20 @@ const ARGS_FULL = [
   // answer was "look it up yourself" (v0.5.22). Bash, file tools and the user's own MCP servers stay.
   '--disallowedTools', 'WebFetch,WebSearch',
 ];
+// [lean full access] Unless the user turned on "Use my Claude Code settings" (userSettings), full access gets Lumen's MCP server and the
+// built-in tools its chats use, not every MCP server, tool and skill the user has installed. Measured on 126 real full-access chats
+// (5,256 model calls, 2026-12-10): no other MCP server was ever called, and Bash, PowerShell, Read, Write, Edit, Glob, Grep, Agent and
+// TaskStop were 99.9% of the built-in calls; yet the rest was sent with every call: a fresh session's first call was 69.5k tokens, 24k
+// with this (CLI 2.1.332, Haiku). A name the CLI doesn't have (PowerShell off Windows) is skipped, not an error; leaving out the Skill
+// tool also drops the skills list. CLAUDE.md, rules, memory and hooks still load, as in a terminal.
+const FULL_TOOLS = 'Bash,PowerShell,Read,Write,Edit,Glob,Grep,Agent,TaskStop';
+const LEAN_FULL = ['--strict-mcp-config', '--tools', FULL_TOOLS];
+// [compact window] Claude Code on a 1M-context model compacts only near 400k tokens (older CLIs near 967k), so a long chat re-read a
+// growing history on every call: the median full-access call carried 119k tokens and re-reading them was ~60% of the cost. 100k (the
+// CLI's minimum) compacts sooner, as Lumen's API chats already do (agent.js AUTO_AT). Set through the environment, which a CLI that
+// doesn't know it ignores (an unknown flag would stop the chat); a value the user set themselves, or their own settings
+// (userSettings: their autoCompactWindow), wins. Replayed on the same 126 chats with LEAN_FULL: cost -53% (scripts/measure/cc-usage.js).
+const COMPACT_WINDOW = 100000;
 
 const SETTING_SOURCES_PROJECT = ['--setting-sources', 'project'];
 
@@ -164,6 +178,7 @@ const MODELS = [
 function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '' }) {
   return [
     ...(fullAccess ? ARGS_FULL : workDir ? workArgs(ARGS_BASE, workDir) : ARGS_BASE),
+    ...(fullAccess && !userSettings ? LEAN_FULL : []),
     ...(!fullAccess && !userSettings ? SETTING_SOURCES_PROJECT : []),
     ...(maxTurns > 0 ? ['--max-turns', String(maxTurns)] : []), // unset: no cap
     ...(model !== 'default' && validModel(model) ? ['--model', model] : []),
@@ -171,6 +186,10 @@ function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'defaul
     '--mcp-config', mcpConfig, fullAccess ? '--append-system-prompt' : '--system-prompt', systemPrompt, resume ? '--resume' : '--session-id', sessionId,
   ];
 }
+
+// [compact window] The environment entries a CLI process gets on top of `env` (COMPACT_WINDOW): none when the user set the variable,
+// or loads their own settings, where their autoCompactWindow lives.
+const compactEnv = (env, userSettings) => (userSettings || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(COMPACT_WINDOW) });
 
 // A CLI kept for the chat's next message is stopped after this long without one.
 const IDLE_MS = 10 * 60 * 1000;
@@ -479,6 +498,7 @@ class ClaudeCodeEngine {
     // connecting in the background. A value the user set themselves is left alone. (Without full access --strict-mcp-config leaves
     // Lumen's server as the only one, so there is nothing slow to wait for and no cap.)
     if (fullAccess && !childEnv.CLAUDE_CODE_MCP_STARTUP_WAIT_MS) childEnv.CLAUDE_CODE_MCP_STARTUP_WAIT_MS = String(MCP_STARTUP_WAIT_MS);
+    Object.assign(childEnv, compactEnv(childEnv, userSettings));
     // single: takes one message, then stdin closes. A turn cap (--max-turns) may count across a
     // process's messages, so a capped chat gets a fresh (pre-started) process per message instead.
     // usage: perTurnResult's state (cumulative-or-per-turn totals); drain: set while an interrupted turn's
@@ -1258,4 +1278,4 @@ function dirsInCommand(command) {
   return out;
 }
 
-module.exports = { transientFailure, ENGINE_TOOL_TIMEOUT_MS, STARTUP_WATCHDOG_MS, MCP_STARTUP_WAIT_MS, PREWARM_IDLE_MS, modelOnlyDiff, ClaudeCodeEngine, findClaude, resolveClaude, buildArgs, settingsRetryable, SETTING_SOURCES_PROJECT, builtinLabel, slashCommand, MODELS, stdinMessage, describeFailure, killTree, INSTALL_HINT, parseAuthStatus, mcpConfigFor, procKey, lineReader, earlyLabel, dirsInCommand, IDLE_MS, EARLY_STEP_MS };
+module.exports = { transientFailure, ENGINE_TOOL_TIMEOUT_MS, STARTUP_WATCHDOG_MS, MCP_STARTUP_WAIT_MS, PREWARM_IDLE_MS, modelOnlyDiff, ClaudeCodeEngine, findClaude, resolveClaude, buildArgs, compactEnv, FULL_TOOLS, COMPACT_WINDOW, settingsRetryable, SETTING_SOURCES_PROJECT, builtinLabel, slashCommand, MODELS, stdinMessage, describeFailure, killTree, INSTALL_HINT, parseAuthStatus, mcpConfigFor, procKey, lineReader, earlyLabel, dirsInCommand, IDLE_MS, EARLY_STEP_MS };
