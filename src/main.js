@@ -5041,7 +5041,15 @@ function listTabs() {
 
 // Omnibox input: URLs load directly, everything else becomes a search (search.js).
 function resolveInput(text) {
-  return resolveAddressInput(text, readSettings().searchEngine);
+  const s = readSettings();
+  return resolveAddressInput(text, s.searchEngine, s.searchKeywords); // (bangs and the user's keywords: browser/bangs.js)
+}
+// "!yt cats" counts one use of !yt (local; a private window never gets here), which ranks the bangs offered as you type "!y".
+function noteBangUse(id) {
+  const s = readSettings();
+  const use = { ...(s.bangUsage || {}) };
+  use[id] = (Number(use[id]) || 0) + 1;
+  writeSettings({ ...s, bangUsage: require('./browser/bangs').cleanUsage(use) });
 }
 
 function zoomBy(wc, step) {
@@ -12283,7 +12291,9 @@ function goFromAddress(text) {
   const source = /^\s*view-source:(https?:\/\/\S+)\s*$/i.exec(String(text)); // typed view-source:<url>
   if (source) { pageTools.viewSource(source[1], { wc }); wc.focus(); return; }
   const target = resolveInput(text);
-  if (omnibox.classify(text, readSettings().searchEngine).kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  const top = omnibox.classify(text, readSettings().searchEngine, readSettings().searchKeywords);
+  if (top.kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  else if (top.kind === 'bang') noteBangUse(top.id);
   if (leaveNewTabFor(current, target)) { activeTab()?.webContents.focus(); return; } // (a new-tab page: the page loads in the warm view)
   wc.loadURL(target).catch(() => {});
   wc.focus();
@@ -12350,7 +12360,9 @@ ipcMain.handle('suggest:query', async (_e, query) => {
   const typed = String(query ?? '');
   if (/^\s*(lumen:\/\/)?settings\b/i.test(typed)) prepareSettings(); // [settings intent]
   await historyReady; // (a query in the first moments waits for the past pages)
-  return { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  const s = readSettings();
+  const bangs = typed.includes('!') ? require('./browser/bangs').candidates(typed, s.searchKeywords, s.bangUsage).map((c) => ({ id: c.id, bang: c.bang, site: c.label, query: c.query, text: c.text, url: c.target })) : [];
+  return { rows: suggestions(typed), top: omnibox.classify(typed, s.searchEngine, s.searchKeywords), bangs, inline: omnibox.inlineCompletion(typed, [...history.values()]) };
 });
 // Shift+Delete on a History row in the address bar's list: that page leaves History.
 ipcMain.handle('suggest:remove', async (_e, url) => {

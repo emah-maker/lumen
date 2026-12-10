@@ -34,10 +34,12 @@ function localPath(value) {
   if (/^[a-z]:[\\/]/i.test(value)) return `file:///${value.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([a-z])%3A/i, '$1:')}`;
   return null;
 }
-function resolveInput(text, engineId) {
+// `custom`: the user's keywords (settings searchKeywords). A "!" in the text, or a keyword, sends it to bangs.js first (loaded only then).
+function resolveInput(text, engineId, custom) {
   const value = String(text || '').trim();
   const search = () => searchUrlFor(engineId, value);
   if (!value || /^javascript:/i.test(value)) return search();
+  if (value.includes('!') || (custom && custom.length)) { const bang = require('./bangs').parse(value, custom); if (bang && bang.target) return bang.target; }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || /^(about|mailto|tel):/i.test(value)) return value;
   const file = localPath(value);
   if (file) return file;

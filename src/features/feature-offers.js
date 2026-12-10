@@ -26,6 +26,9 @@
 // on the card first), setup ("Set up…": opens `section`; nothing is changed here), tip (a new thing to know about, with
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
+  // ---- 0.5.136
+  // [bangs] browser/bangs.js: "!yt cats" in the address bar searches YouTube; the user's own keywords are made in Settings → General
+  { id: 'searchKeywords', key: 'searchKeywords', since: '0.5.136', kind: 'setup', section: 'general' },
   // ---- 0.5.134
   // [cname] features/cname-uncloak.js: the built-in blocker looks up first-party subdomains that are CNAMEs for a listed tracker (on by default: the card says it is there)
   { id: 'adblockCname', key: 'adblockCname', since: '0.5.134', kind: 'toggle', section: 'privacy-adblock' },
@@ -97,6 +100,7 @@ const OFFERS = [
 
 // Settings keys added since the card learned to list settings (0.5.65) that it leaves out on purpose, and why.
 const QUIET = {
+  bangUsage: 'Lumen counts the bangs used itself, to rank them while typing',
   secretsMigrated: 'Lumen records it itself, once its secrets are saved in the new format',
   secureDnsCustom: 'only matters with a custom secure DNS server, typed in its row',
   newTabHiddenTiles: 'the new-tab page records the tiles removed from it',
