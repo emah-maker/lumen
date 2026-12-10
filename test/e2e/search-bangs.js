@@ -15,7 +15,8 @@ const os = require('os');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, ms = 5000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(40); } return v; };
 
-  const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Found ${decodeURIComponent(req.url)}</title><p>${req.url}</p>`); }).listen(0, '127.0.0.1');
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Found ${esc(decodeURIComponent(req.url))}</title><p>${esc(req.url)}</p>`); }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const port = server.address().port;
   const site = `http://127.0.0.1:${port}`;
