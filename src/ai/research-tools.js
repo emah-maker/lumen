@@ -9,7 +9,7 @@ const board = require('./research-board');
 const citations = require('./citations');
 const quality = require('./source-quality');
 
-const STYLE_ENUM = [...citations.STYLES, ...citations.EXPORTS];
+const STYLE_ENUM = citations.ALL_STYLES;
 
 const FIND_SOURCES_TOOL = {
   name: 'find_sources',
@@ -30,7 +30,7 @@ const FIND_SOURCES_TOOL = {
 
 const BOARD_TOOL = {
   name: 'research_board',
-  description: 'The chat\'s source list. add: ids from find_sources, or url ("current": this tab) with title/authors/year/venue you read. quote: pin an exact quote of source n (checked against pages you read). Also star, remove, list, cite (style). Cite [[n]](url).',
+  description: 'This chat\'s sources. add: ids from find_sources, or url ("current": this tab) with title/authors/year/venue read. quote: pin an exact quote of source n (checked on pages read). Also star/remove/list/cite. Cite [[n]](url).',
   input_schema: {
     type: 'object',
     properties: {
