@@ -120,7 +120,7 @@ const SETTING_KEYS = [
   'newTabClockSeconds', 'newTabClockDate', 'newTabClockCard', 'newTabClockShadow', 'newTabGreetingFont', 'newTabSearchWidth', 'newTabName',
   'newTabHeader', 'newTabFavorites', 'newTabFrequent', 'newTabPrivacy', 'newTabWidgetsPacked', 'forceDarkWebsites',
   'defaultZoom', 'fontSize', 'showBookmarkButton', 'bookmarksBar', 'showAiOffButton', 'compactTabs', 'startup', 'startupPages',
-  'sendDoNotTrack', 'sendGpc', 'stripTrackingParams', 'blockTrackingPings', 'httpsOnly', 'adblock', 'adblockAllow', 'spellcheck',
+  'sendDoNotTrack', 'sendGpc', 'stripTrackingParams', 'blockTrackingPings', 'warmConnections', 'httpsOnly', 'adblock', 'adblockAllow', 'spellcheck',
   'spellcheckLanguages', 'languages', 'reduceMotion', 'minimumFontSize', 'focusRings', 'pdfViewer', 'pinchZoom', 'askWhereToSave',
   'aiInstructionsOn', 'aiInstructionsAbout', 'aiInstructionsStyle',
 ];
