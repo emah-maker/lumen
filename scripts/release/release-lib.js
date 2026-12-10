@@ -337,45 +337,6 @@ function tagTarget({ head, mergeSha, sameTree, headOnMain }) {
   return { sha: head, onMain: Boolean(headOnMain), why: headOnMain ? 'main moved during the release: the pre-flighted head, which the merge commit keeps in the history of main' : 'the merge commit differs from the pre-flighted head and does not contain it: the head is tagged anyway (off main) so the artifacts and notes match the checks' };
 }
 
-// ----------------------------------------------------------------------------------------------- when the PR's CI can be skipped
-
-const RELEASE_FILES = ['CHANGELOG.md', 'package.json', 'package-lock.json'];
-
-// The two package files differ only in the version being released.
-function versionOnly(baseText, headText, version, isLock) {
-  let b; let h;
-  try { b = JSON.parse(baseText); h = JSON.parse(headText); } catch { return false; }
-  if (!h || h.version !== version || !b || b.version === version) return false;
-  b.version = version;
-  if (isLock) {
-    if (!b.packages || !h.packages || !b.packages[''] || !h.packages[''] || h.packages[''].version !== version) return false;
-    b.packages[''].version = version;
-  }
-  return require('util').isDeepStrictEqual(b, h);
-}
-
-// Can the wait for CI on a release PR be skipped? Only when the release commit is mechanically nothing but the release:
-//  files: the paths the commit changes against the base commit; base/head: { changelog, package, lock } texts (lock may be null when unchanged and absent);
-//  baseCi: 'success' when CI already passed on the base commit (origin/main as the release was cut from it).
-// -> { skip, reasons } (reasons: what blocks the skip, or what was verified).
-function ciSkipVerdict({ files, version, base, head, baseCi }) {
-  const blocks = [];
-  const extra = files.filter((f) => !RELEASE_FILES.includes(f));
-  if (!files.length) blocks.push('the release commit changes nothing');
-  if (extra.length) blocks.push(`it also changes ${extra.slice(0, 4).join(', ')}${extra.length > 4 ? ` and ${extra.length - 4} more` : ''}`);
-  if (!files.includes('package.json')) blocks.push('package.json is not bumped');
-  else if (!versionOnly(base.package, head.package, version, false)) blocks.push(`package.json changes more than "version": "${version}"`);
-  if (files.includes('package-lock.json') && !versionOnly(base.lock, head.lock, version, true)) blocks.push(`package-lock.json changes more than the version ${version}`);
-  if (files.includes('CHANGELOG.md')) {
-    const date = new RegExp(`^## ${version.replace(/\./g, '\\.')} \\((\\d{4}-\\d{2}-\\d{2})\\)`, 'm').exec(toLf(head.changelog));
-    let want;
-    try { want = date ? cutChangelog(base.changelog, version, date[1]) : null; } catch { want = null; }
-    if (want === null || toLf(want) !== toLf(head.changelog)) blocks.push('CHANGELOG.md is not exactly "Unreleased" cut into the new version section');
-  }
-  if (baseCi !== 'success') blocks.push(`CI has not passed on the base commit (${baseCi || 'no run'})`);
-  return blocks.length ? { skip: false, reasons: blocks } : { skip: true, reasons: [`only ${files.join(', ')} change, the version fields and the CHANGELOG cut verified line by line`, 'CI passed on the base commit'] };
-}
-
 // ------------------------------------------------------------------------------------------------- the build preflight and its artifacts
 
 // The dispatched preflight run for a commit, from `gh run list --json databaseId,headSha,createdAt,status,conclusion,url`: the newest run on that SHA
@@ -689,7 +650,7 @@ function releasePlan({ version, date, opts, counts = {} }) {
   add('checks', `${counts.stages || '?'} stages: ${opts.serialChecks ? 'one after another' : 'pure-node lane (units in parallel, acceptance, lint) alongside the Electron lane (' + (counts.electronJobs || 1) + ' suite(s) at a time, one fewer while the pure-node lane runs; suites sharing a port, the clipboard, OS focus or the machine run alone); perf-sensitive suites (' + PERF_SENSITIVE.join(', ') + ') alone at the end'}; ${opts.holdLock ? 'the Electron lock and the release reservation, taken at the preflight, are held to the end of the checks' : 'the Electron lock is taken per suite'}`, early);
   if (opts.checksOnly) { add('stop', 'stop here (--checks-only): nothing pushed; --resume ships it'); return p; }
   add('pr', `push release-${version} (retried), gh pr create "Release ${version}"`);
-  add('ci', (opts.noSkipCi ? 'wait for CI on the PR head' : 'skip the wait for the PR\'s CI when the commit is verified to be only the CHANGELOG cut and the version fields and CI passed on its base commit; otherwise wait for CI') + (opts.noPreflight ? '' : '. Wait for the preflight run to pass'));
+  add('ci', 'wait for CI on the PR head (the ruleset on main requires it before a merge)' + (opts.noPreflight ? '' : '. Wait for the preflight run to pass'));
   add('merge', 'gh pr merge --squash --match-head-commit');
   add('tag', `annotated v${version} on the merge commit, pushed (retried)`);
   add('publish', `release.yml on the tag: publish the preflight's artifacts when the tagged tree equals the preflight's tree and every checksum matches, else build at the tag; expect ${opts.assets} assets`);
@@ -699,7 +660,6 @@ function releasePlan({ version, date, opts, counts = {} }) {
 module.exports = {
   mergeBlocker, lockDecision,
   sectionVersion, findBurned, foldBurned, releaseTagMessage, parseReleaseHead, tagTarget,
-  RELEASE_FILES, ciSkipVerdict,
   pickPreflightRun, runVerdict, buildManifest, artifactsReusable, verifyChecksums,
   PERF_SENSITIVE, isPerfSensitive, planLanes, unitJobs, electronJobs, sharedResources, SHARED_RESOURCE_PATTERNS, KNOWN_EXCLUSIVE, CORE_SUITES, selectSuites, diffTokens, splitDiff, srcImporters, namesModule,
   STAGES, stageDone, stagesLeft, nodeModulesMatch, releasePlan,
