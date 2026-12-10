@@ -131,10 +131,10 @@ const FULL_TOOLS = 'Bash,PowerShell,Read,Write,Edit,Glob,Grep,Agent,TaskStop';
 const LEAN_FULL = ['--strict-mcp-config', '--tools', FULL_TOOLS];
 // [compact window] Claude Code on a 1M-context model compacts only near 400k tokens (older CLIs near 967k), so a long chat re-read a
 // growing history on every call: the median full-access call carried 119k tokens and re-reading them was ~60% of the cost. 100k (the
-// CLI's minimum) compacts sooner, as Lumen's API chats already do (agent.js AUTO_AT). Set through the environment, which a CLI that
-// doesn't know it ignores (an unknown flag would stop the chat); a value the user set themselves, or their own settings
-// (userSettings: their autoCompactWindow), wins. Replayed on the same 126 chats with LEAN_FULL: cost -53% (scripts/measure/cc-usage.js).
-const COMPACT_WINDOW = 100000;
+// CLI's minimum, cli-utils COMPACT_TOKENS: every AI's chats compact there) compacts sooner. Set through the environment, which a CLI
+// that doesn't know it ignores (an unknown flag would stop the chat); a value the user set themselves, or their own settings
+// (userSettings: their autoCompactWindow), wins. Replayed on the same 126 chats with LEAN_FULL: cost -50% (scripts/measure/cc-usage.js).
+const COMPACT_WINDOW = require('./cli-utils').COMPACT_TOKENS;
 
 const SETTING_SOURCES_PROJECT = ['--setting-sources', 'project'];
 
@@ -188,8 +188,8 @@ function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'defaul
 }
 
 // [compact window] The environment entries a CLI process gets on top of `env` (COMPACT_WINDOW): none when the user set the variable,
-// or loads their own settings, where their autoCompactWindow lives.
-const compactEnv = (env, userSettings) => (userSettings || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(COMPACT_WINDOW) });
+// loads their own settings (where their autoCompactWindow lives), or turned on Long memory for this chat (the CLI's own, later window).
+const compactEnv = (env, userSettings, longMemory = false) => (userSettings || longMemory || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(COMPACT_WINDOW) });
 
 // A CLI kept for the chat's next message is stopped after this long without one.
 const IDLE_MS = 10 * 60 * 1000;
@@ -258,7 +258,7 @@ function mcpConfigFor({ http = null, bridge = null, userData, tag }) {
 // (agent.js claudeCodeNote) is left out of the key: a kept CLI serves on past midnight with the date it
 // started with rather than respawning, and a warm start made before midnight stays usable after it.
 // [cc settings] userSettings is part of the key too (last, so warmModel's index holds): changing the setting ends a warm process.
-const procKey = ({ bin, sessionId, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '' }) => JSON.stringify([bin, sessionId, model, maxTurns, Boolean(fullAccess), crypto.createHash('sha256').update(String(systemPrompt).replace(/Today's date is \d{4}-\d\d-\d\d\./g, "Today's date is (today).")).digest('hex'), Boolean(userSettings), effortLib.clean('claudecode', effort), String(workDir || '')]); // (effort last too, so warmModel's index holds; the work folder after it)
+const procKey = ({ bin, sessionId, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false }) => JSON.stringify([bin, sessionId, model, maxTurns, Boolean(fullAccess), crypto.createHash('sha256').update(String(systemPrompt).replace(/Today's date is \d{4}-\d\d-\d\d\./g, "Today's date is (today).")).digest('hex'), Boolean(userSettings), effortLib.clean('claudecode', effort), String(workDir || ''), Boolean(longMemory)]); // (effort last too, so warmModel's index holds; the work folder, then long memory, after it)
 
 // [model switch] The model is the one part of a key a live CLI can change without a restart: a stream-json
 // `set_model` control request (checked against the CLI, 2.1.288) applies to the process's next message, even before
@@ -469,7 +469,7 @@ class ClaudeCodeEngine {
   helping() { return this.watched.size > 0 || this.busy; }
 
   // Starts one CLI process: its own tag, its own MCP token (revoked when it ends), its own empty folder.
-  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '' }, { emit = null } = {}) {
+  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false }, { emit = null } = {}) {
     const tag = crypto.randomBytes(18).toString('hex');
     let http = null;
     if (this.gate) {
@@ -498,7 +498,7 @@ class ClaudeCodeEngine {
     // connecting in the background. A value the user set themselves is left alone. (Without full access --strict-mcp-config leaves
     // Lumen's server as the only one, so there is nothing slow to wait for and no cap.)
     if (fullAccess && !childEnv.CLAUDE_CODE_MCP_STARTUP_WAIT_MS) childEnv.CLAUDE_CODE_MCP_STARTUP_WAIT_MS = String(MCP_STARTUP_WAIT_MS);
-    Object.assign(childEnv, compactEnv(childEnv, userSettings));
+    Object.assign(childEnv, compactEnv(childEnv, userSettings, longMemory));
     // single: takes one message, then stdin closes. A turn cap (--max-turns) may count across a
     // process's messages, so a capped chat gets a fresh (pre-started) process per message instead.
     // usage: perTurnResult's state (cumulative-or-per-turn totals); drain: set while an interrupted turn's
@@ -510,7 +510,7 @@ class ClaudeCodeEngine {
     // The CLI may name the session it continues differently from the id it was started with (a
     // resumed session forked): the process is then kept for the id the chat saves.
     proc.model = model; // (set_model changes it: switchModel)
-    proc.rekey = (id) => { proc.key = procKey({ bin, sessionId: id, systemPrompt, model: proc.model, maxTurns, fullAccess, userSettings, effort, workDir }); };
+    proc.rekey = (id) => { proc.key = procKey({ bin, sessionId: id, systemPrompt, model: proc.model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory }); };
     const finish = (code) => {
       if (proc.exited) return;
       proc.exited = true;
@@ -924,7 +924,7 @@ class ClaudeCodeEngine {
     }
   }
 
-  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', adopt = null, onFollowUp = null, steers = null }, { fresh = false, attempt = 0 } = {}) {
+  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', longMemory = false, adopt = null, onFollowUp = null, steers = null }, { fresh = false, attempt = 0 } = {}) {
     const notInstalled = () => {
       emit({ type: 'error', text: `Claude Code isn't installed. ${INSTALL_HINT}` });
       return { text: '', sessionId: null, failed: true };
@@ -935,7 +935,7 @@ class ClaudeCodeEngine {
     // [tools] A kept process was given Lumen's tools when it started: a chat that needs one it lacks (the word tool once the chat is
     // about a Word file) gets a new process, resuming the same session (features/ai-agents.js toolsMissing).
     try { if (!adopt && !fresh && this.proc && !this.proc.exited && this.toolsMissing?.(this.proc.tag, scope?.chat)) fresh = true; } catch {}
-    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir }, { fresh, emit });
+    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory }, { fresh, emit });
     if (!proc) return notInstalled();
     // The read cache is reset for a process only once a message uses it (spawnProc kept the args): a
     // pre-started one that no message takes must not wipe the chat's reads.
@@ -957,7 +957,7 @@ class ClaudeCodeEngine {
     if (proc.watch) clearTimeout(proc.watch.grace); // (a message on a process kept for helpers: it is a turn again, not a quiet wait)
 
     // The same message once more on a fresh process (attempt 1: no further automatic retry).
-    const again = (over = {}) => this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings, effort, workDir, onFollowUp, steers, ...over }, { fresh: true, attempt: 1 });
+    const again = (over = {}) => this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings, effort, workDir, longMemory, onFollowUp, steers, ...over }, { fresh: true, attempt: 1 });
     let text = '';
     let finalText = '';
     let result = null;
@@ -1175,7 +1175,7 @@ class ClaudeCodeEngine {
     } else if (ok && this.keepAlive && !signal.aborted && prestart) {
       // A capped chat: its next message's process starts now, resuming this session, once this one has ended.
       // Its model may not be the next message's (Auto, routing): take() switches a model-only mismatch in place.
-      const next = { sessionId: newSession, resume: true, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir };
+      const next = { sessionId: newSession, resume: true, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory };
       const go = () => setImmediate(() => this.warm(next));
       if (proc.exited) go(); else proc.child.once('close', go);
     }
@@ -1232,7 +1232,7 @@ class ClaudeCodeEngine {
       // Retried once with them; this engine keeps them from then on (needUserSettings), and the user is told which setting that is.
       if (!userSettings && !fullAccess && !expired && !text && !finalText && active.tools === 0 && settingsRetryable(failure)) {
         this.needUserSettings = true;
-        const again = await this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings: true, effort, workDir, onFollowUp }, { fresh: true });
+        const again = await this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings: true, effort, workDir, longMemory, onFollowUp }, { fresh: true });
         if (again.failed) this.needUserSettings = false; // it did not help: the next message tries the lean start again
         else if (!settingsNoticeShown) {
           settingsNoticeShown = true;
@@ -1244,7 +1244,7 @@ class ClaudeCodeEngine {
       if (!attempt && !expired && !text && !finalText && active.tools === 0 && !signal.aborted && transientFailure(failure, code) && !startFailure(failure)) { // (a failed start was already tried again, 1 s / 2 s / 3 s, by startChild)
         emit({ type: 'status', text: 'Claude Code is busy, trying again…' });
         await new Promise((resolve) => { const t = setTimeout(resolve, this.retryDelayMs); signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
-        if (!signal.aborted) return this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings, effort, workDir, onFollowUp }, { fresh: true, attempt: 1 });
+        if (!signal.aborted) return this.turn({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, signal, emit, runAgent, scope, quietExpired, lateUsage, prestart, userSettings, effort, workDir, longMemory, onFollowUp }, { fresh: true, attempt: 1 });
       }
       emit({ type: 'error', ...describeFailure(failure, code) });
       return { text, sessionId: expired ? null : newSession, failed: true, usage, rateLimit, context, compacted };

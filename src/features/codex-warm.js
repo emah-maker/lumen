@@ -66,7 +66,7 @@ const READY_WAIT_MS = 8000; // a new thread's wait for Lumen's MCP server to be 
 const CANCEL_WAIT_MS = 5000; // Stop: how long an interrupted turn may take to end before its process is killed
 const QUIT_GRACE_MS = 2000; // stdin closed: time to flush before the process is killed
 const EXIT_WAIT_MS = 8000; // a headless run in the same home waits this long at most for an ending process
-const modeOf = (fullAccess) => (fullAccess === true ? 'full' : 'locked');
+const modeOf = (fullAccess, longMemory = false) => (fullAccess === true ? 'full' : 'locked') + (longMemory === true ? '-long' : '');
 // [mid-run messages] Items that are a tool call at work: a message the user typed goes in (turn/steer) while one of these runs, as for Claude Code.
 const TOOL_ITEMS = new Set(['mcpToolCall', 'commandExecution', 'fileChange', 'webSearch', 'dynamicToolCall', 'collabAgentToolCall', 'imageView']);
 const STEER_TIMEOUT_MS = 10000;
@@ -250,7 +250,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
   }
 
   // A new kept process with its thread: resumed (sessionId) or new. Resolves the process, or throws (nothing sent).
-  async function start({ chatId, sessionId = null, spare = false, fullAccess = false, chat = null }, slot = {}) {
+  async function start({ chatId, sessionId = null, spare = false, fullAccess = false, longMemory = false, chat = null }, slot = {}) {
     if (process.env.LUMEN_CODEX_MCP === 'stdio') throw new Error('stdio bridge');
     const prepared = await engine.prepare();
     if (!prepared?.spec) throw new Error('not installed');
@@ -262,7 +262,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     await fs.promises.mkdir(home, { recursive: true, mode: 0o700 });
     await cx.pullAuth({ userHome, home });
     const tag = crypto.randomBytes(18).toString('hex');
-    const p = { tag, gate, key: cx.chatKey(chatId), mode: modeOf(fullAccess), full: fullAccess === true, home, dir: null, threadId: null, effort: '', spare, busy: false, turns: 0, exited: false, disposed: false, cleaned: false, idle: null, used: ++used, stderr: '', mcp: 'starting', mcpError: '', onNote: null, child: null, rpc: null, owner: null, exitedP: null };
+    const p = { tag, gate, key: cx.chatKey(chatId), mode: modeOf(fullAccess, longMemory), full: fullAccess === true, home, dir: null, threadId: null, effort: '', spare, busy: false, turns: 0, exited: false, disposed: false, cleaned: false, idle: null, used: ++used, stderr: '', mcp: 'starting', mcpError: '', onNote: null, child: null, rpc: null, owner: null, exitedP: null };
     // The owner of this process's MCP tag (features/ai-agents.js engineForSession / onTerminalApproval): its `active` is the
     // turn in progress (with that message's own task scope), null between turns.
     p.owner = {
@@ -285,7 +285,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       engine.workDirs.add(p.dir);
       // No `model` line: the model is chosen per turn (turn/start), so a process serves any of the chat's messages.
       await cx.seedModelsCache({ userHome, home }); // [web search] (see codex.js searchOkFromCache)
-      await fs.promises.writeFile(path.join(home, 'config.toml'), cx.configFor({ run: gateRun, fullAccess, webSearch: cx.searchOkIn(home, 'default'), contextWindow: cx.maxWindowIn(engine.userHome()) }), { mode: 0o600 });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), cx.configFor({ run: gateRun, fullAccess, longMemory: longMemory === true, webSearch: cx.searchOkIn(home, 'default'), contextWindow: cx.maxWindowIn(engine.userHome()) }), { mode: 0o600 });
       const inv = locate.buildInvocation(spec, ['app-server']);
       const env = cx.buildEnv({ home, run: gateRun, extra: inv.options.envExtra || {}, fullAccess });
       p.child = engine.spawn(inv.file, inv.args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: p.dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) });
@@ -337,7 +337,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
 
   // start(), recorded while in flight so a run() can wait for a prewarm()'s start of the same chat.
   function starting(opts) {
-    const slot = { key: cx.chatKey(opts.chatId), mode: modeOf(opts.fullAccess), wanted: opts.sessionId || null, spare: opts.spare === true, promise: null, proc: null, cancelled: false };
+    const slot = { key: cx.chatKey(opts.chatId), mode: modeOf(opts.fullAccess, opts.longMemory), wanted: opts.sessionId || null, spare: opts.spare === true, promise: null, proc: null, cancelled: false };
     slot.promise = start(opts, slot).then((p) => { if (opts.claimed) p.busy = true; failures = 0; return p; }, (err) => { failures++; throw err; }).finally(() => pending.delete(slot));
     pending.add(slot);
     return slot.promise;
@@ -359,8 +359,9 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
 
   // One message through the chat's kept process. Resolves codex.js run()'s result, or null when this message must go through
   // a headless run instead (nothing was sent to Codex then).
-  async function run({ chatId, prompt, images = [], sessionId, systemPrompt, model = 'default', effort = '', fullAccess = false, signal, emit, runAgent = null, scope = null, steers = null }) {
+  async function run({ chatId, prompt, images = [], sessionId, systemPrompt, model = 'default', effort = '', fullAccess = false, longMemory = false, signal, emit, runAgent = null, scope = null, steers = null }) {
     fullAccess = fullAccess === true;
+    longMemory = longMemory === true;
     if (!enabled()) { disposeAll(); return null; }
     if (chatId == null || failures >= FAILURES_BEFORE_GIVING_UP) { stats.fallbacks++; return null; }
     const resume = Boolean(sessionId) && cx.SAFE_SESSION.test(sessionId);
@@ -372,7 +373,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       if (home) { await fs.promises.mkdir(home, { recursive: true, mode: 0o700 }).catch(() => {}); await cx.seedModelsCache({ userHome: engine.userHome(), home }); }
       if (!home || !cx.searchOkIn(home, model)) { stats.fallbacks++; return null; }
     }
-    let p = await find({ key, sessionId, resume, mode: modeOf(fullAccess) });
+    let p = await find({ key, sessionId, resume, mode: modeOf(fullAccess, longMemory) });
     // The user's sign-in changed since this process copied it (a new login, or a token another Codex refreshed): start over.
     if (p && await userSignInChanged(p)) { p.busy = false; dispose(p); stats.restarts++; p = null; }
     // [tools] A kept process listed Lumen's tools once, when it connected (a prewarm at composer focus, before the chat was about Word): a
@@ -386,7 +387,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     if (p) stats.reused++;
     else {
       emit({ type: 'status', text: 'Starting Codex…' }); // the working line says why it waits (cleared on the first output)
-      try { p = await starting({ chatId, sessionId: resume ? sessionId : null, claimed: true, fullAccess, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
+      try { p = await starting({ chatId, sessionId: resume ? sessionId : null, claimed: true, fullAccess, longMemory, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
     }
     p.spare = false;
     p.used = ++used;
@@ -609,13 +610,14 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     const resume = Boolean(spec.sessionId) && cx.SAFE_SESSION.test(spec.sessionId);
     const key = cx.chatKey(spec.chatId);
     const fullAccess = spec.fullAccess === true;
-    const mode = modeOf(fullAccess);
+    const longMemory = spec.longMemory === true;
+    const mode = modeOf(fullAccess, longMemory);
     for (const p of [...procs]) if (p.key === key && p.mode !== mode && !p.busy) dispose(p); // the setting changed: the other kind of process goes
     const mine = (x) => x.key === key && x.mode === mode && (resume ? (x.threadId || x.wanted) === spec.sessionId && !x.spare : x.spare);
     const kept = [...procs].find((p) => live(p) && mine(p));
     if (kept || [...pending].some(mine)) { if (kept && !kept.busy) { kept.used = ++used; idleLater(kept, kept.spare ? spareIdleMs : idleMs()); } return false; }
     stats.prewarmed++;
-    starting({ chatId: spec.chatId, sessionId: resume ? spec.sessionId : null, spare: !resume, fullAccess })
+    starting({ chatId: spec.chatId, sessionId: resume ? spec.sessionId : null, spare: !resume, fullAccess, longMemory })
       .then((p) => { if (!p.busy) idleLater(p, p.spare ? spareIdleMs : idleMs()); })
       .catch(() => {});
     return true;

@@ -884,7 +884,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1001,7 +1001,27 @@ e.stopPropagation();
 opts[to].focus();
 effChoose(opts[to].dataset.level);
 });
-menu.append(head, search, chips, list, live, effRow);
+
+
+const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
+const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
+memSwitch.setAttribute('role', 'switch');
+const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
+const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
+memSwitch.setAttribute('aria-describedby', memHint.id);
+memRow.append(memLabel, memSwitch, memHint);
+function renderMemory() {
+const shown = Boolean(memory) && memory.available() !== false;
+memRow.hidden = !shown;
+if (!shown) return;
+const on = memory.value() === true;
+memLabel.textContent = tr('picker.memory', 'Long memory');
+memSwitch.checked = on;
+memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+}
+memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
+menu.append(head, search, chips, list, live, effRow, memRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1026,6 +1046,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
+renderMemory();
 requestAnimationFrame(fitTag);
 };
 
@@ -1349,6 +1370,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
+renderMemory();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1372,7 +1394,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1382,9 +1404,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && !effRow.hidden) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
 
-const stops = [owner(), seg.querySelector('[tabindex="0"]')];
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();

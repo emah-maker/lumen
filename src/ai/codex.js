@@ -59,7 +59,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart } = require('./cli-utils');
+const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS } = require('./cli-utils');
 const { removeDir, removeDirSync } = require('./temp-dirs');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -244,7 +244,7 @@ async function seedModelsCache({ userHome, home }) {
 // config.toml of a run's Codex home (see ISOLATION and WHAT THE MODEL MAY DO above). run: { mcpUrl } from Lumen's HTTP MCP server;
 // bridge: { command, args, env } + tag, for the stdio form (LUMEN_CODEX_MCP=stdio). Nothing secret is in the file.
 // mcp: false leaves out the MCP server (the tool-less one-shot, oneShot below).
-function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true } = {}) {
+function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true, longMemory = false } = {}) {
   const lines = [
     '# Written by Lumen before every message: a Codex home of Lumen\'s own. Edits are overwritten.',
     ...(model !== 'default' && validModel(model) ? [`model = ${q(model)}`] : []),
@@ -252,6 +252,7 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
     `sandbox_mode = "${fullAccess ? 'danger-full-access' : 'read-only'}"`,
     'approval_policy = "never"',
     'check_for_update_on_startup = false',
+    ...(longMemory ? [] : [`model_auto_compact_token_limit = ${COMPACT_TOKENS}`]), // [compact window] cli-utils COMPACT_TOKENS: every AI's chats compact at ~100k tokens ([long memory]: Codex's own point)
     `web_search = "${fullAccess && webSearch ? 'live' : 'disabled'}"`, // [web search] see searchOkFromCache
     '',
     '[features]',
@@ -461,14 +462,14 @@ class CodexEngine {
   // One message. Resolves { text, sessionId (Codex's thread id), stopped?, failed?, expired?, planLimit?, usage?, rateLimit?, model? };
   // errors are emitted, not thrown. sessionId: the chat's saved thread id, null on its first message.
   // quietExpired: a resumed thread Codex no longer has resolves { expired: true } without an error (the caller starts a new one).
-  async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, quietExpired = false, effort = '', fullAccess = false, workDir = '', steers = null }) {
+  async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, quietExpired = false, effort = '', fullAccess = false, workDir = '', steers = null, longMemory = false }) {
     fullAccess = fullAccess === true; // [full access] Settings → AI (codexFullAccess)
     // [work folder] a folder that is there: the run happens in it (the kept app-server below has no such folder, so it does not take the message)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
     // [keep connected] The chat's kept `codex app-server` (features/codex-warm.js) takes the message when it can: null means it did not
     // (setting off, no app-server, a thread it can't resume...), and nothing was sent, so a headless run below does it.
     if (this.keepWarm && scope?.chatId != null && !workDir) {
-      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, signal, emit, runAgent, scope, steers });
+      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
       if (warm) return warm;
       this.keepWarm.dropChat(scope.chatId); // (the headless run rewrites this chat's config.toml: no kept process may be left on the old one)
     }
@@ -497,7 +498,7 @@ class CodexEngine {
       const stdio = process.env.LUMEN_CODEX_MCP === 'stdio' && this.bridge;
       if (stdio) this.ensureServer?.();
       await seedModelsCache({ userHome, home }); // [web search]
-      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, run: gateRun, fullAccess, webSearch: searchOkIn(home, model), contextWindow: maxWindowIn(userHome, model), ...(stdio ? { bridge: this.bridge(), userData: this.userData, tag } : {}) }), { mode: 0o600 });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, run: gateRun, fullAccess, longMemory, webSearch: searchOkIn(home, model), contextWindow: maxWindowIn(userHome, model), ...(stdio ? { bridge: this.bridge(), userData: this.userData, tag } : {}) }), { mode: 0o600 });
       const imageFiles = [];
       for (const [i, img] of images.slice(0, 8).entries()) {
         const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[img.media_type];

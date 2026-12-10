@@ -7179,7 +7179,7 @@ function chatView() {
   const run = chatRuns.get(chatId);
   const live = run && run.queued ? { runId: run.runId, approvals: [], queued: { text: run.text, status: waitingText(run), runNow: true } }
     : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: run.log.events() } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
-  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
+  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), longMemory: agent.openLongMemory(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
 }
 
 // ---------- [background chats] the sidebar AI working on its own (features/chat-runs.js)
@@ -15413,6 +15413,7 @@ ipcMain.handle('settings:get', () => {
     searchEngines: Object.entries(SEARCH_ENGINES).map(([id, e]) => ({ id, label: e.label, url: e.url })),
     model: standIn.from ? standIn.model : model,
     effort: agent.openEffort(), // the open chat's own reasoning effort ('' = Auto), see settings:set-effort
+    longMemory: agent.openLongMemory(), // [long memory] see settings:set-long-memory
     fallback: standIn.from ? { from: aiFallback.nameOf(standIn.from, options), to: aiFallback.nameOf(standIn.model, options), until: standIn.until } : null,
     autoFallback: fallbackOn(),
     models: pickerOptions(options),
@@ -15494,6 +15495,13 @@ ipcMain.handle('settings:set-effort', (_e, level) => {
   const waits = agent.setEffort(next, ownPickOfOpenChat() || undefined);
   modelsChanged(); // every sidebar and chat page showing this chat follows
   return waits ? 'next-message' : true;
+});
+// [long memory] The open chat compacts at each AI's own, later point (agent.js setLongMemory). Saved with the chat; the next message uses it.
+ipcMain.handle('settings:set-long-memory', (_e, on) => {
+  agent.setLongMemory(on === true, ownPickOfOpenChat() || undefined);
+  if (agent.messages.length) saveChatSoon(chatGeneration);
+  modelsChanged(); // every sidebar and chat page showing this chat follows
+  return true;
 });
 ipcMain.handle('settings:set-auto-group', (_e, on) => setAutoGroup(on));
 ipcMain.handle('settings:set-tab-grouping', (_e, mode) => setTabGrouping(mode));
