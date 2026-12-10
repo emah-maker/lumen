@@ -53,6 +53,27 @@ check('colours come from the caller, no palette in the script', !/#[0-9a-f]{3,6}
 check('collect reuses the AI\'s clickable list', P.collect().includes('a[href]') && P.collect().includes('[role=button]'));
 check('collect skips Lumen\'s own marked elements and tiny or covered ones', /data-lumen-ui/.test(P.collect()) && /elementFromPoint/.test(P.collect()));
 
+// ---- where a label goes
+const R = (l, t, w, h) => ({ l, t, w, h });
+const sz = { w: 20, h: 18 };
+let at = P.placeLabel(R(100, 50, 80, 20), R(100, 50, 80, 20), sz, 800, 600, [], []);
+check('first choice: just left of the first line, 2px off it, centred on it', at.mode === 'left' && at.x === 100 - 2 - 20 && at.y === 50 + 10 - 9, JSON.stringify(at));
+at = P.placeLabel(R(100, 50, 300, 60), R(100, 50, 300, 20), sz, 800, 600, [], []);
+check('a wrapped link: centred on its first line, not the whole box', at.mode === 'left' && at.y === 50 + 10 - 9, JSON.stringify(at));
+at = P.placeLabel(R(10, 50, 80, 20), R(10, 50, 80, 20), sz, 800, 600, [], []);
+check('no room on the left (window edge): above the top-left corner, bottom 2px into the element', at.mode === 'above' && at.x === 10 && at.y === 50 + 2 - 18, JSON.stringify(at));
+at = P.placeLabel(R(100, 50, 80, 20), R(100, 50, 80, 20), sz, 800, 600, [R(60, 45, 36, 30)], []);
+check('another element on the left: above', at.mode === 'above', JSON.stringify(at));
+at = P.placeLabel(R(100, 50, 80, 20), R(100, 50, 80, 20), sz, 800, 600, [R(60, 45, 36, 30), R(95, 20, 100, 30)], []);
+check('left and above both taken: over the top-left corner', at.mode === 'inside' && at.x === 100 && at.y === 50, JSON.stringify(at));
+at = P.placeLabel(R(100, 50, 80, 20), R(100, 50, 80, 20), sz, 800, 600, [], [{ x: 78, y: 51, w: 20, h: 18 }]);
+check('a label already there: the next one moves on', at.mode !== 'left', JSON.stringify(at));
+at = P.placeLabel(R(5, 0, 80, 20), R(5, 0, 80, 20), sz, 800, 600, [], []);
+check('at the top left of the window: inside it, never off screen', at.x >= 0 && at.y >= 0 && at.x + 20 <= 800 && at.y + 18 <= 600, JSON.stringify(at));
+at = P.placeLabel(R(790, 590, 80, 20), R(790, 590, 80, 20), sz, 800, 600, [], []);
+check('at the bottom right: kept inside the window', at.x + 20 <= 800 && at.y + 18 <= 600, JSON.stringify(at));
+check('the page script carries the placement function', P.render(['a'], { bg: 'x', fg: 'y' }).includes('function placeLabel'));
+
 // ---- the controller, with a fake page
 function fakeWc() {
   const sent = []; const handlers = new Map();

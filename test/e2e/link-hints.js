@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 
 const MAC = process.platform === 'darwin';
-const PAGE = `<!doctype html><title>Hints</title><style>body{font:16px sans-serif} a,button,input{display:block;margin:14px}#cover{position:fixed;left:0;top:0;width:100%;height:60px;background:#fff;z-index:5}</style>
+const PAGE = `<!doctype html><title>Hints</title><style>body{font:16px sans-serif;padding-left:120px} a,button,input{display:block;margin:14px}#cover{position:fixed;left:0;top:0;width:100%;height:60px;background:#fff;z-index:5}</style>
 <div id="cover"></div><div style="height:70px"></div>
 <a id="l1" href="/page/1">One</a><a id="l2" href="/page/2">Two</a><a id="l3" href="/page/3">Three</a>
 <a id="hidden" href="/page/9" style="display:none">Hidden</a>
@@ -25,7 +25,7 @@ const PAGE = `<!doctype html><title>Hints</title><style>body{font:16px sans-seri
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, ms = 5000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(100); } return v; };
 
-  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(req.url.startsWith('/page/') ? `<!doctype html><title>P</title><p>page ${req.url}</p>` : PAGE); });
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(req.url.startsWith('/page/') ? '<!doctype html><title>P</title><p>a page</p>' : PAGE); }); // (the request is never echoed into the page)
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-hints-'));
@@ -58,6 +58,15 @@ const PAGE = `<!doctype html><title>Hints</title><style>body{font:16px sans-seri
   const ls = await labels();
   check('a label on the 3 links, the button and the field (not the hidden or the covered link)', ls.length === 5, JSON.stringify(ls));
   check('labels are unique and none starts another', new Set(ls).size === ls.length && ls.every((a, i) => ls.every((b, j) => i === j || !b.startsWith(a))));
+  // No label covers the first line of its own element, none sits on another label (the links have room on their left)
+  const geo = await app.evaluate(() => global.__agent.browser.activeTab().webContents.executeJavaScriptInIsolatedWorld(1091, [{ code: `(() => { const s = window.__lumenHints; const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const nodes = s.nodes.map((n) => n.getBoundingClientRect());
+    const covers = s.items.map((f, i) => hit(nodes[i], { left: f.fr.l, top: f.fr.t, right: f.fr.l + f.fr.w, bottom: f.fr.t + f.fr.h }));
+    const overlap = nodes.some((a, i) => nodes.some((b, j) => i < j && hit(a, b)));
+    return { covers, overlap, modes: s.pos.map((p) => p.mode) }; })()` }]));
+  check('no label covers the first line of its element', geo.covers.every((c) => !c), JSON.stringify(geo));
+  check('no label sits on another', geo.overlap === false, JSON.stringify(geo));
+  check('the three links and the button have their label on the left', geo.modes.slice(0, 4).every((m) => m === 'left'), JSON.stringify(geo.modes));
   await sleep(300);
   await press('Escape');
   check('Esc puts them away', !(await active()) && (await waitFor(hostGone)), '');

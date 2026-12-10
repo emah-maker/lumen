@@ -47,8 +47,16 @@ function collect() {
       }
       if (!seenAt) return;
       seen.add(el);
+      // The first line of the element (a link that wraps has one box per line): where its text starts, for the label's place.
+      let fr = { l: L, t: T, w: R - L, h: B - T };
+      for (const q of el.getClientRects()) {
+        if (q.width < 1 || q.height < 1) continue;
+        const c = { l: q.left + ox, t: q.top + oy, w: q.width, h: q.height };
+        if (c.l >= clip.l && c.t >= Math.max(clip.t, 0) && c.l + c.w <= Math.min(clip.r, vw) + 1 && c.t + c.h <= Math.min(clip.b, vh) + 1) fr = c;
+        break;
+      }
       const href = el.tagName === 'A' ? el.href : '';
-      found.push({ el, doc, ox, oy, l: L, t: T, w: R - L, h: B - T, kind: href ? 'link' : textLike(el) ? 'field' : 'button', href: /^https?:/i.test(href) ? href : '' });
+      found.push({ el, doc, ox, oy, fr, l: L, t: T, w: R - L, h: B - T, kind: href ? 'link' : textLike(el) ? 'field' : 'button', href: /^https?:/i.test(href) ? href : '' });
     };
     const walk = (root, doc, ox, oy, clip, depth) => {
       for (const el of root.querySelectorAll('*')) {
@@ -96,10 +104,29 @@ function collect() {
   })()`;
 }
 
+// Where one label goes, as { x, y, mode } in window coordinates (a pure function: the page script below carries its source, the unit
+// tests call it). `box` is the element's visible box, `first` its first line, `size` the label's, `others` the other hinted elements' boxes
+// and `taken` the labels already placed. First choice: just left of the first line, 2px off it, centred on it, so the words stay readable.
+// Then above the top-left corner (the label's bottom 2px into the element), then over the top-left corner. A spot has to be inside the
+// window and clear of the others (the last one only has to be inside).
+function placeLabel(box, first, size, vw, vh, others, taken) {
+  const hit = (a, b) => a.x < b.l + b.w && a.x + a.w > b.l && a.y < b.t + b.h && a.y + a.h > b.t;
+  const clear = (c) => c.x >= 0 && c.y >= 0 && c.x + size.w <= vw && c.y + size.h <= vh
+    && !others.some((o) => hit({ x: c.x, y: c.y, w: size.w, h: size.h }, o)) && !taken.some((t) => hit({ x: c.x, y: c.y, w: size.w, h: size.h }, { l: t.x, t: t.y, w: t.w, h: t.h }));
+  const left = { x: Math.round(first.l - 2 - size.w), y: Math.round(first.t + first.h / 2 - size.h / 2), mode: 'left' };
+  if (clear(left)) return left;
+  const above = { x: Math.round(box.l), y: Math.round(box.t + 2 - size.h), mode: 'above' };
+  if (clear(above)) return above;
+  const inside = { x: Math.round(box.l), y: Math.round(box.t), mode: 'inside' };
+  inside.x = Math.max(0, Math.min(inside.x, vw - size.w - 2));
+  inside.y = Math.max(0, Math.min(inside.y, vh - size.h - 2));
+  return inside;
+}
+
 // Draws the labels. colors: { bg, fg } (Lumen's accent button fill and the text colour that is readable on it).
 function render(labels, colors) {
   const css = `:host{all:initial}
-.h{position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;padding:2px 5px;border-radius:5px;font:700 13px/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.fg};box-shadow:0 1px 4px rgb(0 0 0 / .4)}
+.h{position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;padding:1px 3px;border-radius:5px;font:700 13px/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;background:${colors.bg};color:${colors.fg};border:1px solid ${colors.fg};box-shadow:0 1px 4px rgb(0 0 0 / .4)}
 .h[hidden]{display:none}`;
   return `(() => {
     const s = window.__lumenHints;
@@ -113,23 +140,28 @@ function render(labels, colors) {
     style.textContent = ${JSON.stringify(css)};
     root.appendChild(style);
     const vw = innerWidth, vh = innerHeight;
+    ${placeLabel.toString()}
     s.nodes = s.items.map((f, i) => {
       const n = document.createElement('div');
       n.className = 'h';
       n.textContent = labels[i];
-      n.style.left = Math.max(0, Math.round(f.l) - 4) + 'px'; // (hanging off the top-left corner, so the first letters of a link stay readable)
-      n.style.top = Math.max(0, Math.round(f.t) - 8) + 'px';
       root.appendChild(n);
       return n;
     });
     s.labels = labels;
     document.documentElement.appendChild(host);
-    // Keep each label inside the window now that its size is known.
-    for (const n of s.nodes) {
+    // Each label's size is known now: place them one by one, off the words, clear of the other elements and labels.
+    const boxes = s.items.map((f) => ({ l: f.l, t: f.t, w: f.w, h: f.h }));
+    const taken = [];
+    s.pos = s.nodes.map((n, i) => {
       const r = n.getBoundingClientRect();
-      if (r.right > vw) n.style.left = Math.max(0, vw - r.width - 2) + 'px';
-      if (r.bottom > vh) n.style.top = Math.max(0, vh - r.height - 2) + 'px';
-    }
+      const size = { w: r.width, h: r.height };
+      const at = placeLabel(boxes[i], s.items[i].fr, size, vw, vh, boxes.filter((_b, j) => j !== i), taken);
+      n.style.left = at.x + 'px';
+      n.style.top = at.y + 'px';
+      taken.push({ x: at.x, y: at.y, w: size.w, h: size.h });
+      return { mode: at.mode, right: at.x + size.w };
+    });
     s.host = host;
     return true;
   })()`;
@@ -143,7 +175,7 @@ function mark(typed) {
     const typed = ${JSON.stringify(typed)};
     s.nodes.forEach((n, i) => {
       const l = s.labels[i];
-      if (l.startsWith(typed)) { n.hidden = false; n.textContent = l.slice(typed.length); } else n.hidden = true;
+      if (l.startsWith(typed)) { n.hidden = false; n.textContent = l.slice(typed.length); if (s.pos[i].mode === 'left') n.style.left = (s.pos[i].right - n.getBoundingClientRect().width) + 'px'; } else n.hidden = true; // (a shorter label keeps its right edge by the words)
     });
     return true;
   })()`;
@@ -175,4 +207,4 @@ function activate(index) {
   })()`;
 }
 
-module.exports = { WORLD, MAX_HINTS, collect, render, mark, clear, activate };
+module.exports = { WORLD, MAX_HINTS, placeLabel, collect, render, mark, clear, activate };
