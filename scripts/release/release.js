@@ -14,7 +14,6 @@
 //   --suite-timeout <minutes> (default 15)   --ci-timeout <minutes> (default 40)   --assets <n> (default 13)
 //   --no-preflight   do not dispatch release.yml on the release branch before the PR (the build then happens only at the tag)
 //   --preflight-timeout <minutes> (default 45)   how long to wait for that build
-//   --no-skip-ci     always wait for CI on the release PR (default: skip when the commit is verified to be only the release)
 //   --serial-checks  run the checks one after another (default: the pure-node lane alongside the Electron lane)
 //   --electron-jobs <n>  run n ordinary Electron suites at once (default min(3, cores/4, RAM/10 GB); 1 = one at a time). Suites that bind a
 //                    fixed port or share the clipboard or the machine's windows/processes run alone, perf-sensitive ones last and alone
@@ -31,7 +30,7 @@ const { spawnTree } = require('../test/proc-tree');
 const e2eLock = require('../test/e2e-lock');
 const {
   cutChangelog, changelogSection, readSuites, suiteFile, bumpVersion, deriveChecks, procsUnder,
-  findBurned, foldBurned, compareVersions, releaseTagMessage, tagTarget, ciSkipVerdict, pickPreflightRun, runVerdict, nodeModulesMatch, planLanes, unitJobs, electronJobs, sharedResources, selectSuites, splitDiff, srcImporters, releasePlan, stageDone, stagesLeft,
+  findBurned, foldBurned, compareVersions, releaseTagMessage, tagTarget, pickPreflightRun, runVerdict, nodeModulesMatch, planLanes, unitJobs, electronJobs, sharedResources, selectSuites, splitDiff, srcImporters, releasePlan, stageDone, stagesLeft,
 } = require('./release-lib');
 const { Stop, sleep, say, run, must, git, gh, ghRetry, ghJsonRetry, gitRetry, NET_TRIES, mainCheckout, worktreesDir, listWorktrees, listElectron, killTree, alive, ciState } = require('./ship-common');
 const { mergeMainInto, releaseBase, contains } = require('./release-git');
@@ -451,27 +450,10 @@ async function cancelPreflight(wt, st) {
   say('preflight', r.status === 0 ? `cancelled the build preflight ${st.preflight.url}` : 'the build preflight was not cancelled (already finished?)');
 }
 
-// Can the CI wait on the release PR be skipped? See ciSkipVerdict (release-lib.js): only when the commit is mechanically the release and its base passed CI.
-async function decideCiSkip(wt, st, version, opts, head = st.head) {
-  if (opts.noSkipCi) return { skip: false, reasons: ['--no-skip-ci'] };
-  const base = must(git(wt, 'merge-base', 'origin/main', head), 'git merge-base');
-  const files = must(git(wt, 'diff', '--name-only', base, head), 'git diff').split('\n').filter(Boolean);
-  const show = (rev, f) => { const r = git(wt, 'show', `${rev}:${f}`); return r.status === 0 ? r.out : null; };
-  const texts = (rev) => ({ changelog: show(rev, 'CHANGELOG.md'), package: show(rev, 'package.json'), lock: show(rev, 'package-lock.json') });
-  const runs = await ghJsonRetry(wt, ['run', 'list', '--workflow', 'ci.yml', '--commit', base, '--json', 'status,conclusion'], { tries: NET_TRIES, log: (m) => say('ci', m) });
-  const baseCi = runs.some((r) => r.status === 'completed' && r.conclusion === 'success') ? 'success' : (runs[0] ? runs[0].conclusion || runs[0].status : '');
-  const v = ciSkipVerdict({ files, version, base: texts(base), head: texts(head), baseCi });
-  st.ciBase = base;
-  return v;
-}
-
-// The gate before the merge: CI on the PR (unless verified skippable) and the build preflight, polled together.
+// The gate before the merge: CI on the PR and the build preflight, polled together. CI is always awaited: the ruleset on main
+// requires the CI checks before any merge, so a merge that skipped the wait would be refused.
 async function waitGates(wt, st, version, opts, head = st.head) {
-  const verdict = await decideCiSkip(wt, st, version, opts, head);
-  st.skipCi = verdict.skip;
-  saveState(wt, st);
-  if (verdict.skip) say('ci', `not waiting for the PR's CI: ${verdict.reasons.join('; ')}`);
-  else say('ci', `waiting for CI on ${head.slice(0, 8)}${opts.noSkipCi ? '' : ` (cannot skip: ${verdict.reasons.join('; ')})`}`);
+  say('ci', `waiting for CI on ${head.slice(0, 8)}`);
   const t0 = Date.now();
   let last = '';
   let blind = 0;
@@ -482,13 +464,11 @@ async function waitGates(wt, st, version, opts, head = st.head) {
     let pfOk = true;
     let line = '';
     try {
-      if (!verdict.skip) {
-        const s = await ciState(wt, head, { log: (m) => say('ci', m) });
-        if (s.state === 'failed') throw new Stop(`CI failed on ${head.slice(0, 8)}: ${s.bad.workflowName} (${s.bad.conclusion}) ${s.bad.url}`);
-        if (s.state === 'none' && Date.now() - t0 > 10 * 60000) throw new Stop(`no CI run appeared for ${head.slice(0, 8)} after 10 min`);
-        ciOk = s.state === 'success';
-        line += ciOk ? 'CI passed' : s.state === 'none' ? 'CI not started' : 'CI running';
-      }
+      const s = await ciState(wt, head, { log: (m) => say('ci', m) });
+      if (s.state === 'failed') throw new Stop(`CI failed on ${head.slice(0, 8)}: ${s.bad.workflowName} (${s.bad.conclusion}) ${s.bad.url}`);
+      if (s.state === 'none' && Date.now() - t0 > 10 * 60000) throw new Stop(`no CI run appeared for ${head.slice(0, 8)} after 10 min`);
+      ciOk = s.state === 'success';
+      line += ciOk ? 'CI passed' : s.state === 'none' ? 'CI not started' : 'CI running';
       if (st.preflight) {
         if (!st.preflight.runId) await findPreflightRun(wt, st);
         if (!st.preflight.runId) {
@@ -672,7 +652,7 @@ function dryRun(main, spec, opts) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const opts = { dryRun: false, checksOnly: false, resume: false, killStale: false, holdLock: true, suiteMinutes: 15, ciMinutes: 40, preflightMinutes: 45, assets: 13, only: null, noPreflight: false, noSkipCi: false, serialChecks: false, freshInstall: false, electronJobs: 0, full: false, lockWaitMinutes: 240 };
+  const opts = { dryRun: false, checksOnly: false, resume: false, killStale: false, holdLock: true, suiteMinutes: 15, ciMinutes: 40, preflightMinutes: 45, assets: 13, only: null, noPreflight: false, serialChecks: false, freshInstall: false, electronJobs: 0, full: false, lockWaitMinutes: 240 };
   let spec = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -683,7 +663,6 @@ async function main() {
     else if (a === '--hold-lock') opts.holdLock = true;
     else if (a === '--share-machine') opts.holdLock = false;
     else if (a === '--no-preflight') opts.noPreflight = true;
-    else if (a === '--no-skip-ci') opts.noSkipCi = true;
     else if (a === '--serial-checks') opts.serialChecks = true;
     else if (a === '--fresh-install') opts.freshInstall = true;
     else if (a === '--full') opts.full = true;
@@ -697,7 +676,7 @@ async function main() {
     else if (!a.startsWith('-') && !spec) spec = a;
     else { console.error(`unknown argument: ${a}`); process.exit(2); }
   }
-  if (!spec && !opts.resume) { console.error('usage: node scripts/release/release.js <X.Y.Z|patch|minor|major> [--dry-run] [--checks-only] [--resume] [--kill-stale] [--lock-wait min] [--hold-lock|--share-machine] [--only suite,suite] [--no-preflight] [--no-skip-ci] [--serial-checks] [--electron-jobs n] [--full] [--fresh-install]'); process.exit(2); }
+  if (!spec && !opts.resume) { console.error('usage: node scripts/release/release.js <X.Y.Z|patch|minor|major> [--dry-run] [--checks-only] [--resume] [--kill-stale] [--lock-wait min] [--hold-lock|--share-machine] [--only suite,suite] [--no-preflight] [--serial-checks] [--electron-jobs n] [--full] [--fresh-install]'); process.exit(2); }
   const main = mainCheckout(process.cwd());
   if (opts.dryRun) return dryRun(main, spec || 'patch', opts);
 
