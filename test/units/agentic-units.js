@@ -986,7 +986,7 @@ async function toolCallRuns() {
   };
   const handlers = {};
   const settings = { mcpEnabled: true };
-  setupAiAgents({
+  const setup = setupAiAgents({
     app: { getPath: () => tmp, on() {} },
     ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
     agent: fakeAgent,
@@ -1181,6 +1181,12 @@ async function toolCallRuns() {
   specific.prewarm();
   check('prewarm: the warm is marked speculative (released after ~3 min unused)', flagged?.speculative === true, JSON.stringify(flagged));
   check('prewarm: the IPC channel is registered and never throws', typeof sameChannel === 'function' && (() => { try { sameChannel({}); return true; } catch { return false; } })(), '');
+  // [warm ahead] Opening the sidebar and picking a model warm every engine (Codex and Grok Build too), not only Claude Code.
+  check('prewarm: warmAhead is exported and never throws', typeof setup.warmAhead === 'function' && (() => { try { setup.warmAhead(''); return true; } catch { return false; } })(), '');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '../../src/main.js'), 'utf8');
+  const sidebarOpen = mainSrc.slice(mainSrc.indexOf("ipcMain.on('chat:sidebar-state'"), mainSrc.indexOf("ipcMain.on('chat:sidebar-state'") + 400);
+  check('prewarm: opening the sidebar warms every engine (aiAgents.warmAhead), not only Claude Code', /aiAgents\.warmAhead\(/.test(sidebarOpen) && !/agent\.prewarm\(/.test(sidebarOpen), sidebarOpen.slice(0, 200));
+  check('prewarm: picking a model warms every engine', /aiFallback\.shared\.clear\(id\)[\s\S]{0,300}aiAgents\.warmAhead\(''\)/.test(mainSrc), '');
   eng.active = null;
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
 }

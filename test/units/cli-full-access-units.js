@@ -93,6 +93,11 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cliaccess-'));
   const agEnvOn = ag.buildEnv({ home: path.join(tmp, 'agh'), base, fullAccess: true });
   check('antigravity env off: the short list only', !('MY_TOKEN' in agEnvOff) && agEnvOff.HOME === path.join(tmp, 'agh'), JSON.stringify(agEnvOff));
   check('antigravity env on: the user\'s environment, HOME still Lumen\'s config folder, no Electron switch', agEnvOn.MY_TOKEN === 't' && agEnvOn.HOME === path.join(tmp, 'agh') && !('ELECTRON_RUN_AS_NODE' in agEnvOn), JSON.stringify(agEnvOn));
+  // [no console flash] agy's own background updater opens a Terminal window on Windows: off in every Lumen run there (both modes, even
+  // over a user value), left alone elsewhere.
+  const agWin = (o) => ag.buildEnv({ home: path.join(tmp, 'agh'), base: { ...base, AGY_CLI_DISABLE_AUTO_UPDATE: 'false' }, platform: 'win32', ...o });
+  check('antigravity env on Windows: agy\'s background updater is off (AGY_CLI_DISABLE_AUTO_UPDATE=true), full access too', agWin({}).AGY_CLI_DISABLE_AUTO_UPDATE === 'true' && agWin({ fullAccess: true }).AGY_CLI_DISABLE_AUTO_UPDATE === 'true', JSON.stringify(agWin({})));
+  check('antigravity env elsewhere: agy updates itself as usual', !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'darwin' })) && !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'linux' })), '');
 
   // ---------- Lumen's own tool gate under full access (mcp-http.js) ----------
   const tools = ['ping', 'click', 'read_page'];

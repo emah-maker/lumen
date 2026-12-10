@@ -7101,7 +7101,7 @@ const chatWorkTab = new Map(); // [chat per tab] chat id -> the tab its last run
 const sidebarShown = new WeakMap(); // a window's UI -> is its sidebar open (chat:sidebar-state)
 ipcMain.on('chat:sidebar-state', (event, open) => {
   sidebarShown.set(event.sender, Boolean(open));
-  if (open) { unreadChats.delete(chatId); pushAttention(); try { agent.prewarm(''); } catch { /* not set up yet */ } } // (Claude Code starts while the user reaches for the box; a no-op for other engines)
+  if (open) { unreadChats.delete(chatId); pushAttention(); try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } } // (the chat's CLI process, Claude Code, Codex or Grok Build, starts while the user reaches for the box)
 });
 // Saves a chat left running into its own file (the open chat goes through saveChat).
 function saveChatOf(id, messages) {
@@ -15393,7 +15393,7 @@ ipcMain.handle('settings:set-model', (_e, id) => {
   shownPick = id; // (every picker shows it, and the next message, wherever it is sent from, uses it)
   aiFallback.shared.clear(id); // [model fallback] picking a model by hand (the original, after a switch) means try it now: no cooldown
   modelsChanged(); // every sidebar, chat page and Settings shows the new pick
-  try { setTimeout(() => { try { agent.prewarm(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message)
+  try { setTimeout(() => { try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message: Claude Code, Codex or Grok Build)
   // Mid-reply the switch waits for the next message (agent.setModel); the sidebar says so.
   return agent.setModel(id) ? 'next-message' : true;
 });
