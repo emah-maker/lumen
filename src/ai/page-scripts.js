@@ -12,6 +12,14 @@ const TEXT_CHUNK = 12000;
 const ELEMENT_PAGE = 150;
 const STABLE_MAX = 3000; // [stable ids] slots a page keeps before its ids start over at 1
 
+// What read_page lists as a clickable thing; link hints (features/link-hints-page.js) look for the same elements.
+const CLICKABLE_SELECTOR = [
+  'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
+  '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=checkbox]',
+  '[role=radio]', '[role=option]', '[role=combobox]', '[role=searchbox]', '[role=textbox]',
+  '[role=switch]', '[role=slider]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]', '[draggable=true]',
+].join(',');
+
 // The page's visible text. document.body.innerText leaves out open shadow roots (web components), so
 // on a page that has them the text is put together from the rendered tree: the components' text
 // where they are, a slot's assigned nodes in place of the slot, hidden elements left out.
@@ -127,12 +135,7 @@ ${PAGE_TEXT}
 function readPage(textOffset, elementOffset, { frames = true, list = true } = {}) {
   return `(() => {
     ${HELPERS}
-    const selector = [
-      'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
-      '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=checkbox]',
-      '[role=radio]', '[role=option]', '[role=combobox]', '[role=searchbox]', '[role=textbox]',
-      '[role=switch]', '[role=slider]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]', '[draggable=true]',
-    ].join(',');
+    const selector = ${JSON.stringify(CLICKABLE_SELECTOR)};
     const registry = [];
     let crossOriginFrames = 0;
     // A styled label is often the only visible part of a file upload (its input is hidden): it can be named to upload_file.
@@ -1428,4 +1431,4 @@ const viewState = `(() => {
   return parts.join(' ');
 })()`;
 
-module.exports = { CHANGE_WATCH_ARM, viewState, hiddenField, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+module.exports = { CLICKABLE_SELECTOR, CHANGE_WATCH_ARM, viewState, hiddenField, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

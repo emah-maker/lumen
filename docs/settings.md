@@ -276,6 +276,8 @@ Settings → Macros (`lumen://settings/macros`): saved step lists you run from t
 | Setting | Key | Default | What it does |
 |---|---|---|---|
 | Search engine used in the address bar | `searchEngine` | `google` | `google`, `duckduckgo`, `bing`, `brave`, `ecosia` or `startpage`. Also used by the new-tab page and "Search for…" in the context menu. |
+| Search keywords | `searchKeywords` | none | Your own address-bar shortcuts, up to 30: `{ name, keyword, url }`. The address is https and has `%s` where the search words go. `keyword words` or `!keyword words` searches that site; a keyword of yours beats a built-in bang (`!yt`, `!w`, `!gh`…, listed in the README) with the same name. Not used by the AI's own searches. |
+| Bang use counts | `bangUsage` | none | How often each bang was used, kept on this computer (not in private windows) to list the most used first while you type `!y`. Lumen writes it; there is no row for it. |
 
 ## On startup
 
@@ -319,6 +321,7 @@ Private windows: an unclicked offer never happens there; a click translates on t
 | Hide your IP address from WebRTC | `webrtcIpProtection` | off | WebRTC offers only the default route's public address (`default_public_interface_only`). |
 | Remove tracking from links | `stripTrackingParams` | on | `utm_`, `fbclid`, `gclid`, `msclkid`, share ids and similar come off an address before the page opens. |
 | Block tracking pings | `blockTrackingPings` | on | Cancels `<a ping>` and `navigator.sendBeacon` reports while the ad blocker is on. |
+| Connect to links before you click | `warmConnections` | on | Settings → Privacy and security → Tracking protection. When the pointer rests on a link for about 65 ms, or the address bar suggests a site from History (or, for a search, your search engine), Lumen opens a connection to that site (DNS, TCP, TLS; no request, no page) so the page loads sooner. It uses the tab’s own session, skips the page’s own site and non-web links, and opens at most 6 per tab every 10 s (the same site once per 10 s). Off: nothing is contacted before you open a page. The sleeping-tab hover warm-up is unaffected (it only opens a connection to the page that tab would reload). |
 | Always use secure connections | `httpsOnly` | off | Upgrades `http://` to `https://` and warns before loading a site with no secure version. Local addresses are left alone. |
 | Save passwords | `savePasswords` | off | Offers to save a password when you sign in on an https site (or `http://localhost`), and fills a saved one when you click the key in the address field (never by itself, never submitting). Not in private windows or the AI's research tabs. The logins are in `passwords.bin` in the profile, encrypted with the OS keychain (safeStorage), never in `settings.json`; without OS encryption it won't turn on. Turning it off asks whether to delete them (Keep is the default). Changed only from its switch, not with `prefs:set`. |
 | (internal) Secrets moved to the new format | `secretsMigrated` | none | Not shown in Settings. The version that, a while after its first start, saved every secret still in the pre-Electron 45 format (API keys, chats, passwords, memory, tokens, project files) again in the new one (see PRIVACY.md). Recorded only when every value moved; until then each start tries again. Lumen records it itself. |
@@ -360,6 +363,7 @@ Programs and scripts are held until you agree to keep them, whatever these setti
 | Reduce motion | `reduceMotion` | off | Turns off animations in Lumen's own UI and pages. |
 | Minimum font size | `minimumFontSize` | `0` (none) | `6` to `24` px. Applies to new tabs. |
 | Screen reader support | `screenReaderSupport` | `auto` | `auto`: accessibility another program switches on (a password manager's desktop app, Phone Link) is kept to Lumen's own controls unless a screen reader runs (Narrator, NVDA, JAWS, ZoomText, Dolphin; VoiceOver on a Mac), so big pages can't stall Lumen; `on`: always the full set; `off`: never. |
+| Press F for link hints when not typing | `linkHintsKey` | off | `F` outside a text field puts a short label on every link and button in view; type a label to click it, `Shift` on the last letter opens a link in a new background tab. Off, sites that use `F` themselves (YouTube's full screen) keep it. `Ctrl+Shift+.` and the command bar's **Link hints** work either way. |
 | Show a focus ring | `focusRings` | off | Always outline the focused control in Lumen, not only when using the keyboard. |
 
 ## System

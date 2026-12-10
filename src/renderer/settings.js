@@ -2608,6 +2608,46 @@ async function buildQuick(card) {
     engines.searchEngines.map((e) => h('option', { value: e.id, text: e.label, selected: e.id === engines.searchEngine })));
   const engineRow = withKeywords(row(tr('settings.search.label', 'Search engine'), tr('settings.search.desc', 'What the address bar and the new tab page search with. Also used by “Search for…” in the right-click menu.'), engine), 'default search engine google bing duckduckgo brave ecosia yahoo address bar omnibox');
 
+  // Search keywords: a short table of the user's own (name, keyword, address with %s). "yt cats" or "!yt cats" in the address bar searches that site (browser/bangs.js).
+  const kwList = h('div', { class: 'list', id: 'keyword-list' });
+  const kwName = h('input', { type: 'text', id: 'keyword-name', class: 'grow', placeholder: tr('settings.keywords.name', 'Name'), 'aria-label': tr('settings.keywords.name', 'Name'), maxlength: '40' });
+  const kwKey = h('input', { type: 'text', id: 'keyword-key', placeholder: tr('settings.keywords.keyword', 'Keyword'), 'aria-label': tr('settings.keywords.keyword', 'Keyword'), maxlength: '17', spellcheck: 'false', autocapitalize: 'off' });
+  const kwUrl = h('input', { type: 'text', id: 'keyword-url', class: 'grow', inputmode: 'url', placeholder: 'https://example.com/search?q=%s', 'aria-label': tr('settings.keywords.url', 'Address with %s'), spellcheck: 'false' });
+  kwName.style.flex = '1 1 120px'; kwUrl.style.flex = '3 1 280px'; kwUrl.style.minWidth = '0';
+  const kwNote = h('span', { class: 'note', id: 'keyword-status', role: 'status' });
+  let kwEditing = null;
+  const kwSaved = () => st.prefs.searchKeywords || [];
+  const kwAdd = h('button', { id: 'keyword-add', text: tr('settings.keywords.add', 'Add keyword'), onclick: () => addKeyword() });
+  const kwClear = () => { kwName.value = ''; kwKey.value = ''; kwUrl.value = ''; kwEditing = null; kwAdd.textContent = tr('settings.keywords.add', 'Add keyword'); };
+  const renderKeywords = () => kwList.replaceChildren(...kwSaved().map((k) => h('div', { class: 'item' },
+    h('span', { class: 'mono', text: k.keyword }),
+    h('span', { class: 'grow', text: `${k.name} · ${k.url}`, title: k.url }),
+    h('button', { text: tr('settings.keywords.edit', 'Edit'), 'aria-label': `${tr('settings.keywords.edit', 'Edit')} ${k.keyword}`, onclick: () => { kwName.value = k.name; kwKey.value = k.keyword; kwUrl.value = k.url; kwEditing = k.keyword; kwAdd.textContent = tr('settings.keywords.save', 'Save keyword'); kwNote.textContent = ''; kwKey.focus(); } }),
+    h('button', { text: tr('settings.remove', 'Remove'), 'aria-label': `${tr('settings.remove', 'Remove')} ${k.keyword}`, onclick: async () => { await save('searchKeywords', kwSaved().filter((x) => x.keyword !== k.keyword)); if (kwEditing === k.keyword) kwClear(); renderKeywords(); } }))));
+  async function addKeyword() {
+    const keyword = kwKey.value.trim().replace(/^!/, '').toLowerCase();
+    const url = kwUrl.value.trim();
+    let ok = false;
+    try { ok = new URL(url.replace(/%s/g, 'x')).protocol === 'https:'; } catch {}
+    if (!/^[a-z0-9_-]{1,16}$/.test(keyword)) { flash(kwNote, tr('settings.keywords.badKeyword', 'A keyword is 1 to 16 letters, numbers, - or _.'), 'err'); return; }
+    if (!ok) { flash(kwNote, tr('settings.keywords.badUrl', 'The address must start with https://.'), 'err'); return; }
+    if (!url.includes('%s')) { flash(kwNote, tr('settings.keywords.noPercent', 'Put %s in the address where the search words go.'), 'err'); return; }
+    if (keyword !== kwEditing && kwSaved().some((k) => k.keyword === keyword)) { flash(kwNote, tr('settings.keywords.taken', 'That keyword is already in the list.'), 'err'); return; }
+    const entry = { name: kwName.value.trim() || keyword, keyword, url };
+    const list = kwEditing ? kwSaved().map((k) => (k.keyword === kwEditing ? entry : k)) : [...kwSaved(), entry];
+    if (!await save('searchKeywords', list)) return;
+    kwClear(); kwNote.textContent = '';
+    renderKeywords();
+  }
+  for (const input of [kwName, kwKey, kwUrl]) {
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) { e.preventDefault(); addKeyword(); } });
+    input.addEventListener('input', () => { kwNote.textContent = ''; });
+  }
+  renderKeywords();
+  const keywordsRow = withKeywords(stackRow(tr('settings.keywords.label', 'Search keywords'), tr('settings.keywords.desc', 'Your own shortcuts for searching a site from the address bar: type the keyword, then your words ("yt cats" or "!yt cats"). Lumen already knows about 30 sites with "!": !w for Wikipedia, !yt for YouTube, !gh for GitHub. A keyword of yours beats a built-in one with the same name. Not used in the AI’s own searches.'), kwList,
+    h('div', { class: 'controls' }, kwName, kwKey, kwUrl, kwAdd, h('button', { text: tr('settings.keywords.clear', 'Clear'), onclick: () => { kwClear(); kwNote.textContent = ''; } }), kwNote)), 'search keywords bangs shortcuts custom search engine yt wikipedia address bar omnibox site search');
+  keywordsRow.id = 'row-searchKeywords';
+
   // On startup: one choice; the list of pages shows only when it is “A specific page or set of pages”.
   const list = h('div', { class: 'list', id: 'startup-pages' });
   const input = h('input', { type: 'text', inputmode: 'url', class: 'grow', id: 'startup-add', placeholder: 'example.com', 'aria-label': tr('settings.startup.addPage', 'Page to open on startup') });
@@ -2644,7 +2684,7 @@ async function buildQuick(card) {
   aiLink.dataset.nosearch = '1';
   const appsLink = linkRow(tr('settings.quick.apps', 'Apps and connections'), { href: '#apps', more: 'connect sign in gmail calendar github todoist services widgets' });
   appsLink.dataset.nosearch = '1';
-  card.append(theme, engineRow, startup, pagesRow, aiLink, appsLink);
+  card.append(theme, engineRow, keywordsRow, startup, pagesRow, aiLink, appsLink);
   later(() => S.ai.get()).then((ai) => {
     const name = (id) => ai.models.find((m) => m.id === id)?.label || '';
     aiLink.setValue(ai.models.length ? name(ai.model) || tr('settings.quick.aiAuto', 'Auto') : tr('settings.quick.aiNone', 'Not connected'));
@@ -2690,6 +2730,7 @@ async function buildPrivacy(card) {
     withKeywords(toggle('webrtcIpProtection', tr('settings.privacy.webrtc', 'Hide your IP address from WebRTC'), tr('settings.privacy.webrtcDesc', '')), 'webrtc ip address leak vpn local network'),
     withKeywords(toggle('stripTrackingParams', tr('settings.privacy.stripParams', 'Remove tracking from links'), tr('settings.privacy.stripParamsDesc', '')), 'utm fbclid gclid query parameters url clean'),
     withKeywords(toggle('blockTrackingPings', tr('settings.privacy.pings', 'Block tracking pings'), tr('settings.privacy.pingsDesc', '')), 'beacon sendbeacon ping hyperlink auditing analytics'),
+    withKeywords(toggle('warmConnections', tr('settings.row.warmConnections', 'Connect to links before you click'), tr('settings.row.warmConnectionsDesc', 'When the pointer rests on a link, or the address bar suggests a site, Lumen opens a connection to that site so the page loads sooner. Nothing is requested and no page is loaded, but the site can see your IP address before you click. Off: nothing is contacted until you open the page.')), 'preconnect prefetch speed faster hover link connection dns'),
     withKeywords(toggle('httpsOnly', tr('settings.row.alwaysUseSecureConnections', 'Always use secure connections'), tr('settings.row.upgradesHttpAddressesTo', 'Upgrades http:// addresses to https:// and warns before loading a site that has no secure version. Local addresses are left alone.')), 'https only ssl tls certificate encryption insecure http'),
   );
 
@@ -3455,6 +3496,7 @@ function buildAccessibility(card) {
   card.append(
     toggle('reduceMotion', tr('settings.row.reduceMotion', 'Reduce motion'), tr('settings.row.turnsOffAnimationsIn', 'Turns off animations in Lumen (tabs, sidebar, these pages).')),
     select('minimumFontSize', tr('settings.row.minimumFontSize', 'Minimum font size'), tr('settings.row.websitesCanTMake', 'Websites can’t make text smaller than this. Applies to new tabs.'), [[0, 'None'], [6, '6'], [9, '9'], [12, '12'], [16, '16'], [20, '20'], [24, '24']], { number: true }),
+    toggle('linkHintsKey', tr('settings.row.linkHintsKey', 'Press F for link hints when not typing'), tr('settings.row.linkHintsKeyDesc', 'F puts a short label on every link and button you can see; type a label to click it, Shift on the last letter opens a link in a new background tab, Esc cancels. Sites that use F themselves (YouTube’s full screen) keep it while this is off. Ctrl+Shift+. (⌘⇧. on a Mac) and the command bar always work.')),
     toggle('focusRings', tr('settings.row.showAFocusRing', 'Show a focus ring'), tr('settings.row.alwaysOutlineTheFocused', 'Always outline the focused control in Lumen, not only when using the keyboard.')),
     select('screenReaderSupport', tr('settings.row.screenReaderSupport', 'Screen reader support'), tr('settings.row.automaticPageAccessibilityStays', 'Automatic: page accessibility stays on for a screen reader (Narrator, NVDA, JAWS, VoiceOver). Other programs that read windows, like a password manager, get only Lumen’s own buttons, so big pages don’t freeze Lumen. On: always, for a screen reader Lumen doesn’t recognise.'), [['auto', 'Automatic'], ['on', 'On'], ['off', 'Off']]),
   );

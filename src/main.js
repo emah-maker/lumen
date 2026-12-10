@@ -1238,6 +1238,16 @@ const pageFirstKeys = lazy(() => require('./features/page-first-keys').create({ 
 ipcMain.on('page-first-keys:ready', (event) => { if (event.senderFrame) { if (pageFirstReady.size > 4000) pageFirstReady.clear(); pageFirstReady.add(frameKey(event.senderFrame)); } });
 ipcMain.on('page-first-keys:done', (event, report) => pageFirstKeys.done(event.sender, report));
 const PAGE_FIRST_PRELOAD = path.join(__dirname, 'preload', 'page-first-keys-preload.js');
+// [link hints] features/link-hints.js: a label on every visible link and button, typed to click it. Loaded on first use.
+const linkHints = lazy(() => require('./features/link-hints').create({
+  eligible: (wc) => { const u = wc.getURL(); return isWebUrl(u) || isNewTab(u); }, // (not the PDF viewer, Settings, History, the chat page: they have their own keys)
+  colors: () => { const TC = require('./features/theme-colors'); const a = settingsBackend.uiPrefs().accent; const dark = nativeTheme.shouldUseDarkColors; const t = TC.tokensFor(dark ? a.dark : a.light, dark ? 'dark' : 'light'); return { bg: t.accentDeep, fg: t.onAccent }; }, // the accent button's fill and its readable text
+  openBackground: (wc, url) => { const t = tabs.find((x) => x.view?.webContents === wc); openTab(url, { background: true, openerId: t?.id ?? null }); },
+}));
+if (TEST) global.__linkHints = linkHints;
+const startLinkHints = (wc) => { if (wc && !wc.isDestroyed()) { wc.focus(); linkHints.start(wc).catch(() => {}); } };
+// The page-first-keys preload reports an F typed outside any field and left alone by the page.
+ipcMain.on('page-first-keys:f', (event) => { const wc = event.sender; if (settingsBackend.prefs().linkHintsKey === true && activeTab()?.webContents === wc && isWebUrl(wc.getURL()) && !(linkHints[LOADED] && linkHints.active(wc))) startLinkHints(wc); });
 if (TEST) global.__pageFirst = { ready: () => [...pageFirstReady], keys: pageFirstKeys, frameKey };
 
 // ---------- page dialogs: window.alert/confirm/prompt (page-dialogs-preload.js) ----------
@@ -2230,6 +2240,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.printSystem'), accelerator: 'CmdOrCtrl+Shift+P', enabled: Boolean(wc), click: () => printSystem(wc) },
         { label: t('menu.savePageAs'), accelerator: 'CmdOrCtrl+S', enabled: web, click: () => pageTools.savePage(wc).catch(() => {}) },
         { label: t('menu.viewSource'), accelerator: 'CmdOrCtrl+U', enabled: web, click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: activeId }) },
+        { label: t('menu.linkHints'), accelerator: 'CmdOrCtrl+Shift+.', enabled: web, click: () => startLinkHints(wc) }, // [link hints]
         { label: t('menu.screenshot'), accelerator: 'CmdOrCtrl+Shift+S', enabled: web, click: () => takeScreenshot(wc) },
         { label: t('menu.record'), submenu: recordMenu(wc) }, // [screen recording]
         { label: t('menu.qrCode'), enabled: web, click: () => showQrCode(wc) },
@@ -3684,7 +3695,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   wc.on('found-in-page', (_e, result) => {
     if (tab.id === activeId) ui()?.send('find:result', result);
   });
-  wc.on('update-target-url', (_e, url) => linkHover(tab, url)); // the hovered link's address, bottom-left over the page (features/link-status.js)
+  wc.on('update-target-url', (_e, url) => { linkHover(tab, url); warmLink(tab, url); }); // the hovered link's address, bottom-left over the page (features/link-status.js), and its site's connection opened early ([warm connections])
   wc.on('did-start-navigation', (_e, _u, inPlace, isMain) => { if (isMain && !inPlace) linkHover(tab, ''); });
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params));
   for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) {
@@ -3696,6 +3707,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     // The AI's own key (press_key) is for the page, never for the browser: Ctrl+F, Ctrl+H and Ctrl+Alt+1-6 are Google Docs' Find, Find and replace
     // and heading styles, and here they would open Lumen's find bar, History, or switch to tab 3.
     if (input.type === 'keyDown' && manners.isAgentInput(wc)) return;
+    if (linkHints[LOADED] && linkHints.active(wc) && linkHints.key(wc, input)) { event.preventDefault(); return; } // [link hints] typing a label
     // Esc while the page itself is still loading stops it, as in Chrome (the reload button shows Stop meanwhile).
     // Only the main frame counts: a loaded page whose iframes are still busy gets its Esc (closing its own dialogs).
     if (input.type === 'keyDown' && input.key === 'Escape' && !input.control && !input.meta && !input.alt && !input.shift && wc.isLoadingMainFrame() && isWebUrl(wc.getURL())) { wc.stop(); event.preventDefault(); return; }
@@ -3712,6 +3724,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
   // A real click in the page is the user choosing it: the guard above must not take focus back.
   wc.on('before-mouse-event', (_e, mouse) => {
+    if (linkHints[LOADED] && (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel')) linkHints.cancel(wc); // [link hints] a click or the wheel puts the labels away
     if (mouse.type !== 'mouseDown') return;
     if (!manners.isAgentInput(wc)) { manners.userInput.click(wc); userTookOver(tab); if (tab.split) activateSplitSide(tab); } // [ai manners] a click of the AI's own tool is not the user's // [split view] the side clicked is the one the toolbar, the AI and the shortcuts follow
     tab.showGuardUntil = 0;
@@ -4241,10 +4254,26 @@ function wakeAhead(tab, why) {
   sendTabs();
   return true;
 }
+// [warm connections] features/warm-connections.js (loaded on the first hover or typed address, never at startup): the connection to a
+// hovered link's site, or the address bar's top suggestion, is opened a moment before the click (DNS, TCP, TLS: no request, no page).
+// It goes through the tab's own session (an account tab's cookies and connections stay its own). Research tabs are left out.
+let warmer = null;
+const warmOn = () => readSettings().warmConnections !== false;
+const getWarmer = () => (warmer ||= require('./features/warm-connections').createWarmer({ isOn: warmOn }));
+const tabSession = (tab) => {
+  const part = tabPartition(tab);
+  return part ? session.fromPartition(part) : session.defaultSession;
+};
+function warmLink(tab, url) {
+  if (!url && !warmer) return;
+  if (!tab || tab.isolated || tab.settings || tab.managerPage || !alive(tab) || !warmOn()) { if (warmer) warmer.forget(tab?.id); return; }
+  const wc = tab.view.webContents;
+  getWarmer().hover(tab.id, wc.session, wc.getURL(), url);
+}
 function preconnectTo(tab) {
   const url = tab?.sleepUrl || '';
   if (!tab?.sleeping || !isWebUrl(url) || tab.isolated) return;
-  try { session.defaultSession.preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ }
+  try { tabSession(tab).preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ } // (a sleeping account tab wakes in its own session: that is the one to warm)
 }
 const hoverIntents = new WeakMap(); // window record -> hover intent
 function hoverIntentFor(rec) {
@@ -4645,6 +4674,7 @@ function switchTab(id, { wake = true } = {}) {
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
+    if (linkHints[LOADED]) linkHints.cancelAll(); // [link hints]
     leaving?.endFocusGuard?.(); // a new tab left before it was used no longer holds the cursor in the address bar
   }
   // Shown in the strip only. Waking a sleeping tab reloads it, and a drag that is then cancelled
@@ -4901,6 +4931,7 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
   if (index === -1) return;
   const tabsBefore = { all: tabs.length, closing: tabs.filter((x) => x.closing).length, asleep: tabs.filter((x) => x.sleeping).length, hiddenAi: tabs.filter((x) => aiTabHidden(x)).length, aiClosing: Boolean(tabs[index].aiClosing) };
   if (chatFullTab === id) chatFullTab = null;
+  warmer?.forget(id); // [warm connections] nothing pending for a closed tab
   const mate = tabs[index].split ? splitPartner(tabs[index]) : null; // [split view] the other side of its pair stays, and takes the page area
   if (tabs[index].split) splitLayout.unlink(tabs, id);
   const [tab] = tabs.splice(index, 1);
@@ -5129,7 +5160,15 @@ function listTabs() {
 
 // Omnibox input: URLs load directly, everything else becomes a search (search.js).
 function resolveInput(text) {
-  return resolveAddressInput(text, readSettings().searchEngine);
+  const s = readSettings();
+  return resolveAddressInput(text, s.searchEngine, s.searchKeywords); // (bangs and the user's keywords: browser/bangs.js)
+}
+// "!yt cats" counts one use of !yt (local; a private window never gets here), which ranks the bangs offered as you type "!y".
+function noteBangUse(id) {
+  const s = readSettings();
+  const use = { ...(s.bangUsage || {}) };
+  use[id] = (Number(use[id]) || 0) + 1;
+  writeSettings({ ...s, bangUsage: require('./browser/bangs').cleanUsage(use) });
 }
 
 function zoomBy(wc, step) {
@@ -6730,6 +6769,7 @@ function handleShortcut(event, input) {
   else if (mod && key === 'w') closeFrontTabByKey(input);
   else if (mod && key === 'l') focusAddress();
   else if (mod && !input.shift && !input.alt && key === 'k') openCommandBar(); // the command bar (a page that uses Ctrl+K itself keeps it: page-first-keys.js)
+  else if (mod && input.shift && !input.alt && (input.code === 'Period' || key === '.' || key === '>')) startLinkHints(wc); // [link hints] Ctrl+Shift+. / Cmd+Shift+.: a label on every link and button
   else if (mod && !input.shift && !input.alt && key === 'e') focusAddress(); // Chrome's "search from the address bar"
   else if (mod && key === 'f' && pdfViewer.isViewerUrl(wc?.getURL())) pdfRt.command(wc, 'find'); // the PDF viewer's own find bar searches every page
   else if (mod && key === 'f' && tabs.find((t) => t.id === activeId)?.settings) { wc.focus(); wc.executeJavaScript("{ const s = document.getElementById('search'); s?.focus(); s?.select(); }").catch(() => {}); } // [settings] Ctrl+F searches settings
@@ -12322,6 +12362,7 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     themeSystem: () => settingsBackend.set('theme', 'system'),
     settings: (section) => openSettingsPage(section || ''),
     shortcuts: () => shortcutsHelp.open(),
+    linkHints: () => startLinkHints(activeTab()?.webContents),
     recordTab: () => { const wc = activeTab()?.webContents; if (wc) startRecording('tab', wc); }, // [screen recording]
     recordScreen: () => { startRecording('screen'); },
     stopRecording: () => { screenRec?.stop(); },
@@ -12373,7 +12414,9 @@ function goFromAddress(text) {
   const source = /^\s*view-source:(https?:\/\/\S+)\s*$/i.exec(String(text)); // typed view-source:<url>
   if (source) { pageTools.viewSource(source[1], { wc }); wc.focus(); return; }
   const target = resolveInput(text);
-  if (omnibox.classify(text, readSettings().searchEngine).kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  const top = omnibox.classify(text, readSettings().searchEngine, readSettings().searchKeywords);
+  if (top.kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  else if (top.kind === 'bang') noteBangUse(top.id);
   if (leaveNewTabFor(current, target)) { activeTab()?.webContents.focus(); return; } // (a new-tab page: the page loads in the warm view)
   wc.loadURL(target).catch(() => {});
   wc.focus();
@@ -12436,12 +12479,29 @@ ipcMain.on('nav:reload', reloadActive);
 
 // The address bar's list for what is typed: History rows, the top row (where Enter goes: the URL, or a search for the text exactly
 // as typed) and the inline completion, only ever from a site typed before (browser/omnibox.js).
-ipcMain.handle('suggest:query', async (_e, query) => {
+ipcMain.handle('suggest:query', async (e, query) => {
   const typed = String(query ?? '');
   if (/^\s*(lumen:\/\/)?settings\b/i.test(typed)) prepareSettings(); // [settings intent]
   await historyReady; // (a query in the first moments waits for the past pages)
-  return { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  const s = readSettings();
+  const bangs = typed.includes('!') ? require('./browser/bangs').candidates(typed, s.searchKeywords, s.bangUsage).map((c) => ({ id: c.id, bang: c.bang, site: c.label, query: c.query, text: c.text, url: c.target })) : [];
+  const out = { rows: suggestions(typed), top: omnibox.classify(typed, s.searchEngine, s.searchKeywords), bangs, inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  warmAddress(e, typed, out);
+  return out;
 });
+// [warm connections] The address bar warms the site Enter would most likely open: the inline completion or the first History row (a
+// site visited before), and for a search the search engine's own site. A typed address that is not in History is not contacted
+// until it is opened (half-typed text must not reach a server).
+function warmAddress(e, typed, out) {
+  const rec = recOfSender(e.sender);
+  if (!rec || !warmOn()) return;
+  const tab = withWindow(rec, () => tabs.find((t) => t.id === activeId));
+  if (!tab || !alive(tab) || tab.isolated || tab.settings || tab.managerPage) return;
+  let target = out.top?.kind === 'bang' ? out.top.url : out.inline?.url || (out.rows[0] && !out.rows[0].seed ? out.rows[0].url : ''); // (a bang goes to its site's search: that is the site to warm)
+  if (!target && out.top?.kind === 'search') { try { target = new URL(out.top.url).origin; } catch { target = ''; } }
+  if (!typed.trim()) return;
+  getWarmer().address(tab.id, tab.view.webContents.session, target);
+}
 // Shift+Delete on a History row in the address bar's list: that page leaves History.
 ipcMain.handle('suggest:remove', async (_e, url) => {
   await historyReady;

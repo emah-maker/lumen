@@ -68,6 +68,7 @@ const SECTIONS = [
       ['shortcuts.savePage', ['mod+s']],
       ['shortcuts.screenshot', ['mod+shift+s']],
       ['shortcuts.viewSource', ['mod+u']],
+      ['shortcuts.linkHints', ['mod+shift+.']], // [link hints] (and F, with the setting on)
       ['shortcuts.fullScreen', [{ mac: 'mod+ctrl+f' }, { other: 'f11' }]],
       ['shortcuts.devTools', ['f12', { mac: 'mod+alt+i' }, { other: 'mod+shift+i' }]],
     ],
