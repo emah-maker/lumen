@@ -525,6 +525,19 @@ async function related(input = {}, deps = {}) {
   return { results, errors, searched, offline, total: results.length, related: { kind, paper } };
 }
 
+// One work by its DOI (Crossref) or arXiv id (arXiv), for following a news story back to the paper it reports on
+// (ai/primary-source.js). -> work | null; never throws for a network problem or an unknown id.
+async function lookup({ doi, arxivId } = {}, deps = {}) {
+  const net = { fetchImpl: deps.fetchImpl, signal: deps.signal, limiter: deps.limiter || defaultLimiter, budget: { crossref: 2, arxiv: 2 }, sleep: deps.sleep, timeoutMs: deps.timeoutMs };
+  try {
+    const d = normDoi(doi || '');
+    if (d) return parseCrossref(await request('crossref', `https://api.crossref.org/works/${enc(d)}`, net))[0] || null;
+    const id = /^(?:arxiv:)?(\d{4}\.\d{4,5}|[a-z-]+\/\d{7})(?:v\d+)?$/i.exec(clean(arxivId || ''))?.[1];
+    if (id) return parseArxiv(await request('arxiv', `https://export.arxiv.org/api/query?id_list=${enc(id)}`, { ...net, text: true }))[0] || null;
+  } catch { /* unreachable or unknown: the caller says so */ }
+  return null;
+}
+
 // ---------- the text the model reads ----------
 
 const authorLine = (authors) => {
@@ -561,7 +574,7 @@ module.exports = {
   trimDoi, ALL_APIS, API_RULES, API_LABEL, MAX_LIMIT, DEFAULT_LIMIT, ABSTRACT_CHARS,
   normDoi, normTitle, parseName, parsePubmedName, invertedIndexText,
   parseOpenAlex, parseCrossref, parseSemanticScholar, parseArxiv, parsePubmed,
-  mergeWorks, createLimiter, request, ApiError, find, related, describe, arxivQuery,
+  mergeWorks, createLimiter, request, ApiError, find, related, lookup, describe, arxivQuery,
   openalexUrl, crossrefUrl, s2Url, arxivUrl, pubmedSearchUrl, pubmedSummaryUrl,
   clearCache: () => cache.clear(),
 };
