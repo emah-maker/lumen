@@ -361,9 +361,15 @@ const offToolOf = (name, args = null, home = null, reads = null) => (name && !LU
 const ENV_KEEP = /^(GEMINI_API_KEY|GOOGLE_CLOUD_PROJECT|GOOGLE_GEMINI_BASE_URL|PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|COMSPEC|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|USERNAME|USERDOMAIN|COMPUTERNAME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|__CF_USER_TEXT_ENCODING|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
 // run: this run's { hookUrl } from Lumen's gate, which the hook's curl script reads from here.
 // [full access] fullAccess: the user's whole environment (as in a terminal, minus Electron's own switch).
-function buildEnv({ home, base = process.env, run = null, fullAccess = false }) {
+// [no console flash] On Windows, AGY_CLI_DISABLE_AUTO_UPDATE=true. Otherwise `agy -p` starts its own update checker (`agy --bg-updater`)
+// with no console, and that runs `agy --version`, which gets a console of its own: Windows (Windows Terminal as the default terminal)
+// shows it as a Terminal window for a moment. Lumen's spawns are hidden (cli-utils.js), but a grandchild agy starts is out of reach.
+// Each chat's agy home is new to agy's updater (no last_check.timestamp), so it ran on nearly every chat. Checked 2026-12-10 with
+// agy on a fresh home from a console-less parent: a Terminal window every run; none with the variable ('1' is not enough: 'true').
+// agy still updates when the user runs it in a terminal (or `agy update`).
+function buildEnv({ home, base = process.env, run = null, fullAccess = false, platform = process.platform }) {
   const kept = Object.fromEntries(Object.entries(base).filter(([k, v]) => (fullAccess ? k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string' : ENV_KEEP.test(k))));
-  return { ...kept, ...(run ? { LUMEN_HOOK_URL: run.hookUrl } : {}), HOME: home, USERPROFILE: home, NO_COLOR: '1' };
+  return { ...kept, ...(run ? { LUMEN_HOOK_URL: run.hookUrl } : {}), ...(platform === 'win32' ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {}), HOME: home, USERPROFILE: home, NO_COLOR: '1' };
 }
 
 // The user's own modelProvider (e.g. "gemini"), the one key of their settings.json that is carried over.

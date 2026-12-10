@@ -204,7 +204,10 @@ function setupAiAgents(deps) {
     preconnect ||= require('../ai/api-preconnect').createPreconnect({ session: require('electron').session?.defaultSession, hasKey: (p) => Boolean(agent.getKey?.(p)) });
     preconnect.warm(agent.messages?.settings?.model);
   };
-  ipcMain.on('agent:prewarm', (_e, text) => { try { agent.prewarm(text); } catch {} try { warmApi(); } catch {} try { pokeGrokWarmup(); } catch {} try { warmGrokChat(); } catch {} try { warmCodexChat(); } catch {} });
+  // [warm ahead] Every engine's head start at once: also what main.js calls when the sidebar opens and when a model is picked, so a
+  // chat on Codex or Grok Build starts its process then too, not only Claude Code's (each part is a no-op for a chat not on it).
+  const warmAhead = (text = '') => { try { agent.prewarm(text); } catch {} try { warmApi(); } catch {} try { pokeGrokWarmup(); } catch {} try { warmGrokChat(); } catch {} try { warmCodexChat(); } catch {} };
+  ipcMain.on('agent:prewarm', (_e, text) => warmAhead(text));
   // Every Claude Code engine: the sidebar's, each chat's own, the background and side ones.
   const ccEngines = () => [claudeCode, codex, ...warmChats.engines(), ...bgEngines, ...sideEngines].filter((e) => e && typeof e.purgeDirs === 'function');
   app.on?.('will-quit', () => {
@@ -982,6 +985,7 @@ function setupAiAgents(deps) {
   let detecting = true;
 
   return {
+    warmAhead, // [warm ahead] main.js: sidebar opened, model picked
     automationClients: () => automationProxy?.clients() || 0, // [passwords] CDP clients connected now (no filling while one is)
     start({ after = null } = {}) {
       // Always listening (token-authenticated, profile-local), so an agent run while the setting is off
