@@ -17,7 +17,7 @@ const AREAS = [
   ] },
   { id: 'privacy', label: 'privacy', keys: [
     'blockThirdPartyCookies', 'sendDoNotTrack', 'sendGpc', 'hideTabActivity', 'hideWindowSize', 'stripTrackingParams', 'fingerprintProtection',
-    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname', 'cookieConsent',
+    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname', 'cookieConsent', 'warmConnections',
   ] },
   { id: 'permissions', label: 'site permissions', keys: [
     'permissionDefaults',
