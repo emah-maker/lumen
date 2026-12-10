@@ -456,7 +456,7 @@ src/                    the app (package.json "main": src/main.js)
 ├── renderer/           the browser's own pages: toolbar and tab strip, sidebar, new-tab page and widgets, settings, history
 ├── locales/            UI strings (en.json), used through t()
 ├── assets/             app icons
-└── vendor/             third-party code shipped as is (Readability)
+└── vendor/             third-party code shipped as is (Readability, Defuddle)
 mcp.js                  the MCP bridge's stable address (<app>/mcp.js in agents' configs); it starts src/automation/mcp.js
 test/                   units/ (pure-Node suites, `npm run test:units`), e2e/ (Playwright suites, one file per area), helpers/ (shared rigs, fixtures builders), fixtures/, acceptance/
 scripts/                build/ (build, bundle, check), release/ (release, land, signing), test/ (test-all, test-units), measure/ (measure-*, profile-*, capture-media)

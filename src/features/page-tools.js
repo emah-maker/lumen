@@ -171,11 +171,15 @@ function createPageTools(deps) {
 
   async function extractArticle(wc) {
     readabilitySrc ??= vendor('Readability.js');
+    // Defuddle first, Readability when it fails or finds too little (ai/page-reading.js pickArticle). Loaded here, not at the top: Reader mode is rare.
+    const { pickArticle, defuddleSource } = require('../ai/page-reading');
     const code = `${readabilitySrc}
+;${pickArticle.toString()}
+;${defuddleSource()}
 ;(() => {
-  const article = new Readability(document.cloneNode(true)).parse();
+  const article = pickArticle(document, { Defuddle: self.Defuddle, Readability }, { url: location.href });
   if (!article || !article.content) return null;
-  return { title: article.title || document.title, byline: article.byline || '', siteName: article.siteName || '', content: article.content, dir: article.dir || '', lang: article.lang || document.documentElement.lang || '' };
+  return { title: article.title || document.title, byline: article.byline, siteName: article.siteName, content: article.content, dir: article.dir, lang: article.lang || document.documentElement.lang || '' };
 })()`;
     return wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]);
   }
