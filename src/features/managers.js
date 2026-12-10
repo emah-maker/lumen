@@ -177,7 +177,7 @@ function createManagers(deps) {
     const reading = () => deps.readingList();
     const withIcon = (e) => ({ url: e.url, title: e.title, host: e.host, savedAt: e.savedAt, read: e.read, icon: deps.readingIcon?.(e.host) || '' });
     on('readinglist:list', 'readinglist', () => reading().list().map(withIcon), []);
-    on('readinglist:open', 'readinglist', (_e, url) => { const href = webUrl(url); if (!href || !reading().has(href)) return false; reading().markRead(href); deps.openTab(href); return true; }, false);
+    on('readinglist:open', 'readinglist', (e, url, opts) => { const href = webUrl(url); if (!href || !reading().has(href)) return false; reading().markRead(href); if (!(opts?.peek && deps.peek?.(href, e.sender))) deps.openTab(href); return true; }, false); // [link peek] a click peeks (a tab when Link Peek is off); Ctrl+click or a middle click opens a tab
     on('readinglist:remove', 'readinglist', (_e, url) => reading().remove(String(url)), false);
     on('readinglist:restore', 'readinglist', (_e, item) => reading().restore(item), false);
     on('readinglist:mark', 'readinglist', (_e, url, read) => reading().markRead(String(url), read !== false), false);

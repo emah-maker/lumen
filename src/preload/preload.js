@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin), // [link peek] a link in an AI reply: a peek over the tab (a tab when Link Peek is off)
   // Dropped files: the page can't see paths, so they're resolved here (webUtils) and main.js opens them.
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -138,6 +139,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onPeekAsk: on('peek:ask'), // [link peek] "Ask AI about it": the peeked page is now the tab in front
   onAttachImage: on('attach-image'), // a screenshot for the sidebar composer (features/screenshot.js)
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),

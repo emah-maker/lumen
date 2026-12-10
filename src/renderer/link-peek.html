@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Peek</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <style>
+    /* Link Peek's frame (features/link-peek.js): the dimmed backdrop over the page area, the card's shadow under the peeked page (a view of
+       its own, laid over #card by main.js) and the bar above the card. The view covers the page area only; the sidebar stays usable. */
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+    body { font: var(--fs-md)/1.4 -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: none; cursor: default; }
+    #backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.38); opacity: 0; transition: opacity var(--t-fast) ease-out; }
+    body.on #backdrop { opacity: 1; }
+    #card { position: fixed; border-radius: var(--r-xl); background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 24px 64px -12px rgb(0 0 0 / 0.5); }
+    body.opening #card { animation: grow 180ms cubic-bezier(0.215, 0.61, 0.355, 1) both; }
+    @keyframes grow { from { transform: scale(0.96); opacity: 0.6; } }
+    #bar { position: fixed; display: flex; align-items: center; gap: var(--sp-4); height: 32px; }
+    body.opening #bar { animation: fade 180ms ease-out both; }
+    @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+    .pill { display: flex; align-items: center; height: 32px; box-sizing: border-box; border-radius: var(--r-pill); background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 4px 12px -4px rgb(0 0 0 / 0.35); }
+    #where { flex: 1 1 auto; min-width: 0; gap: var(--sp-3); padding: 0 var(--sp-6); }
+    #host { flex: none; font-weight: 600; }
+    #title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-sm); }
+    #spin { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--hairline); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+    body:not(.loading) #spin { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #actions { flex: none; gap: var(--sp-1); padding: 0 var(--sp-1); }
+    button { font: inherit; font-size: var(--fs-sm); color: var(--text); background: transparent; border: 0; height: var(--hit-min); padding: 0 var(--sp-5); border-radius: var(--r-pill); cursor: pointer; white-space: nowrap; }
+    button:hover { background: var(--hover); }
+    button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    button.primary { background: var(--accent-deep); color: var(--on-accent); }
+    button.primary:hover { background: color-mix(in srgb, var(--accent-deep) 88%, var(--text)); }
+    button.icon { width: var(--hit-min); padding: 0; display: grid; place-items: center; }
+    button.icon svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; }
+    /* A narrow page area: the buttons keep their words, the title goes first. */
+    body.narrow #title { display: none; }
+    body.tiny #split, body.tiny #ask { display: none; }
+  </style>
+</head>
+<body>
+  <div id="backdrop"></div>
+  <div id="card" aria-hidden="true"></div>
+  <div id="bar" role="toolbar" aria-label="Peek">
+    <div id="where" class="pill"><span id="spin" aria-hidden="true"></span><span id="host"></span><span id="title"></span></div>
+    <div id="actions" class="pill">
+      <button type="button" id="tab" class="primary">Open in tab</button>
+      <button type="button" id="split">Open in split view</button>
+      <button type="button" id="ask">Ask AI about it</button>
+      <button type="button" id="close" class="icon" aria-label="Close (Esc)" title="Close (Esc)"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg></button>
+    </div>
+  </div>
+  <script src="link-peek.js"></script>
+</body>
+</html>

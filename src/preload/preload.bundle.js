@@ -459,6 +459,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin),
 
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -549,6 +550,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onPeekAsk: on('peek:ask'),
   onAttachImage: on('attach-image'),
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),

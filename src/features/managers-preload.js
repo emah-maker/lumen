@@ -22,7 +22,7 @@ if (page === 'bookmarks') {
 } else if (page === 'readinglist') {
   contextBridge.exposeInMainWorld('lumenReadingList', {
     list: () => ipcRenderer.invoke('readinglist:list'),
-    open: (url) => ipcRenderer.invoke('readinglist:open', url), // marks it read
+    open: (url, opts) => ipcRenderer.invoke('readinglist:open', url, { peek: Boolean(opts?.peek) }), // marks it read; peek: in a peek over the list [link peek]
     remove: (url) => ipcRenderer.invoke('readinglist:remove', url),
     restore: (item) => ipcRenderer.invoke('readinglist:restore', item), // Undo of a removal
     mark: (url, read) => ipcRenderer.invoke('readinglist:mark', url, read),

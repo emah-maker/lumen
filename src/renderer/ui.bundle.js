@@ -7566,7 +7566,10 @@ const link = e.target.closest('a[href]');
 if (!link) return;
 e.preventDefault();
 if (window.assistant.openLink) window.assistant.openLink(link.href);
-else window.browser.newTab(link.href);
+else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+const r = link.getBoundingClientRect();
+window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+} else window.browser.newTab(link.href);
 });
 
 
@@ -12653,6 +12656,12 @@ askInNewChat(text);
 window.browser.onAskSelection((text) => {
 showSidebar(true);
 askInFreshChat(t('ask.selection', { text }));
+});
+
+window.browser.onPeekAsk?.(() => {
+showSidebar(true);
+if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }
+prompt.focus();
 });
 
 
