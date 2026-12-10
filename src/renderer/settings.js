@@ -1172,6 +1172,8 @@ function buildAppearance(card) {
     collapsedRow,
     toggle('compactTabs', tr('settings.row.compactTabs', 'Compact tabs'), tr('settings.row.shorterTabsInThe', 'Shorter tabs in the tab strip.')),
   );
+  // [link peek] features/link-peek.js
+  card.at('tabs-links').append(withKeywords(toggle('linkPeek', tr('settings.row.linkPeek', 'Peek at links'), tr('settings.row.linkPeekDesc', 'Shift+click a link, or choose Peek in its menu, to open it in a card over the tab instead of a new tab. Links in AI replies and the reading list open the same way (Ctrl+click opens a tab). Esc or a click outside closes it; Open in tab keeps the page as it is.')), 'peek preview glance link popup card shift click'));
   // Expert: Chromium's forced dark mode for pages.
   card.at('experimental').append(withRelaunch(toggle('forceDarkWebsites', tr('settings.row.darkModeForAll', 'Dark mode for all websites (experimental)'), tr('settings.row.chromiumDarkensSitesThat', 'Chromium darkens sites that have no dark theme of their own. Takes effect after a restart.')), 'forceDarkWebsites'));
 }

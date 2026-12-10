@@ -35,6 +35,8 @@ const OFFERS = [
   { id: 'searchKeywords', key: 'searchKeywords', since: '0.5.136', kind: 'setup', section: 'general' },
   // [link hints] features/link-hints.js: F shows a label on every link and button (off by default: sites such as YouTube use F; Ctrl+Shift+. always works)
   { id: 'linkHintsKey', key: 'linkHintsKey', since: '0.5.136', value: true, kind: 'toggle', section: 'accessibility' },
+  // [link peek] features/link-peek.js: Shift+click and links in AI replies open in a card over the tab (on by default: the card says it is there)
+  { id: 'linkPeek', key: 'linkPeek', since: '0.5.136', kind: 'toggle', section: 'tabs' },
   // ---- 0.5.134
   // [cname] features/cname-uncloak.js: the built-in blocker looks up first-party subdomains that are CNAMEs for a listed tracker (on by default: the card says it is there)
   { id: 'adblockCname', key: 'adblockCname', since: '0.5.134', kind: 'toggle', section: 'privacy-adblock' },

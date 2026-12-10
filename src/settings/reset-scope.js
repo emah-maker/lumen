@@ -8,7 +8,7 @@ const AREAS = [
     'newTabEffectSpeed', 'newTabEffectSize', 'newTabEffectInteract', 'newTabImage', 'newTabClock', 'newTabClockSize', 'newTabClockStyle',
     'newTabClockHours', 'newTabClockSeconds', 'newTabClockDate', 'newTabClockCard', 'newTabClockShadow', 'newTabGreetingFont', 'newTabSearchWidth',
     'newTabName', 'forceDarkWebsites', 'defaultZoom', 'fontSize', 'showBookmarkButton', 'bookmarksBar', 'showAiOffButton', 'extensionsToolbar', 'extensionsDevMode',
-    'compactTabs', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'linkHintsKey', 'screenReaderSupport',
+    'compactTabs', 'linkPeek', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'linkHintsKey', 'screenReaderSupport',
     'graphicsMode', 'pinchZoom',
   ], stored: ['siteZoom'] },
   { id: 'search', label: 'search engine', keys: ['searchKeywords', 'bangUsage'], stored: ['searchEngine'] },

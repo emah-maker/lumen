@@ -386,6 +386,7 @@ const UI_ONLY_IPC = new Set([
   'offers:get', 'offers:act', // the "New in Lumen" card in the empty chat (the chat page has them too: CHAT_IPC)
   'meeting:state', 'meeting:context-get', 'meeting:context-save', 'meeting:prompt', 'meeting:live-start', 'meeting:live-stop', 'meeting:transcript-chunk', 'meeting:stealth', 'meeting:summarize', 'meeting:save-chat', // meeting helper (features/meeting.js CHANNELS; it loads on first use)
   'profile:info', 'profile:menu', // [profiles] the toolbar's profile button (features/profiles-ui.js)
+  'peek:open', // [link peek] a link in an AI reply opens in a peek (features/link-peek.js)
 ]);
 // [ipc gate] Every ipcMain channel answers only the frames its rule in browser/ipc-gate.js names: Lumen's own UI, the
 // Settings tab, a chat page, one of Lumen's renderer/ pages or views, or (for the in-page preloads' few calls) any frame.
@@ -2438,6 +2439,83 @@ function linkHover(tab, url) {
 }
 ipcMain.on('linkstatus:dodge', (e) => linkStatusRt?.dodge(e.sender));
 
+// [link peek] A link opened in a floating card over the tab (features/link-peek.js, loaded with the first peek, never at start-up): Shift+click,
+// "Peek" in the link menu, links in AI replies and in the reading list. Settings → Tabs and browsing → "Peek at links" (linkPeek) off: those
+// open tabs as before. The peeked page runs in the session of the page the link came from (an account tab's, a research tab's); "Open in tab"
+// moves the same view into the tab list. Never in an agent window, and never from a tab the AI works in.
+const peekOn = () => readSettings().linkPeek !== false;
+const recOfWin = (w) => (w ? [...winRecs].find((r) => (r === curRec ? win : r.win) === w) || null : null);
+const peekRt = lazy(() => require('./features/link-peek').createLinkPeek({
+  WebContentsView, hardenOwnView, preloadPath: path.join(__dirname, 'preload', 'link-peek-preload.js'),
+  webPreferences: (partition) => ({ sandbox: true, contextIsolation: true, nodeIntegration: false, ...settingsBackend.tabWebPreferences(false), ...(partition ? { partition } : {}) }),
+  area: (w) => withWindow(recOfWin(w), () => (w === win && contentBounds.width > 0 && contentBounds.height > 0 ? { ...contentBounds } : null)),
+  reducedMotion: () => motionReducedMain(),
+  labels: () => ({ openTab: t('peek.openTab'), openSplit: t('peek.openSplit'), ask: t('peek.ask'), close: t('peek.close'), toolbar: t('peek.toolbar') }),
+  raise: (w) => withWindow(recOfWin(w), () => { if (w === win) raiseOverlays(); }),
+  // A link in the peeked page that opens a tab or window: a tab of the same session, behind the peek unless the page asked for the front.
+  onWindowOpen: (w, s, { url, disposition }) => { if (isWebUrl(url)) withWindow(recOfWin(w), () => openTab(url, { background: disposition !== 'foreground-tab', openerId: s.sourceId, partition: s.partition })); },
+  onKey: (w, _s, event, input) => peekKey(w, event, input),
+  contextMenu: (wc, params) => withWindow(recOfWin(peekRt.winOf(wc)), () => showContextMenu(wc, params)),
+  visit: (s, url, title) => { if (!isolatedPartition(s.partition) && isWebUrl(url)) recordVisit(url, title, accountOfPartition(s.partition)); }, // (research pages stay out of History, as in a research tab)
+  act: (w, _s, action) => withWindow(recOfWin(w), () => promotePeek(w, action)),
+  focusBack: (w) => withWindow(recOfWin(w), () => {
+    if (w !== win || !win.isFocused()) return;
+    const front = tabs.find((t) => t.id === activeId);
+    (alive(front) ? front.view.webContents : ui())?.focus();
+  }),
+}));
+// Opens `url` in a peek over the tab in front (or `source`). Returns the peeked page's webContents, or null when it can't peek (the setting is
+// off, an agent window, a tab the AI works in, not a web address): the caller then opens a tab as before.
+function peekLink(url, { source = null, origin = null, partition, webContents = null } = {}) {
+  if (!peekOn() || !win || win.isDestroyed() || curRec?.agent || !isWebUrl(url)) return null;
+  const tab = source || tabs.find((t) => t.id === activeId) || null;
+  if (tab && (manners.isAiTab(tab) || tab.aiActing || agentContents.has(tab.view?.webContents))) return null;
+  if (tab && tab.id !== activeId) return null; // (a peek covers the tab in front)
+  return peekRt.open(win, { url, partition: partition !== undefined ? partition : tabPartition(tab), sourceId: tab?.id ?? null, origin, canSplit: Boolean(tab), webContents });
+}
+// Keys in the peek (its page or its frame): Esc and Ctrl/Cmd+W close it; the rest are Lumen's shortcuts, as in a tab.
+function peekKey(w, event, input) {
+  const mod = shortcutMod(input);
+  if (input.key === 'Escape' && !mod && !input.alt && !input.shift) { peekRt.close(w); return true; }
+  if (mod && !input.alt && !input.shift && shortcutKey(input) === 'w') { if (!input.isAutoRepeat) peekRt.close(w); return true; }
+  withWindow(recOfWin(w), () => handleShortcut(event, input));
+  return false;
+}
+// The peek's buttons: "Open in tab" (in front), "Open in split view" (beside the tab it was opened over) and "Ask AI about it" (in a tab, with
+// the sidebar open on it and a question ready in the box). The same view becomes the tab: nothing reloads.
+function promotePeek(w, how) {
+  if (w !== win) return;
+  const d = peekRt.detach(w);
+  if (!d || d.view.webContents.isDestroyed()) return;
+  const source = tabs.find((t) => t.id === d.sourceId && alive(t) && !t.closing) || null;
+  const split = how === 'split' && Boolean(source) && source.id === activeId;
+  const { id } = openTab(d.url, { view: d.view, partition: d.partition, openerId: source?.id ?? null, background: split });
+  if (split) openSplit(id, { withId: source.id });
+  if (how === 'ask') ui()?.send('peek:ask', { title: d.title, url: d.url });
+}
+// "Peek" in the link menu: over the tab the menu came from, or (from inside a peek) the peek goes to that link.
+function peekFromMenu(wc, p) {
+  const tab = tabByContents(wc);
+  if (tab) {
+    let at = null;
+    try { at = tab.view.getBounds(); } catch { /* gone */ }
+    return withWindow(tab.rec, () => peekLink(p.linkURL, { source: tab, origin: at ? { x: at.x + p.x, y: at.y + p.y } : null }));
+  }
+  const w = peekRt[LOADED] ? peekRt.winOf(wc) : null;
+  const st = w ? peekRt.state(w) : null;
+  return st ? withWindow(recOfWin(w), () => peekRt.open(w, { url: p.linkURL, partition: st.partition, sourceId: st.sourceId })) : null;
+}
+const peekableMenu = (wc) => peekOn() && !curRec?.agent && ((tabByContents(wc) && !manners.isAiTab(tabByContents(wc))) || (peekRt[LOADED] && peekRt.isPeek(wc)));
+ipcMain.on('peek:act', (event, action) => { if (peekRt[LOADED]) peekRt.act(event.sender, String(action)); });
+// A link in an AI reply (the sidebar): a peek over the tab in front, in the main session as its tab would have been; a tab when it can't peek.
+ipcMain.on('peek:open', (_e, url, origin) => {
+  const href = typeof url === 'string' ? url : '';
+  if (!isWebUrl(href)) return;
+  const o = origin && Number.isFinite(origin.x) && Number.isFinite(origin.y) ? { x: Math.round(origin.x), y: Math.round(origin.y) } : null;
+  if (!peekLink(href, { origin: o, partition: null })) openTab(href);
+});
+if (TEST) global.__peek = { open: (url, opts) => Boolean(peekLink(url, opts)), state: () => (peekRt[LOADED] ? peekRt.state(win) : null), act: (action) => (peekRt[LOADED] && peekRt.frameContents(win) ? peekRt.act(peekRt.frameContents(win), action) : false), frame: () => (peekRt[LOADED] ? peekRt.frameContents(win) : null), close: () => (peekRt[LOADED] ? peekRt.close(win) : false), loaded: () => Boolean(peekRt[LOADED]), order: () => win.contentView.children.map((v) => (peekRt[LOADED] && peekRt.views(win).includes(v) ? (peekRt.views(win)[0] === v ? 'frame' : 'page') : tabs.some((x) => x.view === v) ? 'tab' : 'other')), front: () => { const f = tabs.find((x) => x.id === activeId && alive(x)); return f ? { id: f.id, contentsId: f.view.webContents.id, split: Boolean(f.split), url: f.view.webContents.getURL() } : null; } };
+
 // The downloads panel, drawn over the page under the toolbar button (renderer/downloads.html).
 // Unlike the suggestions dropdown it takes focus while open (for Escape and the keyboard) and
 // closes as soon as it loses it: a click anywhere else, switching apps.
@@ -2918,6 +2996,7 @@ function layoutBody() {
     m.spotifyWeb.sync(); // [widgets] the Spotify card's view follows the new-tab page (or hides, still playing)
     m.appleMusicWeb.sync(); // [widgets] and so does the Apple Music card's
   }
+  if (peekRt[LOADED]) peekRt.layout(win); // [link peek] the card follows the page area (the sidebar opened, the window resized)
   raiseOverlays();
 }
 const { overlaysToRaise } = require('./features/overlay-order');
@@ -2925,11 +3004,11 @@ const { overlaysToRaise } = require('./features/overlay-order');
 // (a new tab, a woken one) lands above an overlay that is showing and would hide it; put those back on top, in order.
 function raiseOverlays() {
   if (!win || win.isDestroyed()) return;
-  // Fixed order, bottom to top: spotify, apple music, suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
+  // Fixed order, bottom to top: spotify, apple music, Link Peek (its frame, then its page), suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
   // (a music player's view shown in a window of its own, the sign-in window, is not this window's: re-adding it here would pull it out of that window and
   // lay it over the browser's toolbar)
   const here = (v) => !v || win.contentView.children.includes(v);
-  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
+  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, ...(peekRt[LOADED] ? peekRt.views(win) : []), suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
   // Only when one is under a tab (or they are out of order): then all are re-added in order, so two never swap.
   for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view).map((t) => t.view), order)) win.contentView.addChildView(v);
   dialogs.raise();
@@ -2981,7 +3060,7 @@ const isolatedOf = (wc) => tabByContents(wc)?.isolated || null;
 const ACCOUNT_PARTITION = /^persist:lumen-account-(\d{1,3})$/;
 const accountOfPartition = (p) => { const id = Number(ACCOUNT_PARTITION.exec(String(p || ''))?.[1]); return id >= 2 ? id : null; };
 const tabPartition = (t) => t?.isolated || (t?.account ? `persist:lumen-account-${t.account}` : null);
-const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? null; // where a link opened from this page goes
+const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? (peekRt[LOADED] ? peekRt.partitionOf(wc) : null) ?? null; // where a link opened from this page goes ([link peek] a peeked page's: its own session)
 // The extensions instance for a page's session: the main one's, or its account's (none for research tabs and private windows).
 const extOf = (wc) => (!wc || wc.isDestroyed() || wc.session === session.defaultSession ? extensions : accountsRt?.extensionsFor(wc.session) || null);
 let accountsRt = null;
@@ -3426,7 +3505,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   // [ai manners] a page the AI opened that opens another (target=_blank, window.open) opens it behind and as the AI's own: it can be closed again and, in hands-off mode, worked in
   const fromAiTab = () => (manners.isAiTab(tab) ? { openedBy: { chatId: tab.openedBy.chatId, runId: tab.openedBy.runId } } : {});
   const popupLimit = createBurstLimit(); // a page opening windows or tabs in a loop (features/popup-guard.js)
-  wc.setWindowOpenHandler(({ url: target, disposition }) => {
+  wc.setWindowOpenHandler(({ url: target, disposition, features }) => {
     if (!popupLimit.allow()) return { action: 'deny' };
     if (tab.aiLock) return { action: 'deny' }; // [signed-in sites] no popups while the AI reads it as the user
     // [browser control] A popup window a page opens while the AI works in it (a picker, a payment or sign-in step) becomes a background tab of the
@@ -3447,8 +3526,15 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
         action: 'allow',
         overrideBrowserWindowOptions: popupWindowOptions(),
         outlivesOpener: true,
-        // No page yet means a person's Shift+click on a link, not a page's sign-in popup: it opens as a normal tab.
-        createWindow: (options) => (options?.webContents ? popupWindow(options, settings, tabPartition(tab), target, tab) : withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents),
+        // A new window with no features asked for is a person's Shift+click on a link (a script's sign-in popup names its size or
+        // "popup"): it opens in a peek over this tab ([link peek], features/link-peek.js), with the page Chromium made for it when there is
+        // one. When it can't peek (Link Peek off, the AI's side), a popup with a page stays a window and one without opens as a normal tab.
+        createWindow: (options) => {
+          const peeked = !aiSide && !features && isWebUrl(target) ? withWindow(tab.rec, () => peekLink(target, { source: tab, webContents: options?.webContents || null })) : null;
+          if (peeked) return peeked;
+          if (options?.webContents) return popupWindow(options, settings, tabPartition(tab), target, tab);
+          return withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents;
+        },
       };
     }
     // A tab. When a page's script asked for it (window.open), the page gets that new window back and it keeps
@@ -3485,6 +3571,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
       try { wc.disableDeviceEmulation(); } catch { /* the page is going away */ }
       tab.overlay = null;
     }
+    if (tab.id === activeId && peekRt[LOADED] && peekRt.state(win)?.sourceId === tab.id) peekRt.close(win, { quiet: true }); // [link peek] the page under the peek went elsewhere
     if (tab.id === activeId) layout();
   });
   wc.on('zoom-changed', (_e, direction) => {
@@ -4581,6 +4668,7 @@ function switchTab(id, { wake = true } = {}) {
   if (input) lastSwitchAt = Date.now();
   if (id !== activeId) {
     linkStatusRt?.hide(win); // (the old page's hovered link)
+    if (peekRt[LOADED]) peekRt.close(win, { quiet: true }); // [link peek] a peek belongs to the tab it was opened over
     tab.fillDue = true;
     if (input && manners.isAiTab(tab)) tab.userSeen = true; // [ai tabs] the user went to it: it stays in sight (aiTabShown)
     const leaving = tabs.find((t) => t.id === activeId);
@@ -6281,6 +6369,7 @@ const managers = createManagers({
   alive,
   openTab: (url, opts) => openTab(url, opts),
   switchTab: (id) => switchTab(id),
+  peek: (url, sender) => { const tab = tabByContents(sender); return Boolean(tab && withWindow(tab.rec, () => peekLink(url, { source: tab, partition: null }))); }, // [link peek] the reading list's links
   bookmarks: () => bookmarks(),
   saveBookmarks: (list, layout) => writeSettings({ ...readSettings(), bookmarks: list, ...(layout ? { bookmarkLayout: layout } : {}) }),
   bookmarkLayout: () => readSettings().bookmarkLayout,
@@ -6573,6 +6662,7 @@ function showContextMenu(wc, p) {
     const link = linkMenu.linkItems(p, linkMenuDeps(wc));
     items.push(
       { label: t('menu.openLinkNewTab'), click: () => openTab(p.linkURL, { background: true, openerId: tabByContents(wc)?.id, partition: partitionOf(wc) }) },
+      ...(peekableMenu(wc) ? [{ label: t('menu.peekLink'), click: () => peekFromMenu(wc, p) }] : []), // [link peek]
       ...link.open, // Open Link in New Window, … in Private Window
       ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openLinkWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), p.linkURL, aid)) }] : []), // [account tabs]
       { type: 'separator' },

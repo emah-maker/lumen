@@ -3712,13 +3712,16 @@ function takeView(view, { late = false } = {}) {
 }
 window.chatTakeView = takeView; // app.js: the sidebar opens on this tab's chat that is working / waiting / unread (assistant.sidebarTarget)
 
-// Links in replies open in a new tab.
+// Links in replies open in a peek over the tab ([link peek]; a new tab with Ctrl/Cmd or Shift held, or when Link Peek is off).
 messages.addEventListener('click', (e) => {
   const link = e.target.closest('a[href]');
   if (!link) return;
   e.preventDefault();
   if (window.assistant.openLink) window.assistant.openLink(link.href); // the chat page has no browser bridge
-  else window.browser.newTab(link.href);
+  else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+    const r = link.getBoundingClientRect();
+    window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 }); // (the card opens from the link)
+  } else window.browser.newTab(link.href);
 });
 
 // The height is read once, before anything is written (a write restyles every message, and a read after it forces that at once), and the
