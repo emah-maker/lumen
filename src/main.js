@@ -4828,7 +4828,8 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
   const index = tabs.findIndex((t) => t.id === id);
   if (index === -1) return;
   const tabsBefore = { all: tabs.length, closing: tabs.filter((x) => x.closing).length, asleep: tabs.filter((x) => x.sleeping).length, hiddenAi: tabs.filter((x) => aiTabHidden(x)).length, aiClosing: Boolean(tabs[index].aiClosing) };
-  if (chatFullTab === id) chatFullTab = null; warmer?.forget(id);
+  if (chatFullTab === id) chatFullTab = null;
+  warmer?.forget(id); // [warm connections] nothing pending for a closed tab
   const mate = tabs[index].split ? splitPartner(tabs[index]) : null; // [split view] the other side of its pair stays, and takes the page area
   if (tabs[index].split) splitLayout.unlink(tabs, id);
   const [tab] = tabs.splice(index, 1);
@@ -12374,7 +12375,6 @@ ipcMain.handle('suggest:query', async (e, query) => {
 // site visited before), and for a search the search engine's own site. A typed address that is not in History is not contacted
 // until it is opened (half-typed text must not reach a server).
 function warmAddress(e, typed, out) {
-  if (!warmOn() && !warmer) return;
   const rec = recOfSender(e.sender);
   if (!rec || !warmOn()) return;
   const tab = withWindow(rec, () => tabs.find((t) => t.id === activeId));
