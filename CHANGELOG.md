@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Research board: six more citation styles.** The style menu on the Research board (and the AI's `research_board` cite action) now also offers Harvard (Cite Them Right), Vancouver, Nature, ACS, AMA and Chicago notes-bibliography, next to APA 7, MLA 9, Chicago author-date, IEEE, BibTeX and RIS, which are unchanged. The new ones are formatted by citation-js from the official Citation Style Language files (`src/vendor/csl/`, CC BY-SA 3.0, listed in THIRD_PARTY_NOTICES.md), and the library loads only the first time you pick one, so startup is unaffected. Tests: `research-csl-units`.
 - **Tests: the unload check says which tab it kept and why.** When the `tab-unload` checks for typed text and for the cap on loaded tabs fail, the log now prints one line per tab: its name, whether it is asleep, has a view or is loading, the reason Lumen would keep it, and the page check's answer. The checks themselves are unchanged.
 - **Tests: the Apple Music card check no longer races the real sites.** `apple-music-ui` set its stand-in addresses after the window opened, so on a fast start the Apple Music and Spotify views had already loaded the real sites and the check failed. Test runs can now name them at launch (`LUMEN_TEST_APPLEMUSIC_WEB_URL`, next to the Spotify one), and the check does.
 
