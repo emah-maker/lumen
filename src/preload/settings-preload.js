@@ -88,6 +88,13 @@ if (location.protocol === 'file:' && /\/renderer\/settings\.html$/.test(location
       removeNever: call('settings:passwords-never-remove'),
       generate: call('settings:passwords-generate'), // Generate a password: made in the main process (crypto.randomBytes)
       copyGenerated: call('settings:passwords-copy-generated'), // its Copy: the clipboard is cleared after 30 seconds
+      // [1password] Saved passwords → 1Password: the token goes in once (opConnect) and never comes back out
+      opState: call('settings:passwords-op-state'),
+      opInstall: call('settings:passwords-op-install'),
+      opConnect: call('settings:passwords-op-connect'),
+      opVault: call('settings:passwords-op-vault'),
+      opDisconnect: call('settings:passwords-op-disconnect'),
+      opHelp: call('settings:passwords-op-help'),
     },
     // [memory] Settings → AI → Instructions and memory (ai/memory.js): the saved entries, edited and deleted here
     memory: {

@@ -3,7 +3,8 @@
 // "Save password for <site>?" (Save / Never for this site / Not now) in a bar under the toolbar, and a
 // key button in the address field fills a saved login into the page when the user clicks it. Nothing is
 // filled by itself and nothing is ever submitted, with one exception the user turns on: an automation of a
-// Job applications project set to "Sign in and make accounts for me" (signInFor below).
+// Job applications project set to "Sign in and make accounts for me" (signInFor below). That sign-in also reads and saves logins in
+// a 1Password vault when one is connected (Saved passwords → 1Password: features/onepassword.js, a service account).
 //
 // Where it works: ordinary tabs of the browser window only, on https pages (and http on localhost).
 // Never in private windows (they have their own code, features/private-window.js, which doesn't use
@@ -314,8 +315,11 @@ function createVault({ file, cipher, now = () => Date.now(), onChange = null }) 
 function createPasswords(deps) {
   const now = deps.now || (() => Date.now());
   const vault = createVault({ file: deps.file, cipher: deps.cipher, now, onChange: deps.onChange });
-  const states = new WeakMap(); // tab -> { doc, armed, offering, offer, filled: Set of sites }
-  const stateFor = (tab) => { let s = states.get(tab); if (!s) { s = { doc: 0, armed: 0, offering: 0, offer: null, filled: new Set() }; states.set(tab, s); } return s; };
+  const states = new WeakMap(); // tab -> { doc, armed, offering, offer, filled: Set of sites, kept: Map site -> password }
+  // kept: the login an automation's sign-in (signInFor) took from a vault or saved itself, per site; the page's own save offer leaves
+  // that one alone (a login from 1Password is not copied into Lumen's vault, a new account's is saved once, where it was meant to go).
+  // A different password the user types there later is offered as usual.
+  const stateFor = (tab) => { let s = states.get(tab); if (!s) { s = { doc: 0, armed: 0, offering: 0, offer: null, filled: new Set(), kept: new Map() }; states.set(tab, s); } return s; };
   const live = (tab) => (tab?.view?.webContents && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
 
   // Why OS encryption can't protect saved passwords here, or null when it can. Linux's "basic_text"
@@ -379,6 +383,7 @@ function createPasswords(deps) {
     const username = cleanUsername(got?.username ?? '');
     const password = cleanPassword(got?.password);
     if (username === null || password === null) return;
+    if (stateFor(tab).kept.get(site) === password) return;
     let had;
     try { had = vault.find(site, username); } catch { return; } // an unreadable vault: don't offer what can't be saved
     if (had && had.password === password) return;
@@ -479,7 +484,16 @@ function createPasswords(deps) {
       try { scan = await run(tab, page.accountScan()); } catch { scan = null; }
       if (!scan) return { ok: false, reason: 'none', site };
       let logins;
-      try { logins = vault.forSite(site); } catch { return { ok: false, reason: 'locked', site }; }
+      try { logins = vault.forSite(site).map((l) => ({ ...l, from: 'lumen' })); } catch { return { ok: false, reason: 'locked', site }; }
+      // [1password] With a vault connected (Saved passwords → 1Password), its logins come first; one with the same username as a
+      // login kept here wins. 1Password not answering stops here: making an account now could make a second one for a login it has.
+      const op = deps.onePassword?.();
+      if (op?.connected()) {
+        let theirs;
+        try { theirs = await op.forSite(site); } catch (err) { return { ok: false, reason: err?.code === 'no-cli' ? 'onepassword-cli' : 'onepassword', site }; }
+        const names = new Set(theirs.map((l) => l.username.toLowerCase()));
+        logins = [...theirs.map((l) => ({ ...l, from: 'onepassword' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
+      }
       const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
         if (!mine) {
@@ -487,14 +501,15 @@ function createPasswords(deps) {
           return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
         }
         let entry = null;
-        try { entry = vault.get(mine.id); } catch {}
+        if (mine.from === 'onepassword') { try { const got = await op.get(mine.id); entry = { username: got.username || mine.username, password: got.password }; } catch { return { ok: false, reason: 'onepassword', site }; } } else { try { entry = vault.get(mine.id); } catch {} }
         if (!entry) return { ok: false, reason: 'locked', site };
         stateFor(tab).filled.add(site); // (before the script runs: a run_script racing it is refused too)
+        stateFor(tab).kept.set(site, entry.password);
         let r;
         try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site };
+        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from };
         continue; // the username went: the next page asks for the password
       }
       if (scan.kind === 'signup') {
@@ -502,13 +517,17 @@ function createPasswords(deps) {
         if (!email) return { ok: false, reason: 'no-email', site };
         const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
         if (!password) return { ok: false, reason: 'no-password', site };
-        try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; }
+        // Saved before the form goes: in 1Password when it's connected, else (or when 1Password can't take it) here.
+        let savedIn = 'lumen';
+        if (op?.connected()) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'onepassword'; } catch { savedIn = 'lumen'; } }
+        if (savedIn === 'lumen') { try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; } }
         stateFor(tab).filled.add(site);
+        stateFor(tab).kept.set(site, password);
         let r;
         try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        return { ok: true, did: 'account-made', site };
+        return { ok: true, did: 'account-made', site, savedIn, ...(savedIn === 'lumen' && op?.connected() ? { fellBack: true } : {}) };
       }
       return { ok: false, reason: 'none', site };
     }
@@ -727,6 +746,13 @@ function createPasswords(deps) {
     'settings:passwords-import': () => importFile(),
     'settings:passwords-generate': (opts) => generate(opts),
     'settings:passwords-copy-generated': (text) => copyText(text),
+    // [1password] Saved passwords → 1Password (features/onepassword.js). The token comes in once, on Connect, and never goes back out.
+    'settings:passwords-op-state': () => deps.onePassword().status(),
+    'settings:passwords-op-install': () => deps.onePassword().install(),
+    'settings:passwords-op-connect': (token) => deps.onePassword().connect(typeof token === 'string' ? token : ''),
+    'settings:passwords-op-vault': (id) => deps.onePassword().chooseVault(typeof id === 'string' ? id : ''),
+    'settings:passwords-op-disconnect': () => deps.onePassword().disconnect(),
+    'settings:passwords-op-help': (which) => { const lib = require('./onepassword'); deps.openPage?.(which === 'cli' ? lib.CLI_URL : lib.HELP_URL); return true; },
     'settings:passwords-never-remove': (site) => {
       if (!validSite(site)) return settingsState();
       deps.writeSettings({ ...deps.readSettings(), passwordsNever: never().filter((s) => s !== site) });

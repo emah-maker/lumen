@@ -35,7 +35,7 @@ const MOVES = {
 // button found, the site refusing what was sent, a step of the recording that failed, or a result Lumen couldn't read.
 const NEEDS = ['login', 'captcha', 'questions', 'file', 'noform', 'nosubmit', 'rejected', 'step', 'check', 'verify'];
 // [job site accounts] Why Lumen didn't sign in for an item (features/passwords.js signInFor; each has automations.signIn.reason.<x>).
-const SIGN_IN_REASONS = ['off', 'unavailable', 'basic-text', 'never', 'driven', 'no-login', 'which-login', 'has-login', 'no-email', 'no-password', 'no-button', 'locked', 'save', 'not-secure', 'steps', 'again', 'none'];
+const SIGN_IN_REASONS = ['off', 'unavailable', 'basic-text', 'never', 'driven', 'no-login', 'which-login', 'has-login', 'no-email', 'no-password', 'no-button', 'locked', 'save', 'not-secure', 'steps', 'again', 'none', 'onepassword', 'onepassword-cli'];
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
