@@ -1,6 +1,6 @@
 // [compact window] Every AI's long chats compact once they pass ~100k tokens (cli-utils COMPACT_TOKENS). Plain Node, no CLI, no Electron.
 //  - Claude Code: CLAUDE_CODE_AUTO_COMPACT_WINDOW in the child's environment (claude-code.js compactEnv), never over the user's own
-//  - Codex: model_auto_compact_token_limit in the config.toml Lumen writes (codex.js configFor)
+//  - Codex: -c model_auto_compact_token_limit on the process's command line (codex.js compactArgs), headless and kept alike
 //  - Grok Build: GROK_AUTO_COMPACT_THRESHOLD_PERCENT in each process's environment, that share of the largest catalog window
 //    (grok-build.js compactEnv / compactPercent); the config.toml every chat shares has no [session] line
 //  - API models: Lumen's own auto-compact budget is capped (chat-compact.js autoCompactBudget)
@@ -29,11 +29,12 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
   check('Claude Code: Long memory sets no window (the CLI\'s own)', !Object.keys(cc.compactEnv({}, false, true)).length, JSON.stringify(cc.compactEnv({}, false, true)));
 
   // Codex
-  const cfg = codex.configFor({ mcp: false });
-  const top = cfg.split(/\n\[/)[0]; // the top-level keys come before the first [table]
-  check('Codex: model_auto_compact_token_limit = 100000 as a top-level key', new RegExp(`^model_auto_compact_token_limit = ${COMPACT_TOKENS}$`, 'm').test(top), cfg);
-  check('Codex: also with full access and an MCP server', /model_auto_compact_token_limit = 100000/.test(codex.configFor({ fullAccess: true, run: { mcpUrl: 'http://127.0.0.1:1/mcp' } })), '');
-  check('Codex: Long memory writes no limit (Codex\'s own)', !/model_auto_compact_token_limit/.test(codex.configFor({ mcp: false, longMemory: true })), '');
+  const limit = `model_auto_compact_token_limit=${COMPACT_TOKENS}`;
+  const flag = (argv) => argv.some((a, i) => a === limit && argv[i - 1] === '-c');
+  check('Codex: the limit rides on the process\'s command line (-c), as the others\' environment', flag(codex.buildArgs({})) && flag(codex.buildArgs({ fullAccess: true, effort: 'high' })) && codex.buildArgs({}).at(-1) === '-', JSON.stringify(codex.buildArgs({})));
+  check('Codex: the kept process gets the same flag', codex.compactArgs().join(' ') === `-c ${limit}`, JSON.stringify(codex.compactArgs()));
+  check('Codex: Long memory sets no limit (Codex\'s own)', !codex.buildArgs({ longMemory: true }).includes(limit) && codex.compactArgs(true).length === 0, JSON.stringify(codex.buildArgs({ longMemory: true })));
+  check('Codex: the config.toml every message writes has no limit (it is per process)', !/model_auto_compact_token_limit/.test(codex.configFor({ mcp: false })), '');
 
   // Grok Build
   check('Grok: 39% of grok-4.7\'s 256k window (~100k tokens)', grok.compactPercent([256000]) === 39, String(grok.compactPercent([256000])));

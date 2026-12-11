@@ -244,7 +244,7 @@ async function seedModelsCache({ userHome, home }) {
 // config.toml of a run's Codex home (see ISOLATION and WHAT THE MODEL MAY DO above). run: { mcpUrl } from Lumen's HTTP MCP server;
 // bridge: { command, args, env } + tag, for the stdio form (LUMEN_CODEX_MCP=stdio). Nothing secret is in the file.
 // mcp: false leaves out the MCP server (the tool-less one-shot, oneShot below).
-function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true, longMemory = false } = {}) {
+function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true } = {}) {
   const lines = [
     '# Written by Lumen before every message: a Codex home of Lumen\'s own. Edits are overwritten.',
     ...(model !== 'default' && validModel(model) ? [`model = ${q(model)}`] : []),
@@ -252,7 +252,6 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
     `sandbox_mode = "${fullAccess ? 'danger-full-access' : 'read-only'}"`,
     'approval_policy = "never"',
     'check_for_update_on_startup = false',
-    ...(longMemory ? [] : [`model_auto_compact_token_limit = ${COMPACT_TOKENS}`]), // [compact window] cli-utils COMPACT_TOKENS: every AI's chats compact at ~100k tokens ([long memory]: Codex's own point)
     `web_search = "${fullAccess && webSearch ? 'live' : 'disabled'}"`, // [web search] see searchOkFromCache
     '',
     '[features]',
@@ -275,7 +274,11 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
 // The prompt is read from stdin ("-"). imageFiles: attached pictures. conversation: a thread id to resume.
 // [work folder] workDir: a folder the user picked for the chat or its project. Without full access the sandbox is workspace-write for that
 // one folder (Codex's cwd): it may write there and nowhere else. (Without a work folder it is never workspace-write.)
-function buildArgs({ model = 'default', conversation = null, imageFiles = [], effort = '', fullAccess = false, workDir = '' } = {}) {
+// [compact window] cli-utils COMPACT_TOKENS: every AI's chats compact at ~100k tokens. Given to the Codex process when it starts (-c), as
+// Claude Code and Grok Build get theirs in their environment; a [long memory] chat's process gets none (Codex's own point).
+const compactArgs = (longMemory = false) => (longMemory === true ? [] : ['-c', `model_auto_compact_token_limit=${COMPACT_TOKENS}`]);
+
+function buildArgs({ model = 'default', conversation = null, imageFiles = [], effort = '', fullAccess = false, workDir = '', longMemory = false } = {}) {
   return [
     'exec',
     '--json',
@@ -285,6 +288,7 @@ function buildArgs({ model = 'default', conversation = null, imageFiles = [], ef
     ...(workDir && !fullAccess ? ['--add-dir', workDir] : []),
     ...(model !== 'default' && validModel(model) ? ['-m', model] : []),
     ...effortLib.cliArgs('codex', effort), // Settings → AI → AI providers: -c model_reasoning_effort=<level> (none: Codex's own default)
+    ...compactArgs(longMemory),
     ...imageFiles.map((f) => `--image=${f}`),
     ...(conversation && SAFE_SESSION.test(conversation) ? ['resume', conversation] : []),
     '-',
@@ -498,7 +502,7 @@ class CodexEngine {
       const stdio = process.env.LUMEN_CODEX_MCP === 'stdio' && this.bridge;
       if (stdio) this.ensureServer?.();
       await seedModelsCache({ userHome, home }); // [web search]
-      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, run: gateRun, fullAccess, longMemory, webSearch: searchOkIn(home, model), contextWindow: maxWindowIn(userHome, model), ...(stdio ? { bridge: this.bridge(), userData: this.userData, tag } : {}) }), { mode: 0o600 });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, run: gateRun, fullAccess, webSearch: searchOkIn(home, model), contextWindow: maxWindowIn(userHome, model), ...(stdio ? { bridge: this.bridge(), userData: this.userData, tag } : {}) }), { mode: 0o600 });
       const imageFiles = [];
       for (const [i, img] of images.slice(0, 8).entries()) {
         const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[img.media_type];
@@ -507,7 +511,7 @@ class CodexEngine {
         await fs.promises.writeFile(f, Buffer.from(img.data, 'base64'), { mode: 0o600 });
         imageFiles.push(f);
       }
-      const argv = buildArgs({ model, conversation: resume ? sessionId : null, imageFiles, effort, fullAccess, workDir });
+      const argv = buildArgs({ model, conversation: resume ? sessionId : null, imageFiles, effort, fullAccess, workDir, longMemory });
       return await this.attempt({ spec, gate, gateRun, tag, home, userHome, dir, cwd: workDir || dir, argv, input: promptFor({ prompt, systemPrompt, resume }), sessionId, resume, model, signal, emit, runAgent, scope, quietExpired, fullAccess });
     } finally {
       gate.close(tag); // (attempt closes it at the end of the process; this covers a failure before it started)
@@ -808,4 +812,4 @@ CodexEngine.prototype.dispose = function dispose() {
   this.oneShots?.clear();
 };
 
-module.exports = { maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };
+module.exports = { compactArgs, maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };
