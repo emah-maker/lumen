@@ -42,7 +42,7 @@ check('citations like [1], [2, 3] and [^4] go', T.speakable('It rose 4% [1]. The
 check('list items and headings each end a sentence', T.speakable('Groceries\n- apples\n- 3 oranges\n1. pears') === 'Groceries.\napples.\n3 oranges.\npears.', JSON.stringify(T.speakable('Groceries\n- apples\n- 3 oranges\n1. pears')));
 const table = ['| a | b |', '|---|---|', '| 1 | 2 |', '', '---', 'End'].join('\n');
 check('table borders and rules go, the cells stay', T.speakable(table) === 'a, b.\n1, 2.\nEnd.', JSON.stringify(T.speakable(table)));
-check('emoji and zero-width marks go', T.speakable('Great job \u{1F389}​ done') === 'Great job done.');
+check('emoji, zero-width marks and non-breaking spaces go', T.speakable(`Great job ${String.fromCodePoint(0x1f389)}${String.fromCharCode(0x200b)} done${String.fromCharCode(0xa0)}now`) === 'Great job done now.');
 check('an empty or symbol-only line is dropped', T.speakable('***\n\n.\nWords here') === 'Words here.', JSON.stringify(T.speakable('***\n\n.\nWords here')));
 check('html tags in text go', T.speakable('Hello <b>there</b> <script>alert(1)</script>friend') === 'Hello there friend.', T.speakable('Hello <b>there</b> <script>alert(1)</script>friend'));
 

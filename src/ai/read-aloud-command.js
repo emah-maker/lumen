@@ -56,4 +56,4 @@
   const api = { parse, wantsReadAloud };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.lumenReadAloudCommand = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+})(globalThis);

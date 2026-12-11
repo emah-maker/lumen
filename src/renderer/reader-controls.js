@@ -1,7 +1,8 @@
 // Reader mode's buttons (renderer/reader.html): Summarize, Listen, and the Aa popover with font, text size, line width and theme.
 // The page has no preload, so a choice is saved by logging one "lumen-reader:" line that the main process reads (features/page-tools.js),
 // and the words come in with the article (data.strings, from locales/en.json). Everything applies at once through data-* attributes on <html>.
-// Listen reads the article aloud with the voices already on this computer (speechSynthesis, local voices only): nothing is sent anywhere.
+// Listen reads the article aloud: with the natural on-device voice where the computer can run it (renderer/reader-tts.js: main makes the audio),
+// else with the voices already on this computer (speechSynthesis, local voices only). Nothing is sent anywhere.
 (() => {
   const SIGNAL = 'lumen-reader:';
   const LIMITS = { font: ['serif', 'sans', 'mono'], width: ['narrow', 'medium', 'wide'], theme: ['app', 'light', 'sepia', 'dark'] };
@@ -71,6 +72,10 @@
   let run = 0; // bumped on every start and stop, so an old utterance's end does nothing
   let current = null;
   let ui = null;
+  let engineNow = ''; // 'natural' | 'system' while listening
+  let noteTimer = null;
+  const tts = () => window.lumenReaderTts;
+  const wantsNatural = () => Boolean(tts()?.available()) && (!prefs.voice || tts().natural(prefs.voice));
 
   function localVoices() {
     try { return (synthOf()?.getVoices() || []).filter((v) => v.localService); } catch { return []; }
@@ -105,6 +110,7 @@
     try { synth?.cancel(); } catch { /* nothing was speaking */ }
     if (!synth || i >= list.length) { stop(); return; }
     index = i;
+    engineNow = 'system';
     state = 'playing';
     mark(list[i]);
     const u = new SpeechSynthesisUtterance(list[i].textContent.trim());
@@ -120,26 +126,66 @@
   function stop() {
     run++;
     try { synthOf()?.cancel(); } catch { /* ignore */ }
+    try { tts()?.stop(); } catch { /* ignore */ }
+    engineNow = '';
     state = 'idle';
     index = 0;
     mark(null);
+    showNote(null);
     refreshControls();
+  }
+  // The natural voice: main makes the audio and the page plays it (reader-tts.js); the paragraph being read is highlighted as it begins.
+  function startNatural(from = 0, fromBlock = null) {
+    run++;
+    try { synthOf()?.cancel(); } catch { /* ignore */ }
+    engineNow = 'natural';
+    state = 'playing';
+    showNote({ phase: 'loading' });
+    refreshControls();
+    tts().start({ from, fromBlock, fresh: fromBlock !== null || from === 0, voice: prefs.voice, speed: prefs.rate });
+  }
+  // A small card under the buttons: the voice loading, its download, the first-time choice. null hides it.
+  function showNote(note, { keep = 0 } = {}) {
+    if (!ui?.note) return;
+    clearTimeout(noteTimer);
+    if (!note) { ui.note.hidden = true; ui.note.replaceChildren(); return; }
+    ui.note.hidden = false;
+    ui.note.replaceChildren();
+    if (note.phase === 'ask') {
+      const mb = `${Math.max(1, Math.round((note.bytes || 350e6) / 1e7) * 10)} MB`;
+      const natural = el('button', { type: 'button', class: 'tool', text: say('reader.listen.ask').replace('{size}', mb) });
+      const system = el('button', { type: 'button', class: 'tool', text: say('reader.listen.askSystem') });
+      natural.addEventListener('click', () => tts().choose('natural'));
+      system.addEventListener('click', () => tts().choose('system'));
+      ui.note.append(natural, system);
+    } else {
+      const text = note.phase === 'downloading' ? say('reader.listen.downloading').replace('{percent}', String(note.percent ?? 0)) : note.phase === 'checksum' ? say('reader.listen.checksum') : say('reader.listen.loading');
+      ui.note.append(el('span', { class: 'label', text }));
+    }
+    if (keep) noteTimer = setTimeout(() => showNote(null), keep);
   }
   function toggleListen() {
     const synth = synthOf();
-    if (state === 'idle') speakAt(0);
+    if (state === 'idle') { if (wantsNatural()) startNatural(0); else speakAt(0); }
+    else if (engineNow === 'natural') { if (state === 'playing') { tts().pause(); state = 'paused'; } else { tts().resume(); state = 'playing'; } refreshControls(); }
     else if (state === 'playing') { try { synth.pause(); } catch { /* ignore */ } state = 'paused'; refreshControls(); }
     else { try { synth.resume(); } catch { /* ignore */ } state = 'playing'; refreshControls(); }
   }
   function refreshVoices() {
     voices = localVoices();
     if (!ui) return;
-    ui.listen.hidden = voices.length === 0;
-    ui.listenRows.hidden = voices.length === 0;
+    const nat = tts()?.available() ? tts().voices() : [];
+    const none = voices.length === 0 && nat.length === 0;
+    ui.listen.hidden = none;
+    ui.listenRows.hidden = none;
     const wanted = chosenVoice()?.name || '';
-    ui.voice.replaceChildren(...voices.map((v) => el('option', { value: v.name, text: `${v.name} (${v.lang})` })));
-    ui.voice.value = wanted;
-    if (voices.length === 0 && state !== 'idle') stop();
+    const system = voices.map((v) => el('option', { value: v.name, text: `${v.name} (${v.lang})` }));
+    ui.voice.replaceChildren(...(nat.length
+      ? [el('optgroup', { label: say('reader.listen.natural') }, ...nat.map((v) => el('option', { value: v.value, text: v.label }))), ...(system.length ? [el('optgroup', { label: say('reader.listen.system') }, ...system)] : [])]
+      : system));
+    const chosen = [...ui.voice.options].some((o) => o.value === prefs.voice) ? prefs.voice : nat.length ? nat[3]?.value || nat[0].value : wanted;
+    ui.voice.value = chosen;
+    if (none && state !== 'idle') stop();
   }
 
   // ---------- the buttons and the popover ----------
@@ -163,9 +209,21 @@
     for (const b of [smaller, bigger]) b.addEventListener('click', () => change({ size: Math.min(SIZES - 1, Math.max(0, prefs.size + Number(b.dataset.step))) }));
     const sizeRow = el('div', { class: 'row', role: 'group', 'aria-label': say('reader.size') }, el('span', { class: 'label', 'aria-hidden': 'true', text: say('reader.size') }), el('div', { class: 'stepper' }, smaller, step, bigger));
     const voice = el('select', { 'aria-label': say('reader.listen.voice') });
-    voice.addEventListener('change', () => { change({ voice: voice.value }); if (state === 'playing') speakAt(index); });
+    voice.addEventListener('change', () => {
+      change({ voice: voice.value });
+      if (state !== 'playing') return;
+      const wantNatural = wantsNatural();
+      if (engineNow === 'natural' && wantNatural) tts().retune({ voice: prefs.voice, speed: prefs.rate }); // (from the next paragraph piece)
+      else if (wantNatural) startNatural(0, index); // (the computer's voice to a natural one, from the paragraph being read)
+      else { try { tts()?.stop(); } catch { /* ignore */ } speakAt(index); }
+    });
     const speed = el('select', { 'aria-label': say('reader.listen.speed') }, ...RATES.map((r) => el('option', { value: String(r), text: `${r}x` })));
-    speed.addEventListener('change', () => { change({ rate: Number(speed.value) }); if (state === 'playing') speakAt(index); });
+    speed.addEventListener('change', () => {
+      change({ rate: Number(speed.value) });
+      if (state !== 'playing') return;
+      if (engineNow === 'natural') tts().retune({ voice: prefs.voice, speed: prefs.rate });
+      else speakAt(index);
+    });
     const listenRows = el('div', { class: 'row' }, el('hr'), el('span', { class: 'label', 'aria-hidden': 'true', text: say('reader.listen') }), voice, speed);
     pop.append(
       segment('font', 'reader.font', LIMITS.font, (v) => say(`reader.font.${v}`), 'f'),
@@ -203,8 +261,9 @@
     stopButton.addEventListener('click', stop);
     const aa = el('button', { type: 'button', class: 'tool aa', id: 'aa', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'reading-options', 'aria-label': say('reader.options'), title: say('reader.options'), text: 'Aa' });
     const pop = el('div', { class: 'pop', id: 'reading-options', role: 'dialog', 'aria-label': say('reader.options'), hidden: '' });
-    tools.replaceChildren(summarize, listen, stopButton, aa, pop);
-    ui = { ...build(pop), pop, aa, listen, stop: stopButton };
+    const note = el('div', { class: 'pop tts-note', role: 'status', hidden: '' });
+    tools.replaceChildren(summarize, listen, stopButton, aa, pop, note);
+    ui = { ...build(pop), pop, aa, listen, stop: stopButton, note };
     aa.addEventListener('click', () => setOpen(ui.pop.hidden));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !ui.pop.hidden) { e.preventDefault(); const inside = tools.contains(document.activeElement); setOpen(false); if (inside) aa.focus(); }
@@ -223,6 +282,15 @@
       nonce = typeof data.nonce === 'string' ? data.nonce : '';
       accept(data.prefs);
       apply();
+      tts()?.init({
+        send, blocks,
+        onBlock: (i) => { index = i; mark(blocks()[i] || null); },
+        onEnd: () => stop(),
+        onNote: (n) => showNote(n, n?.phase === 'checksum' ? { keep: 12000 } : {}),
+        onAsk: (info) => { engineNow = ''; state = 'idle'; mark(null); refreshControls(); showNote({ phase: 'ask', bytes: info?.bytesNeeded }); },
+        onChoice: (info) => { refreshVoices(); if (wantsNatural() && info?.mode === 'natural') startNatural(0); else if (voices.length) { showNote(null); speakAt(0); } else showNote(null); },
+        onSystem: (info, block) => { refreshVoices(); showNote(null, {}); if (voices.length) speakAt(block || 0); else stop(); },
+      }, data.tts, data.lang);
       stop();
       if (!ui) mount();
       else { refreshVoices(); refreshControls(); }

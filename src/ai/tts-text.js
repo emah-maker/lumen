@@ -14,15 +14,6 @@
   // ---------- TeX, said aloud ----------
   const GREEK = { alpha: 'alpha', beta: 'beta', gamma: 'gamma', delta: 'delta', epsilon: 'epsilon', varepsilon: 'epsilon', zeta: 'zeta', eta: 'eta', theta: 'theta', lambda: 'lambda', mu: 'mu', nu: 'nu', xi: 'xi', pi: 'pi', rho: 'rho', sigma: 'sigma', tau: 'tau', phi: 'phi', varphi: 'phi', chi: 'chi', psi: 'psi', omega: 'omega', Delta: 'delta', Gamma: 'gamma', Theta: 'theta', Lambda: 'lambda', Pi: 'pi', Sigma: 'sigma', Phi: 'phi', Psi: 'psi', Omega: 'omega' };
   const SYMBOLS = { times: ' times ', cdot: ' times ', div: ' divided by ', pm: ' plus or minus ', mp: ' minus or plus ', leq: ' is less than or equal to ', le: ' is less than or equal to ', geq: ' is greater than or equal to ', ge: ' is greater than or equal to ', neq: ' is not equal to ', ne: ' is not equal to ', approx: ' is approximately ', infty: ' infinity ', sum: ' the sum of ', prod: ' the product of ', int: ' the integral of ', partial: ' partial ', nabla: ' nabla ', to: ' to ', rightarrow: ' goes to ', in: ' in ', ldots: ' and so on ', dots: ' and so on ', cdots: ' and so on ', circ: ' degrees ', degree: ' degrees ', sin: ' sine ', cos: ' cosine ', tan: ' tangent ', log: ' log ', ln: ' natural log ', lim: ' limit ' };
-  const braced = (s, at) => { // the {...} group starting at s[at] -> [inner, indexAfter] or null
-    if (s[at] !== '{') return null;
-    let depth = 0;
-    for (let i = at; i < s.length; i++) {
-      if (s[i] === '{') depth++;
-      else if (s[i] === '}' && --depth === 0) return [s.slice(at + 1, i), i + 1];
-    }
-    return null;
-  };
   function texToSpeech(tex) {
     let s = String(tex || '');
     s = s.replace(/\\(?:left|right|big|Big|bigg|Bigg|displaystyle|textstyle|mathrm|mathbf|mathit|boldsymbol|operatorname|mathbb|mathcal)\b\s*/g, '').replace(/\\[,;:!> ]|\\quad|\\qquad/g, ' ');
@@ -46,6 +37,8 @@
   }
 
   // ---------- clutter out of a string ----------
+  const ZERO_WIDTH = new RegExp(`[${String.fromCharCode(0x200b)}-${String.fromCharCode(0x200d)}${String.fromCharCode(0xfeff)}]`, 'g');
+  const SPACES = new RegExp(`[ ${String.fromCharCode(9)}${String.fromCharCode(0xa0)}]+`, 'g');
   function speakable(text) {
     let fence = null; // code fences: their lines are dropped, up to the closing one (or the end, for a reply still being written)
     let s = String(text || '').replace(/\r\n?/g, '\n').split('\n').filter((line) => {
@@ -73,10 +66,10 @@
       .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, '$1$2')
       .replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/gm, '') // a table row's outer bars
       .replace(/\|/g, ', ')
-      .replace(/[​-‍﻿]/g, '')
+      .replace(ZERO_WIDTH, '')
       .replace(/\p{Extended_Pictographic}️?/gu, '')
       .replace(/[*_~`#^\\]{1,}/g, ' ')
-      .replace(/[ \t ]+/g, ' ')
+      .replace(SPACES, ' ')
       .replace(/ +([.,;:!?])/g, '$1');
     // each line is its own sentence: a heading or list item without an end mark gets one, so two items are not read as one run-on
     return s.split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter((line) => /[\p{L}\p{N}]/u.test(line)).map((line) => (/[.!?…:;]["')\]”’]*$/.test(line) ? line : `${line}.`)).join('\n');
@@ -119,6 +112,17 @@
     };
     walk(element);
     return speakable(out);
+  }
+
+  // The paragraphs of an article's DOM, in order: one string for each paragraph, list item, heading, quote and caption (the innermost of nested ones).
+  function blocksOf(rootElement) {
+    const out = [];
+    for (const node of rootElement.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, figcaption')) {
+      if (node.querySelector('p, li, blockquote, h1, h2, h3, h4, h5, h6')) continue;
+      const text = nodeText(node);
+      if (text) out.push(text);
+    }
+    return out;
   }
 
   // ---------- pieces ----------
@@ -177,7 +181,7 @@
   }
   const chunkText = (text, opts) => chunkBlocks(speakable(text).split('\n'), opts).map((c) => c.text); // (cleaned whole first: a code fence spans lines)
 
-  const api = { nodeText, speakable, texToSpeech, chunkBlocks, chunkText, sentencesOf, FIRST_MAX, REST_MAX, MAX_CHUNKS };
+  const api = { nodeText, blocksOf, speakable, texToSpeech, chunkBlocks, chunkText, sentencesOf, FIRST_MAX, REST_MAX, MAX_CHUNKS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.lumenTtsText = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+})(globalThis);

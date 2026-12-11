@@ -495,6 +495,18 @@ function loadStepUI() {
   stepUILoad = script('step-labels.js').then(() => script('review-track.js')).then(() => script('step-ui.js')).then(() => script('card-items.js')).then(() => script('agents-card.js')).then(() => window.stepUI?.init(messages)).finally(() => { stepUILoading = false; }); // ([agents card] with them)
   return stepUILoad;
 }
+// [read aloud] The voice code (renderer/read-aloud.js, with the text prep, the command words and the audio player) loads on the first press of a reply's
+// Read aloud button, or the first message that mentions reading: it is not in the startup bundle. Resolves to window.readAloud (null if it did not load).
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+  if (window.readAloud) return Promise.resolve(window.readAloud);
+  if (readAloudLoad) return readAloudLoad;
+  const head = document.head;
+  head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+  const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+  readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+  return readAloudLoad;
+};
 // The events that draw into a card. The first of a run that comes while the card code is still loading holds it and all that follow (turn.held,
 // see onAgentEvent) until the code is in; then they are drawn in the order they came.
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
@@ -3813,6 +3825,10 @@ async function sendComposer({ now = false } = {}) {
     autosize();
     await window.focusUi.tryStart(typed);
     return;
+  }
+  if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) { // [read aloud] "read it aloud", "stop reading": handled here, never sent; "...and read it to me" is sent and its reply is read (renderer/read-aloud.js)
+    const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+    if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
   }
   const text = window.chatDrafts.withPastes(typed, pastes);
   const hadPastes = pastes.length > 0; // (a pasted block is the message's subject, not the words of a new topic)

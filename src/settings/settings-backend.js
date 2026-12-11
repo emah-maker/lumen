@@ -246,6 +246,7 @@ const DEFAULTS = {
   keepViewedAiTabs: true, // [ai] a tab the AI opened stays open after it finishes if the user clicked it in the tab strip to look at it (main.js 'tab:switch'); off: it closes like any other
   dictationProvider: 'auto', // [dictation] who turns the chat box's voice input into text: auto (OpenAI, then Gemini, then on this device: the keyed ones first, each falling back to the next) | local (on this device, ai/local-stt.js, no key) | openai | gemini | off (ai/dictation.js)
   dictationAutoSend: false, // [dictation] on: the transcript is sent at once; off: it goes into the box to read over first
+  readAloudVoices: 'auto', // [read aloud] the voice for a reply's Read aloud and Reader's Listen: auto (a natural on-device voice where the computer can run it, asked once) | natural (download and use it) | system (the computer's own voices) (ai/local-tts.js, features/read-aloud.js)
   translateOffer: true, // offer to translate pages in another language (features/translate.js); never automatic
   translateTarget: '', // '' = Lumen's language
   translateNever: [], // sites where the offer stays away
@@ -334,6 +335,7 @@ function validate(key, value) {
     case 'closeAiTabs': return pick(value, ['off', 'ask', 'always'], null);
     case 'aiTabsGrace': return pick(value, ['15m', '1h', '4h'], null);
     case 'dictationProvider': return pick(value, require('../ai/dictation').SETTINGS, null);
+    case 'readAloudVoices': return pick(value, ['auto', 'natural', 'system'], null);
     case 'imageGen': return pick(value, require('../ai/image-router').SETTINGS, null);
     case 'keysOff': return Array.isArray(value) ? [...new Set(value.map(String).filter((v) => KEY_PROVIDERS.includes(v)))] : null;
     case 'autoExclude': return Array.isArray(value) ? [...new Set(value.map((v) => String(v).trim()).filter((v) => /^[\w.:/@+-]{1,100}$/.test(v)))].slice(0, 60) : null;

@@ -4345,6 +4345,18 @@ return stepUILoad;
 }
 
 
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+if (window.readAloud) return Promise.resolve(window.readAloud);
+if (readAloudLoad) return readAloudLoad;
+const head = document.head;
+head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+return readAloudLoad;
+};
+
+
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
 function holdForStepUI(t0, event) {
 t0.held = [event];
@@ -7661,6 +7673,10 @@ renderAttachments();
 autosize();
 await window.focusUi.tryStart(typed);
 return;
+}
+if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) {
+const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
 }
 const text = window.chatDrafts.withPastes(typed, pastes);
 const hadPastes = pastes.length > 0;
