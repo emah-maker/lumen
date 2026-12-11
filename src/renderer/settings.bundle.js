@@ -1297,12 +1297,16 @@ return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
 }
 
 
+const TIGHT_MENU_PX = 320;
 function place() {
 const b = (anchor || button).getBoundingClientRect();
 const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
 menu.style.left = `${wantLeft}px`;
 menu.style.maxHeight = `${maxHeight}px`;
+
+
+menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
 menu.style.top = up ? '' : `${top}px`;
 menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
