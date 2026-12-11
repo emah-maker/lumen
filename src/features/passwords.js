@@ -2,7 +2,8 @@
 // Settings → Privacy and security → Save passwords. When it is on, signing in on a web page offers
 // "Save password for <site>?" (Save / Never for this site / Not now) in a bar under the toolbar, and a
 // key button in the address field fills a saved login into the page when the user clicks it. Nothing is
-// filled by itself and nothing is ever submitted.
+// filled by itself and nothing is ever submitted, with one exception the user turns on: an automation of a
+// Job applications project set to "Sign in and make accounts for me" (signInFor below).
 //
 // Where it works: ordinary tabs of the browser window only, on https pages (and http on localhost).
 // Never in private windows (they have their own code, features/private-window.js, which doesn't use
@@ -447,6 +448,73 @@ function createPasswords(deps) {
     try { return await run(tab, page.fill(entry.username, entry.password)); } catch { return 'none'; }
   }
 
+  // [job site accounts] An automation's sign-in page (features/automations-runtime.js, a Job applications project whose About you says
+  // "Sign in and make accounts for me"). Lumen does it here, in this module, with no AI involved: a saved login for the site (the one
+  // under the profile's email, else the only one) is filled and submitted, a two-step sign-in included; with none, the page's "Create
+  // account" link is followed, and a sign-up form gets the email and a strong password, which is saved to the vault BEFORE the form is
+  // sent (a sign-up that goes through is never left without its password). The tab counts as filled on the site (agent.js refuses
+  // run_script there), as with the user's own fill. Refused while Save passwords is off, for a site the user said Never to, a tab the
+  // vault doesn't work in (verdict()), and while an outside program drives Lumen over CDP.
+  // who: { email, firstName, lastName } (the profile). -> { ok: true, did: 'signed-in' | 'account-made', site } | { ok: false, reason, site }
+  // No password, username or field value ever leaves this function.
+  const settle = (wc) => new Promise((resolve) => {
+    const after = () => setTimeout(resolve, deps.settleMs ?? 800);
+    if (wc.isDestroyed() || !wc.isLoading()) { setTimeout(() => (wc.isDestroyed() || !wc.isLoading() ? after() : wc.once('did-stop-loading', after)), deps.settleMs ?? 800); return; }
+    const timer = setTimeout(after, 15000);
+    wc.once('did-stop-loading', () => { clearTimeout(timer); after(); });
+  });
+  async function signInFor(wc, who = {}) {
+    const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
+    if (!tab) return { ok: false, reason: 'closed', site: '' };
+    if (!enabled()) return { ok: false, reason: unavailable() || 'off', site: '' };
+    if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
+    const email = cleanUsername(String(who.email || '')) || '';
+    let opened = false;
+    for (let step = 0; step < 4; step++) {
+      const v = verdictFor(tab);
+      if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
+      const site = v.site;
+      if (never().includes(site)) return { ok: false, reason: 'never', site };
+      let scan;
+      try { scan = await run(tab, page.accountScan()); } catch { scan = null; }
+      if (!scan) return { ok: false, reason: 'none', site };
+      let logins;
+      try { logins = vault.forSite(site); } catch { return { ok: false, reason: 'locked', site }; }
+      const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
+      if (scan.kind === 'signin' || scan.kind === 'username') {
+        if (!mine) {
+          if (scan.signUpLink && !opened) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
+        }
+        let entry = null;
+        try { entry = vault.get(mine.id); } catch {}
+        if (!entry) return { ok: false, reason: 'locked', site };
+        stateFor(tab).filled.add(site); // (before the script runs: a run_script racing it is refused too)
+        let r;
+        try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
+        if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+        await settle(wc);
+        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site };
+        continue; // the username went: the next page asks for the password
+      }
+      if (scan.kind === 'signup') {
+        if (mine) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        if (!email) return { ok: false, reason: 'no-email', site };
+        const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
+        if (!password) return { ok: false, reason: 'no-password', site };
+        try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; }
+        stateFor(tab).filled.add(site);
+        let r;
+        try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
+        if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+        await settle(wc);
+        return { ok: true, did: 'account-made', site };
+      }
+      return { ok: false, reason: 'none', site };
+    }
+    return { ok: false, reason: 'steps', site: '' };
+  }
+
   // The key button's menu: one "Fill" per saved login for this site, then Manage passwords.
   function fillItems(tab) {
     const v = verdictFor(tab);
@@ -671,7 +739,7 @@ function createPasswords(deps) {
   }
   const register = (ipcMain) => { for (const channel of Object.keys(handlers)) ipcMain.handle(channel, (event, ...args) => invoke(channel, event, ...args)); };
 
-  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
+  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
 }
 
 module.exports = {

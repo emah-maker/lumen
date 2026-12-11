@@ -213,6 +213,8 @@ function create(deps) {
     item.company = item.company || job.company;
     const plan = auto.planFill(scan?.fields || [], ctx.profile, { company: item.company, role: item.role, fileFields: scan?.fileFields || 0 });
     const blocker = auto.blockerOf(scan, plan);
+    if (blocker === 'login' && await signIn(ctx, item, tab, signal)) { await examine(ctx, item, tab, signal, { again }); return; }
+    if (blocker === 'noform' && ctx.made?.has(item.id)) { wait(ctx, item, 'needs-you', { need: 'verify', questions: [] }); return; } // (a new account's "check your email" page)
     if (blocker === 'login' || blocker === 'captcha' || blocker === 'noform') { wait(ctx, item, 'needs-you', { need: blocker, questions: [] }); return; }
     const text = plan.fills.filter((f) => f.kind !== 'file');
     const results = text.length ? await inPage(tab, page.fillSource(text)) : [];
@@ -229,6 +231,27 @@ function create(deps) {
     ctx.work.set(item.id, { plan, submitRef, submitText: scan.submit?.text || '' });
     if (auto.submitsAlone(ctx.automation, deps.permissionMode?.())) { await submit(ctx, item, tab); return; }
     wait(ctx, item, 'review', { need: '', questions: [] });
+  }
+  // [job site accounts] A sign-in page, with the profile set to "Sign in and make accounts for me" (automations.js ACCOUNTS): Lumen signs
+  // in with the saved password for the site, or makes the account (deps.signIn: features/passwords.js signInFor, which keeps every
+  // password to itself and answers with a word). At most two tries a page: a password the site refuses goes to the user. -> true when it
+  // signed in or made the account (the page is read again), false when the item waits for the user (item.note says why).
+  async function signIn(ctx, item, tab, signal) {
+    if (ctx.profile?.accounts !== 'auto' || !deps.signIn || signal?.aborted) return false;
+    const tries = ctx.signIns || (ctx.signIns = new Map());
+    const n = tries.get(item.id) || 0;
+    if (n >= 2) { item.note = t('automations.signIn.reason.again'); return false; }
+    tries.set(item.id, n + 1);
+    const f = ctx.profile.fields || {};
+    const [first, ...rest] = String(f.fullName || '').trim().split(/\s+/);
+    let r;
+    try { r = await deps.signIn(tab, { email: f.email || '', firstName: f.firstName || first || '', lastName: f.lastName || rest.join(' ') }); } catch { r = null; }
+    if (signal?.aborted) return false;
+    if (!r?.ok) { item.note = t(`automations.signIn.reason.${auto.SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none'}`, { site: r?.site || '' }); return false; }
+    if (r.did === 'account-made') (ctx.made || (ctx.made = new Set())).add(item.id);
+    item.note = t(r.did === 'account-made' ? 'automations.signIn.made' : 'automations.signIn.done', { site: r.site });
+    changed();
+    return true;
   }
   const mergeFilled = (old, fresh) => { const by = new Map((old || []).map((r) => [r.label, r])); for (const r of fresh) by.set(r.label, r); return [...by.values()]; };
 
