@@ -11510,6 +11510,8 @@ return `${state.activeId}#${groups}#${tabs}`;
 
 
 function aiHiddenTab(tab, state) {
+
+if (tab.runTab && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id)) return true;
 return window.lumenHideAiTabs === true && Boolean(tab.aiOpened) && !tab.aiForUser && !tab.aiShown && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id);
 }
 const hideAiButton = $('hide-ai-tabs');
