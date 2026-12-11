@@ -28,13 +28,12 @@ const html = (title, body) => `<!doctype html><meta charset="utf-8"><title>${tit
   // the fake job site: /p/1, /p/2, /p/3 are postings with the same form; /thanks after Submit
   const posts = [];
   const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
+    req.resume(); // (the form's fields aren't needed: which page it came from is)
     req.on('end', () => {
       const url = req.url.split('?')[0];
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       if (req.method === 'POST') { posts.push({ url, from: req.headers.referer || '' }); res.end(html('Thanks', '<h1>Thank you for applying!</h1>')); return; }
-      const n = (url.match(/^\/p\/(\d)$/) || [])[1];
+      const n = ['1', '2', '3'].find((x) => url === `/p/${x}`); // (a constant, not the request's text, goes in the page)
       if (!n) { res.end(html('Not found', '<p>Nothing here.</p>')); return; }
       res.end(html(`ME Co-op ${n} - Company${n} | Careers`, `<h1>ME Co-op ${n}</h1><form method="post" action="/thanks">
 <label for="first">First name *</label><input id="first" name="first" required>
@@ -127,7 +126,8 @@ const html = (title, body) => `<!doctype html><meta charset="utf-8"><title>${tit
 
     // Submit the saved one there
     const sheetBefore = await app.evaluate(() => global.__sheetCalls.length);
-    await inPage(`[...document.querySelectorAll('.jb-sec-runs .jb-run-item')].find((li) => li.querySelector('.jb-follow-name')?.title === ${JSON.stringify(U(2))}).querySelector('button.primary').click()`);
+    const at = (rows || []).findIndex((r) => r.url === U(2)); // (the row's place, a number: no address is put in the page's code)
+    await inPage(`document.querySelectorAll('.jb-sec-runs .jb-run-item')[${Number(at)}].querySelector('button.primary').click()`);
     const sent = await waitFor(async () => (await runOf())?.items.find((i) => i.url === U(2))?.status === 'done', 30000);
     check('Submit on the dashboard submitted posting 2 (the site got the form)', sent === true && posts.some((p) => p.url === '/thanks' && p.from.includes('/p/2')), JSON.stringify({ items: (await runOf())?.items.map((i) => [i.url, i.status, i.need]), posts }));
     const after = (await api('projectApplications', job.id))?.entries || [];
