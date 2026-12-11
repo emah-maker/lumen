@@ -721,3 +721,6 @@ button.info:active:not(:disabled) { transform: none; }
 .cli-term.still .cli-line, .reduce-motion .cli-line { opacity: 1; animation: none; }
 .cli-term.still .cli-typed, .reduce-motion .cli-line.cmd .cli-typed { width: auto; animation: none; }
 @media (prefers-reduced-motion: reduce) { .cli-line { opacity: 1; animation: none; } .cli-line.cmd .cli-typed { width: auto; animation: none; } }
+/* [password managers] Saved passwords → Password manager: one manager's fields, one under the other */
+.pm-card { display: flex; flex-direction: column; gap: var(--sp-4); }
+.pm-card .pm-field { display: flex; flex-direction: column; gap: var(--sp-2); }

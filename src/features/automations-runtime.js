@@ -258,11 +258,12 @@ function create(deps) {
     let r;
     try { r = await deps.signIn(tab, { email: f.email || '', firstName: f.firstName || first || '', lastName: f.lastName || rest.join(' ') }); } catch { r = null; }
     if (signal?.aborted) return false;
-    if (!r?.ok) { item.note = t(`automations.signIn.reason.${auto.SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none'}`, { site: r?.site || '' }); return false; }
+    if (!r?.ok) { item.note = t(`automations.signIn.reason.${auto.SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none'}`, { site: r?.site || '', name: r?.manager || '' }); return false; }
     if (r.did === 'account-made') (ctx.made || (ctx.made = new Set())).add(item.id);
-    // [1password] where the login came from, or where the new account's password went (1Password, or here when it didn't answer)
-    const key = r.did === 'account-made' ? (r.fellBack ? 'made.fallback' : r.savedIn === 'onepassword' ? 'made.op' : 'made') : (r.from === 'onepassword' ? 'done.op' : 'done');
-    item.note = t(`automations.signIn.${key}`, { site: r.site });
+    // [password managers] where the login came from, or where the new account's password went (the connected password manager, or
+    // here when it didn't take it)
+    const key = r.did === 'account-made' ? (r.fellBack ? 'made.fallback' : r.savedIn === 'manager' ? 'made.manager' : 'made') : (r.from === 'manager' ? 'done.manager' : 'done');
+    item.note = t(`automations.signIn.${key}`, { site: r.site, name: r.manager || '' });
     changed();
     return true;
   }
