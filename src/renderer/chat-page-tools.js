@@ -100,10 +100,11 @@
     } catch { host.toast(tr('chatpage.exportFailed', 'Could not export')); }
   }
 
-  // ---- read aloud (speechSynthesis: the voices of the computer, nothing is sent anywhere)
+  // ---- read aloud: the button. The voice itself (a natural on-device one, or speechSynthesis: the computer's voices, nothing is sent anywhere) is renderer/read-aloud.js.
   const SPEAK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.2h2.2L8 3.5v9L4.7 9.8H2.5z"/><path d="M10.5 5.8a3.2 3.2 0 0 1 0 4.4M12.2 4a5.6 5.6 0 0 1 0 8"/></svg>';
   const STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/></svg>';
-  let speaking = null; // the button of the reply being read
+  let speaking = null; // the button of the reply being read (by the fallback below; renderer/read-aloud.js reads it when it loads)
+  let readAloudPreloaded = false;
   // What a reply says: its text without the buttons, code headers, steps and thinking around it.
   function replyText(bubble) {
     const clone = bubble.cloneNode(true);
@@ -148,7 +149,9 @@
     b.setAttribute('aria-label', label);
     b.setAttribute('aria-pressed', 'false');
     b.innerHTML = SPEAK;
-    b.onclick = () => speak(b, bubble);
+    // The voice code (natural voice, or the computer's) is read-aloud.js, loaded with the first reply; if it cannot load, the computer's voices speak from here.
+    b.onclick = () => { if (window.readAloud) window.readAloud.toggle({ button: b, bubble }); else (window.loadReadAloud?.() || Promise.resolve(null)).then((ra) => (ra ? ra.toggle({ button: b, bubble }) : speak(b, bubble))); };
+    if (!readAloudPreloaded) { readAloudPreloaded = true; setTimeout(() => window.loadReadAloud?.().then((ra) => ra?.prefetch()).catch(() => {}), 300); } // (loaded once a reply has a button, so the first press needs no wait)
     return b;
   }
 
