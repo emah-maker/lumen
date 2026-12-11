@@ -41,7 +41,11 @@ const USAGE_TEXT = [
   fs.writeFileSync(bin, `#!${process.execPath}\nif (process.argv.includes('/usage')) process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, result: ${JSON.stringify(USAGE_TEXT)} }));\n`, { mode: 0o755 });
   const profile = path.join(dir, 'profile');
   fs.mkdirSync(profile);
-  const env = { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_CLAUDE_BIN: bin };
+  // A stand-in Codex, so its Settings section is there on any machine: a test copy of Lumen never runs the real codex (cli-utils
+  // testBlocksRealCli), and its session logs are stubbed below (global.__codexScan). It answers --version; anything else is a quiet no.
+  const codexBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  fs.writeFileSync(codexBin, process.platform === 'win32' ? '@echo off\r\nif "%1"=="--version" (echo codex-cli 9.9.9 & exit /b 0)\r\nexit /b 1\r\n' : '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 9.9.9"; exit 0; fi\nexit 1\n', { mode: 0o755 });
+  const env = { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_CLAUDE_BIN: bin, LUMEN_CODEX_BIN: codexBin };
   const launch = () => electron.launch({ args: [path.join(__dirname, '..', '..')], env });
   let app = await launch();
   let ui = await app.firstWindow();

@@ -605,10 +605,37 @@ async function ship(wt, st, version, opts) {
 
 // ------------------------------------------------------------------------------------------------------------- dry run
 
+// { path: its text } for every file under `paths` at `ref`, read by one `git cat-file --batch` (sizes are bytes: the output is parsed
+// as a Buffer). Empty when git can't (the caller then falls back to `git show` per file).
+function blobsAt(cwd, ref, paths) {
+  const out = new Map();
+  const tree = git(cwd, 'ls-tree', '-r', ref, '--', ...paths);
+  if (tree.status !== 0) return out;
+  const files = [];
+  for (const line of tree.stdout.split('\n')) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(line); if (m) files.push([m[1], m[2]]); }
+  if (!files.length) return out;
+  const r = spawnSync('git', ['cat-file', '--batch'], { cwd, input: files.map(([sha]) => sha).join('\n') + '\n', maxBuffer: 512 * 1024 * 1024 });
+  if (r.status !== 0 || !r.stdout) return out;
+  const buf = r.stdout;
+  let at = 0;
+  for (const [, file] of files) {
+    const eol = buf.indexOf(10, at);
+    if (eol < 0) return new Map();
+    const head = buf.toString('utf8', at, eol).split(' ');
+    if (head[1] !== 'blob') return new Map();
+    const size = Number(head[2]);
+    out.set(file, buf.toString('utf8', eol + 1, eol + 1 + size));
+    at = eol + 1 + size + 1;
+  }
+  return out;
+}
+
 function dryRun(main, spec, opts) {
   const have = git(main, 'rev-parse', '-q', '--verify', 'origin/main').status === 0;
   if (!have) throw new Stop('no origin/main here (git fetch first)');
-  const show = (f) => must(git(main, 'show', `origin/main:${f}`), `git show origin/main:${f}`);
+  // Every file planChecks reads, at origin/main, in one `git cat-file --batch` (one `git show` per suite took ~17 s of a ~32 s dry run).
+  const blobs = blobsAt(main, 'origin/main', ['package.json', 'scripts/test', 'test']);
+  const show = (f) => (blobs.has(f) ? blobs.get(f) : must(git(main, 'show', `origin/main:${f}`), `git show origin/main:${f}`));
   const current = JSON.parse(show('package.json')).version;
   const resumable = opts.resume ? releaseWorktrees(main).filter((w) => w.state.stage !== 'publish') : [];
   const version = opts.resume && resumable.length ? resumable[resumable.length - 1].state.version : bumpVersion(current, spec);
