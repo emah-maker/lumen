@@ -11394,6 +11394,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
     },
   }), null, null, { userRun: true }).catch((err) => ({ ok: false, text: String(err?.message || err) })),
   permissionMode: () => require('./features/permission-mode').modeOf(readSettings()),
+  signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
   complete: (args) => (TEST && global.__automationsComplete ? global.__automationsComplete(args) : completeSkillJson(args)),
   record: { start: () => macrosFeature.startRecording(), stop: () => macrosFeature.stopRecording({ keep: true }) },
@@ -14319,6 +14320,12 @@ ipcMain.handle('chats:project-about', async (event, id, change) => {
   } else if (c.clear === 'resume' || c.clear === 'cover') {
     saveAbout(p, c.clear === 'resume' ? { resumePath: '' } : { coverLetterPath: '' });
   } else {
+    // [job site accounts] "Sign in and make accounts for me" keeps the passwords in Saved passwords: it is turned on with it (refused
+    // where this computer can't encrypt them).
+    if (c.accounts === 'auto' && !passwords().enabled()) {
+      const on = await passwords().setEnabled(true);
+      if (on?.refused) return { ok: false, error: t('about.accounts.needsVault') };
+    }
     const patch = aboutLib().pageChange(prof, c);
     if (patch) { const r = saveAbout(p, patch); if (!r?.ok) return { ok: false, error: r?.error || 'Could not save it.' }; } else if (Object.keys(c).some((k) => k !== 'create')) return { ok: false, error: 'That could not be saved. Check what you typed.' };
   }
