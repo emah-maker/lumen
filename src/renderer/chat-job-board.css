@@ -179,6 +179,14 @@ button.jb-sug-main:focus-visible { outline: 2px solid var(--d-focus); outline-of
 .jb-panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .jb-panel-head .jb-ic { color: var(--d-muted); }
 .jb-more { margin: 8px 0 0; }
+/* [job runs] Applying now: one panel per live run, its postings as rows with the run page's buttons, why one waits under it */
+.jb-runs-box:empty { display: none; }
+.jb-runs + .jb-runs { margin-top: 12px; }
+.jb-run-item { list-style: none; }
+.jb-run-row .btn { flex: none; }
+.jb-run-why { margin: 0 12px 6px 120px; }
+.jb-run-questions { margin: 0 12px 8px 120px; padding-left: 18px; font: var(--jt-caption); color: var(--d-muted); }
+@media (max-width: 640px) { .jb-run-row { flex-wrap: wrap; } .jb-run-why, .jb-run-questions { margin-left: 12px; } }
 
 /* ---- links and stage */
 .jb-link { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--d-muted); cursor: pointer; transition: background-color 140ms ease-out, color 140ms ease-out; }

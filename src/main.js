@@ -2669,6 +2669,7 @@ function tabState() {
           // [ai manners] the AI opened this tab (aiForUser: because the user asked for it, so it shows with theirs; aiShown: see aiTabShown)
           openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window: the strip says whose
           aiKeepOff: manners.isKeptOff(t), // [ai off-tab]
+          runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
           ...splitMark(t),
           ...tabTools.state(t, false),
         };
@@ -2708,6 +2709,7 @@ function tabState() {
         aiOpened: manners.isAiTab(t), aiForUser: manners.forUser(t), aiShown: aiTabShown(t), aiChat: t.fromChat != null ? aiChatTitle(t.fromChat) : null, // [ai tab finder] the chat that opened it ('' while it has no title; kept after the user takes the tab over)
           // [ai manners] the AI opened this tab (a mark in the strip, "Opened by the AI" in its card; aiShown: see aiTabShown)
         openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window ("Opened by Claude Desktop")
+        runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
         aiKeepOff: manners.isKeptOff(t), // [ai off-tab] the user keeps the AI from acting on this tab (the address bar's button, a mark in the strip)
         ...splitMark(t), // [split view]
         ...tabTools.state(t, true), // audible, muted
@@ -3409,7 +3411,7 @@ function prepareAgentTab(wc) {
   try { wc.setBackgroundThrottling(false); } catch {}
   try { wc.setAudioMuted(true); } catch {}
 }
-function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null } = {}) {
+function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null, runTab = false } = {}) {
   const isolated = settings || historyPage || managerPage ? null : isolatedPartition(partition);
   if (isolated) researchSession();
   const account = settings || historyPage || managerPage || isolated ? null : accountOfPartition(partition); // [account tabs]
@@ -3438,7 +3440,7 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
     try { view.setBackgroundColor(pageBackground()); } catch {} }
   if (plainNewTab) { try { view.setBackgroundColor(pageBackground()); } catch { /* gone */ } } // (a spare or adopted one too: made before the theme may have changed)
   const id = nextTabId++;
-  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}) };
+  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}), ...(runTab ? { runTab: true } : {}) }; // runTab: [job runs] runTabHidden
   if (openedBy && !curRec?.agent) manners.markOpened(tab, openedBy); // [ai manners] a tab the AI opened (an agent's own window is not marked: nothing there is the user's, so nothing is hidden or closed for them)
   if (curRec?.agent) tab.muted = true; // [agent window] no sound from the agent's window unless the user unmutes a tab
   tabs.push(tab);
@@ -4673,6 +4675,7 @@ function switchTab(id, { wake = true } = {}) {
     if (peekRt[LOADED]) peekRt.close(win, { quiet: true }); // [link peek] a peek belongs to the tab it was opened over
     tab.fillDue = true;
     if (input && manners.isAiTab(tab)) tab.userSeen = true; // [ai tabs] the user went to it: it stays in sight (aiTabShown)
+    if (input && tab.runTab) tab.runShown = true; // [job runs] likewise an automation's tab
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
@@ -6878,7 +6881,11 @@ function focusAddress(opts) {
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
-const aiTabHidden = (t) => readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+// [job runs] An automation's tabs (a job application each) stay off the strip, whatever the AI-tabs toggle says: the run's page and the
+// job dashboard (Applying now) list them. One shows while it is in front or playing sound, and for good once the user opens it.
+const runTabOff = (t) => Boolean(t?.runTab && !t.runShown);
+const runTabHidden = (t) => runTabOff(t) && t.id !== activeId && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+const aiTabHidden = (t) => runTabHidden(t) || readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
 function cycleTab(direction) {
   const list = tabs.filter((t) => !aiTabHidden(t));
   const index = list.findIndex((t) => t.id === activeId);
@@ -11348,12 +11355,11 @@ agent.browser.readingList = (input, tab, hidden) => require('./features/reading-
 if (TEST) global.__macros = macrosFeature;
 
 // ---------- [automations] lumen://automations: a repeating job on a list of pages (features/automations-runtime.js) ----------
-// Each item runs in a background tab of its own, in a group named after the automation; the recorded steps run like a user's
+// Each item runs in a background tab of its own, off the tab strip (runTabHidden); the recorded steps run like a user's
 // macro (agent.inTask with userRun: the AI's primitives, no AI limits, since the user made the steps); forms are filled from the
 // saved profile and every item stops at Submit for the user to approve, unless the automation submits alone in Bypass permissions.
 // Loaded on first use: when the page opens, or (for its schedules) a while after start-up when there are automations saved.
 const AUTOMATIONS_FILE = path.join(app.getPath('userData'), 'automations.json');
-const automationGroups = new Map(); // a run's key -> its tab group's id
 let automationsRt = null;
 const automations = () => automationsRt || (automationsRt = require('./features/automations-runtime').create({
   file: AUTOMATIONS_FILE,
@@ -11361,15 +11367,12 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   decrypt: (b64) => secretBox.decrypt(b64),
   available: () => secretBox.available(),
   t,
-  openTab: (url, { group, key } = {}) => {
-    const known = key && automationGroups.get(key);
-    const groupId = known && tabGroups.groups.has(known) ? known : null;
-    const tab = openTab(url, { background: true, ...(groupId ? { groupId } : {}) });
-    if (group && !groupId) { try { automationGroups.set(key, tabGroups.create(String(group).slice(0, 40), [tab.id]).id); sendTabs(); } catch { /* a group is a nicety */ } }
+  openTab: (url) => { // [job runs] a background tab off the strip (runTabHidden), listed on the run's page and the job dashboard
+    const tab = openTab(url, { background: true, runTab: true });
     return { id: tab.id, webContents: tab.webContents };
   },
   closeTab: (id) => { if (tabs.some((x) => x.id === id)) closeTab(id); },
-  switchTab: (id) => switchTab(id),
+  switchTab: (id) => { const tab = tabs.find((x) => x.id === id); if (tab?.runTab) tab.runShown = true; switchTab(id); }, // (the user opened it: it stays on the strip)
   tabById: (id) => macroTab(tabs.find((x) => x.id === id)),
   tabLoaded: (tab) => new Promise((resolve) => {
     const wc = tab.webContents;
@@ -11396,6 +11399,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   permissionMode: () => require('./features/permission-mode').modeOf(readSettings()),
   signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
+  tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
   complete: (args) => (TEST && global.__automationsComplete ? global.__automationsComplete(args) : completeSkillJson(args)),
   record: { start: () => macrosFeature.startRecording(), stop: () => macrosFeature.stopRecording({ keep: true }) },
   pickFile: async (kind) => {
@@ -14201,6 +14205,9 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
   const lib = require('./features/project-templates');
   if (action === 'export') return automations().exportProjectCsv(p.id);
   if (action === 'open') { managers.open('automations'); return { ok: true }; }
+  // [job runs] Applying now: the project's live automation runs, and its buttons (Open tab, Submit, Continue, Mark as done, Skip)
+  if (action === 'runs') return { ok: true, runs: automations().projectRuns(p.id) };
+  if (action === 'run-item') return automations().projectItemAct(p.id, { op: String(arg?.op ?? ''), runId: String(arg?.runId ?? ''), itemId: String(arg?.itemId ?? '') });
   if (action === 'stage') { const r = automations().moveApplication(p.id, String(arg?.key ?? ''), String(arg?.stage ?? '')); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   if (action === 'add') { const r = automations().logApplication(p.id, { company: arg?.company, role: arg?.role, url: arg?.url, stage: lib.STAGES.includes(arg?.stage) ? arg.stage : 'saved', from: 'page' }); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   // [project templates] the user's own tracker sheet and Gmail (job-sync.js, above)
@@ -14273,6 +14280,7 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
     timeline: lib.timeline(entries, 80),
     folder: Boolean(p.folder),
     profile: prof ? { name: prof.name, resume: base(prof.resumePath), cover: base(prof.coverLetterPath), filled: Object.values(prof.fields || {}).filter(Boolean).length } : null,
+    runs: automations().projectRuns(p.id), // [job runs] Applying now
   };
 });
 // [about you] The project's profile (features/project-about.js): one store with Automations' profile, so the project page, Edit profile and the

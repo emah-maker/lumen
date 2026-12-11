@@ -4,6 +4,10 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Job application tabs stay off the tab bar, and the job dashboard shows them.** An automation's tabs (one per posting) no longer fill the tab strip or make a tab group: a Job applications project's dashboard has an **Applying now** panel instead, with each posting's status, why it waits for you, and **Open tab**, **Submit**, **Continue**, **Mark as done** and **Skip**. A tab you open stays on the strip until its posting is done. See [Automations → Its tabs](docs/automations.md#its-tabs).
+- **A project's automation reads its tracker before applying.** It used to skip only postings an automation had submitted, so a job you had logged in a chat, on the dashboard, from your Google Sheet or from an email could be applied to again. Now anything the project's tracker has past Saved is left out, even with **Skip pages already submitted** off. A Saved posting it submits moves to Applied instead of showing twice, and a linked sheet is updated right away instead of at the next sync.
+- **Mark as done works on a posting that needs you.** The button showed (and the message said to press it) but nothing happened, so a posting you submitted yourself never reached the tracker.
+
 ## 0.5.136 (2026-12-11)
 
 - **Reopening the sidebar puts the chat back exactly where it was.** The place was only noted when the chat scrolled, so a message that took its real size afterwards (content-visibility) moved the bottom without a scroll and the remembered distance was about 10 px stale. It is now noted when the messages resize too.
