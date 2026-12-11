@@ -2197,7 +2197,7 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
   const seq = ++suggestSeq;
   const text = typed.trim();
   if (!text) return hideSuggestions();
-  const { rows = [], top, inline: offered } = (await window.browser.suggest(typed)) || {};
+  const { rows = [], top, bangs = [], inline: offered } = (await window.browser.suggest(typed)) || {};
   if (seq !== suggestSeq || document.activeElement !== address) return;
 
   let inline = null;
@@ -2211,14 +2211,17 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
   }
 
   const search = { kind: 'search', title: text, detail: t('address.searchWith', { engine: searchEngine.label }), go: top?.kind === 'search' ? top.url : searchUrl(text) };
+  const bangTitle = (b) => (b.query ? t('address.bangSearch', { site: b.site || b.label, query: b.query }) : t('address.bangOpen', { site: b.site || b.label }));
   const first = inline ? { kind: 'site', title: prettyUrl(inline.url).replace(/\/$/, ''), detail: '', go: inline.url }
+    : top?.kind === 'bang' ? { kind: 'bang', title: bangTitle(top), detail: `!${top.id}`, go: top.url }
     : top?.kind === 'url' ? { kind: 'site', title: text, detail: '', go: top.url } : search;
   const same = (url) => url.replace(/\/$/, '') === first.go.replace(/\/$/, '');
   const visited = rows.filter((h) => !same(h.url)).map((h) => ({ kind: h.seed ? 'site' : 'history', title: h.title || prettyUrl(h.url), detail: prettyUrl(h.url), go: h.url }));
   // Open tabs that match are "Switch to tab" rows near the top: an arrow key or a click picks one. An address or a completed site
   // still offers the search for the text, second, as Chrome does.
   const tabRows = matchOpenTabs(text).slice(0, 2).map((tab) => ({ kind: 'tab', title: tab.title || prettyUrl(tab.url), detail: prettyUrl(tab.url), go: tab.url, tabId: tab.id, badge: t('address.switchToTab') }));
-  suggest = { items: [first, ...(first === search ? [] : [search]), ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
+  const bangRows = bangs.map((b) => ({ kind: 'bang', title: bangTitle(b), detail: b.bang, go: b.text })); // (the bangs "!y" could become, most used first: picking one sends its text, so it counts as a use)
+  suggest = { items: [first, ...(first === search ? [] : [search]), ...bangRows, ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
   renderSuggestions();
 }
 
@@ -3035,6 +3038,12 @@ window.browser.onAskFromHome?.(({ text, tabId }) => {
 window.browser.onAskSelection((text) => {
   showSidebar(true);
   askInFreshChat(t('ask.selection', { text })); // [ask ai new chat] a new chat with that context
+});
+// [link peek] "Ask AI about it": the peeked page is now the tab in front; the sidebar opens on it with a question ready (selected, so typing replaces it).
+window.browser.onPeekAsk?.(() => {
+  showSidebar(true);
+  if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }
+  prompt.focus();
 });
 
 // "Ask AI about this" on a screenshot: the PNG (base64) goes into the sidebar's composer.

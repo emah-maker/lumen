@@ -56,6 +56,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cliaccess-'));
   const ccOff = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S' });
   const ccOn = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S', fullAccess: true });
   check('claude args: still locked down when off, bypassPermissions only when on', flag(ccOff, '--permission-mode') === 'dontAsk' && !ccOff.includes('bypassPermissions') && flag(ccOn, '--permission-mode') === 'bypassPermissions', ccOn.join(' '));
+  // [lean full access] only Lumen's MCP server and the built-ins its chats use, unless the user's own Claude Code setup is on
+  const ccOnMine = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S', fullAccess: true, userSettings: true });
+  const ccTools = String(flag(ccOn, '--tools') || '').split(',');
+  check('claude full access: only Lumen\'s MCP server, the core built-ins, no Skill (no skills list)', ccOn.includes('--strict-mcp-config') && ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Agent'].every((t) => ccTools.includes(t)) && !ccTools.includes('Skill') && !ccTools.includes('WebFetch'), ccOn.join(' '));
+  check('claude full access with my settings: everything the user has, as in a terminal', !ccOnMine.includes('--strict-mcp-config') && !ccOnMine.includes('--tools') && flag(ccOnMine, '--permission-mode') === 'bypassPermissions', ccOnMine.join(' '));
+  check('claude full access: still appends Lumen\'s prompt and the web tools stay off', flag(ccOn, '--append-system-prompt') === 'S' && flag(ccOn, '--disallowedTools') === 'WebFetch,WebSearch', ccOn.join(' '));
+  // [compact window] set through the environment (an older CLI ignores it), never over the user's own value or settings
+  check('claude compact window: 100k by default', cc.compactEnv({}, false).CLAUDE_CODE_AUTO_COMPACT_WINDOW === '100000' && cc.COMPACT_WINDOW >= 100000, JSON.stringify(cc.compactEnv({}, false)));
+  check('claude compact window: the user\'s variable or own settings win', !Object.keys(cc.compactEnv({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }, false)).length && !Object.keys(cc.compactEnv({}, true)).length, '');
 
   const gbBase = { promptFile: 'p.json', sessionId: 's', systemPrompt: 'S', cwd: tmp };
   const gbOff = gb.buildArgs(gbBase);
@@ -93,6 +102,11 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cliaccess-'));
   const agEnvOn = ag.buildEnv({ home: path.join(tmp, 'agh'), base, fullAccess: true });
   check('antigravity env off: the short list only', !('MY_TOKEN' in agEnvOff) && agEnvOff.HOME === path.join(tmp, 'agh'), JSON.stringify(agEnvOff));
   check('antigravity env on: the user\'s environment, HOME still Lumen\'s config folder, no Electron switch', agEnvOn.MY_TOKEN === 't' && agEnvOn.HOME === path.join(tmp, 'agh') && !('ELECTRON_RUN_AS_NODE' in agEnvOn), JSON.stringify(agEnvOn));
+  // [no console flash] agy's own background updater opens a Terminal window on Windows: off in every Lumen run there (both modes, even
+  // over a user value), left alone elsewhere.
+  const agWin = (o) => ag.buildEnv({ home: path.join(tmp, 'agh'), base: { ...base, AGY_CLI_DISABLE_AUTO_UPDATE: 'false' }, platform: 'win32', ...o });
+  check('antigravity env on Windows: agy\'s background updater is off (AGY_CLI_DISABLE_AUTO_UPDATE=true), full access too', agWin({}).AGY_CLI_DISABLE_AUTO_UPDATE === 'true' && agWin({ fullAccess: true }).AGY_CLI_DISABLE_AUTO_UPDATE === 'true', JSON.stringify(agWin({})));
+  check('antigravity env elsewhere: agy updates itself as usual', !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'darwin' })) && !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'linux' })), '');
 
   // ---------- Lumen's own tool gate under full access (mcp-http.js) ----------
   const tools = ['ping', 'click', 'read_page'];

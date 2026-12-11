@@ -311,6 +311,14 @@ function followChatEffort(level) {
   $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
+// [long memory] The chat's Long memory (settings:set-long-memory): off, its long chats compact at ~100k tokens; on, at its AI's own point.
+let chatLongMemory = false;
+function followChatLongMemory(on) {
+  if (typeof on !== 'boolean' || on === chatLongMemory) return;
+  chatLongMemory = on;
+  $('model').pickerSync?.();
+}
+window.followChatLongMemory = followChatLongMemory;
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
   recentKey: 'model',
@@ -324,6 +332,11 @@ const modelPicker = window.lumenPicker($('model'), {
       return levels.reduce((best, l) => (Math.abs(EFFORT_ORDER.indexOf(l) - at) < Math.abs(EFFORT_ORDER.indexOf(best) - at) ? l : best), levels[0]);
     },
     set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
+  },
+  memory: {
+    available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''), // (Antigravity has no compact setting)
+    value: () => chatLongMemory,
+    set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
   },
   onMore: () => openModelSearch(), // "More models…" opens the catalog; it is never the select's value, even for a frame
   // (The OpenRouter group has its own "More models…" row; a search adds a way to look the words up there too.)
@@ -342,6 +355,7 @@ async function loadModels() {
   const picker = select.closest('.model-picker');
   modelReady = Boolean(s.model);
   chatEffort = s.effort || '';
+  chatLongMemory = s.longMemory === true;
   if (picker) picker.hidden = !modelReady; // nothing connected: no picker, not an empty one
   const groups = new Map();
   for (const m of s.models) {
@@ -495,6 +509,18 @@ function loadStepUI() {
   stepUILoad = script('step-labels.js').then(() => script('review-track.js')).then(() => script('step-ui.js')).then(() => script('card-items.js')).then(() => script('agents-card.js')).then(() => window.stepUI?.init(messages)).finally(() => { stepUILoading = false; }); // ([agents card] with them)
   return stepUILoad;
 }
+// [read aloud] The voice code (renderer/read-aloud.js, with the text prep, the command words and the audio player) loads on the first press of a reply's
+// Read aloud button, or the first message that mentions reading: it is not in the startup bundle. Resolves to window.readAloud (null if it did not load).
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+  if (window.readAloud) return Promise.resolve(window.readAloud);
+  if (readAloudLoad) return readAloudLoad;
+  const head = document.head;
+  head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+  const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+  readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+  return readAloudLoad;
+};
 // The events that draw into a card. The first of a run that comes while the card code is still loading holds it and all that follow (turn.held,
 // see onAgentEvent) until the code is in; then they are drawn in the order they came.
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
@@ -3673,6 +3699,7 @@ function applySync(view) {
   if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.(); // (an open chat list marks the chat of this tab now)
   window.chatFolders?.refresh(view?.workFolder); // [work folder] the composer's folder chip follows the chat
   followChatEffort(view?.effort); // the chat's own reasoning effort follows the chat
+  followChatLongMemory(view ? view.longMemory === true : undefined); // [long memory] and its Long memory
   chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -3712,13 +3739,16 @@ function takeView(view, { late = false } = {}) {
 }
 window.chatTakeView = takeView; // app.js: the sidebar opens on this tab's chat that is working / waiting / unread (assistant.sidebarTarget)
 
-// Links in replies open in a new tab.
+// Links in replies open in a peek over the tab ([link peek]; a new tab with Ctrl/Cmd or Shift held, or when Link Peek is off).
 messages.addEventListener('click', (e) => {
   const link = e.target.closest('a[href]');
   if (!link) return;
   e.preventDefault();
   if (window.assistant.openLink) window.assistant.openLink(link.href); // the chat page has no browser bridge
-  else window.browser.newTab(link.href);
+  else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+    const r = link.getBoundingClientRect();
+    window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 }); // (the card opens from the link)
+  } else window.browser.newTab(link.href);
 });
 
 // The height is read once, before anything is written (a write restyles every message, and a read after it forces that at once), and the
@@ -3811,6 +3841,11 @@ async function sendComposer({ now = false } = {}) {
     await window.focusUi.tryStart(typed);
     return;
   }
+  if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) { // [read aloud] "read it aloud", "stop reading": handled here, never sent; "...and read it to me" is sent and its reply is read (renderer/read-aloud.js)
+    const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+    if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
+  }
+  if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {}); // [read aloud] loaded while the reply is written, so the first press of Read aloud needs no wait
   const text = window.chatDrafts.withPastes(typed, pastes);
   const hadPastes = pastes.length > 0; // (a pasted block is the message's subject, not the words of a new topic)
   const images = attachments;
@@ -3912,6 +3947,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
 $('new-chat').onclick = () => {
   window.assistant.reset();
   followChatEffort(''); // a new chat starts on Auto
+  followChatLongMemory(false); // [long memory] and with Long memory off
   clearChatView();
   window.planModeUI?.chatShown(null, false); // [plan mode] a new chat starts as Settings says
   window.chatList?.refreshUsage('');

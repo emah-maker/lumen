@@ -79,6 +79,10 @@ const winEnv = (PATH = 'C:\\Windows\\System32') => ({ PATH, LOCALAPPDATA: W, APP
   m = machine({ files: { [`${shim}\\codex.cmd`]: '', [`${shim}\\node_modules\\@openai\\codex\\package.json`]: '{"bin":{"codex":"bin/codex.js"}}', [`${shim}\\node_modules\\@openai\\codex\\bin\\codex.js`]: '', [vendor]: '' }, env: winEnv(`${shim}`) });
   hit = await find(m);
   check('npm shim with the native binary in its vendor folder: that binary is run directly', hit.found && hit.command === vendor && hit.args.length === 0, JSON.stringify(hit));
+  const vendorBin = `${shim}\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+  m = machine({ files: { [`${shim}\\codex.cmd`]: '', [`${shim}\\node_modules\\@openai\\codex\\package.json`]: '{"bin":{"codex":"bin/codex.js"}}', [`${shim}\\node_modules\\@openai\\codex\\bin\\codex.js`]: '', [vendorBin]: '' }, env: winEnv(`${shim}`) });
+  hit = await find(m);
+  check('npm shim with the native binary in vendor/<triple>/bin (newer packages): that binary is run directly, not node codex.js', hit.found && hit.command === vendorBin && hit.args.length === 0, JSON.stringify(hit));
   m = machine({ files: { [`${shim}\\codex.cmd`]: '' }, env: winEnv(`${shim}`) });
   hit = await find(m);
   check('an unrecognised .cmd falls back to cmd.exe (checked arguments only)', hit.found && hit.viaCmd === true && hit.command === `${shim}\\codex.cmd`, JSON.stringify(hit));

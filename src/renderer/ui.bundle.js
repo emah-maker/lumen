@@ -1360,7 +1360,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1477,7 +1477,27 @@ e.stopPropagation();
 opts[to].focus();
 effChoose(opts[to].dataset.level);
 });
-menu.append(head, search, chips, list, live, effRow);
+
+
+const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
+const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
+memSwitch.setAttribute('role', 'switch');
+const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
+const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
+memSwitch.setAttribute('aria-describedby', memHint.id);
+memRow.append(memLabel, memSwitch, memHint);
+function renderMemory() {
+const shown = Boolean(memory) && memory.available() !== false;
+memRow.hidden = !shown;
+if (!shown) return;
+const on = memory.value() === true;
+memLabel.textContent = tr('picker.memory', 'Long memory');
+memSwitch.checked = on;
+memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+}
+memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
+menu.append(head, search, chips, list, live, effRow, memRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1502,6 +1522,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
+renderMemory();
 requestAnimationFrame(fitTag);
 };
 
@@ -1825,6 +1846,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
+renderMemory();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1848,7 +1870,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1858,9 +1880,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && !effRow.hidden) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
 
-const stops = [owner(), seg.querySelector('[tabindex="0"]')];
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();
@@ -4159,6 +4181,14 @@ chatEffort = level;
 $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
+
+let chatLongMemory = false;
+function followChatLongMemory(on) {
+if (typeof on !== 'boolean' || on === chatLongMemory) return;
+chatLongMemory = on;
+$('model').pickerSync?.();
+}
+window.followChatLongMemory = followChatLongMemory;
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
 recentKey: 'model',
@@ -4172,6 +4202,11 @@ const at = EFFORT_ORDER.indexOf(chatEffort);
 return levels.reduce((best, l) => (Math.abs(EFFORT_ORDER.indexOf(l) - at) < Math.abs(EFFORT_ORDER.indexOf(best) - at) ? l : best), levels[0]);
 },
 set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
+},
+memory: {
+available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''),
+value: () => chatLongMemory,
+set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
 },
 onMore: () => openModelSearch(),
 
@@ -4190,6 +4225,7 @@ const select = $('model');
 const picker = select.closest('.model-picker');
 modelReady = Boolean(s.model);
 chatEffort = s.effort || '';
+chatLongMemory = s.longMemory === true;
 if (picker) picker.hidden = !modelReady;
 const groups = new Map();
 for (const m of s.models) {
@@ -4343,6 +4379,18 @@ stepUILoading = true;
 stepUILoad = script('step-labels.js').then(() => script('review-track.js')).then(() => script('step-ui.js')).then(() => script('card-items.js')).then(() => script('agents-card.js')).then(() => window.stepUI?.init(messages)).finally(() => { stepUILoading = false; });
 return stepUILoad;
 }
+
+
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+if (window.readAloud) return Promise.resolve(window.readAloud);
+if (readAloudLoad) return readAloudLoad;
+const head = document.head;
+head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+return readAloudLoad;
+};
 
 
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
@@ -7521,6 +7569,7 @@ chatHost.synced?.(view);
 if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.();
 window.chatFolders?.refresh(view?.workFolder);
 followChatEffort(view?.effort);
+followChatLongMemory(view ? view.longMemory === true : undefined);
 chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -7566,7 +7615,10 @@ const link = e.target.closest('a[href]');
 if (!link) return;
 e.preventDefault();
 if (window.assistant.openLink) window.assistant.openLink(link.href);
-else window.browser.newTab(link.href);
+else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+const r = link.getBoundingClientRect();
+window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+} else window.browser.newTab(link.href);
 });
 
 
@@ -7659,6 +7711,11 @@ autosize();
 await window.focusUi.tryStart(typed);
 return;
 }
+if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) {
+const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
+}
+if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {});
 const text = window.chatDrafts.withPastes(typed, pastes);
 const hadPastes = pastes.length > 0;
 const images = attachments;
@@ -7760,6 +7817,7 @@ if (staying.length) renderQueue();
 $('new-chat').onclick = () => {
 window.assistant.reset();
 followChatEffort('');
+followChatLongMemory(false);
 clearChatView();
 window.planModeUI?.chatShown(null, false);
 window.chatList?.refreshUsage('');
@@ -11818,7 +11876,7 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
 const seq = ++suggestSeq;
 const text = typed.trim();
 if (!text) return hideSuggestions();
-const { rows = [], top, inline: offered } = (await window.browser.suggest(typed)) || {};
+const { rows = [], top, bangs = [], inline: offered } = (await window.browser.suggest(typed)) || {};
 if (seq !== suggestSeq || document.activeElement !== address) return;
 
 let inline = null;
@@ -11832,14 +11890,17 @@ inline = suggest.inline;
 }
 
 const search = { kind: 'search', title: text, detail: t('address.searchWith', { engine: searchEngine.label }), go: top?.kind === 'search' ? top.url : searchUrl(text) };
+const bangTitle = (b) => (b.query ? t('address.bangSearch', { site: b.site || b.label, query: b.query }) : t('address.bangOpen', { site: b.site || b.label }));
 const first = inline ? { kind: 'site', title: prettyUrl(inline.url).replace(/\/$/, ''), detail: '', go: inline.url }
+: top?.kind === 'bang' ? { kind: 'bang', title: bangTitle(top), detail: `!${top.id}`, go: top.url }
 : top?.kind === 'url' ? { kind: 'site', title: text, detail: '', go: top.url } : search;
 const same = (url) => url.replace(/\/$/, '') === first.go.replace(/\/$/, '');
 const visited = rows.filter((h) => !same(h.url)).map((h) => ({ kind: h.seed ? 'site' : 'history', title: h.title || prettyUrl(h.url), detail: prettyUrl(h.url), go: h.url }));
 
 
 const tabRows = matchOpenTabs(text).slice(0, 2).map((tab) => ({ kind: 'tab', title: tab.title || prettyUrl(tab.url), detail: prettyUrl(tab.url), go: tab.url, tabId: tab.id, badge: t('address.switchToTab') }));
-suggest = { items: [first, ...(first === search ? [] : [search]), ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
+const bangRows = bangs.map((b) => ({ kind: 'bang', title: bangTitle(b), detail: b.bang, go: b.text }));
+suggest = { items: [first, ...(first === search ? [] : [search]), ...bangRows, ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
 renderSuggestions();
 }
 
@@ -12658,6 +12719,12 @@ showSidebar(true);
 askInFreshChat(t('ask.selection', { text }));
 });
 
+window.browser.onPeekAsk?.(() => {
+showSidebar(true);
+if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }
+prompt.focus();
+});
+
 
 window.browser.onAttachImage?.(async (base64) => {
 showSidebar(true);
@@ -13261,6 +13328,7 @@ showHistory(view.items);
 resumeLive(view.live);
 refreshUsage(view.usage);
 window.followChatEffort?.(view.effort);
+window.followChatLongMemory?.(view.longMemory === true);
 window.chatUsageMeter?.refresh();
 closePanel(false);
 prompt.focus();

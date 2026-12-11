@@ -12,8 +12,19 @@ const { ipcRenderer } = require('electron');
 if (/^https?:$/.test(location.protocol)) {
   try { ipcRenderer.send('page-first-keys:ready'); } catch { /* not reachable: the key stays Lumen's */ }
 
+  // [link hints] A plain F outside any field, left alone by the page: main starts link hints if the setting is on (features/link-hints.js).
+  const inField = (e) => {
+    const t = (e.composedPath && e.composedPath()[0]) || e.target;
+    if (!t || t.nodeType !== 1) return false;
+    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return true;
+    return /^(textbox|searchbox|combobox)$/.test(t.getAttribute('role') || '');
+  };
   const onKey = (e) => {
     if (!e.isTrusted || e.repeat) return;
+    if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && !inField(e)) {
+      setTimeout(() => { if (!e.defaultPrevented && !inField(e)) { try { ipcRenderer.send('page-first-keys:f'); } catch { /* the page is going away */ } } }, 0);
+      return;
+    }
     const key = typeof e.key === 'string' ? e.key : '';
     if (!(e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(key))) return;
     const report = { key, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey };

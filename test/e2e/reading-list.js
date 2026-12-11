@@ -84,16 +84,20 @@ const path = require('path');
   check('a row shows the title and the site', /Article beta/.test(betaRow) && /127\.0\.0\.1/.test(betaRow), betaRow);
   check('every row has a site icon (a letter when there is none)', (await inPage("document.querySelectorAll('#list .row .site-icon').length")) === 3);
 
-  // click: opens in a new tab and marks it read
+  // click: peeks at it over the list (Link Peek) and marks it read; Ctrl+click opens a new tab
   const before = (await tabs()).length;
   await inPage(`document.querySelector('#list .row[data-url="${base}/beta"] a').click()`);
-  check('clicking a page opens it in a new tab', await waitFor(async () => (await tabs()).length === before + 1 && (await tabs()).some((t) => t.url === `${base}/beta` && t.active)), JSON.stringify(await tabs()));
+  check('clicking a page peeks at it without opening a tab', await waitFor(async () => (await app.evaluate(() => global.__peek.state()?.url)) === `${base}/beta`) && (await tabs()).length === before, JSON.stringify({ peek: await app.evaluate(() => global.__peek.state()?.url), tabs: await tabs() }));
   check('and marks it read in the list', await waitFor(async () => (await items()).find((e) => e.url === `${base}/beta`)?.read === true), JSON.stringify(await items()));
+  await app.evaluate(() => global.__peek.close());
   await app.evaluate(() => global.__managers.managers.open('readinglist')); // back to the list (it switches to the open tab)
   check('the Unread filter no longer shows it', await waitFor(async () => (await rows()).join() === `${base}/gamma unread,${base}/alpha unread`), JSON.stringify(await rows()));
   await inPage("document.getElementById('show-all').click()");
   check('All shows it, as read', (await rows()).join() === `${base}/gamma unread,${base}/beta read,${base}/alpha unread`, JSON.stringify(await rows()));
   check('the filter buttons say which is on', (await inPage("document.getElementById('show-all').getAttribute('aria-pressed') + document.getElementById('show-unread').getAttribute('aria-pressed')")) === 'truefalse');
+  await inPage(`document.querySelector('#list .row[data-url="${base}/beta"] a').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))`);
+  check('Ctrl+click opens it in a new tab', await waitFor(async () => (await tabs()).length === before + 1 && (await tabs()).some((t) => t.url === `${base}/beta` && t.active)), JSON.stringify(await tabs()));
+  await app.evaluate(() => global.__managers.managers.open('readinglist')); // back to the list
 
   // mark one as unread again, then remove with Undo
   await inPage(`document.querySelector('#list .row[data-url="${base}/beta"] .actions button').click()`);

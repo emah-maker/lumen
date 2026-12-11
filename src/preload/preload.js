@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin), // [link peek] a link in an AI reply: a peek over the tab (a tab when Link Peek is off)
   // Dropped files: the page can't see paths, so they're resolved here (webUtils) and main.js opens them.
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -138,6 +139,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onPeekAsk: on('peek:ask'), // [link peek] "Ask AI about it": the peeked page is now the tab in front
   onAttachImage: on('attach-image'), // a screenshot for the sidebar composer (features/screenshot.js)
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),
@@ -310,6 +312,7 @@ contextBridge.exposeInMainWorld('assistant', {
     onChanged: on('research:changed'),
   },
   offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) }, // the "New in Lumen" card (renderer/offer-card.js)
+  tts: { status: () => ipcRenderer.invoke('tts:status'), choose: (answer) => ipcRenderer.invoke('tts:choose', answer), speak: (req) => ipcRenderer.invoke('tts:speak', req), cancel: (id) => ipcRenderer.send('tts:cancel', id), pageText: () => ipcRenderer.invoke('tts:page-text'), onEvent: (fn) => ipcRenderer.on('tts:event', (_e, p) => fn(p)) }, // [read aloud] the natural voice (renderer/read-aloud.js; features/read-aloud.js)
   dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } }, // [dictation] voice input (renderer/dictation.js): which provider, the recording's text, and live (the words as they are spoken: ai/live-stt.js)
   // Meeting helper (renderer/meeting.js; features/meeting.js): live prompting, context, stealth overlay, live listener.
   meeting: {
@@ -395,6 +398,7 @@ contextBridge.exposeInMainWorld('assistant', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
   setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level), // the open chat's own reasoning effort ('' = Auto)
+  setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true), // [long memory] the open chat compacts later
   useGrokBuild: () => ipcRenderer.invoke('settings:use-grok-build'), // the setup card
   useCodex: () => ipcRenderer.invoke('settings:use-codex'), // the setup card (Codex, once found)
   useAntigravity: () => ipcRenderer.invoke('settings:use-antigravity'), // the setup card (Antigravity replaces Gemini CLI)

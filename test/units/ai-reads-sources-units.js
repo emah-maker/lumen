@@ -82,7 +82,7 @@ const { PDF, HTML_TABLE, startServer } = require('../fixtures/steam-table');
   {
     const args = (o) => cc.buildArgs({ mcpConfig: 'm', sessionId: 's', resume: false, systemPrompt: 'p', ...o });
     const full = args({ fullAccess: true });
-    check('Claude Code full access: WebFetch and WebSearch are disallowed (Lumen reads pages and PDFs), Bash and files stay', full[full.indexOf('--disallowedTools') + 1] === 'WebFetch,WebSearch' && !full.includes('--tools'), JSON.stringify(full));
+    check('Claude Code full access: WebFetch and WebSearch are disallowed (Lumen reads pages and PDFs), Bash and files stay', full[full.indexOf('--disallowedTools') + 1] === 'WebFetch,WebSearch' && ['Bash', 'Read', 'Write', 'Edit'].every((t) => full[full.indexOf('--tools') + 1].split(',').includes(t)) && !full[full.indexOf('--tools') + 1].includes('WebFetch'), JSON.stringify(full));
     const lock = args({});
     check('Claude Code default: no built-in tools at all (--tools "") and only mcp__lumen allowed', lock[lock.indexOf('--tools') + 1] === '' && lock[lock.indexOf('--allowedTools') + 1] === 'mcp__lumen', JSON.stringify(lock));
     const note = (engine) => cliSystemPrompt({ model: `${engine}:default`, adhdMode: false }, engine, {});

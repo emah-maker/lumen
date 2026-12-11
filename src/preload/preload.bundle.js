@@ -459,6 +459,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin),
 
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -549,6 +550,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onPeekAsk: on('peek:ask'),
   onAttachImage: on('attach-image'),
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),
@@ -714,6 +716,7 @@ contextBridge.exposeInMainWorld('assistant', {
     onChanged: on('research:changed'),
   },
   offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) },
+  tts: { status: () => ipcRenderer.invoke('tts:status'), choose: (answer) => ipcRenderer.invoke('tts:choose', answer), speak: (req) => ipcRenderer.invoke('tts:speak', req), cancel: (id) => ipcRenderer.send('tts:cancel', id), pageText: () => ipcRenderer.invoke('tts:page-text'), onEvent: (fn) => ipcRenderer.on('tts:event', (_e, p) => fn(p)) },
   dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } },
 
   meeting: {
@@ -799,6 +802,7 @@ contextBridge.exposeInMainWorld('assistant', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
   setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level),
+  setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true),
   useGrokBuild: () => ipcRenderer.invoke('settings:use-grok-build'),
   useCodex: () => ipcRenderer.invoke('settings:use-codex'),
   useAntigravity: () => ipcRenderer.invoke('settings:use-antigravity'),

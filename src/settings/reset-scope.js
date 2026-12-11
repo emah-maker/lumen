@@ -8,16 +8,16 @@ const AREAS = [
     'newTabEffectSpeed', 'newTabEffectSize', 'newTabEffectInteract', 'newTabImage', 'newTabClock', 'newTabClockSize', 'newTabClockStyle',
     'newTabClockHours', 'newTabClockSeconds', 'newTabClockDate', 'newTabClockCard', 'newTabClockShadow', 'newTabGreetingFont', 'newTabSearchWidth',
     'newTabName', 'forceDarkWebsites', 'defaultZoom', 'fontSize', 'showBookmarkButton', 'bookmarksBar', 'showAiOffButton', 'extensionsToolbar', 'extensionsDevMode',
-    'compactTabs', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'screenReaderSupport',
+    'compactTabs', 'linkPeek', 'tabLayout', 'sideTabsWidth', 'sideTabsCollapsed', 'reduceMotion', 'minimumFontSize', 'focusRings', 'linkHintsKey', 'screenReaderSupport',
     'graphicsMode', 'pinchZoom',
   ], stored: ['siteZoom'] },
-  { id: 'search', label: 'search engine', keys: [], stored: ['searchEngine'] },
+  { id: 'search', label: 'search engine', keys: ['searchKeywords', 'bangUsage'], stored: ['searchEngine'] },
   { id: 'startup', label: 'startup', keys: [
     'startup', 'startupPages',
   ] },
   { id: 'privacy', label: 'privacy', keys: [
     'blockThirdPartyCookies', 'sendDoNotTrack', 'sendGpc', 'hideTabActivity', 'hideWindowSize', 'stripTrackingParams', 'fingerprintProtection',
-    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname', 'cookieConsent',
+    'webrtcIpProtection', 'blockTrackingPings', 'httpsOnly', 'passkeys', 'safeBrowsing', 'adblock', 'adblockCname', 'cookieConsent', 'warmConnections',
   ] },
   { id: 'permissions', label: 'site permissions', keys: [
     'permissionDefaults',

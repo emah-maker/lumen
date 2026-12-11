@@ -67,7 +67,7 @@ const CHAT_IPC = new Set([
   'aifiles:preview', 'aifiles:open', // files the AI made (features/ai-files.js)
   'notes:act', // (notes) "Add to notes" under a reply (main.js; features/notes-hub.js)
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // (memory) the "Remembered" row in the chat and /memory
-  'settings:get', 'settings:set-model', 'settings:set-effort', 'openrouter:models',
+  'settings:get', 'settings:set-model', 'settings:set-effort', 'settings:set-long-memory', 'openrouter:models',
   'usage:get', 'prefs:ui', 'ui:strings', 'settings-page:open',
   'chatpage:state', 'chatpage:back', 'chatpage:home', 'chatpage:link', 'tabs:ask-list',
   'chatpage:palette-key', // (job dashboard look) the job dashboard claims Ctrl+K / ⌘K while it shows (claimsPaletteKey below; main.js)
@@ -75,6 +75,7 @@ const CHAT_IPC = new Set([
   'chat:routine-preview', 'chat:routine-create', // "Schedule this" on the page: read a schedule phrase, save a routine (registerRoutines below)
   'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // (dictation) voice input in the chat box (main.js; ai/dictation.js, ai/live-stt.js)
   'offers:get', 'offers:act', // the "New in Lumen" card (main.js; features/feature-offers.js)
+  'tts:status', 'tts:choose', 'tts:speak', 'tts:cancel', 'tts:page-text', // (read aloud) the natural voice for Read aloud (main.js; features/read-aloud.js)
 ]);
 
 // The tab an AI run started from the chat page works in: the one the user looked at most recently

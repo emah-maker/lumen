@@ -185,6 +185,7 @@ const pageTools = require('./features/page-tools').createPageTools({
   showSaveDialog: (options) => (TEST && global.__pageToolsSaveDialog ? global.__pageToolsSaveDialog(options) : dialog.showSaveDialog(win, options)),
   readerPrefs: () => settingsBackend.prefs().readerPrefs, // [reader] the Aa choices, shown when the page opens and saved when the user changes one
   setReaderPrefs: (value) => settingsBackend.set('readerPrefs', value),
+  readAloud: () => readAloudFeature, // [read aloud] Reader's Listen with the natural voice (built on first use: features/read-aloud.js)
   summarize: (text) => { // [reader] Summarize: the same sidebar run as Run skill on selected text; a deleted Summarize skill falls back to Ask AI about selection
     const has = skillsFeature.store.list().some((s) => s.id === 'builtin:summarize');
     ui()?.send(has ? 'skill:run' : 'ask-selection', has ? { id: 'builtin:summarize', selection: text } : text);
@@ -383,9 +384,11 @@ const UI_ONLY_IPC = new Set([
   ...require('./features/background-runner').CHANNELS, // background tasks
   'mission:open', // lumen://tasks from the Tasks panel and the More menu (the page itself is checked in its handlers)
   'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // [dictation] voice input in the chat box (the chat page has them too: CHAT_IPC)
+  'tts:status', 'tts:choose', 'tts:speak', 'tts:cancel', 'tts:page-text', // [read aloud] the natural voice for a reply's Read aloud (features/read-aloud.js; the chat page has them too: CHAT_IPC)
   'offers:get', 'offers:act', // the "New in Lumen" card in the empty chat (the chat page has them too: CHAT_IPC)
   'meeting:state', 'meeting:context-get', 'meeting:context-save', 'meeting:prompt', 'meeting:live-start', 'meeting:live-stop', 'meeting:transcript-chunk', 'meeting:stealth', 'meeting:summarize', 'meeting:save-chat', // meeting helper (features/meeting.js CHANNELS; it loads on first use)
   'profile:info', 'profile:menu', // [profiles] the toolbar's profile button (features/profiles-ui.js)
+  'peek:open', // [link peek] a link in an AI reply opens in a peek (features/link-peek.js)
 ]);
 // [ipc gate] Every ipcMain channel answers only the frames its rule in browser/ipc-gate.js names: Lumen's own UI, the
 // Settings tab, a chat page, one of Lumen's renderer/ pages or views, or (for the in-page preloads' few calls) any frame.
@@ -1237,6 +1240,16 @@ const pageFirstKeys = lazy(() => require('./features/page-first-keys').create({ 
 ipcMain.on('page-first-keys:ready', (event) => { if (event.senderFrame) { if (pageFirstReady.size > 4000) pageFirstReady.clear(); pageFirstReady.add(frameKey(event.senderFrame)); } });
 ipcMain.on('page-first-keys:done', (event, report) => pageFirstKeys.done(event.sender, report));
 const PAGE_FIRST_PRELOAD = path.join(__dirname, 'preload', 'page-first-keys-preload.js');
+// [link hints] features/link-hints.js: a label on every visible link and button, typed to click it. Loaded on first use.
+const linkHints = lazy(() => require('./features/link-hints').create({
+  eligible: (wc) => { const u = wc.getURL(); return isWebUrl(u) || isNewTab(u); }, // (not the PDF viewer, Settings, History, the chat page: they have their own keys)
+  colors: () => { const TC = require('./features/theme-colors'); const a = settingsBackend.uiPrefs().accent; const dark = nativeTheme.shouldUseDarkColors; const t = TC.tokensFor(dark ? a.dark : a.light, dark ? 'dark' : 'light'); return { bg: t.accentDeep, fg: t.onAccent }; }, // the accent button's fill and its readable text
+  openBackground: (wc, url) => { const t = tabs.find((x) => x.view?.webContents === wc); openTab(url, { background: true, openerId: t?.id ?? null }); },
+}));
+if (TEST) global.__linkHints = linkHints;
+const startLinkHints = (wc) => { if (wc && !wc.isDestroyed()) { wc.focus(); linkHints.start(wc).catch(() => {}); } };
+// The page-first-keys preload reports an F typed outside any field and left alone by the page.
+ipcMain.on('page-first-keys:f', (event) => { const wc = event.sender; if (settingsBackend.prefs().linkHintsKey === true && activeTab()?.webContents === wc && isWebUrl(wc.getURL()) && !(linkHints[LOADED] && linkHints.active(wc))) startLinkHints(wc); });
 if (TEST) global.__pageFirst = { ready: () => [...pageFirstReady], keys: pageFirstKeys, frameKey };
 
 // ---------- page dialogs: window.alert/confirm/prompt (page-dialogs-preload.js) ----------
@@ -2229,6 +2242,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.printSystem'), accelerator: 'CmdOrCtrl+Shift+P', enabled: Boolean(wc), click: () => printSystem(wc) },
         { label: t('menu.savePageAs'), accelerator: 'CmdOrCtrl+S', enabled: web, click: () => pageTools.savePage(wc).catch(() => {}) },
         { label: t('menu.viewSource'), accelerator: 'CmdOrCtrl+U', enabled: web, click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: activeId }) },
+        { label: t('menu.linkHints'), accelerator: 'CmdOrCtrl+Shift+.', enabled: web, click: () => startLinkHints(wc) }, // [link hints]
         { label: t('menu.screenshot'), accelerator: 'CmdOrCtrl+Shift+S', enabled: web, click: () => takeScreenshot(wc) },
         { label: t('menu.record'), submenu: recordMenu(wc) }, // [screen recording]
         { label: t('menu.qrCode'), enabled: web, click: () => showQrCode(wc) },
@@ -2426,6 +2440,83 @@ function linkHover(tab, url) {
   linkStatusRt.update(rec.win, url, tab.view.getBounds());
 }
 ipcMain.on('linkstatus:dodge', (e) => linkStatusRt?.dodge(e.sender));
+
+// [link peek] A link opened in a floating card over the tab (features/link-peek.js, loaded with the first peek, never at start-up): Shift+click,
+// "Peek" in the link menu, links in AI replies and in the reading list. Settings → Tabs and browsing → "Peek at links" (linkPeek) off: those
+// open tabs as before. The peeked page runs in the session of the page the link came from (an account tab's, a research tab's); "Open in tab"
+// moves the same view into the tab list. Never in an agent window, and never from a tab the AI works in.
+const peekOn = () => readSettings().linkPeek !== false;
+const recOfWin = (w) => (w ? [...winRecs].find((r) => (r === curRec ? win : r.win) === w) || null : null);
+const peekRt = lazy(() => require('./features/link-peek').createLinkPeek({
+  WebContentsView, hardenOwnView, preloadPath: path.join(__dirname, 'preload', 'link-peek-preload.js'),
+  webPreferences: (partition) => ({ sandbox: true, contextIsolation: true, nodeIntegration: false, ...settingsBackend.tabWebPreferences(false), ...(partition ? { partition } : {}) }),
+  area: (w) => withWindow(recOfWin(w), () => (w === win && contentBounds.width > 0 && contentBounds.height > 0 ? { ...contentBounds } : null)),
+  reducedMotion: () => motionReducedMain(),
+  labels: () => ({ openTab: t('peek.openTab'), openSplit: t('peek.openSplit'), ask: t('peek.ask'), close: t('peek.close'), toolbar: t('peek.toolbar') }),
+  raise: (w) => withWindow(recOfWin(w), () => { if (w === win) raiseOverlays(); }),
+  // A link in the peeked page that opens a tab or window: a tab of the same session, behind the peek unless the page asked for the front.
+  onWindowOpen: (w, s, { url, disposition }) => { if (isWebUrl(url)) withWindow(recOfWin(w), () => openTab(url, { background: disposition !== 'foreground-tab', openerId: s.sourceId, partition: s.partition })); },
+  onKey: (w, _s, event, input) => peekKey(w, event, input),
+  contextMenu: (wc, params) => withWindow(recOfWin(peekRt.winOf(wc)), () => showContextMenu(wc, params)),
+  visit: (s, url, title) => { if (!isolatedPartition(s.partition) && isWebUrl(url)) recordVisit(url, title, accountOfPartition(s.partition)); }, // (research pages stay out of History, as in a research tab)
+  act: (w, _s, action) => withWindow(recOfWin(w), () => promotePeek(w, action)),
+  focusBack: (w) => withWindow(recOfWin(w), () => {
+    if (w !== win || !win.isFocused()) return;
+    const front = tabs.find((t) => t.id === activeId);
+    (alive(front) ? front.view.webContents : ui())?.focus();
+  }),
+}));
+// Opens `url` in a peek over the tab in front (or `source`). Returns the peeked page's webContents, or null when it can't peek (the setting is
+// off, an agent window, a tab the AI works in, not a web address): the caller then opens a tab as before.
+function peekLink(url, { source = null, origin = null, partition, webContents = null } = {}) {
+  if (!peekOn() || !win || win.isDestroyed() || curRec?.agent || !isWebUrl(url)) return null;
+  const tab = source || tabs.find((t) => t.id === activeId) || null;
+  if (tab && (manners.isAiTab(tab) || tab.aiActing || agentContents.has(tab.view?.webContents))) return null;
+  if (tab && tab.id !== activeId) return null; // (a peek covers the tab in front)
+  return peekRt.open(win, { url, partition: partition !== undefined ? partition : tabPartition(tab), sourceId: tab?.id ?? null, origin, canSplit: Boolean(tab), webContents });
+}
+// Keys in the peek (its page or its frame): Esc and Ctrl/Cmd+W close it; the rest are Lumen's shortcuts, as in a tab.
+function peekKey(w, event, input) {
+  const mod = shortcutMod(input);
+  if (input.key === 'Escape' && !mod && !input.alt && !input.shift) { peekRt.close(w); return true; }
+  if (mod && !input.alt && !input.shift && shortcutKey(input) === 'w') { if (!input.isAutoRepeat) peekRt.close(w); return true; }
+  withWindow(recOfWin(w), () => handleShortcut(event, input));
+  return false;
+}
+// The peek's buttons: "Open in tab" (in front), "Open in split view" (beside the tab it was opened over) and "Ask AI about it" (in a tab, with
+// the sidebar open on it and a question ready in the box). The same view becomes the tab: nothing reloads.
+function promotePeek(w, how) {
+  if (w !== win) return;
+  const d = peekRt.detach(w);
+  if (!d || d.view.webContents.isDestroyed()) return;
+  const source = tabs.find((t) => t.id === d.sourceId && alive(t) && !t.closing) || null;
+  const split = how === 'split' && Boolean(source) && source.id === activeId;
+  const { id } = openTab(d.url, { view: d.view, partition: d.partition, openerId: source?.id ?? null, background: split });
+  if (split) openSplit(id, { withId: source.id });
+  if (how === 'ask') ui()?.send('peek:ask', { title: d.title, url: d.url });
+}
+// "Peek" in the link menu: over the tab the menu came from, or (from inside a peek) the peek goes to that link.
+function peekFromMenu(wc, p) {
+  const tab = tabByContents(wc);
+  if (tab) {
+    let at = null;
+    try { at = tab.view.getBounds(); } catch { /* gone */ }
+    return withWindow(tab.rec, () => peekLink(p.linkURL, { source: tab, origin: at ? { x: at.x + p.x, y: at.y + p.y } : null }));
+  }
+  const w = peekRt[LOADED] ? peekRt.winOf(wc) : null;
+  const st = w ? peekRt.state(w) : null;
+  return st ? withWindow(recOfWin(w), () => peekRt.open(w, { url: p.linkURL, partition: st.partition, sourceId: st.sourceId })) : null;
+}
+const peekableMenu = (wc) => peekOn() && !curRec?.agent && ((tabByContents(wc) && !manners.isAiTab(tabByContents(wc))) || (peekRt[LOADED] && peekRt.isPeek(wc)));
+ipcMain.on('peek:act', (event, action) => { if (peekRt[LOADED]) peekRt.act(event.sender, String(action)); });
+// A link in an AI reply (the sidebar): a peek over the tab in front, in the main session as its tab would have been; a tab when it can't peek.
+ipcMain.on('peek:open', (_e, url, origin) => {
+  const href = typeof url === 'string' ? url : '';
+  if (!isWebUrl(href)) return;
+  const o = origin && Number.isFinite(origin.x) && Number.isFinite(origin.y) ? { x: Math.round(origin.x), y: Math.round(origin.y) } : null;
+  if (!peekLink(href, { origin: o, partition: null })) openTab(href);
+});
+if (TEST) global.__peek = { open: (url, opts) => Boolean(peekLink(url, opts)), state: () => (peekRt[LOADED] ? peekRt.state(win) : null), act: (action) => (peekRt[LOADED] && peekRt.frameContents(win) ? peekRt.act(peekRt.frameContents(win), action) : false), frame: () => (peekRt[LOADED] ? peekRt.frameContents(win) : null), close: () => (peekRt[LOADED] ? peekRt.close(win) : false), loaded: () => Boolean(peekRt[LOADED]), order: () => win.contentView.children.map((v) => (peekRt[LOADED] && peekRt.views(win).includes(v) ? (peekRt.views(win)[0] === v ? 'frame' : 'page') : tabs.some((x) => x.view === v) ? 'tab' : 'other')), front: () => { const f = tabs.find((x) => x.id === activeId && alive(x)); return f ? { id: f.id, contentsId: f.view.webContents.id, split: Boolean(f.split), url: f.view.webContents.getURL() } : null; } };
 
 // The downloads panel, drawn over the page under the toolbar button (renderer/downloads.html).
 // Unlike the suggestions dropdown it takes focus while open (for Escape and the keyboard) and
@@ -2907,6 +2998,7 @@ function layoutBody() {
     m.spotifyWeb.sync(); // [widgets] the Spotify card's view follows the new-tab page (or hides, still playing)
     m.appleMusicWeb.sync(); // [widgets] and so does the Apple Music card's
   }
+  if (peekRt[LOADED]) peekRt.layout(win); // [link peek] the card follows the page area (the sidebar opened, the window resized)
   raiseOverlays();
 }
 const { overlaysToRaise } = require('./features/overlay-order');
@@ -2914,11 +3006,11 @@ const { overlaysToRaise } = require('./features/overlay-order');
 // (a new tab, a woken one) lands above an overlay that is showing and would hide it; put those back on top, in order.
 function raiseOverlays() {
   if (!win || win.isDestroyed()) return;
-  // Fixed order, bottom to top: spotify, apple music, suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
+  // Fixed order, bottom to top: spotify, apple music, Link Peek (its frame, then its page), suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
   // (a music player's view shown in a window of its own, the sign-in window, is not this window's: re-adding it here would pull it out of that window and
   // lay it over the browser's toolbar)
   const here = (v) => !v || win.contentView.children.includes(v);
-  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
+  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, ...(peekRt[LOADED] ? peekRt.views(win) : []), suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
   // Only when one is under a tab (or they are out of order): then all are re-added in order, so two never swap.
   for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view).map((t) => t.view), order)) win.contentView.addChildView(v);
   dialogs.raise();
@@ -2970,7 +3062,7 @@ const isolatedOf = (wc) => tabByContents(wc)?.isolated || null;
 const ACCOUNT_PARTITION = /^persist:lumen-account-(\d{1,3})$/;
 const accountOfPartition = (p) => { const id = Number(ACCOUNT_PARTITION.exec(String(p || ''))?.[1]); return id >= 2 ? id : null; };
 const tabPartition = (t) => t?.isolated || (t?.account ? `persist:lumen-account-${t.account}` : null);
-const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? null; // where a link opened from this page goes
+const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? (peekRt[LOADED] ? peekRt.partitionOf(wc) : null) ?? null; // where a link opened from this page goes ([link peek] a peeked page's: its own session)
 // The extensions instance for a page's session: the main one's, or its account's (none for research tabs and private windows).
 const extOf = (wc) => (!wc || wc.isDestroyed() || wc.session === session.defaultSession ? extensions : accountsRt?.extensionsFor(wc.session) || null);
 let accountsRt = null;
@@ -3415,7 +3507,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   // [ai manners] a page the AI opened that opens another (target=_blank, window.open) opens it behind and as the AI's own: it can be closed again and, in hands-off mode, worked in
   const fromAiTab = () => (manners.isAiTab(tab) ? { openedBy: { chatId: tab.openedBy.chatId, runId: tab.openedBy.runId } } : {});
   const popupLimit = createBurstLimit(); // a page opening windows or tabs in a loop (features/popup-guard.js)
-  wc.setWindowOpenHandler(({ url: target, disposition }) => {
+  wc.setWindowOpenHandler(({ url: target, disposition, features }) => {
     if (!popupLimit.allow()) return { action: 'deny' };
     if (tab.aiLock) return { action: 'deny' }; // [signed-in sites] no popups while the AI reads it as the user
     // [browser control] A popup window a page opens while the AI works in it (a picker, a payment or sign-in step) becomes a background tab of the
@@ -3436,8 +3528,15 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
         action: 'allow',
         overrideBrowserWindowOptions: popupWindowOptions(),
         outlivesOpener: true,
-        // No page yet means a person's Shift+click on a link, not a page's sign-in popup: it opens as a normal tab.
-        createWindow: (options) => (options?.webContents ? popupWindow(options, settings, tabPartition(tab), target, tab) : withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents),
+        // A new window with no features asked for is a person's Shift+click on a link (a script's sign-in popup names its size or
+        // "popup"): it opens in a peek over this tab ([link peek], features/link-peek.js), with the page Chromium made for it when there is
+        // one. When it can't peek (Link Peek off, the AI's side), a popup with a page stays a window and one without opens as a normal tab.
+        createWindow: (options) => {
+          const peeked = !aiSide && !features && isWebUrl(target) ? withWindow(tab.rec, () => peekLink(target, { source: tab, webContents: options?.webContents || null })) : null;
+          if (peeked) return peeked;
+          if (options?.webContents) return popupWindow(options, settings, tabPartition(tab), target, tab);
+          return withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents;
+        },
       };
     }
     // A tab. When a page's script asked for it (window.open), the page gets that new window back and it keeps
@@ -3474,6 +3573,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
       try { wc.disableDeviceEmulation(); } catch { /* the page is going away */ }
       tab.overlay = null;
     }
+    if (tab.id === activeId && peekRt[LOADED] && peekRt.state(win)?.sourceId === tab.id) peekRt.close(win, { quiet: true }); // [link peek] the page under the peek went elsewhere
     if (tab.id === activeId) layout();
   });
   wc.on('zoom-changed', (_e, direction) => {
@@ -3597,7 +3697,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   wc.on('found-in-page', (_e, result) => {
     if (tab.id === activeId) ui()?.send('find:result', result);
   });
-  wc.on('update-target-url', (_e, url) => linkHover(tab, url)); // the hovered link's address, bottom-left over the page (features/link-status.js)
+  wc.on('update-target-url', (_e, url) => { linkHover(tab, url); warmLink(tab, url); }); // the hovered link's address, bottom-left over the page (features/link-status.js), and its site's connection opened early ([warm connections])
   wc.on('did-start-navigation', (_e, _u, inPlace, isMain) => { if (isMain && !inPlace) linkHover(tab, ''); });
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params));
   for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) {
@@ -3609,6 +3709,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     // The AI's own key (press_key) is for the page, never for the browser: Ctrl+F, Ctrl+H and Ctrl+Alt+1-6 are Google Docs' Find, Find and replace
     // and heading styles, and here they would open Lumen's find bar, History, or switch to tab 3.
     if (input.type === 'keyDown' && manners.isAgentInput(wc)) return;
+    if (linkHints[LOADED] && linkHints.active(wc) && linkHints.key(wc, input)) { event.preventDefault(); return; } // [link hints] typing a label
     // Esc while the page itself is still loading stops it, as in Chrome (the reload button shows Stop meanwhile).
     // Only the main frame counts: a loaded page whose iframes are still busy gets its Esc (closing its own dialogs).
     if (input.type === 'keyDown' && input.key === 'Escape' && !input.control && !input.meta && !input.alt && !input.shift && wc.isLoadingMainFrame() && isWebUrl(wc.getURL())) { wc.stop(); event.preventDefault(); return; }
@@ -3625,6 +3726,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
   // A real click in the page is the user choosing it: the guard above must not take focus back.
   wc.on('before-mouse-event', (_e, mouse) => {
+    if (linkHints[LOADED] && (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel')) linkHints.cancel(wc); // [link hints] a click or the wheel puts the labels away
     if (mouse.type !== 'mouseDown') return;
     if (!manners.isAgentInput(wc)) { manners.userInput.click(wc); userTookOver(tab); if (tab.split) activateSplitSide(tab); } // [ai manners] a click of the AI's own tool is not the user's // [split view] the side clicked is the one the toolbar, the AI and the shortcuts follow
     tab.showGuardUntil = 0;
@@ -4154,10 +4256,26 @@ function wakeAhead(tab, why) {
   sendTabs();
   return true;
 }
+// [warm connections] features/warm-connections.js (loaded on the first hover or typed address, never at startup): the connection to a
+// hovered link's site, or the address bar's top suggestion, is opened a moment before the click (DNS, TCP, TLS: no request, no page).
+// It goes through the tab's own session (an account tab's cookies and connections stay its own). Research tabs are left out.
+let warmer = null;
+const warmOn = () => readSettings().warmConnections !== false;
+const getWarmer = () => (warmer ||= require('./features/warm-connections').createWarmer({ isOn: warmOn }));
+const tabSession = (tab) => {
+  const part = tabPartition(tab);
+  return part ? session.fromPartition(part) : session.defaultSession;
+};
+function warmLink(tab, url) {
+  if (!url && !warmer) return;
+  if (!tab || tab.isolated || tab.settings || tab.managerPage || !alive(tab) || !warmOn()) { if (warmer) warmer.forget(tab?.id); return; }
+  const wc = tab.view.webContents;
+  getWarmer().hover(tab.id, wc.session, wc.getURL(), url);
+}
 function preconnectTo(tab) {
   const url = tab?.sleepUrl || '';
   if (!tab?.sleeping || !isWebUrl(url) || tab.isolated) return;
-  try { session.defaultSession.preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ }
+  try { tabSession(tab).preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ } // (a sleeping account tab wakes in its own session: that is the one to warm)
 }
 const hoverIntents = new WeakMap(); // window record -> hover intent
 function hoverIntentFor(rec) {
@@ -4552,11 +4670,13 @@ function switchTab(id, { wake = true } = {}) {
   if (input) lastSwitchAt = Date.now();
   if (id !== activeId) {
     linkStatusRt?.hide(win); // (the old page's hovered link)
+    if (peekRt[LOADED]) peekRt.close(win, { quiet: true }); // [link peek] a peek belongs to the tab it was opened over
     tab.fillDue = true;
     if (input && manners.isAiTab(tab)) tab.userSeen = true; // [ai tabs] the user went to it: it stays in sight (aiTabShown)
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
+    if (linkHints[LOADED]) linkHints.cancelAll(); // [link hints]
     leaving?.endFocusGuard?.(); // a new tab left before it was used no longer holds the cursor in the address bar
   }
   // Shown in the strip only. Waking a sleeping tab reloads it, and a drag that is then cancelled
@@ -4813,6 +4933,7 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
   if (index === -1) return;
   const tabsBefore = { all: tabs.length, closing: tabs.filter((x) => x.closing).length, asleep: tabs.filter((x) => x.sleeping).length, hiddenAi: tabs.filter((x) => aiTabHidden(x)).length, aiClosing: Boolean(tabs[index].aiClosing) };
   if (chatFullTab === id) chatFullTab = null;
+  warmer?.forget(id); // [warm connections] nothing pending for a closed tab
   const mate = tabs[index].split ? splitPartner(tabs[index]) : null; // [split view] the other side of its pair stays, and takes the page area
   if (tabs[index].split) splitLayout.unlink(tabs, id);
   const [tab] = tabs.splice(index, 1);
@@ -5041,7 +5162,15 @@ function listTabs() {
 
 // Omnibox input: URLs load directly, everything else becomes a search (search.js).
 function resolveInput(text) {
-  return resolveAddressInput(text, readSettings().searchEngine);
+  const s = readSettings();
+  return resolveAddressInput(text, s.searchEngine, s.searchKeywords); // (bangs and the user's keywords: browser/bangs.js)
+}
+// "!yt cats" counts one use of !yt (local; a private window never gets here), which ranks the bangs offered as you type "!y".
+function noteBangUse(id) {
+  const s = readSettings();
+  const use = { ...(s.bangUsage || {}) };
+  use[id] = (Number(use[id]) || 0) + 1;
+  writeSettings({ ...s, bangUsage: require('./browser/bangs').cleanUsage(use) });
 }
 
 function zoomBy(wc, step) {
@@ -6242,6 +6371,7 @@ const managers = createManagers({
   alive,
   openTab: (url, opts) => openTab(url, opts),
   switchTab: (id) => switchTab(id),
+  peek: (url, sender) => { const tab = tabByContents(sender); return Boolean(tab && withWindow(tab.rec, () => peekLink(url, { source: tab, partition: null }))); }, // [link peek] the reading list's links
   bookmarks: () => bookmarks(),
   saveBookmarks: (list, layout) => writeSettings({ ...readSettings(), bookmarks: list, ...(layout ? { bookmarkLayout: layout } : {}) }),
   bookmarkLayout: () => readSettings().bookmarkLayout,
@@ -6534,6 +6664,7 @@ function showContextMenu(wc, p) {
     const link = linkMenu.linkItems(p, linkMenuDeps(wc));
     items.push(
       { label: t('menu.openLinkNewTab'), click: () => openTab(p.linkURL, { background: true, openerId: tabByContents(wc)?.id, partition: partitionOf(wc) }) },
+      ...(peekableMenu(wc) ? [{ label: t('menu.peekLink'), click: () => peekFromMenu(wc, p) }] : []), // [link peek]
       ...link.open, // Open Link in New Window, … in Private Window
       ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openLinkWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), p.linkURL, aid)) }] : []), // [account tabs]
       { type: 'separator' },
@@ -6640,6 +6771,7 @@ function handleShortcut(event, input) {
   else if (mod && key === 'w') closeFrontTabByKey(input);
   else if (mod && key === 'l') focusAddress();
   else if (mod && !input.shift && !input.alt && key === 'k') openCommandBar(); // the command bar (a page that uses Ctrl+K itself keeps it: page-first-keys.js)
+  else if (mod && input.shift && !input.alt && (input.code === 'Period' || key === '.' || key === '>')) startLinkHints(wc); // [link hints] Ctrl+Shift+. / Cmd+Shift+.: a label on every link and button
   else if (mod && !input.shift && !input.alt && key === 'e') focusAddress(); // Chrome's "search from the address bar"
   else if (mod && key === 'f' && pdfViewer.isViewerUrl(wc?.getURL())) pdfRt.command(wc, 'find'); // the PDF viewer's own find bar searches every page
   else if (mod && key === 'f' && tabs.find((t) => t.id === activeId)?.settings) { wc.focus(); wc.executeJavaScript("{ const s = document.getElementById('search'); s?.focus(); s?.select(); }").catch(() => {}); } // [settings] Ctrl+F searches settings
@@ -7049,7 +7181,7 @@ function chatView() {
   const run = chatRuns.get(chatId);
   const live = run && run.queued ? { runId: run.runId, approvals: [], queued: { text: run.text, status: waitingText(run), runNow: true } }
     : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: run.log.events() } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
-  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
+  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), longMemory: agent.openLongMemory(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
 }
 
 // ---------- [background chats] the sidebar AI working on its own (features/chat-runs.js)
@@ -7061,7 +7193,7 @@ const chatWorkTab = new Map(); // [chat per tab] chat id -> the tab its last run
 const sidebarShown = new WeakMap(); // a window's UI -> is its sidebar open (chat:sidebar-state)
 ipcMain.on('chat:sidebar-state', (event, open) => {
   sidebarShown.set(event.sender, Boolean(open));
-  if (open) { unreadChats.delete(chatId); pushAttention(); try { agent.prewarm(''); } catch { /* not set up yet */ } } // (Claude Code starts while the user reaches for the box; a no-op for other engines)
+  if (open) { unreadChats.delete(chatId); pushAttention(); try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } } // (the chat's CLI process, Claude Code, Codex or Grok Build, starts while the user reaches for the box)
 });
 // Saves a chat left running into its own file (the open chat goes through saveChat).
 function saveChatOf(id, messages) {
@@ -11125,6 +11257,31 @@ ipcMain.handle('dictation:live-stop', async (event) => {
 });
 ipcMain.on('dictation:live-cancel', (event) => { endLive(event.sender.id)?.session.cancel(); });
 
+// [read aloud] A natural on-device voice for a reply's Read aloud and Reader's Listen (features/read-aloud.js: ai/local-tts.js downloads Kokoro
+// into <userData>/text-to-speech on first use, ai/tts-engine.js runs it in its own process and stops it when idle). The chat pages use these
+// channels (UI_ONLY_IPC, chat-page.js CHAT_IPC); Reader mode has no preload and talks through page-tools.js. Nothing here loads before the first press.
+const readAloudFeature = lazy(() => {
+  const feature = require('./features/read-aloud').create({
+    dir: path.join(app.getPath('userData'), 'text-to-speech'), test: TEST,
+    setting: () => readSettings().readAloudVoices,
+    setSetting: (value) => settingsBackend.set('readAloudVoices', value),
+    locale: () => app.getLocale(),
+    readerPrefs: () => settingsBackend.prefs().readerPrefs,
+    // (tests never download: a stand-in hook serves the network, or the download fails at once)
+    fetchImpl: (url, init) => (TEST ? (global.__ttsNetHook ? global.__ttsNetHook(url, init) : Promise.reject(new Error('no network in tests'))) : net.fetch(url, { ...init, headers: { ...(init?.headers || {}), 'user-agent': `Lumen/${app.getVersion()}` } })),
+    pageContents: (event) => { const tab = tabs.find((t) => t.id === (chatPageRt.isChatSender(event) ? chatPageRt.pick() : activeId)); return alive(tab) ? tab.view.webContents : null; },
+    extractArticle: (wc) => pageTools.extractArticle(wc),
+    pageKind: (url) => pageTools.page(url),
+  });
+  app.once('will-quit', () => feature.stopAll());
+  return feature;
+});
+ipcMain.handle('tts:status', () => readAloudFeature.status());
+ipcMain.handle('tts:choose', (_e, answer) => readAloudFeature.choose(answer));
+ipcMain.handle('tts:speak', (event, req) => readAloudFeature.speak(event, req));
+ipcMain.on('tts:cancel', (event, id) => readAloudFeature.cancel(event, id));
+ipcMain.handle('tts:page-text', (event) => readAloudFeature.pageText(event));
+
 ipcMain.handle('meeting:state', () => meetingHelper.getState());
 ipcMain.handle('meeting:context-get', () => meetingHelper.loadContext());
 ipcMain.handle('meeting:context-save', (_e, patch) => meetingHelper.saveContext(patch));
@@ -12239,6 +12396,7 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     themeSystem: () => settingsBackend.set('theme', 'system'),
     settings: (section) => openSettingsPage(section || ''),
     shortcuts: () => shortcutsHelp.open(),
+    linkHints: () => startLinkHints(activeTab()?.webContents),
     recordTab: () => { const wc = activeTab()?.webContents; if (wc) startRecording('tab', wc); }, // [screen recording]
     recordScreen: () => { startRecording('screen'); },
     stopRecording: () => { screenRec?.stop(); },
@@ -12290,7 +12448,9 @@ function goFromAddress(text) {
   const source = /^\s*view-source:(https?:\/\/\S+)\s*$/i.exec(String(text)); // typed view-source:<url>
   if (source) { pageTools.viewSource(source[1], { wc }); wc.focus(); return; }
   const target = resolveInput(text);
-  if (omnibox.classify(text, readSettings().searchEngine).kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  const top = omnibox.classify(text, readSettings().searchEngine, readSettings().searchKeywords);
+  if (top.kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  else if (top.kind === 'bang') noteBangUse(top.id);
   if (leaveNewTabFor(current, target)) { activeTab()?.webContents.focus(); return; } // (a new-tab page: the page loads in the warm view)
   wc.loadURL(target).catch(() => {});
   wc.focus();
@@ -12353,12 +12513,29 @@ ipcMain.on('nav:reload', reloadActive);
 
 // The address bar's list for what is typed: History rows, the top row (where Enter goes: the URL, or a search for the text exactly
 // as typed) and the inline completion, only ever from a site typed before (browser/omnibox.js).
-ipcMain.handle('suggest:query', async (_e, query) => {
+ipcMain.handle('suggest:query', async (e, query) => {
   const typed = String(query ?? '');
   if (/^\s*(lumen:\/\/)?settings\b/i.test(typed)) prepareSettings(); // [settings intent]
   await historyReady; // (a query in the first moments waits for the past pages)
-  return { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  const s = readSettings();
+  const bangs = typed.includes('!') ? require('./browser/bangs').candidates(typed, s.searchKeywords, s.bangUsage).map((c) => ({ id: c.id, bang: c.bang, site: c.label, query: c.query, text: c.text, url: c.target })) : [];
+  const out = { rows: suggestions(typed), top: omnibox.classify(typed, s.searchEngine, s.searchKeywords), bangs, inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  warmAddress(e, typed, out);
+  return out;
 });
+// [warm connections] The address bar warms the site Enter would most likely open: the inline completion or the first History row (a
+// site visited before), and for a search the search engine's own site. A typed address that is not in History is not contacted
+// until it is opened (half-typed text must not reach a server).
+function warmAddress(e, typed, out) {
+  const rec = recOfSender(e.sender);
+  if (!rec || !warmOn()) return;
+  const tab = withWindow(rec, () => tabs.find((t) => t.id === activeId));
+  if (!tab || !alive(tab) || tab.isolated || tab.settings || tab.managerPage) return;
+  let target = out.top?.kind === 'bang' ? out.top.url : out.inline?.url || (out.rows[0] && !out.rows[0].seed ? out.rows[0].url : ''); // (a bang goes to its site's search: that is the site to warm)
+  if (!target && out.top?.kind === 'search') { try { target = new URL(out.top.url).origin; } catch { target = ''; } }
+  if (!typed.trim()) return;
+  getWarmer().address(tab.id, tab.view.webContents.session, target);
+}
 // Shift+Delete on a History row in the address bar's list: that page leaves History.
 ipcMain.handle('suggest:remove', async (_e, url) => {
   await historyReady;
@@ -15270,6 +15447,7 @@ ipcMain.handle('settings:get', () => {
     searchEngines: Object.entries(SEARCH_ENGINES).map(([id, e]) => ({ id, label: e.label, url: e.url })),
     model: standIn.from ? standIn.model : model,
     effort: agent.openEffort(), // the open chat's own reasoning effort ('' = Auto), see settings:set-effort
+    longMemory: agent.openLongMemory(), // [long memory] see settings:set-long-memory
     fallback: standIn.from ? { from: aiFallback.nameOf(standIn.from, options), to: aiFallback.nameOf(standIn.model, options), until: standIn.until } : null,
     autoFallback: fallbackOn(),
     models: pickerOptions(options),
@@ -15340,7 +15518,7 @@ ipcMain.handle('settings:set-model', (_e, id) => {
   shownPick = id; // (every picker shows it, and the next message, wherever it is sent from, uses it)
   aiFallback.shared.clear(id); // [model fallback] picking a model by hand (the original, after a switch) means try it now: no cooldown
   modelsChanged(); // every sidebar, chat page and Settings shows the new pick
-  try { setTimeout(() => { try { agent.prewarm(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message)
+  try { setTimeout(() => { try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message: Claude Code, Codex or Grok Build)
   // Mid-reply the switch waits for the next message (agent.setModel); the sidebar says so.
   return agent.setModel(id) ? 'next-message' : true;
 });
@@ -15351,6 +15529,13 @@ ipcMain.handle('settings:set-effort', (_e, level) => {
   const waits = agent.setEffort(next, ownPickOfOpenChat() || undefined);
   modelsChanged(); // every sidebar and chat page showing this chat follows
   return waits ? 'next-message' : true;
+});
+// [long memory] The open chat compacts at each AI's own, later point (agent.js setLongMemory). Saved with the chat; the next message uses it.
+ipcMain.handle('settings:set-long-memory', (_e, on) => {
+  agent.setLongMemory(on === true, ownPickOfOpenChat() || undefined);
+  if (agent.messages.length) saveChatSoon(chatGeneration);
+  modelsChanged(); // every sidebar and chat page showing this chat follows
+  return true;
 });
 ipcMain.handle('settings:set-auto-group', (_e, on) => setAutoGroup(on));
 ipcMain.handle('settings:set-tab-grouping', (_e, mode) => setTabGrouping(mode));

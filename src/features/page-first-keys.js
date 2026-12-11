@@ -73,6 +73,8 @@ const PAGE_FIRST = [
   { combo: 'mod+shift+delete', does: 'Clear browsing data' },
   { combo: 'mod+shift+backspace', does: 'Clear browsing data' },
   { combo: 'mod+shift+m', does: 'Merge all windows' },
+  { combo: 'mod+shift+.', does: 'Link hints' },
+  { combo: 'mod+shift+>', does: 'Link hints' }, // (the key as a US layout reports it with Shift held)
   { combo: 'mod+shift+/', does: 'Keyboard shortcuts' },
   { combo: 'mod+shift+?', does: 'Keyboard shortcuts' },
 ];

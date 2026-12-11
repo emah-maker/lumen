@@ -34,8 +34,8 @@ function row(e) {
     icon(e),
     el('span', { className: 'title', textContent: e.title || e.host }),
     el('span', { className: 'host', textContent: `${e.host} · ${t('readingPage.savedOn', { date: day(e.savedAt) })}` }));
-  // Opens in a new tab and marks the page read, so the list stays where it is.
-  a.onclick = (ev) => { ev.preventDefault(); api.open(e.url); };
+  // Opens in a peek over the list (a new tab with Ctrl/Cmd or Shift held, or when Link Peek is off) and marks the page read, so the list stays where it is.
+  a.onclick = (ev) => { ev.preventDefault(); api.open(e.url, { peek: !(ev.ctrlKey || ev.metaKey || ev.shiftKey) }); };
   a.onauxclick = (ev) => { if (ev.button === 1) { ev.preventDefault(); api.open(e.url); } };
   const name = e.title || e.host;
   const toggle = el('button', { type: 'button', textContent: e.read ? t('readingPage.markUnread') : t('readingPage.markRead') });

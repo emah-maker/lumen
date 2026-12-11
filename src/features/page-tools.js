@@ -21,7 +21,7 @@ const SIGNAL = 'lumen-reader:'; // what the reader page logs to say the user cha
 const READER_CONTROLS_URL = pathToFileURL(path.join(ROOT, 'renderer', 'reader-controls.js')).href; // the only script whose lines count
 const nonces = new WeakMap(); // webContents -> the secret handed to the reader page with its article; every line it logs starts with it
 // The reader page's words come from the locale, so they follow the language (the page has no i18n of its own).
-const READER_STRINGS = ['reader.title', 'reader.options', 'reader.font', 'reader.font.serif', 'reader.font.sans', 'reader.font.mono', 'reader.size', 'reader.size.smaller', 'reader.size.larger', 'reader.size.step', 'reader.width', 'reader.width.narrow', 'reader.width.medium', 'reader.width.wide', 'reader.theme', 'reader.theme.app', 'reader.theme.light', 'reader.theme.sepia', 'reader.theme.dark', 'reader.listen', 'reader.listen.pause', 'reader.listen.resume', 'reader.listen.stop', 'reader.listen.voice', 'reader.listen.speed', 'reader.summarize'];
+const READER_STRINGS = ['reader.title', 'reader.options', 'reader.font', 'reader.font.serif', 'reader.font.sans', 'reader.font.mono', 'reader.size', 'reader.size.smaller', 'reader.size.larger', 'reader.size.step', 'reader.width', 'reader.width.narrow', 'reader.width.medium', 'reader.width.wide', 'reader.theme', 'reader.theme.app', 'reader.theme.light', 'reader.theme.sepia', 'reader.theme.dark', 'reader.listen', 'reader.listen.pause', 'reader.listen.resume', 'reader.listen.stop', 'reader.listen.voice', 'reader.listen.speed', 'reader.summarize', 'reader.listen.natural', 'reader.listen.system', 'reader.listen.ask', 'reader.listen.askSystem', 'reader.listen.downloading', 'reader.listen.loading', 'reader.listen.checksum'];
 
 const isWebUrl = (url) => /^https?:\/\//i.test(url || '');
 const vendor = (name) => fs.readFileSync(path.join(ROOT, 'vendor', 'readability', name), 'utf8');
@@ -67,7 +67,7 @@ async function fetchSource(ses, url) {
   return { status: res.status, type, text, truncated };
 }
 
-// deps: { win, openTab, sendTabs, downloadDir, showSaveDialog, t, readerPrefs, setReaderPrefs, summarize }
+// deps: { win, openTab, sendTabs, downloadDir, showSaveDialog, t, readerPrefs, setReaderPrefs, summarize, readAloud() -> features/read-aloud.js }
 function createPageTools(deps) {
   const store = new Map(); // token -> { kind, url, data (a promise) }
 
@@ -96,7 +96,7 @@ function createPageTools(deps) {
     const t = deps.t || ((key) => key);
     const nonce = kind === 'reader' ? crypto.randomBytes(16).toString('hex') : '';
     if (nonce) nonces.set(wc, nonce); // (a new one for each render: a line carrying an old one is refused)
-    const reader = kind === 'reader' ? { nonce, prefs: deps.readerPrefs?.(), strings: Object.fromEntries(READER_STRINGS.map((key) => [key, t(key)])) } : {};
+    const reader = kind === 'reader' ? { nonce, prefs: deps.readerPrefs?.(), strings: Object.fromEntries(READER_STRINGS.map((key) => [key, t(key)])), tts: readerTts(data) } : {}; // (tts: the natural voice's state, features/read-aloud.js)
     wc.executeJavaScript(`window.lumenRender(${JSON.stringify({ url: entry.url, readerTitle: t('reader.title'), ...reader, ...data })})`).catch(() => {});
   }
 
@@ -150,7 +150,12 @@ function createPageTools(deps) {
     });
   }
 
+  // What the Reader page knows of the natural voice when it opens (its voices, whether it is downloaded, which mode a press uses). Never fatal.
+  function readerTts(data) {
+    try { return deps.readAloud?.().readerInfo(data?.lang || '') || null; } catch { return null; }
+  }
   function readerSignal(wc, line) {
+    if (line.startsWith('tts-')) { try { Promise.resolve(deps.readAloud?.().readerSignal(wc, line)).catch(() => {}); } catch { /* no voice here */ } return; } // [read aloud] Listen with the natural voice
     if (line.startsWith('prefs ') && line.length < 600) {
       try { deps.setReaderPrefs?.(JSON.parse(line.slice(6))); } catch { /* a bad line is ignored */ }
     } else if (line === 'summarize') {
@@ -262,6 +267,7 @@ function createPageTools(deps) {
     attach,
     viewSource,
     toggleReader,
+    extractArticle, // (read aloud: "read the page" in the chat)
     savePage,
     videoMenuItems,
     togglePictureInPicture,
