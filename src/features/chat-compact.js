@@ -112,5 +112,8 @@ const estimateTokens = (chars) => Math.ceil(Math.max(0, chars) / 4);
 // Whether an API chat should compact before its next request: its history is near what one request may carry
 // (agent.js contextBudget, in characters), where the oldest turns would otherwise be left out.
 const shouldAutoCompact = (historyChars, budgetChars) => budgetChars > 0 && historyChars > budgetChars * AUTO_AT;
+// [compact window] The budget shouldAutoCompact is given: the model's (budgetChars), but never more than one that compacts at
+// compactTokens (cli-utils COMPACT_TOKENS, ~100k) at fallback.js's 3 characters per token, as every AI's chats compact.
+const autoCompactBudget = (budgetChars, compactTokens) => (compactTokens > 0 ? Math.min(budgetChars, Math.round((compactTokens * 3) / AUTO_AT)) : budgetChars);
 
-module.exports = { COMMANDS, SUMMARY_TAG, SUMMARY_BLOCK, AUTO_AT, chatCommand, cliCommand, turnStarts, compactPlan, summaryBlockOf, summaryOf, summaryRequest, applySummary, estimateTokens, shouldAutoCompact };
+module.exports = { autoCompactBudget, COMMANDS, SUMMARY_TAG, SUMMARY_BLOCK, AUTO_AT, chatCommand, cliCommand, turnStarts, compactPlan, summaryBlockOf, summaryOf, summaryRequest, applySummary, estimateTokens, shouldAutoCompact };

@@ -76,7 +76,7 @@ const USD_TICKS = 1e10; // xAI's cost unit (costUsdTicks)
 // is no reason to end the process and resume the session in a new one, which cost the second message a cold start.
 const keyOf = (systemPrompt) => String(systemPrompt || '').replace(/ The model answering is \S+ \(xAI's Grok\)\.$/, '');
 
-const modeOf = (fullAccess, effort) => `${fullAccess === true ? 'full' : 'locked'}${effort ? `:${effort}` : ''}`;
+const modeOf = (fullAccess, effort, longMemory = false) => `${fullAccess === true ? 'full' : 'locked'}${effort ? `:${effort}` : ''}${longMemory === true ? '+long' : ''}`; // [long memory] its own process (the compact share is in its environment)
 
 // The agent profile: Lumen's lockdown as `grok agent` takes it (see ISOLATION). The system prompt itself is Lumen's own,
 // sent per process (initialize) and per session (session/new), as headless's --system-prompt-override.
@@ -218,7 +218,7 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
   }
 
   // A new kept process with its session: resumed (sessionId) or new. Resolves the process, or throws (nothing sent).
-  async function start({ systemPrompt, sessionId = null, model = 'default', spare = false, fullAccess = false, effort = '', chat = null }, slot = {}) {
+  async function start({ systemPrompt, sessionId = null, model = 'default', spare = false, fullAccess = false, effort = '', longMemory = false, chat = null }, slot = {}) {
     const prepared = await engine.prepare({ fullAccess }); // the locked-down config.toml, unless this process is for full access
     engine.prep = null;
     if (!prepared?.bin) throw new Error('not installed');
@@ -228,7 +228,7 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
     const profile = path.join(engine.home, PROFILE_FILE);
     if (!fullAccess) { try { await gb.writeIfChanged(profile, agentProfile(gb), 0o600); } catch (err) { authHold(); throw err; } }
     const tag = crypto.randomBytes(18).toString('hex');
-    const p = { tag, gate, key: keyOf(systemPrompt), mode: modeOf(fullAccess, effort), full: fullAccess, sessionId: null, model: null, defaultModel: null, spare, authHold, busy: false, turns: 0, exited: false, disposed: false, idle: null, used: ++used, stderr: '', onUpdate: null, known: new Map(), child: null, rpc: null, owner: null };
+    const p = { tag, gate, key: keyOf(systemPrompt), mode: modeOf(fullAccess, effort, longMemory), full: fullAccess, sessionId: null, model: null, defaultModel: null, spare, authHold, busy: false, turns: 0, exited: false, disposed: false, idle: null, used: ++used, stderr: '', onUpdate: null, known: new Map(), child: null, rpc: null, owner: null };
     // The owner of this process's MCP tag (features/ai-agents.js engineForSession / onTerminalApproval): its `active` is
     // the turn in progress (with that message's own task scope), null between turns.
     p.owner = {
@@ -248,7 +248,8 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
     const gateRun = gate.open(tag, sessionId, { fullAccess });
     try {
       // (full access: the user's own environment, and none of the feature switches that keep a locked-down run small)
-      const env = fullAccess ? gb.buildEnv({ userData: engine.userData, run: gateRun, home: engine.home, dir: engine.dir, fullAccess }) : { ...gb.buildEnv({ userData: engine.userData, run: gateRun, home: engine.home, dir: engine.dir }), ...EXTRA_ENV };
+      const base = fullAccess ? gb.buildEnv({ userData: engine.userData, run: gateRun, home: engine.home, dir: engine.dir, fullAccess }) : { ...gb.buildEnv({ userData: engine.userData, run: gateRun, home: engine.home, dir: engine.dir }), ...EXTRA_ENV };
+      const env = { ...base, ...gb.compactEnv(base, engine.home, longMemory) }; // [compact window]
       const argv = ['agent', ...(fullAccess ? ['--always-approve'] : ['--agent-profile', profile]), ...effortLib.cliArgs('grokbuild', effort), 'stdio'];
       p.child = engine.spawn(bin, argv, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: engine.dir });
       stats.spawned++;
@@ -330,12 +331,13 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
 
   // One message through the chat's kept process. Resolves grok-build.js run()'s result, or null when this message must go
   // through a headless run instead (nothing was sent to Grok then).
-  async function run({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, quietExpired = false, fullAccess = false, effort = '', routeSubagents = false }) {
+  async function run({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, quietExpired = false, fullAccess = false, effort = '', routeSubagents = false, longMemory = false }) {
     if (!enabled()) { disposeAll(); return null; }
     if (images.length) { stats.fallbacks++; return null; } // `grok agent` takes no images
     fullAccess = fullAccess === true;
     effort = effortLib.clean('grokbuild', effort);
-    const mode = modeOf(fullAccess, effort);
+    longMemory = longMemory === true;
+    const mode = modeOf(fullAccess, effort, longMemory);
     let p = await find({ sessionId, resume, systemPrompt, mode });
     // [tools] A kept process listed Lumen's tools once, when it connected (a prewarm at composer focus, before the chat was about Word): a
     // chat that has since turned to a Word document (or got the desktop, project or connector tool) found the word tool missing ("The Word
@@ -346,7 +348,7 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
     if (p) stats.reused++;
     else {
       emit({ type: 'status', text: 'Starting Grok Build…' }); // the working line says why it waits (cleared on the first output)
-      try { p = await starting({ systemPrompt, sessionId: resume ? sessionId : null, model, claimed: true, fullAccess, effort, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
+      try { p = await starting({ systemPrompt, sessionId: resume ? sessionId : null, model, claimed: true, fullAccess, effort, longMemory, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
     }
     p.spare = false;
     p.used = ++used;
@@ -370,7 +372,7 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
 
   // start(), recorded while in flight so a run() can wait for a prewarm()'s start of the same chat.
   function starting(opts) {
-    const slot = { wanted: opts.sessionId || null, spare: opts.spare === true, key: keyOf(opts.systemPrompt), mode: modeOf(opts.fullAccess, opts.effort), promise: null, proc: null, cancelled: false };
+    const slot = { wanted: opts.sessionId || null, spare: opts.spare === true, key: keyOf(opts.systemPrompt), mode: modeOf(opts.fullAccess, opts.effort, opts.longMemory), promise: null, proc: null, cancelled: false };
     slot.promise = start(opts, slot).then((p) => { if (opts.claimed) p.busy = true; return p; }).finally(() => pending.delete(slot));
     pending.add(slot);
     return slot.promise;
@@ -507,12 +509,13 @@ function createGrokWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, 
     const resume = Boolean(spec.sessionId);
     const fullAccess = spec.fullAccess === true;
     const effort = effortLib.clean('grokbuild', spec.effort);
-    const mode = modeOf(fullAccess, effort);
+    const longMemory = spec.longMemory === true;
+    const mode = modeOf(fullAccess, effort, longMemory);
     const mine = (x) => x.key === keyOf(spec.systemPrompt) && x.mode === mode && (resume ? (x.sessionId || x.wanted) === spec.sessionId && !x.spare : x.spare);
     const kept = [...procs].find((p) => live(p) && mine(p));
     if (kept || [...pending].some(mine)) { if (kept && !kept.busy) { kept.used = ++used; idleLater(kept, kept.spare ? spareIdleMs : idleMs()); } return false; }
     stats.prewarmed++;
-    starting({ systemPrompt: spec.systemPrompt, sessionId: resume ? spec.sessionId : null, model: spec.model || 'default', spare: !resume, fullAccess, effort })
+    starting({ systemPrompt: spec.systemPrompt, sessionId: resume ? spec.sessionId : null, model: spec.model || 'default', spare: !resume, fullAccess, effort, longMemory })
       .then((p) => { if (!p.busy) idleLater(p, p.spare ? spareIdleMs : idleMs()); })
       .catch(() => {});
     return true;

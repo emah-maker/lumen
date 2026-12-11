@@ -17,7 +17,7 @@ const frames = require('./frames'); // embedded frames (artifacts, embeds, widge
 const providers = require('./providers');
 const crypto = require('crypto');
 const { AsyncLocalStorage } = require('async_hooks');
-const { engineModel } = require('./cli-utils');
+const { engineModel, COMPACT_TOKENS } = require('./cli-utils');
 const modelRoute = require('../features/model-route'); // [model route]
 const autoModel = require('./auto-model'); // [auto model] the picker's "Auto": which model answers each message (docs/auto-model.md)
 const fallback = require('./fallback'); // [model fallback] a model out of usage or unreachable: the turn goes on another
@@ -2565,6 +2565,13 @@ class Agent {
     return false;
   }
   openEffort() { return this.nextEffort != null ? this.nextEffort : this.messages?.settings?.effort || ''; }
+  // [long memory] The open chat compacts at each AI's own, later point instead of COMPACT_TOKENS: it remembers more of a long chat word for word,
+  // and every message of it costs more. Off by default. Takes effect with the next message (a reply in progress keeps its process).
+  setLongMemory(on, model) {
+    if (!this.messages.settings) this.messages.settings = { adhdMode: true, ...this.getOptions(), model };
+    if (on === true) this.messages.settings.longMemory = true; else delete this.messages.settings.longMemory;
+  }
+  openLongMemory() { return this.messages?.settings?.longMemory === true; }
 
   // [work folder] The folder the open chat works in ('' clears it: the chat's project, if any, decides again). Takes effect with the next
   // message. A chat with no message yet has no settings: they start here, as setModel does (`model`: what the picker shows).
@@ -3564,7 +3571,9 @@ class Agent {
   async autoCompact(messages, signal, emit) {
     if (this.browser.autoCompact?.() === false) return false;
     const model = String(messages.settings.model);
-    if (!compactLib.shouldAutoCompact(historyChars(messages), this.contextBudget(model))) return false;
+    // [compact window] never later than COMPACT_TOKENS (cli-utils; ~100k tokens at fallback's 3 characters per token), as every AI's chats:
+    // a 1M-window model's budget let the history reach ~240k tokens, re-read on every call
+    if (!compactLib.shouldAutoCompact(historyChars(messages), compactLib.autoCompactBudget(this.contextBudget(model), messages.settings.longMemory === true ? 0 : COMPACT_TOKENS))) return false; // [long memory]
     return this.compactApi(messages, '', signal, emit, { auto: true });
   }
 
@@ -3608,7 +3617,7 @@ class Agent {
     // guesses it before the message exists, and a kept CLI is switched to the real one in place (claude-code.js switchModel),
     // which would leave a stale name in a prompt that is fixed at spawn. A model the user picked is still named.
     const autoChosen = routed.auto || Boolean(settings.autoFrom);
-    return { routed, resume, spawn: { sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
+    return { routed, resume, spawn: { sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, longMemory: settings.longMemory === true, effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
   }
 
   // The user focused or started typing in the composer (renderer/chat-core.js, IPC agent:prewarm): the
@@ -3847,7 +3856,7 @@ class Agent {
     if (!settings || !String(settings.model).startsWith('grokbuild:') || this.running) return null;
     const session = settings.gbSession && (settings.gbModel || 'grokbuild:default') === settings.model ? settings.gbSession : null;
     const fullAccess = this.browser.grokBuildFullAccess?.() === true;
-    return { sessionId: session, systemPrompt: this.grokBuildSystem(settings, fullAccess), model: engineModel(settings.model), fullAccess, effort: this.effortFor('grokbuild', settings) };
+    return { sessionId: session, systemPrompt: this.grokBuildSystem(settings, fullAccess), model: engineModel(settings.model), fullAccess, effort: this.effortFor('grokbuild', settings), longMemory: settings.longMemory === true };
   }
 
   // [keep connected] What the open chat's next Codex message will need from its kept process (features/codex-warm.js prewarm):
@@ -3859,7 +3868,7 @@ class Agent {
     if (typeof chatId !== 'string' && typeof chatId !== 'number') return null;
     const fullAccess = this.browser.codexFullAccess?.() === true;
     const session = settings.cxSession && (settings.cxModel || 'codex:default') === settings.model && Boolean(settings.cxFull) === fullAccess ? settings.cxSession : null;
-    return { chatId, sessionId: session, fullAccess };
+    return { chatId, sessionId: session, fullAccess, longMemory: settings.longMemory === true };
   }
 
   // ---- [grok build engine] One message through the user's Grok Build CLI. The session id lives in
@@ -3908,6 +3917,7 @@ class Agent {
       fullAccess,
       workFolder: projectFolders.workFolderOf(settings), // [work folder]
       effort: this.effortFor('grokbuild', settings), // Settings → AI → AI providers
+      longMemory: settings.longMemory === true, // [long memory]
       shownModel: settings.gbShown || null, // a new served model is announced at the top of the reply
       routeSubagents: !fullAccess && this.subagentsOn(), // [subagents] spawn_subagent is answered by Lumen's own helpers (below), never by Grok's
       signal,
@@ -4129,6 +4139,7 @@ ${prompt}` : prompt), historyImages: [] };
       fullAccess,
       workDir: projectFolders.workFolderOf(settings), // [work folder]
       effort: this.effortFor('codex', settings), // Settings → AI → AI providers: -c model_reasoning_effort
+      longMemory: settings.longMemory === true, // [long memory]
       signal,
       emit: codexEmit,
       steers, // [mid-run messages]

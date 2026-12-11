@@ -352,4 +352,11 @@ function chatHomes(dirName) {
   return { chatsDirFor, chatKey, chatHomeFor, removeChatHome, pruneChatHomes };
 }
 
-module.exports = { reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+// [compact window] The context, in tokens, past which every AI's chat compacts its history: Claude Code (claude-code.js COMPACT_WINDOW,
+// the CLI's own minimum), Codex (codex.js model_auto_compact_token_limit), Grok Build (grok-build.js auto_compact_threshold_percent of
+// the window) and the API models (agent.js autoCompact). Their own defaults ran to ~205k (Grok), ~240k (API) and ~400k (Claude Code)
+// tokens, and re-reading that history on every model call was most of a long chat's cost. Measured on 126 real Claude Code chats:
+// with Claude Code's lean full access, ~50% fewer cost-weighted tokens, and recall of early facts unchanged (12/12, old and new).
+const COMPACT_TOKENS = 100000;
+
+module.exports = { COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
