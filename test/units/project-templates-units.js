@@ -126,6 +126,13 @@ const NOW = 1_800_000_000_000;
     const tooLong = T.typeChange({ instructions: long }, 'job-applications');
     check('type: when they would not fit (4,000 characters), the project\'s stay untouched and it says so', tooLong.template === 'job-applications' && tooLong.instructions === long && tooLong.added === false);
     check('type: switching twice adds them once', T.withInstructions(own.instructions, tpl) === own.instructions);
+    // [job add-on] with the job features off, a job project is shown as a standard one; nothing of it is lost
+    const jobP = { id: 'p1', name: 'Co-ops', template: 'job-applications', profileId: 'prof1', jobSync: { id: 'sheet' }, instructions: own.instructions, folder: 'C:/x' };
+    const shown = T.shownAs(jobP, false);
+    check('add-on off: a job project shows with no template, profile or sheet, and without the job rules', shown.template === '' && !('profileId' in shown) && !('jobSync' in shown) && shown.instructions === 'Answer briefly.' && shown.name === 'Co-ops' && shown.folder === 'C:/x', J(shown).slice(0, 200));
+    check('add-on off: the project itself is not changed', jobP.template === 'job-applications' && jobP.profileId === 'prof1' && jobP.instructions === own.instructions);
+    check('add-on on, or another type, or no project: shown as it is', T.shownAs(jobP, true) === jobP && T.shownAs({ template: 'coding', instructions: 'x' }, false).template === 'coding' && T.shownAs(null, false) === null);
+    check('add-on off: job rules the user edited stay (they are theirs now)', T.shownAs({ ...jobP, instructions: edited }, false).instructions === edited);
     // in the chat store: the type set and cleared, nothing else touched
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-project-templates-type-'));
     const enc = (s) => Buffer.from(s).toString('base64');

@@ -2225,7 +2225,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.openChatPage'), accelerator: 'CmdOrCtrl+Shift+L', click: toggleChatPage },
         ...bgTasks.menuItems(wc?.getURL()), // Run in the background, Watch this page, Background tasks
         { label: t('menu.missionControl'), accelerator: 'CmdOrCtrl+Shift+X', click: () => managers.open('tasks') }, // [mission control] lumen://tasks
-        { label: t('menu.automations'), click: () => managers.open('automations') }, // [automations] lumen://automations
+        ...(jobsOn() ? [{ label: t('menu.automations'), click: () => managers.open('automations') }] : []), // [automations] lumen://automations ([job add-on] only with the job features on)
         { label: t('menu.macros'), submenu: macrosFeature.menuTemplate({ t }) }, // run, record and manage macros
       ], 'ai', t('menu.aiAndTasks'), 5),
     ],
@@ -6952,7 +6952,7 @@ const projectAllows = (messages, what) => {
 const projectOnlyApps = (messages) => { const d = projectForChat(chatIdOfMessages(messages))?.defaults; return d ? projectToolsLib.onlyApps(d) : null; }; // [project tools] the apps the connector tool lists (null: every connected one)
 const projectBlockFor = (id) => {
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: a job project's rules and About you are left out)
     if (!project) return '';
     const files = projectFiles().list(project.id);
     const index = files.length || project.links?.length ? require('./ai/project-context').block({ files, links: project.links || [] }) : '';
@@ -6966,7 +6966,7 @@ const projectBlockFor = (id) => {
 function projectSettingsFor(id) {
   const out = {};
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: no applications tool)
     const block = projectBlockFor(id);
     if (block) out.projectInstructions = block;
     if (project) { out.projectId = project.id; if (project.links?.length || project.folders?.length || projectFiles().list(project.id).length) out.projectTools = true; } // ([linked folders] read with the same tool)
@@ -7051,7 +7051,24 @@ function lookAtProjectFolders() {
 // A project as the project page shows it: its folder state, and each pinned page's icon when Lumen already has one (from a tab or a visit; never fetched here).
 const withLinkIcons = (p) => (p.links?.length ? { ...p, links: p.links.map((l) => { const icon = faviconStore.get(hostOf(l.url)); return icon ? { ...l, icon } : l; }) } : p);
 const withFolderState = (p) => { const st = folderState.get(p.id); return p.folder && st && st.folder === p.folder && !st.ok ? { ...p, folderMissing: true } : p; };
-const projectPage = (p) => withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
+// [job add-on] Settings → AI → Projects → Job applications (jobAddon): the job features as an add-on. Off (a new profile's default), the
+// Job applications template, its dashboard, About you and applications tool, the Automations page and its schedules are hidden; a job
+// project made before shows as a standard one (project-templates.js shownAs) and nothing in it is changed. A profile from before the
+// setting has it decided once, at its first use (settings-backend.js decideJobAddon): on when it has a job project or automations.
+// (No module is loaded for it on the way up: project-templates.js only when a job project is shown with the add-on off.)
+const JOB_TEMPLATE = 'job-applications';
+function jobsOn() {
+  const s = readSettings();
+  if (s.jobAddonDecided !== true) {
+    let jobProject = false;
+    try { jobProject = chats().projects().some((p) => p.template === JOB_TEMPLATE); } catch { /* no projects yet */ }
+    const next = settingsPage.decideJobAddon(s, { jobProject, automations: fs.existsSync(AUTOMATIONS_FILE) });
+    if (next) { writeSettings(next); return next.jobAddon === true; }
+  }
+  return s.jobAddon === true;
+}
+const shownProject = (p) => (p?.template === JOB_TEMPLATE && !jobsOn() ? require('./features/project-templates').shownAs(p, false) : p);
+const projectPage = (p) => { p = shownProject(p); return withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); }; // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
 // What a project's chats work in: its working folder, else its own folder.
 const projectWorkFolderFor = (id) => { try { const pid = pendingProject.get(id); const p = pid ? projectById(pid) : chats().projectOf(id); return p ? (p.workFolder || p.folder || '') : ''; } catch { return ''; } };
 // The open chat's working folder as the composer shows it: { path, shown, source: 'chat' | 'project' } or null.
@@ -11435,6 +11452,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   permissionMode: () => require('./features/permission-mode').modeOf(readSettings()),
   signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
+  enabled: () => jobsOn(), // [job add-on] off: no scheduled run starts
   tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
   // [job fit] the fit check and the tailored résumé: the chat model (a test run has none unless the test sets a stand-in)
   get assess() { if (!TEST) return completeWorkJson; return global.__automationsAssess ? (args) => global.__automationsAssess(args) : null; },
@@ -11467,7 +11485,8 @@ const automations = () => automationsRt || (automationsRt = require('./features/
 {
   const fromPage = (event) => managers.fromPage(event, 'automations');
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => (fromPage(event) ? fn(...args) : null));
-  handle('automations:state', () => automations().state());
+  handle('automations:state', () => (jobsOn() ? automations().state() : { off: true })); // [job add-on] off: the page says so and offers to turn it on
+  handle('automations:addon-on', async () => { await settingsBackend.set('jobAddon', true); return true; }); // (the page's Turn on button: the user's click)
   handle('automations:save', (a) => automations().saveAutomation(a));
   handle('automations:delete', (id) => automations().removeAutomation(id));
   handle('automations:run', (id) => automations().start(String(id)));
@@ -11483,7 +11502,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   handle('automations:clear-log', () => automations().clearLog());
 }
 // Scheduled automations: the runtime (and its one timer) starts a while after start-up, only when something is saved.
-setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
+setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE) && jobsOn()) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
 app.on('will-quit', () => { try { automationsRt?.shutdown(); } catch { /* nothing running */ } });
 if (TEST) global.__automations = { rt: () => automations(), file: AUTOMATIONS_FILE, open: () => managers.open('automations') };
 
@@ -11936,6 +11955,12 @@ const settingsBackend = settingsPage.create({
   onTelegramChange: () => telegram.refresh(), // [telegram] start or stop listening to the bot
   onKeysOffChange: () => { client = null; for (const p of Object.keys(providers.PROVIDERS)) if (p !== 'local') refreshModels(p).catch(() => {}); modelsChanged(); }, // [key switches] the picker drops or regains that provider's models
   onTabSleepChange: () => tabSleepSettingChanged(),
+  onJobAddonChange: () => { // [job add-on]
+    pushAttention(); // (the chat lists and project pages ask again)
+    if (automationsRt) automationsRt.armSchedule(); // (off: armSchedule leaves the timer off)
+    else if (jobsOn() && fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch { /* starts at the next launch */ } }
+    for (const x of allTabsEverywhere()) if (x.managerPage === 'automations' && alive(x)) x.view.webContents.send('automations:changed');
+  },
   onBookmarksBarChange: () => { for (const r of [...winRecs].filter(rcAlive)) withWindow(r, () => { layout(); sendTabs(); }); bookmarkBarRt.push(); }, // [bookmarks bar]
   onScreenReaderChange: () => a11yMode?.settingChanged(), // [a11y mode]
   onRoutineWebhooksChange: () => bgTasks.syncWebhooks(), // [routines] Settings → Routines → web links: the 127.0.0.1 listener follows the switch and the port
@@ -13517,7 +13542,7 @@ ipcMain.handle('chats:list', (event) => readForSender(event, () => {
     currentUsage: describeUsage(agent.messages.settings?.usage),
     currentContext: contextView(agent.messages.settings?.context), // [context]
     maxRuns: runSlots.limit,
-    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(p), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
+    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(shownProject(p)), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
     chats: (() => {
       const badges = chatBadges();
       const saved = chats().list().filter((c) => !c.missing); // (a chat whose file is gone is not shown: it would open empty)
@@ -13592,7 +13617,15 @@ async function pickFolder(event, title, defaultPath) {
 ipcMain.handle('chats:project-save', async (_e, project) => {
   const fields = projectFields(project);
   // [project templates] A new project made from a template (features/project-templates.js): its name, goal line and instructions unless typed.
-  const template = !fields.id && project?.template ? require('./features/project-templates').byId(project.template) : null;
+  // [job add-on] Off: no new Job applications project and no switch to that type; a job project's instructions edited on its page (shown
+  // without the job rules) keep them, so turning the add-on back on finds them as they were (when they still fit the 4000 kept).
+  const jobsShown = jobsOn();
+  if (!jobsShown && fields.id && fields.instructions !== undefined && projectById(fields.id)?.template === JOB_TEMPLATE) {
+    const lib = require('./features/project-templates');
+    const kept = lib.withInstructions(fields.instructions, lib.byId(JOB_TEMPLATE));
+    if (kept.length <= 4000) fields.instructions = kept;
+  }
+  const template = !fields.id && project?.template && (jobsShown || project.template !== JOB_TEMPLATE) ? require('./features/project-templates').byId(project.template) : null;
   if (template) Object.assign(fields, require('./features/project-templates').fieldsFor(template.id, fields));
   // [project tools] A new project's tools: the template's (its apps, plan first), with what was ticked in the dialog on top.
   if (!fields.id && (template?.tools || (project?.tools && typeof project.tools === 'object'))) fields.defaults = projectToolsLib.mergeChosen(projectToolsLib.templateDefaults(template), project?.tools);
@@ -13619,7 +13652,7 @@ ipcMain.handle('chats:project-save', async (_e, project) => {
   if (!out) { if (made) fs.promises.rmdir(made).catch(() => {}); return null; }
   if (template) out = (await applyProjectTemplate(out, template)) || out;
   let typed = null;
-  if (fields.id && project?.type !== undefined) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
+  if (fields.id && project?.type !== undefined && (jobsShown || project.type !== JOB_TEMPLATE)) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
   syncProjectInstructions();
   pushAttention();
   if (out.portable && out.folder) portableSoon(out.id);
@@ -14061,7 +14094,7 @@ if (TEST) global.__projectDrive = { fake: (client) => { driveClientOverride = cl
 // Everything the project page shows about one project.
 // [project templates] The New project dialog's templates, and a project's applications tracker (its page's Applications card): the newest
 // entries with a count per stage and its automation profile in short; Export CSV; Edit profile / Make an automation open lumen://automations.
-ipcMain.handle('chats:project-templates', () => require('./features/project-templates').list());
+ipcMain.handle('chats:project-templates', () => { const all = require('./features/project-templates').list(); return jobsOn() ? all : all.filter((t) => t.id !== JOB_TEMPLATE); }); // ([job add-on] off: no Job applications)
 // The dashboard (renderer/chat-job-board.js) also moves one to a stage (its drag: 'stage', { key, stage }), adds a posting ('add', { company,
 // role, url, stage }: Saved unless said) and opens the tailored résumé a row used ('resume', { key }: a file in the project's "Tailored
 // résumés" folder, never anywhere else). 'get' answers the rows, the stat tiles, the follow-ups due and the timeline.
@@ -14424,7 +14457,7 @@ ipcMain.handle('chats:project-get', async (_e, id) => {
   const snippets = {};
   const recent = chats().list().filter((c) => !c.missing && !c.archived && c.project === p.id).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6);
   await Promise.all(recent.map(async (c) => { snippets[c.id] = await chats().lastWords(c.id); }));
-  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available() };
+  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available(), jobs: jobsOn() }; // (jobs: [job add-on] the Job applications type is offered)
 });
 // Files chosen in the page (its file picker or a drop): [{ name, bytes }]. Each is read with Lumen's own readers (PDF, Word, PowerPoint, email,
 // text, pictures) and kept as text in the profile. Answers { results: [{ ok, name, file | error }], files }.

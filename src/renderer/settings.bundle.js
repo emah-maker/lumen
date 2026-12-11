@@ -5392,7 +5392,9 @@ const projectsRow = row(tr('settings.ai.projectsDir', 'Projects folder'), tr('se
 h('button', { id: 'projects-dir-change', text: tr('settings.ai.projectsDirChange', 'Change…'), onclick: async () => { st = await S.pickProjectsDir(); showProjectsDir(); } }),
 h('button', { id: 'projects-dir-reset', text: tr('settings.ai.projectsDirReset', 'Use Documents'), onclick: async () => { await save('projectsDir', ''); showProjectsDir(); } }));
 projectsRow.querySelector('.text').append(projectsWhere);
-memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow);
+memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow,
+
+withKeywords(toggle('jobAddon', tr('settings.ai.jobAddon', 'Job applications'), tr('settings.ai.jobAddonDesc', 'Adds the Job applications project type (a dashboard, an applications tracker, tailored résumé copies and job rules for the AI), About you, and Automations, which fill job forms from your profile. Off: they are hidden. A job project you already have shows as a standard one, and its tracker, profile and automations are kept for when you turn it back on.')), 'job jobs application applications apply resume résumé tracker automations co-op internship add-on addon'));
 
 slots.get('ai-tabs').append(
 toggle('groupAiTabs', tr('settings.ai.foldAiTabs', 'Group tabs the AI opens'), tr('settings.ai.foldAiTabsDesc', 'Puts every tab the AI opens in a window into one folded "AI tabs" group, so the tab strip gets one label instead of a row of tabs. Click the label to unfold it. A tab you start using leaves the group. Research tabs keep their own "AI: …" groups.'), undefined, { fallback: true }),

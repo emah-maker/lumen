@@ -1311,7 +1311,7 @@
         items: [
           { label: tr('projectws.folder', 'Folder and more…'), icon: '<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg>', run: () => h.editFolder(page.data.project) },
           { label: tr('projectws.export', 'Export project…'), icon: svg('open'), run: exportProject },
-          { label: isJob(page.data.project) ? tr('projecttpl.type.toStandard', 'Make it a standard project') : tr('projecttpl.type.toJob', 'Make it a Job applications project'), icon: `<svg viewBox="0 0 16 16">${ICON.briefcase}</svg>`, run: () => setType(isJob(page.data.project) ? '' : JOB) },
+          ...(isJob(page.data.project) || page.data.jobs !== false ? [{ label: isJob(page.data.project) ? tr('projecttpl.type.toStandard', 'Make it a standard project') : tr('projecttpl.type.toJob', 'Make it a Job applications project'), icon: `<svg viewBox="0 0 16 16">${ICON.briefcase}</svg>`, run: () => setType(isJob(page.data.project) ? '' : JOB) }] : []), // ([job add-on] off: not offered)
           { label: tr('chatpage.project.delete', 'Delete project'), icon: '<svg viewBox="0 0 16 16"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 8h5L11 5"/></svg>', run: askDelete },
         ],
         onClose: () => { if (!document.activeElement || document.activeElement === document.body) more.focus(); },
@@ -1426,7 +1426,9 @@
       group.setAttribute('role', 'radiogroup');
       group.setAttribute('aria-label', tr('projecttpl.type', 'Project type'));
       const choices = [['', tr('projecttpl.type.standard', 'Standard')], [JOB, tr('projecttpl.job-applications', 'Job applications')], ['coursework', tr('projecttpl.coursework', 'Coursework')], ['coding', tr('projecttpl.coding', 'Code project')], ['research', tr('projecttpl.research', 'Research')]]; // ([project tools] the tool templates: their instructions only; the apps stay as the Tools view has them)
+      const jobsOff = page.data.jobs === false; // [job add-on] off: no Job applications choice
       for (const [value, label] of choices) {
+        if (jobsOff && value === JOB) continue;
         const on = (p.template || '') === value;
         const b = el('button', { type: 'button', className: `pjp-type-opt${on ? ' on' : ''}${value === JOB ? ' job' : ''}`, textContent: label });
         b.setAttribute('role', 'radio');
@@ -1434,6 +1436,7 @@
         b.onclick = () => { if (!on) { for (const x of group.children) x.disabled = true; setType(value); } };
         group.append(b);
       }
+      if (jobsOff) return line(tr('projecttpl.type.noteBasic', 'Type. A type adds its instructions for the AI and the apps its chats get. Your files, chats and memory stay as they are.'), group);
       return line(isJob(p) ? tr('projecttpl.type.jobNote', 'Type: Job applications. The dashboard, the tracker and the job rules for the AI. Standard hides them and keeps your applications.') : tr('projecttpl.type.note', 'Type. Job applications adds a dashboard, an applications tracker, a résumé folder and job rules for the AI. Your files, chats and memory stay as they are.'), group);
     }
     // the Settings view's own card: the project as a whole

@@ -4,6 +4,8 @@ An automation repeats one job on a list of pages: "apply to these co-op postings
 
 Open it from the ⋯ menu (**AI and tasks → Automations**) or type `lumen://automations` in the address bar.
 
+Automations are part of the **Job applications** add-on (Settings → AI → Projects → **Job applications**). It is off in a new install: the menu item is hidden, `lumen://automations` says so and has a **Turn on Job applications** button, and scheduled automations don't run. A profile that already had automations or a Job applications project when the setting came gets it on.
+
 ## Making one
 
 - **Describe it.** Type what it should do, for example "Apply to new mechanical co-op postings on https://jobs.example.com/search that match “mechanical”, every weekday at 9am", and press **Make it**. Lumen drafts the automation: the pages (or a search page and the words a posting must have), a schedule if you named one, and any clicks needed to reach the form ("Apply now"). It only uses addresses you wrote; one a model makes up is dropped. Without a connected model, Lumen reads the addresses, the quoted words and the schedule from your sentence itself.

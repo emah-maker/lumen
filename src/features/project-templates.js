@@ -132,6 +132,14 @@ function withoutInstructions(existing, t) {
   if (have.endsWith(`${SEP}${t.instructions}`)) return have.slice(0, -(SEP.length + t.instructions.length));
   return have;
 }
+// [job add-on] A project as the pages and the AI see it. With the job add-on off (Settings → AI → Projects → Job applications), a Job
+// applications project shows as a standard one: no template (so no dashboard, briefcase or applications tool), no profile (no About you)
+// and its instructions without the job rules. Nothing is changed in the store: turned back on, it is all there. -> the project or a copy
+function shownAs(project, on) {
+  if (on || !project || project.template !== 'job-applications') return project;
+  const { profileId, jobSync, ...rest } = project;
+  return { ...rest, template: '', instructions: withoutInstructions(project.instructions, byId('job-applications')) };
+}
 // The fields a project's type change saves: { template, instructions, added }, or null when it is the type it has already (or an unknown
 // type). Nothing else of the project is touched: its files, memory, chats, folder, profile and tracker stay as they are. `added`: the
 // template's instructions are in them now (false when they would not fit after the project's own: the store keeps `max` characters).
@@ -338,4 +346,4 @@ function takeSubmit(saved, logged) {
   return setStage(saved, 'applied', when);
 }
 
-module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, withInstructions, withoutInstructions, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor, trackedKeys, takeSubmit };
+module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, shownAs, withInstructions, withoutInstructions, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor, trackedKeys, takeSubmit };

@@ -58,6 +58,8 @@ A project you already have can become one too: its page → **Settings** → **T
 
 ### Job applications
 
+This type is an add-on: turn it on in Settings → AI → Projects → **Job applications** (off in a new install; on after an update if you already had a job project or automations). Off, the type isn't offered, and a Job applications project you already have shows and works as a standard one: no dashboard, About you, `applications` tool or job rules for the AI. Its tracker, profile and instructions are kept for when you turn it back on.
+
 For applying to jobs and co-ops:
 
 - **Instructions** for the AI in its chats: your master résumé and cover letter base are never edited, renamed or overwritten. For each posting the AI makes a tailored **copy** with the Word tool, saved in the project's **Tailored résumés** folder as "<Company> - <Role>.docx", and changes only the copy (reordering and rewording bullets, never inventing experience). It checks the tracker before starting on a posting and skips one you already applied to. It fills forms from your profile and saved answers and stops at the final Submit, leaving the submit to you. It drafts long answers ("Why this company?") for you to approve and saves the approved ones to memory for reuse. Questions about gender, race, veteran or disability status, salary and anything legal are left to you.
