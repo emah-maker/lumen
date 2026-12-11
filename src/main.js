@@ -15790,11 +15790,16 @@ app.on('will-quit', () => updates.applyOnQuit()); // a downloaded update install
 
 // A second launch (or a link from another app) brings a window forward, whatever state the last one is in: minimized, hidden, or
 // closed (macOS keeps running with no window; an instance whose window is gone gets a new one rather than a silent no-op).
+// [two windows] Start-up makes its first window only after a few awaits (the secret box, the chats). A second launch in that gap
+// (a second click while a slow start after a crash took the lock over, a link from another app) or the Dock made a window of its own,
+// and then start-up made another: two identical windows, each restoring the same session. Until start-up's window is made, nothing
+// else makes one (it comes in front by itself; a link waits in pendingLinks).
+let startupWindowMade = false;
 const focusWindow = () => {
   if (!win || win.isDestroyed()) {
     const other = [...winRecs].find(rcAlive);
     if (other) raiseWindow(other.win);
-    else if (app.isReady() && !quitting) { dropDeadWindowViews(); createWindow(); }
+    else if (app.isReady() && !quitting && startupWindowMade) { dropDeadWindowViews(); createWindow(); }
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -15886,6 +15891,7 @@ app.whenReady().then(async () => {
   setAboutPanel();
   wireSchedulerPower();
   adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
+  startupWindowMade = true; // [two windows] start-up's window comes next (nothing below awaits): from then on a second launch or the Dock may make one when none is left
   startMemoryLog();
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));
@@ -15929,7 +15935,7 @@ function dropDeadWindowViews() {
   activeId = null;
 }
 app.on('activate', () => {
-  if (app.isReady() && singleInstance && (!win || win.isDestroyed())) {
+  if (app.isReady() && singleInstance && startupWindowMade && (!win || win.isDestroyed())) { // [two windows] (not before start-up's own window)
     dropDeadWindowViews();
     createWindow();
   }
