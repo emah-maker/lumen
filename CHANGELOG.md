@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Reopening the sidebar puts the chat back exactly where it was.** The place was only noted when the chat scrolled, so a message that took its real size afterwards (content-visibility) moved the bottom without a scroll and the remembered distance was about 10 px stale. It is now noted when the messages resize too.
 - **Release checks run on the Electron that ships.** The release copied its Electron from the main checkout, which still had Electron 44.1.0, so since the move to 45.2.1 (2026-11-25) every release's hidden checks ran on a build no one used. It now copies only a download of the locked version (else downloads it), and the checks stop if the version is wrong.
 - **Fingerprint protection always changes a canvas print.** It changes 12 random pixels by one shade and skips transparent ones. On a canvas with little drawn on it (a line of text, as fingerprinting scripts draw) all 12 often landed on empty space, so the print came back unchanged on about half of all sites. It now keeps picking until 12 drawn pixels are changed. A blank canvas still stays blank.
 - **The model menu keeps its list usable in a small window.** At 125-175% scale in a short window, the effort and Long memory hints took the list's room and the models could not be scrolled into view. In a short menu the hints now step out of view (screen readers still read them).

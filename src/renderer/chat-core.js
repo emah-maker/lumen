@@ -835,7 +835,17 @@ const noteReading = () => {
   reading.el = el && el.id !== 'empty' ? el : null;
   if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
+// Where the chat is read, for stashView once the sidebar is hidden. Noted on a scroll AND when something resizes: a stand-in taking its real size
+// (content-visibility) grows scrollHeight without moving scrollTop, which leaves the last scroll's distance from the bottom stale (10 px off, so a
+// closed and reopened sidebar came back that far from where it was; test/e2e/sidebar-reopen-chat.js).
+const notePlace = () => {
+  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+};
 const keepReading = () => {
+  keepReadingNow();
+  notePlace();
+};
+const keepReadingNow = () => {
   if (holdingView() && !restoring && !document.hidden) { // (a place just given back: the stand-ins around it took their size)
     const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
     if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
@@ -855,7 +865,7 @@ messages.addEventListener('scroll', () => {
   stuck = atBottom();
   jump.hidden = stuck || !messages.querySelector('.msg');
   noteReading();
-  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 }; // [sidebar keeps its chat]
+  notePlace(); // [sidebar keeps its chat]
 }, { passive: true });
 let lazyItems = null; // a chat handed over while the sidebar was hidden, drawn when it is shown (applySync)
 let historyTarget = null; // while an older slice is built: where append() puts what it makes (a fragment, put above the chat in one go)

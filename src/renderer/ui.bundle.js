@@ -4709,7 +4709,17 @@ const el = firstShown();
 reading.el = el && el.id !== 'empty' ? el : null;
 if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
+
+
+
+const notePlace = () => {
+if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+};
 const keepReading = () => {
+keepReadingNow();
+notePlace();
+};
+const keepReadingNow = () => {
 if (holdingView() && !restoring && !document.hidden) {
 const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
 if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
@@ -4729,7 +4739,7 @@ if (Date.now() - jumping < 700) { stuck = true; return; }
 stuck = atBottom();
 jump.hidden = stuck || !messages.querySelector('.msg');
 noteReading();
-if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+notePlace();
 }, { passive: true });
 let lazyItems = null;
 let historyTarget = null;
