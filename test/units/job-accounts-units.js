@@ -25,6 +25,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('about: the AI\'s remember never changes it', byAi.every((r) => !r.ok || !('accounts' in (r.patch || {}))), J(byAi));
   check('every reason Lumen gives for not signing in has its words', A.SIGN_IN_REASONS.every((r) => typeof require('../../src/locales/en.json')[`automations.signIn.reason.${r}`] === 'string') && typeof require('../../src/locales/en.json')['automations.need.verify'] === 'string');
 
+  // ---- step one of a two-step sign-in counts as a sign-in page
+  {
+    const email = { ref: 'f1', tag: 'input', type: 'email', name: 'email', label: 'Email', autocomplete: 'username', required: true, value: '' };
+    const plan = { unknown: [], fills: [] };
+    check('blocker: an email box alone on a "Sign in" page is a sign-in (two-step)', A.blockerOf({ fields: [email], signIn: false, page: { title: 'Sign in', h1: '' } }, plan) === 'login' && A.blockerOf({ fields: [email], signIn: true, page: { title: 'Careers', h1: '' } }, plan) === 'login');
+    check('blocker: an email box on an ordinary page, or an application form, is not', A.blockerOf({ fields: [email], signIn: false, page: { title: 'Join our talent community', h1: '' } }, plan) === null
+      && A.blockerOf({ fields: [email, { ...email, ref: 'f2', type: 'text', name: 'first', label: 'First name', autocomplete: '' }], signIn: true, page: { title: 'Sign in', h1: '' } }, plan) === null);
+  }
+
   // ---- a run at a sign-in page
   const SCAN = page.scanSource();
   const base = { url: 'https://jobs.example.com/apply', fields: [], fileFields: 0, embeds: [], captcha: false, password: false, signIn: false, submit: null, page: { title: 'Apply', h1: 'ME Co-op', siteName: 'Acme' } };

@@ -381,6 +381,10 @@ function blockerOf(scan, plan) {
   if (scan.captcha) return 'captcha';
   if (scan.password) return 'login';
   if (!(scan.fields || []).length) return scan.signIn ? 'login' : 'noform';
+  // [job site accounts] Step one of a two-step sign-in: only an email (or username) box, on a page that says sign in.
+  const fields = scan.fields || [];
+  const emailish = (f) => f.type === 'email' || /username|email/i.test(f.autocomplete || '') || /e-?mail|user ?name/i.test(`${f.label || ''} ${f.name || ''} ${f.id || ''}`);
+  if (fields.length <= 2 && fields.every(emailish) && (scan.signIn || /\b(sign ?in|log ?in)\b/i.test(`${scan.page?.title || ''} ${scan.page?.h1 || ''}`))) return 'login';
   if (plan && plan.unknown.length) return plan.unknown.some((u) => u.file) && plan.unknown.every((u) => u.file) ? 'file' : 'questions';
   return null;
 }
