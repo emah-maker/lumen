@@ -149,7 +149,7 @@ async function recordToggle() {
   say(T('automations.recorded', 'Recorded {n} steps. Add the pages to run it on, pick a profile and save.', { n: r.steps.length }));
   go('edit/new');
 }
-const blank = () => ({ id: '', name: '', description: '', inputs: { kind: 'urls', urls: [], searchUrl: '', match: '', limit: 10, skipDone: true }, steps: [], submit: null, profileId: data?.profiles[0]?.id || '', projectId: '', submitMode: 'review', schedule: null, scheduleOn: false });
+const blank = () => ({ id: '', name: '', description: '', inputs: { kind: 'urls', urls: [], searchUrl: '', match: '', limit: 10, skipDone: true }, steps: [], submit: null, profileId: data?.profiles[0]?.id || '', projectId: '', submitMode: 'review', fit: true, tailor: true, schedule: null, scheduleOn: false });
 
 // ---------- editor ----------
 const stepText = (s) => {
@@ -179,6 +179,8 @@ function drawEdit(view, id) {
     d.profileId = $('a-profile').value;
     d.projectId = $('a-project').value;
     d.submitMode = $('a-auto').checked ? 'auto' : 'review';
+    d.fit = $('a-fit').checked; // [job fit]
+    d.tailor = $('a-tailor').checked;
     const rep = $('a-repeat').value;
     d.scheduleOn = rep !== 'off';
     d.schedule = rep === 'off' ? d.schedule : rep === 'hours' ? { repeat: 'hours', hours: Number($('a-hours').value) || 6 } : { repeat: rep, time: $('a-time').value || '09:00', days: rep === 'weekly' ? [1] : undefined };
@@ -206,6 +208,11 @@ function drawEdit(view, id) {
       [['off', T('automations.edit.repeat.off', 'Only when I run it')], ['daily', T('automations.edit.repeat.daily', 'Every day')], ['weekdays', T('automations.edit.repeat.weekdays', 'Every weekday')], ['hours', T('automations.edit.repeat.hours', 'Every few hours')]].map(([v, l]) => el('option', { value: v, selected: v === rep }, l)))),
     rep === 'hours' ? el('label', {}, T('automations.edit.hours', 'Hours apart'), el('input', { id: 'a-hours', type: 'number', min: '1', max: '24', value: String(d.schedule?.hours || 6) }))
       : el('label', { class: rep === 'off' ? 'hidden' : '' }, T('automations.edit.time', 'At'), el('input', { id: 'a-time', type: 'time', value: d.schedule?.time || '09:00' })),
+    el('label', { class: 'wide check' }, el('input', { type: 'checkbox', id: 'a-fit', checked: d.fit !== false }), // [job fit]
+      T('automations.edit.fit', 'Check each posting fits me first, and skip clear mismatches')),
+    el('label', { class: 'wide check' }, el('input', { type: 'checkbox', id: 'a-tailor', checked: d.tailor !== false }),
+      T('automations.edit.tailor', 'Tailor a copy of my résumé (.docx) to each posting')),
+    el('p', { class: 'wide hint', text: T('automations.edit.fitHint', 'One AI call a posting, with the model you chose for chats. It sees the posting, your profile’s school, dates, work authorization and places, and your résumé’s words, never your name, email or phone. Copies go in the project’s Tailored résumés folder; your base résumé is never changed.') }),
     el('label', { class: 'wide check' }, el('input', { type: 'checkbox', id: 'a-auto', checked: d.submitMode === 'auto' }),
       T('automations.edit.auto', 'Submit without asking when Lumen is in Bypass permissions')),
     el('p', { class: 'wide hint', text: data.mode === 'bypass' ? T('automations.edit.autoOn', 'Lumen is in Bypass permissions now: with this on, forms are submitted without stopping for review. Sign-ins, CAPTCHAs and unanswered questions still wait for you.') : T('automations.edit.autoOff', 'Every form stops at Submit for you to approve. With this on, it only submits alone while you pick Bypass permissions in the sidebar.') }),
@@ -292,6 +299,18 @@ function drawRun(view, id) {
   for (const item of items) list.append(itemCard(run, item));
   view.append(list);
 }
+// [job fit] What the fit check said, and the résumé the posting gets. -> element or null
+const FIT = { apply: () => T('automations.fit.apply', 'Fits your profile'), stretch: () => T('automations.fit.stretch', 'A stretch'), skip: () => T('automations.fit.skip', 'Not a fit: skipped') };
+function fitLine(item) {
+  const fit = item.fit && FIT[item.fit.verdict] ? item.fit : null;
+  const resume = item.resume ? String(item.resume).split(/[\\/]/).pop() : '';
+  if (!fit && !resume) return null;
+  const why = fit?.reasons?.length && fit.verdict !== 'apply' ? `: ${fit.reasons.join('; ')}` : '';
+  const copy = !resume ? '' : item.tailored === -1 ? T('automations.fit.reused', 'Résumé: {name} (already there)', { name: resume }) : T('automations.fit.tailored', 'Résumé: {name} ({n} bullets tailored)', { name: resume, n: item.tailored || 0 });
+  return el('div', { class: 'fit' },
+    fit ? el('p', { class: `hint fit-${fit.verdict}`, text: `${FIT[fit.verdict]()}${fit.verdict === 'skip' && item.note === fit.reasons[0] ? '' : why}` }) : null, // (a skip's first reason is the note above)
+    copy ? el('p', { class: 'hint', text: copy }) : null);
+}
 function itemCard(run, item) {
   const go2 = (op) => act(() => api.item({ op, runId: run.id, itemId: item.id }));
   const b = (op, label, primary) => button(label, () => go2(op), { primary, aria: `${label}: ${item.role || item.url}` });
@@ -300,7 +319,7 @@ function itemCard(run, item) {
     if (item.status === 'review') buttons.push(b('approve', T('automations.item.approve', 'Submit'), true), b('open', T('automations.item.open', 'Open tab')), b('skip', T('automations.item.skip', 'Skip')));
     if (item.status === 'needs-you') buttons.push(b('open', T('automations.item.open', 'Open tab'), true), b('continue', T('automations.item.continue', 'Continue')), b('done', T('automations.item.markDone', 'Mark as done')), b('skip', T('automations.item.skip', 'Skip')));
     if (item.status === 'queued') buttons.push(b('skip', T('automations.item.skip', 'Skip')));
-    if (['failed', 'stopped', 'skipped'].includes(item.status)) buttons.push(b('retry', T('automations.item.retry', 'Try again')));
+    if (['failed', 'stopped', 'skipped'].includes(item.status)) buttons.push(item.need === 'fit' ? b('retry', T('automations.item.applyAnyway', 'Apply anyway')) : b('retry', T('automations.item.retry', 'Try again')));
     if (item.hasTab && !['review', 'needs-you'].includes(item.status)) buttons.push(b('open', T('automations.item.open', 'Open tab')));
   }
   const filled = (item.filled || []).length ? el('details', { open: item.status === 'review' }, el('summary', {}, T('automations.item.filled', 'What was filled ({n})', { n: item.filled.length })),
@@ -313,6 +332,7 @@ function itemCard(run, item) {
     item.questions?.length && item.status === 'needs-you' ? el('ul', { class: 'questions' }, item.questions.map((q) => el('li', { text: q }))) : null,
     item.status === 'review' ? el('p', { class: 'need', text: T('automations.item.reviewHint', 'Check what was filled. Submit sends it; Open tab lets you change it first.') }) : null,
     item.note ? el('p', { class: 'hint', text: item.note }) : null,
+    fitLine(item),
     filled,
     buttons.length ? el('div', { class: 'actions' }, buttons) : null);
 }

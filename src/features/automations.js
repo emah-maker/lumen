@@ -131,6 +131,10 @@ function normalizeAutomation(input, { now = Date.now() } = {}) {
       // 'review' (the default): every item stops at Submit with what was filled, for the user to approve. 'auto': submits without
       // asking, but only while Lumen is in Bypass permissions (submitsAlone); otherwise it still stops.
       submitMode: input.submitMode === 'auto' ? 'auto' : 'review',
+      // [job fit] Before each posting: check it fits the profile (skip a clear mismatch) and tailor a copy of the résumé to it. Both on
+      // unless turned off (features/job-fit.js: one AI call a posting).
+      fit: input.fit !== false,
+      tailor: input.tailor !== false,
       schedule,
       scheduleOn: Boolean(schedule) && input.scheduleOn === true,
       lastDue: num(input.lastDue) || 0, // a scheduled run's time it was last due (the schedule's times before it are not run)
@@ -519,6 +523,7 @@ function logEntry(run, item, automation, { now = Date.now() } = {}) {
     at: now, automationId: run.automationId, automation: oneLine(automation?.name || run.name, 80), runId: run.id, url: item.url, company: item.company, role: item.role,
     status: item.status, need: item.need || '', submittedAt: item.submittedAt || 0, note: oneLine(item.note, 300),
     filled: (item.filled || []).map((f) => ({ label: oneLine(f.label, LIMITS.field), value: oneLine(f.value, 300), source: f.source })).slice(0, 80),
+    ...(item.resume ? { resume: path.basename(String(item.resume)).slice(0, 200) } : {}), // [job fit] the tailored copy it sent (the tracker's résumé column)
     ...(automation?.projectId ? { projectId: automation.projectId } : {}), // [project templates] the project's applications tracker (features/project-templates.js)
   };
 }
@@ -540,6 +545,8 @@ function toCsv(entries) {
 }
 // The postings the tracker has as submitted (what skipDone leaves out).
 const doneKeys = (log) => new Set((log || []).filter((e) => e.status === 'done' && e.submittedAt).map((e) => urlKey(e.url)));
+// [job fit] The postings the fit check skipped (a search run doesn't pick them again).
+const fitSkippedKeys = (log) => new Set((log || []).filter((e) => e.status === 'skipped' && e.need === 'fit').map((e) => urlKey(e.url)));
 
 // ---------- a draft from a sentence ----------
 
@@ -668,7 +675,7 @@ function createStore({ file, encrypt = null, decrypt = null, available = () => f
 module.exports = {
   FORMAT, LIMITS, ITEM_STATES, FINAL, NEEDS, ACCOUNTS, SIGN_IN_REASONS, PROFILE_FIELDS, PROFILE_KEYS, CSV_COLUMNS,
   webUrl, urlKey, urlsIn, hostOf, normalizeInputs, normalizeSteps, normalizeSchedule, normalizeAutomation, submitsAlone, fromRecording,
-  normalizeProfile, normLabel, similarity, answerFor, matchOption, coverLetter, planFill, blockerOf, outcome, preview, jobOf,
+  normalizeProfile, normLabel, similarity, answerFor, matchOption, coverLetter, planFill, blockerOf, outcome, preview, jobOf, fitSkippedKeys,
   itemsFor, pickLinks, newRun, canMove, moveItem, counts, nextItem, settle, pauseRun, resumeRun, stopRun,
   logEntry, csvCell, toCsv, doneKeys, draftFromText, createStore,
 };

@@ -113,7 +113,9 @@ function create(deps) {
       if (!automation.inputs.searchUrl) return { ok: false, error: t('automations.error.noSearch') };
       let links;
       try { links = await searchLinks(automation); } catch (err) { return { ok: false, error: errText(err) }; }
-      items = auto.itemsFor(automation, { links: auto.pickLinks(links, { base: automation.inputs.searchUrl, match: automation.inputs.match, limit: automation.inputs.limit, done }), done });
+      // [job fit] A posting the fit check skipped before is not picked again (each look costs an AI call); Apply anyway is on its run.
+      const seen = new Set([...done, ...auto.fitSkippedKeys(store.log())]);
+      items = auto.itemsFor(automation, { links: auto.pickLinks(links, { base: automation.inputs.searchUrl, match: automation.inputs.match, limit: automation.inputs.limit, done: seen }), done });
     } else items = auto.itemsFor(automation, { done });
     if (tracked.size) items = items.filter((i) => !tracked.has(auto.urlKey(i.url))); // (even with Skip postings already done off)
     const run = auto.newRun(automation, items, { now: now(), trigger });
@@ -197,6 +199,13 @@ function create(deps) {
     ctx.tabs.set(item.id, tab.id);
     await deps.tabLoaded(tab);
     if (signal.aborted) return;
+    await assess(ctx, item, tab, signal);
+    if (signal.aborted) return;
+    if (item.fit?.verdict === 'skip' && !item.fitOk) { // [job fit] a hard requirement the user doesn't meet: not applied to (Apply anyway puts it back)
+      auto.moveItem(ctx.run, item.id, 'skipped', { need: 'fit', note: item.fit.reasons[0] || '' }, now());
+      end(ctx, item);
+      return;
+    }
     if (ctx.automation.steps.length) {
       const r = await deps.runSteps(tab, ctx.automation.steps, signal);
       if (signal.aborted) return;
@@ -204,6 +213,39 @@ function create(deps) {
       await deps.tabLoaded(tab);
     }
     await examine(ctx, item, tab, signal);
+  }
+
+  // [job fit] Once a posting, before its steps: the fit check and the tailored résumé (features/job-fit.js, one AI call). Not without
+  // deps.assess, nor for an automation with both turned off, nor again for a posting it already ran on. A failure only leaves a note:
+  // the base résumé goes in and the run goes on.
+  async function assess(ctx, item, tab, signal) {
+    const a = ctx.automation;
+    if (!deps.assess || item.assessed || (a.fit === false && a.tailor === false)) return;
+    const posting = await inPage(tab, page.postingSource()).catch(() => null);
+    if (signal?.aborted || !posting?.text) return;
+    const job = auto.jobOf({ ...posting.page, url: posting.url || item.url });
+    item.role = item.role || job.role;
+    item.company = item.company || job.company;
+    item.note = t('automations.fit.checking');
+    changed();
+    try {
+      const r = await require('./job-fit').assess(
+        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role },
+        { assess: deps.assess, tailoredDir: (profile) => deps.tailoredDir?.(a.projectId, profile) || '' },
+      );
+      if (signal?.aborted) return;
+      item.assessed = true;
+      item.fit = a.fit !== false && !item.fitOk ? { verdict: r.verdict, reasons: r.reasons } : null; // (none when the check was off or the user overrode it)
+      item.resume = r.resume || '';
+      item.tailored = r.reused ? -1 : r.edits;
+      item.note = r.note === 'not-docx' ? t('automations.fit.notDocx') : '';
+    } catch (err) {
+      if (signal?.aborted) return;
+      item.assessed = true;
+      item.fit = null;
+      item.note = t('automations.fit.failed', { error: errText(err) });
+    }
+    changed();
   }
 
   // Reads the form, fills what has an answer, and moves the item to Review, Needs you, or (submitting alone) on to Submit.
@@ -222,7 +264,8 @@ function create(deps) {
     const job = auto.jobOf({ ...scan?.page, url: scan?.url || item.url });
     item.role = item.role || job.role;
     item.company = item.company || job.company;
-    const plan = auto.planFill(scan?.fields || [], ctx.profile, { company: item.company, role: item.role, fileFields: scan?.fileFields || 0 });
+    const profile = item.resume ? { ...ctx.profile, resumePath: item.resume } : ctx.profile; // [job fit] the posting's tailored copy, when one was made
+    const plan = auto.planFill(scan?.fields || [], profile, { company: item.company, role: item.role, fileFields: scan?.fileFields || 0 });
     const blocker = auto.blockerOf(scan, plan);
     if (blocker === 'login' && await signIn(ctx, item, tab, signal)) { await examine(ctx, item, tab, signal, { again }); return; }
     if (blocker === 'noform' && ctx.made?.has(item.id)) { wait(ctx, item, 'needs-you', { need: 'verify', questions: [] }); return; } // (a new account's "check your email" page)
@@ -369,7 +412,9 @@ function create(deps) {
       return { ok: true };
     }
     if (op === 'retry') {
+      const fitSkipped = item.status === 'skipped' && item.need === 'fit';
       if (!auto.moveItem(run, item.id, 'queued', {}, now())) return { ok: false };
+      if (fitSkipped) { item.fitOk = true; item.assessed = false; } // [job fit] Apply anyway: the user's call over the fit check (the copy is still made)
       if (ctx.tabs.has(item.id)) { try { deps.closeTab(ctx.tabs.get(item.id)); } catch { /* gone */ } ctx.tabs.delete(item.id); }
       after();
       return { ok: true };

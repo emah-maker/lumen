@@ -11076,7 +11076,18 @@ const skillSurfaces = () => [ui(), ...chatPageRt.chatTabs().map((t) => t.view.we
 async function completeSkillJson(args) {
   return withFallback(String(cheapTopicModel()), (m) => completeSkillJsonOn(m, args));
 }
-async function completeSkillJsonOn(model, { system, user, schema }) {
+// [job fit] The fit check and résumé tailoring (features/job-fit.js) are written work: the model the user chose for chats (auto: a strong
+// one), not the cheap one, with room for the reworded bullets.
+function workModel() {
+  let chosen = agent.messages.settings?.model || readSettings().model || DEFAULT_MODEL;
+  if (autoModel.isAuto(chosen)) chosen = autoConcrete(chosen, 'reasoning') || DEFAULT_MODEL;
+  if (/^codex:/.test(chosen)) return cheapTopicModel(); // (Codex answers chats only)
+  return standInOf(chosen);
+}
+async function completeWorkJson(args) {
+  return withFallback(String(workModel()), (m) => completeSkillJsonOn(m, { ...args, maxTokens: 4000 }));
+}
+async function completeSkillJsonOn(model, { system, user, schema, maxTokens }) {
   const route = await groupingRoute(model);
   if (route.engine) {
     const bin = await agent.engines[route.engine].detect();
@@ -11085,13 +11096,13 @@ async function completeSkillJsonOn(model, { system, user, schema }) {
   }
   const { provider, model: id } = providers.splitModel(model);
   if (provider === 'anthropic') {
-    const res = await agent.getClient().messages.create({ model: id, max_tokens: 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
+    const res = await agent.getClient().messages.create({ model: id, max_tokens: maxTokens || 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
     if (res.stop_reason === 'refusal') throw new Error('The model declined.');
     return JSON.parse(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
   }
   const apiKey = providerKey(provider);
   if (!apiKey) throw new Error(`Add your ${providers.PROVIDERS[provider].label} API key in Settings first.`);
-  return providers.completeJSON({ provider, model: id, apiKey, system, user });
+  return providers.completeJSON({ provider, model: id, apiKey, system, user, maxTokens });
 }
 // [skills] The skills the AI may use on its own, as the system prompt lists them (fixed when a chat starts). '' before
 // skillsFeature exists (a chat begun during start-up) or when there are none.
@@ -11425,6 +11436,13 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
   tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
+  // [job fit] the fit check and the tailored résumé: the chat model (a test run has none unless the test sets a stand-in)
+  get assess() { if (!TEST) return completeWorkJson; return global.__automationsAssess ? (args) => global.__automationsAssess(args) : null; },
+  tailoredDir: (projectId, profile) => { // [job fit] where tailored copies go: the project's "Tailored résumés" folder, else one beside the base résumé
+    const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
+    if (p?.folder) return path.join(p.folder, 'Tailored résumés');
+    return profile?.resumePath ? path.join(path.dirname(profile.resumePath), 'Tailored résumés') : '';
+  },
   complete: (args) => (TEST && global.__automationsComplete ? global.__automationsComplete(args) : completeSkillJson(args)),
   record: { start: () => macrosFeature.startRecording(), stop: () => macrosFeature.stopRecording({ keep: true }) },
   pickFile: async (kind) => {
