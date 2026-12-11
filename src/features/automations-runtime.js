@@ -249,7 +249,9 @@ function create(deps) {
     if (signal?.aborted) return false;
     if (!r?.ok) { item.note = t(`automations.signIn.reason.${auto.SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none'}`, { site: r?.site || '' }); return false; }
     if (r.did === 'account-made') (ctx.made || (ctx.made = new Set())).add(item.id);
-    item.note = t(r.did === 'account-made' ? 'automations.signIn.made' : 'automations.signIn.done', { site: r.site });
+    // [1password] where the login came from, or where the new account's password went (1Password, or here when it didn't answer)
+    const key = r.did === 'account-made' ? (r.fellBack ? 'made.fallback' : r.savedIn === 'onepassword' ? 'made.op' : 'made') : (r.from === 'onepassword' ? 'done.op' : 'done');
+    item.note = t(`automations.signIn.${key}`, { site: r.site });
     changed();
     return true;
   }

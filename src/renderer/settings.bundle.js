@@ -7761,8 +7761,71 @@ if (await importPasswords(result)) renderLogins();
 } }),
 deleteAll)));
 page.append(buildPasswordGenerator(P));
+page.append(buildOnePassword(P));
 page.append(stackRow(tr('settings.row.neverSavedFor', 'Never saved for'), tr('settings.row.sitesWhereYouChose', 'Sites where you chose “Never for this site”. Remove one to be asked again.'), never));
 renderLogins();
+}
+
+
+
+
+
+function buildOnePassword(P) {
+const body = h('div', { class: 'op-card', id: 'onepassword' });
+const note = status('onepassword-status');
+const ERR = {
+'bad-token': tr('settings.op.err.badToken', 'That isn’t a service account token. It starts with ops_ and is shown once when you make the service account.'),
+token: tr('settings.op.err.token', '1Password didn’t accept that token. It may have been deleted or have expired: make a new one.'),
+'no-cli': tr('settings.op.err.noCli', 'The 1Password CLI isn’t installed.'),
+'no-vault': tr('settings.op.err.noVault', 'That service account can’t see any vault. Give it read and write access to one (not your Personal vault).'),
+permission: tr('settings.op.err.permission', '1Password refused: the service account needs read and write access to the vault.'),
+rate: tr('settings.op.err.rate', '1Password’s hourly limit for this service account was reached. It resets within the hour.'),
+timeout: tr('settings.op.err.timeout', '1Password didn’t answer in time. Check your connection and try again.'),
+encryption: tr('settings.op.err.encryption', 'Your system’s secure storage isn’t available, so Lumen can’t keep the token safely.'),
+install: tr('settings.op.err.install', 'The 1Password CLI didn’t install.'),
+'no-installer': tr('settings.op.err.noInstaller', 'Lumen can’t install it on this computer. Install it with 1Password’s instructions, then press Check again.'),
+};
+const sayError = (e) => (e ? flash(note, [ERR[e.code] || tr('settings.op.err.failed', 'That didn’t work.'), e.text].filter(Boolean).join(' '), 'err') : flash(note, '', ''));
+const help = (which, label) => h('button', { type: 'button', text: label, onclick: () => P.opHelp(which) });
+async function draw(s, keepNote = false) {
+s ||= await P.opState().catch(() => null);
+if (!s) { body.replaceChildren(h('span', { class: 'note', text: tr('settings.op.unreadable', 'Lumen couldn’t read the 1Password connection.') })); return; }
+if (!keepNote) sayError(s.error);
+if (s.connected) {
+const off = armedButton(tr('settings.op.disconnect', 'Disconnect'), tr('settings.op.disconnectSure', 'Disconnect? Click again'), async () => draw(await P.opDisconnect()), 'danger', 'onepassword-disconnect');
+body.replaceChildren(h('div', { class: 'controls' }, h('span', { class: 'grow', id: 'onepassword-connected', text: tr('settings.op.connected', 'Connected to the 1Password vault “{vault}”. Job-site sign-ins use its logins first and save new accounts there.', { vault: s.vault?.name || '' }) }), off));
+return;
+}
+if (!s.cli) {
+const install = h('button', { class: 'primary', id: 'onepassword-install', text: s.installing ? tr('settings.op.installing', 'Installing…') : tr('settings.op.install', 'Install the 1Password CLI'), disabled: s.installing || !s.canInstall });
+install.onclick = async () => { install.disabled = true; install.textContent = tr('settings.op.installing', 'Installing…'); flash(note, tr('settings.op.installNote', 'Installing 1Password’s command-line tool. This can take a minute.'), ''); const r = await P.opInstall().catch(() => null); await draw(r); if (r?.cli) flash(note, tr('settings.op.installed', 'Installed. Paste your service account token.')); };
+body.replaceChildren(
+h('p', { class: 'note', text: tr('settings.op.needCli', 'Lumen talks to 1Password through 1Password’s own command-line tool. It’s installed only if you use this, and only when you press Install.') }),
+h('div', { class: 'controls' }, s.canInstall ? install : null, h('button', { id: 'onepassword-recheck', text: tr('settings.op.recheck', 'Check again'), onclick: () => draw() }), help('cli', tr('settings.op.cliHelp', 'Install it yourself'))));
+return;
+}
+if (s.vaults?.length) {
+const pick = h('select', { id: 'onepassword-vault', 'aria-label': tr('settings.op.vault', 'Vault') }, ...s.vaults.map((v) => h('option', { value: v.id, text: v.name })));
+body.replaceChildren(h('p', { class: 'note', text: tr('settings.op.pickVault', 'This service account can see more than one vault. Which one keeps job-site logins?') }),
+h('div', { class: 'controls' }, pick, h('button', { class: 'primary', id: 'onepassword-use-vault', text: tr('settings.op.useVault', 'Use this vault'), onclick: async () => draw(await P.opVault(pick.value)) })));
+return;
+}
+const token = h('input', { type: 'password', class: 'grow mono', id: 'onepassword-token', autocomplete: 'off', spellcheck: false, placeholder: 'ops_…', 'aria-label': tr('settings.op.token', 'Service account token') });
+const go = h('button', { class: 'primary', id: 'onepassword-connect', text: tr('settings.op.connect', 'Connect') });
+go.onclick = async () => {
+go.disabled = true;
+flash(note, tr('settings.op.checking', 'Checking with 1Password…'), '');
+const r = await P.opConnect(token.value).catch(() => null);
+token.value = '';
+go.disabled = false;
+if (r?.connected || r?.vaults?.length) await draw(r); else sayError(r?.error || { code: 'failed' });
+};
+token.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) go.click(); });
+body.replaceChildren(h('p', { class: 'note', text: tr('settings.op.how', 'In 1Password, make a vault for job sites, then a service account (1Password.com → Developer → Service accounts) with read and write access to that vault only. Paste its token here.') }),
+h('div', { class: 'controls' }, token, go, help('help', tr('settings.op.help', 'How to make one'))));
+}
+draw();
+return withKeywords(stackRow(tr('settings.op.title', '1Password'), tr('settings.op.desc', 'For Job applications automations that sign in and make accounts for you: use the logins in a 1Password vault, and save the accounts Lumen makes there. The token is kept encrypted on this computer and never shown to the AI.'), body, h('div', { class: 'controls' }, note)), '1password one password vault service account token op cli job sites');
 }
 
 

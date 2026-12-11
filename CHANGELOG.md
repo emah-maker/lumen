@@ -4,6 +4,9 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Job-site logins can live in 1Password.** Settings → Privacy and security → Saved passwords → **1Password** connects a 1Password service account: paste its token (kept encrypted with your system keychain, never shown again), pick the vault it may use, and a Job applications automation that signs in for you reads that vault's logins first and saves each account it makes there, tagged Lumen. Lumen talks to 1Password through 1Password's own command-line tool, `op`, which it installs only when you press **Install** on that card. When 1Password doesn't answer, the sign-in waits for you instead of making a second account; when it won't take a new login, the login is kept in Lumen's Saved passwords and the run says so. The AI never sees the token or a password.
+- **An automation's sign-in no longer saves its login a second time.** The page's own "save this password" watcher also saw the sign-up an automation sent and saved the new password itself (the same login again). It now leaves the login the sign-in used alone; a different password you type on that tab is still offered.
+
 ## 0.5.136 (2026-12-11)
 
 - **Reopening the sidebar puts the chat back exactly where it was.** The place was only noted when the chat scrolled, so a message that took its real size afterwards (content-visibility) moved the bottom without a scroll and the remembered distance was about 10 px stale. It is now noted when the messages resize too.
