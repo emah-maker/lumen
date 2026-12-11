@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Release checks run on the Electron that ships.** The release copied its Electron from the main checkout, which still had Electron 44.1.0, so since the move to 45.2.1 (2026-11-25) every release's hidden checks ran on a build no one used. It now copies only a download of the locked version (else downloads it), and the checks stop if the version is wrong.
 - **Fingerprint protection always changes a canvas print.** It changes 12 random pixels by one shade and skips transparent ones. On a canvas with little drawn on it (a line of text, as fingerprinting scripts draw) all 12 often landed on empty space, so the print came back unchanged on about half of all sites. It now keeps picking until 12 drawn pixels are changed. A blank canvas still stays blank.
 - **The model menu keeps its list usable in a small window.** At 125-175% scale in a short window, the effort and Long memory hints took the list's room and the models could not be scrolled into view. In a short menu the hints now step out of view (screen readers still read them).
 - **Release tooling: the dry run takes 3 s instead of 32 s.** It read every test file with its own `git show`, and matched the changes against every suite even when a build file changed and every suite runs anyway.

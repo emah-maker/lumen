@@ -416,6 +416,27 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
   const src = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'release', 'release.js'), 'utf8');
   check('resume: release.js starts the preflight right after prepare and again (idempotently) before the PR, and cancels it when the checks fail', /if \(!done\(st, 'preflight'\) && !opts\.noPreflight && !opts\.checksOnly\) \{ await startPreflight/.test(src) && /if \(!opts\.noPreflight && !done\(st, 'ci'\)\) await startPreflight/.test(src) && /await cancelPreflight\(wt, st\); throw err;/.test(src));
   check('resume: --only and --dry-run are still options of release.js', /a === '--only'/.test(src) && /a === '--dry-run'/.test(src) && /--resume/.test(src));
+  // [electron dist] The checks run on the Electron the lockfile names: the copy comes only from a download of that version, else Electron's own
+  // install.js downloads it, and runChecks stops on any other (0.5.136's checks ran on 44.1.0, copied from a stale main checkout, while 45.2.1 shipped).
+  check('electron dist: runChecks checks the Electron version first, the install copies only the locked version or downloads it', /async function runChecks\(wt, st, opts\) \{\s*say\('checks', `Electron \$\{checkElectron\(wt\)/.test(src) && /distVersion\(e\) === want/.test(src) && /electron install\.js/.test(src) && /distVersion\(src\) === want/.test(src) && /\n {2}checkElectron\(wt\);\s*\n\}/.test(src));
+  {
+    const body = src.slice(src.indexOf('function lockedElectron('), src.indexOf('// An Electron download of exactly'));
+    class Stop extends Error {}
+    const gate = new Function('fs', 'path', 'Stop', `${body}; return { lockedElectron, distVersion, checkElectron };`)(fs, path, Stop);
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-rt-electron-'));
+    fs.writeFileSync(path.join(wt, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/electron': { version: '45.2.1+wvcus' } } }));
+    const dist = path.join(wt, 'node_modules', 'electron', 'dist');
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, 'version'), '44.1.0+wvcus');
+    let stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
+    check('electron dist: a 44.1.0 download under a 45.2.1 lockfile stops the checks, naming both and the fix', stopped instanceof Stop && /44\.1\.0\+wvcus/.test(stopped.message) && /45\.2\.1\+wvcus/.test(stopped.message) && /install\.js/.test(stopped.message), String(stopped && stopped.message));
+    fs.writeFileSync(path.join(dist, 'version'), '45.2.1+wvcus\n');
+    let ok; try { ok = gate.checkElectron(wt); } catch (err) { ok = err; }
+    check('electron dist: the locked version passes (the version file\'s newline is ignored)', ok === '45.2.1+wvcus', String(ok));
+    fs.rmSync(dist, { recursive: true, force: true });
+    stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
+    check('electron dist: no download at all stops too', stopped instanceof Stop && /missing/.test(stopped.message), String(stopped && stopped.message));
+  }
   // the dry run itself, when origin/main is here
   const root = path.join(__dirname, '..', '..');
   const have = spawnSync('git', ['rev-parse', '-q', '--verify', 'origin/main'], { cwd: root, encoding: 'utf8' }).status === 0;
