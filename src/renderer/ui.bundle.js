@@ -7678,6 +7678,7 @@ if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length ==
 const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
 if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
 }
+if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {});
 const text = window.chatDrafts.withPastes(typed, pastes);
 const hadPastes = pastes.length > 0;
 const images = attachments;

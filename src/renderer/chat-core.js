@@ -3830,6 +3830,7 @@ async function sendComposer({ now = false } = {}) {
     const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
     if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
   }
+  if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {}); // [read aloud] loaded while the reply is written, so the first press of Read aloud needs no wait
   const text = window.chatDrafts.withPastes(typed, pastes);
   const hadPastes = pastes.length > 0; // (a pasted block is the message's subject, not the words of a new topic)
   const images = attachments;
