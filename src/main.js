@@ -15858,8 +15858,8 @@ app.whenReady().then(async () => {
   setAboutPanel();
   wireSchedulerPower();
   adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
+  startupWindowMade = true; // [two windows] start-up's window comes next (nothing below awaits): from then on a second launch or the Dock may make one when none is left
   startMemoryLog();
-  startupWindowMade = true; // [two windows] from now on a second launch or the Dock may make a window when none is left
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));
   // The filter lists' engine loads in one ~0.4 s block of the main process (and the library's code ~0.15 s before it), during which the window's

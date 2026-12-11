@@ -119,7 +119,8 @@ check('watchdog: its script is valid JavaScript', (() => { try { new (require('v
     const flagAt = main.indexOf('startupWindowMade = true;');
     const firstWindowAt = main.indexOf("createWindow(); // (first: the ad blocker's");
     check('wiring: focusWindow makes no window before start-up has made its own', /let startupWindowMade = false;\nconst focusWindow = \(\) => \{\n[\s\S]{0,200}else if \(app\.isReady\(\) && !quitting && startupWindowMade\) \{ dropDeadWindowViews\(\); createWindow\(\); \}/.test(main));
-    check('wiring: start-up marks its window made right before making it, and only there', flagAt > 0 && firstWindowAt > flagAt && main.slice(flagAt, firstWindowAt).split('\n').length === 2 && main.indexOf('startupWindowMade = true;', flagAt + 1) === -1, `${flagAt} ${firstWindowAt}`);
+    const between = main.slice(flagAt, firstWindowAt);
+    check('wiring: start-up marks its window made just before making it (nothing awaited or made in between), and only there', flagAt > 0 && firstWindowAt > flagAt && between.split('\n').length <= 3 && !/\bawait\b|createWindow\(/.test(between) && main.indexOf('startupWindowMade = true;', flagAt + 1) === -1, `${flagAt} ${firstWindowAt}`);
     check("wiring: the Dock's activate waits for start-up's window too", /app\.on\('activate', \(\) => \{\n\s*if \(app\.isReady\(\) && singleInstance && startupWindowMade && \(!win \|\| win\.isDestroyed\(\)\)\)/.test(main));
   }
   check('wiring: second-instance acts once per launch, before it opens anything', /app\.on\('second-instance', \(_e, argv, _cwd, launch\) => \{\n\s*if \(!secondLaunches\.firstTime\(launch\)\) return;/.test(main) && /const secondLaunches = instance\.launchFilter\(\);/.test(main));
