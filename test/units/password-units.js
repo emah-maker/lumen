@@ -344,5 +344,104 @@ module.exports = async function passwordUnits(check) {
   let out;
   try { out = await agent.runTool('run_script', { code: 'return 1' }); } catch (err) { out = err.message; }
   check('agent: run_script runs where nothing was filled', ran.length === 1 && /ok/.test(out), out);
+
+  // ---- [job site accounts] the forms an automation signs in on (password-page.js accountForm), from field descriptions only
+  {
+    const f = (o) => ({ type: 'text', value: '', autocomplete: '', name: '', id: '', visible: true, form: 0, readOnly: false, disabled: false, minLength: -1, maxLength: -1, pattern: '', ...o });
+    check('accounts: email and one password field is a sign-in', PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1 })]).kind === 'signin');
+    const up = PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1, autocomplete: 'new-password', minLength: 12, maxLength: 30, pattern: '[A-Za-z0-9!]+' }), f({ type: 'password', order: 2 })]);
+    check('accounts: a new-password field and its confirm is a sign-up, with the field\'s rules', up.kind === 'signup' && up.minLength === 12 && up.maxLength === 30 && up.pattern === '[A-Za-z0-9!]+', JSON.stringify(up));
+    check('accounts: two password fields with no marks is a sign-up too (password and confirm)', PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1 }), f({ type: 'password', order: 2 })]).kind === 'signup');
+    check('accounts: a form with a current-password field is never a sign-up (change password)', PG.accountForm([f({ type: 'password', order: 0, autocomplete: 'current-password' }), f({ type: 'password', order: 1, autocomplete: 'new-password' }), f({ type: 'password', order: 2 })]).kind === 'signin');
+    check('accounts: an email field alone is step one of a two-step sign-in', PG.accountForm([f({ type: 'email', order: 0 })]).kind === 'username' && PG.accountForm([f({ order: 0, name: 'username' })]).kind === 'username');
+    check('accounts: a one-time-code field is never a password; an ordinary form is none', PG.accountForm([f({ type: 'password', order: 0, name: 'otp' })]).kind === 'none' && PG.accountForm([f({ order: 0, name: 'cover' })]).kind === 'none');
+    check('accounts: "Create account", "Sign up", "Register" open a sign-up; "Sign in" doesn\'t', ['Create Account', 'Create an account', 'Sign up', 'SIGN UP NOW', 'Register', 'New user? Join now'].slice(0, 5).every(PG.isSignUpText) && !PG.isSignUpText('Sign in') && !PG.isSignUpText('Already have an account?'), '');
+    for (const [name, code] of [['accountScan', PG.accountScan()], ['openSignUp', PG.openSignUp()], ['signIn', PG.signIn('me@example.com', 'pw"\\x')], ['signUp', PG.signUp({ email: 'me@example.com', firstName: 'A', lastName: 'B' }, 'pw"\\x')]]) {
+      let parses = true;
+      try { new Function(code); } catch { parses = false; }
+      check(`accounts: the ${name} page script is valid JavaScript (quotes in a password included)`, parses, name);
+    }
+  }
+
+  // ---- [job site accounts] signInFor over a stand-in page: saved login, two-step, a new account, and the refusals
+  {
+    const adir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-password-accounts-'));
+    let aset = { savePasswords: true };
+    let driven = false;
+    // A page that answers the scripts by what they are: the scans come from a queue; each fill or click is recorded.
+    const page = (url, scans) => {
+      const calls = [];
+      const wc = {
+        url, calls, scans, isDestroyed: () => false, isLoading: () => false, getURL() { return this.url; }, on() {}, once() {},
+        executeJavaScriptInIsolatedWorld: async (world, [{ code }]) => {
+          if (world !== PG.PASSWORD_WORLD) return null;
+          if (code.includes('signUpLink: Boolean(signUpLink())')) { calls.push('scan'); return scans.shift() || { kind: 'none' }; }
+          if (code.includes('state.generated = password')) { calls.push({ op: 'signUp', code, savedFirst: avault().count(P.siteOf(wc.url)) }); return 'submitted'; }
+          if (code.includes("got.kind === 'username'")) { calls.push({ op: 'signIn', code }); return 'submitted'; }
+          if (code.includes('const el = signUpLink();')) { calls.push('open'); return true; }
+          return null;
+        },
+      };
+      return wc;
+    };
+    let wc = page('https://jobs.example.com/login', []);
+    const atab = { id: 9, view: { get webContents() { return wc; } } };
+    const art = P.createPasswords({
+      file: path.join(adir, 'a.bin'), cipher, readSettings: () => ({ ...aset }), writeSettings: (v) => { aset = v; }, t: (k) => k, sendTabs: () => {},
+      tabOf: (x) => (x === wc ? atab : null), facts: () => ({}), allTabs: () => [atab], outsideDriver: () => driven, settleMs: 0, notify: () => {},
+    });
+    const avault = () => art.vault;
+    const who = { email: 'me@example.com', firstName: 'Sam', lastName: 'Lee' };
+
+    art.vault.upsert({ site: 'jobs.example.com', username: 'me@example.com', password: 'saved-pw-1' });
+    wc.scans.push({ kind: 'signin' });
+    let r = await art.signInFor(wc, who);
+    const signedIn = wc.calls.find((c) => c.op === 'signIn');
+    check('accounts: a saved login is filled and sent on a sign-in page', r.ok && r.did === 'signed-in' && r.site === 'jobs.example.com' && signedIn && signedIn.code.includes('saved-pw-1'), JSON.stringify(r));
+    check('accounts: the answer carries no password or username', !JSON.stringify(r).includes('saved-pw-1') && !JSON.stringify(r).includes('me@example.com'), JSON.stringify(r));
+    check('accounts: the tab counts as filled, so run_script refuses it', art.filledIn(wc), '');
+
+    wc = page('https://two.example.com/', [{ kind: 'username' }, { kind: 'signin' }]);
+    art.vault.upsert({ site: 'two.example.com', username: 'me@example.com', password: 'saved-pw-2' });
+    r = await art.signInFor(wc, who);
+    check('accounts: a two-step sign-in sends the email, then the password', r.ok && r.did === 'signed-in' && wc.calls.filter((c) => c.op === 'signIn').length === 2, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+
+    wc = page('https://new.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup', minLength: 10, maxLength: 16, pattern: '' }]);
+    r = await art.signInFor(wc, who);
+    const made = art.vault.forSite('new.example.com');
+    const madeEntry = made[0] ? art.vault.get(made[0].id) : null;
+    const up = wc.calls.find((c) => c.op === 'signUp');
+    check('accounts: with no saved login, Create account is followed and the account is made', r.ok && r.did === 'account-made' && wc.calls.includes('open') && up, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+    check('accounts: the new password is saved under the profile email BEFORE the form is sent', up && up.savedFirst === 1 && made.length === 1 && made[0].username === 'me@example.com', JSON.stringify(made));
+    check('accounts: the new password fits the field\'s rules and is the one sent', madeEntry && madeEntry.password.length >= 10 && madeEntry.password.length <= 16 && up.code.includes(JSON.stringify(madeEntry.password).slice(1, -1)), madeEntry && madeEntry.password.length);
+    check('accounts: the answer carries no password', madeEntry && !JSON.stringify(r).includes(madeEntry.password), JSON.stringify(r));
+
+    wc = page('https://none.example.com/', [{ kind: 'signin', signUpLink: false }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: no saved login and no Create account link: the user signs in', !r.ok && r.reason === 'no-login' && !wc.calls.some((c) => c.op), JSON.stringify(r));
+    wc = page('https://jobs.example.com/register', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: a sign-up page on a site Lumen already has a login for is left to the user', !r.ok && r.reason === 'has-login' && art.vault.count('jobs.example.com') === 1, JSON.stringify(r));
+    wc = page('https://fresh.example.com/', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, { email: '' });
+    check('accounts: no email in the profile: no account is made', !r.ok && r.reason === 'no-email' && art.vault.count('fresh.example.com') === 0, JSON.stringify(r));
+    wc = page('http://plain.example.com/', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: never on a plain http page', !r.ok && r.reason === 'not-secure' && !wc.calls.length, JSON.stringify(r));
+    driven = true;
+    wc = page('https://jobs.example.com/login', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: refused while an outside program drives Lumen over CDP', !r.ok && r.reason === 'driven' && !wc.calls.length, JSON.stringify(r));
+    driven = false;
+    aset = { savePasswords: true, passwordsNever: ['jobs.example.com'] };
+    r = await art.signInFor(wc, who);
+    check('accounts: refused on a site the user said Never to', !r.ok && r.reason === 'never', JSON.stringify(r));
+    aset = {};
+    r = await art.signInFor(wc, who);
+    check('accounts: refused while Save passwords is off', !r.ok && r.reason === 'off', JSON.stringify(r));
+    check('isolation: the automation runner reaches the vault only through main.js\'s signIn (a word back)', !/require\([^)]*passwords?['"/]|password-page/.test(read('src/features/automations-runtime.js'))
+      && /signIn: \(tab, who\) => passwords\(\)\.signInFor\(tab\.webContents, who\)/.test(read('src/main.js')), '');
+    fs.rmSync(adir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
+  }
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
 };

@@ -48,6 +48,7 @@ const NEED = {
   rejected: () => T('automations.need.rejected', 'The site didn’t accept it. Fix these in its tab, then press Continue:'),
   step: () => T('automations.need.step', 'A step of the automation didn’t work on this page. Do it yourself in its tab, then press Continue.'),
   check: () => T('automations.need.check', 'Lumen couldn’t tell whether it went through. Look at its tab, then press Mark as done or Continue.'),
+  verify: () => T('automations.need.verify', 'Lumen made an account here. Confirm it from the email the site sent, then press Continue.'), // [job site accounts]
 };
 const FIELD_LABELS = {
   firstName: 'First name', lastName: 'Last name', fullName: 'Full name', email: 'Email', phone: 'Phone', address: 'Street address', city: 'City', state: 'State', zip: 'ZIP code', country: 'Country',

@@ -33,7 +33,9 @@ const MOVES = {
 };
 // Why an item needs the user: a sign-in, a CAPTCHA, questions with no saved answer, a file to choose, no form or no Submit
 // button found, the site refusing what was sent, a step of the recording that failed, or a result Lumen couldn't read.
-const NEEDS = ['login', 'captcha', 'questions', 'file', 'noform', 'nosubmit', 'rejected', 'step', 'check'];
+const NEEDS = ['login', 'captcha', 'questions', 'file', 'noform', 'nosubmit', 'rejected', 'step', 'check', 'verify'];
+// [job site accounts] Why Lumen didn't sign in for an item (features/passwords.js signInFor; each has automations.signIn.reason.<x>).
+const SIGN_IN_REASONS = ['off', 'unavailable', 'basic-text', 'never', 'driven', 'no-login', 'which-login', 'has-login', 'no-email', 'no-password', 'no-button', 'locked', 'save', 'not-secure', 'steps', 'again', 'none'];
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
@@ -204,6 +206,10 @@ const SECRET = /pass(word|wd|code|phrase)|one.?time|\botp\b|verification code|ca
 // 'decline' (the form's "Decline to self-identify" / "Prefer not to say" option), 'ask' (always the user's).
 const DEMOGRAPHIC = /gender|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]|veteran|disab|sexual orientation|transgender|pronoun/;
 const DEMOGRAPHICS = ['saved', 'decline', 'ask'];
+// [job site accounts] A sign-in page during a run: 'ask' (Needs you, the user signs in) or 'auto' (Lumen signs in with a saved password,
+// or makes the account with a strong one it saves first: features/passwords.js signInFor). Only the user picks 'auto', on the About you
+// tab; the AI's remember never changes it (features/project-about.js).
+const ACCOUNTS = ['ask', 'auto'];
 const DECLINE_OPTION = /decline|prefer not|do not wish|don ?t wish|not wish to|choose not|rather not|not to (say|answer|disclose|identify|self)|no answer|not specified|undisclosed/;
 const declineOption = (options) => (Array.isArray(options) ? options.find((o) => o && !o.placeholder && DECLINE_OPTION.test(normLabel(o.text || o.value))) : null) || null;
 const RESUME = /r[eé]sum[eé]|\bcv\b|curriculum/;
@@ -236,6 +242,7 @@ function normalizeProfile(input, { now = Date.now() } = {}) {
     highlights: clean(r.highlights).trim().slice(0, LIMITS.text), // [about you] résumé facts the AI may use: skills, projects, numbers (the user's own words)
     resumeDrive: isObject(r.resumeDrive) && /^[A-Za-z0-9_-]{10,100}$/.test(String(r.resumeDrive.id)) ? { id: String(r.resumeDrive.id), name: oneLine(r.resumeDrive.name, 120) || 'Résumé in Drive' } : null, // [about you] a résumé kept in Google Drive: read for facts, never changed
     demographics: DEMOGRAPHICS.includes(r.demographics) ? r.demographics : 'saved', // [about you]
+    accounts: ACCOUNTS.includes(r.accounts) ? r.accounts : 'ask', // [job site accounts]
     answers: dedupeAnswers((Array.isArray(r.answers) ? r.answers : []).filter(isObject).map((a) => ({ question: oneLine(a.question, LIMITS.field), answer: clean(a.answer).trim().slice(0, LIMITS.value) }))),
     updatedAt: now,
   };
@@ -655,7 +662,7 @@ function createStore({ file, encrypt = null, decrypt = null, available = () => f
 }
 
 module.exports = {
-  FORMAT, LIMITS, ITEM_STATES, FINAL, NEEDS, PROFILE_FIELDS, PROFILE_KEYS, CSV_COLUMNS,
+  FORMAT, LIMITS, ITEM_STATES, FINAL, NEEDS, ACCOUNTS, SIGN_IN_REASONS, PROFILE_FIELDS, PROFILE_KEYS, CSV_COLUMNS,
   webUrl, urlKey, urlsIn, hostOf, normalizeInputs, normalizeSteps, normalizeSchedule, normalizeAutomation, submitsAlone, fromRecording,
   normalizeProfile, normLabel, similarity, answerFor, matchOption, coverLetter, planFill, blockerOf, outcome, preview, jobOf,
   itemsFor, pickLinks, newRun, canMove, moveItem, counts, nextItem, settle, pauseRun, resumeRun, stopRun,
