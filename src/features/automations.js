@@ -25,7 +25,7 @@ const MOVES = {
   queued: ['running', 'skipped', 'stopped'],
   running: ['review', 'needs-you', 'done', 'failed', 'skipped', 'stopped'],
   review: ['running', 'needs-you', 'skipped', 'stopped', 'done'],
-  'needs-you': ['running', 'skipped', 'stopped', 'failed'],
+  'needs-you': ['running', 'skipped', 'stopped', 'failed', 'done'], // (done: Mark as done, the user submitted it in its tab)
   done: [],
   failed: ['queued'],
   skipped: ['queued'],

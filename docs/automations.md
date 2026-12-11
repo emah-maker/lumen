@@ -32,7 +32,7 @@ You can keep up to 10 profiles. The résumé is only ever put into a page's file
 
 ## A run
 
-**Run now** (or the schedule) starts a run. The pages are worked on one at a time, each in a background tab, in a tab group named after the automation. For each one:
+**Run now** (or the schedule) starts a run. The pages are worked on one at a time, each in a background tab that stays off the tab strip (see [Its tabs](#its-tabs)). For each one:
 
 1. The page opens and the automation's steps run. If the form is a job board's page inside the company's page (Greenhouse, Lever, Ashby, Workday…), that page is opened instead.
 2. Lumen reads the form and fills in every field it has an answer for, the way typing would.
@@ -56,6 +56,14 @@ An item **Needs you** when the page wants you to sign in, shows a CAPTCHA, has r
 While items wait for you the run goes on with the next pages. It stops starting new ones while 10 wait, and goes on when you answer them. **Pause** holds the queue after the page being worked on; **Stop** ends the run and stops every page not done yet. **Try again** puts a failed, skipped or stopped page back in the queue while the run is going.
 
 A page's tab closes when it is submitted or skipped, unless **Keep automation tabs open** is on (Settings → AI). A page that failed keeps its tab. Lumen sends a notification when a run starts waiting for you and when it finishes, if Lumen isn't the window in front.
+
+### Its tabs
+
+A run's tabs stay off the tab strip, so a run of 20 postings doesn't bury your own tabs. They are still open: the run's page lists every posting, and a Job applications project's dashboard lists its runs under **Applying now**. **Open tab** brings one to the front, and from then on it stays on the strip like any tab until its posting is done. A run's tab that plays sound shows too. Ctrl+Tab and Ctrl+1 to 9 skip the ones that are off the strip.
+
+### What a project's run reads from its tracker
+
+A run of an automation that belongs to a **Job applications** project reads that project's tracker before it opens anything. A posting the tracker has as applied, interviewing, offered, rejected or withdrawn is left out, whether a run, a chat, the dashboard, your linked Google Sheet or an email put it there, and whether or not **Skip pages already submitted** is on. The address is compared without tracking parameters, `www.` or a trailing slash. A posting the tracker has as **Saved** is applied to, and when it is submitted (by the run, or by you with **Mark as done**), that same row moves on to **Applied**: the tracker keeps one row for it, and your linked sheet is updated right away.
 
 ### Submit without asking
 

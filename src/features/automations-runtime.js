@@ -1,8 +1,8 @@
 // Automations: the part that connects automations.js (data, plans, queue) and ai/automation-page.js (the page scripts) to Lumen.
 // lumen://automations (renderer/automations.html) is its screen; main.js answers that page's calls through register().
 //
-// A run takes the automation's items one at a time, each in a tab of its own: an ordinary background tab in a tab group named
-// after the automation, so the user can open any of them and take over. For each item:
+// A run takes the automation's items one at a time, each in a tab of its own: a background tab kept off the tab strip (main.js
+// runTabHidden), listed on the run's page and the job dashboard, so the user can open any of them and take over. For each item:
 //   1. the page opens; the automation's steps (a recording or a draft: macro steps, run by macro-runner.js with the AI's own
 //      primitives, as a user's macro run is) lead to the form;
 //   2. the page script reads the form; a sign-in, a CAPTCHA, no form, or questions with no saved answer make the item
@@ -15,10 +15,11 @@
 // While items wait for the user the run goes on with the next ones; it stops starting new ones while LIMITS.waiting wait.
 // A scheduled automation starts on its routine-style schedule (routines.nextOccurrence), one timer for all of them.
 //
-// deps: { file, encrypt, decrypt, available, now, openTab(url, { group, key }) -> { id, webContents } (a background tab; tabs with one key share a group), closeTab(id), switchTab(id),
+// deps: { file, encrypt, decrypt, available, now, openTab(url) -> { id, webContents } (a background tab, kept off the tab strip: main.js runTabHidden), closeTab(id), switchTab(id),
 //   tabById(id) -> { id, webContents } | null, tabLoaded(tab), runSteps(tab, steps, signal) -> { ok, text }, permissionMode() -> 'ask'|'auto'|'bypass',
 //   keepTabs() -> boolean, complete({ system, user, schema }), record: { start(), stop() -> { ok, steps } }, pickFile(kind) -> path|'',
-//   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params) }
+//   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params),
+//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows) }
 const fs = require('fs');
 const path = require('path');
 const auto = require('./automations');
@@ -104,12 +105,17 @@ function create(deps) {
     if (!profile) return { ok: false, error: t('automations.error.noProfile') };
     let items;
     const done = automation.inputs.skipDone ? auto.doneKeys(store.log()) : new Set();
+    // [job runs] A project's automation reads the project's tracker first: a posting it has past Saved (from a run, a chat, the dashboard,
+    // the linked sheet or an email) is never applied to again (project-templates.js trackedKeys).
+    const tracked = automation.projectId ? templates().trackedKeys(applications(automation.projectId)) : new Set();
+    for (const k of tracked) done.add(k);
     if (automation.inputs.kind === 'search') {
       if (!automation.inputs.searchUrl) return { ok: false, error: t('automations.error.noSearch') };
       let links;
       try { links = await searchLinks(automation); } catch (err) { return { ok: false, error: errText(err) }; }
       items = auto.itemsFor(automation, { links: auto.pickLinks(links, { base: automation.inputs.searchUrl, match: automation.inputs.match, limit: automation.inputs.limit, done }), done });
     } else items = auto.itemsFor(automation, { done });
+    if (tracked.size) items = items.filter((i) => !tracked.has(auto.urlKey(i.url))); // (even with Skip postings already done off)
     const run = auto.newRun(automation, items, { now: now(), trigger });
     automation.lastRunAt = now();
     store.addRun(run);
@@ -165,7 +171,12 @@ function create(deps) {
 
   // An item is over: into the tracker, and its tab closed (unless the user keeps them, or it still has something to look at).
   function end(ctx, item) {
-    store.addLog(auto.logEntry(ctx.run, item, ctx.automation, { now: now() }));
+    const logged = auto.logEntry(ctx.run, item, ctx.automation, { now: now() });
+    const pid = ctx.automation.projectId || '';
+    // [job runs] A posting the project's tracker has as Saved moves on to Applied (one row, not two); the linked sheet then follows.
+    const saved = pid && item.status === 'done' ? savedEntry(pid, item.url) : null;
+    if (saved) templates().takeSubmit(saved, logged); else store.addLog(logged);
+    if (pid && item.status === 'done') { try { deps.tracked?.(pid); } catch { /* the sheet catches up at its next sync */ } }
     ctx.work.delete(item.id);
     const tabId = ctx.tabs.get(item.id);
     if (tabId != null && !(deps.keepTabs?.() || item.status === 'failed')) { try { deps.closeTab(tabId); } catch { /* gone */ } ctx.tabs.delete(item.id); }
@@ -182,7 +193,7 @@ function create(deps) {
   async function processItem(ctx, item, signal) {
     auto.moveItem(ctx.run, item.id, 'running', { note: '' }, now());
     changed();
-    const tab = deps.openTab(item.url, { group: ctx.automation.name, key: ctx.run.id }); // (the run's tabs share a group named after it)
+    const tab = deps.openTab(item.url);
     ctx.tabs.set(item.id, tab.id);
     await deps.tabLoaded(tab);
     if (signal.aborted) return;
@@ -298,6 +309,24 @@ function create(deps) {
     }
     if (result === 'rejected') { wait(ctx, item, 'needs-you', { need: 'rejected', questions: [...(after?.invalid || []), ...(after?.alerts || [])].slice(0, 10) }); return; }
     wait(ctx, item, 'needs-you', { need: 'check', questions: [] });
+  }
+
+  // [job runs] The job dashboard's Applying now: the live runs of the project's automations, in short. Only what the panel shows:
+  // the posting, where it stands, why it waits (need, with the questions' labels) and whether its tab is still open.
+  function projectRuns(projectId) {
+    const pid = String(projectId ?? '');
+    if (!pid) return [];
+    return [...active.values()].filter((x) => x.automation.projectId === pid).map(({ run, tabs }) => ({
+      id: run.id, name: run.name, state: run.state, counts: auto.counts(run),
+      items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', questions: (i.questions || []).slice(0, 6).map((q) => String(q?.label ?? q ?? '').slice(0, 120)), hasTab: tabs.has(i.id) })),
+    }));
+  }
+  // The dashboard's buttons act on a run of the project's own automations only.
+  function projectItemAct(projectId, input = {}) {
+    const ctx = active.get(String(input.runId ?? ''));
+    if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
+    if (!['open', 'approve', 'continue', 'done', 'skip'].includes(input.op)) return { ok: false };
+    return itemAct({ op: input.op, runId: ctx.run.id, itemId: input.itemId });
   }
 
   // ---- what the user does on the run screen
@@ -459,6 +488,12 @@ function create(deps) {
   // ones the AI logs from a chat (the applications tool), a stage moved on, and the project's rows as CSV.
   const templates = () => require('./project-templates');
   const applications = (projectId) => templates().projectEntries(store.log(), store.automations(), projectId);
+  // [job runs] The project's Saved entry for a posting, the stored one (not a copy), or null.
+  function savedEntry(projectId, url) {
+    const lib = templates();
+    const hit = url ? lib.appliedBefore(applications(projectId).filter((e) => e.stage === 'saved'), url) : null;
+    return hit ? store.log().find((e) => lib.entryKey(e) === lib.entryKey(hit)) || null : null;
+  }
   function logApplication(projectId, input) {
     const r = templates().manualEntry(input, { projectId, now: now() });
     if (!r.ok) return r;
@@ -547,6 +582,7 @@ function create(deps) {
   return {
     init, shutdown, state, start, itemAct, runAct, describe, recordStart, recordStop, saveAutomation, removeAutomation, saveProfile, removeProfile, exportCsv, clearLog,
     applications, logApplication, updateApplication, moveApplication, applySheetPlan, applyEmail, exportProjectCsv, // [project templates]
+    projectRuns, projectItemAct, // [job runs] the job dashboard's Applying now
     profile: (id) => store.profile(String(id ?? '')),
     pickFile: (kind) => deps.pickFile(kind), runDue, armSchedule,
     // Test hooks (test/e2e/automations.js): nothing in the app itself uses these.
