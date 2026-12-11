@@ -191,6 +191,7 @@ function runStage(wt, stage, logFile, timeoutMs) {
 const failLines = (logFile) => { try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => /^FAIL/.test(l)).slice(0, 5); } catch { return []; } };
 
 async function runChecks(wt, st, opts) {
+  say('checks', `Electron ${checkElectron(wt) || '(not locked)'}`);
   let { stages, derived, sources, shared } = planChecks((f) => fs.readFileSync(path.join(wt, f), 'utf8'), () => ['units', 'e2e'].flatMap((d) => fs.readdirSync(path.join(wt, 'test', d))).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)));
   // --only a,b,c: a targeted release (the suites a change touches). The pure-node stages and perf-budget always run; the choice is kept
   // in the state file so --resume runs the same set, and the release PR names it.
@@ -325,11 +326,42 @@ async function runChecks(wt, st, opts) {
 
 // ----------------------------------------------------------------------------------------------------------------- the stages
 
+// [electron dist] The Electron the lockfile names ("45.2.1+wvcus") and the one a node_modules/electron folder holds (dist/version, what
+// the download wrote). npm ci --ignore-scripts installs the package but not its download, so the binary comes from elsewhere; a copy
+// from the main checkout made every release from #1061 (Electron 45.2.1, 2026-11-25) to 0.5.136 check on 44.1.0, a build that did not ship.
+function lockedElectron(wt) {
+  try { return JSON.parse(fs.readFileSync(path.join(wt, 'package-lock.json'), 'utf8')).packages['node_modules/electron'].version || null; } catch { return null; }
+}
+function distVersion(electronDir) {
+  try { return fs.readFileSync(path.join(electronDir, 'dist', 'version'), 'utf8').trim(); } catch { return null; }
+}
+// Stops when the worktree's Electron is not the locked one (before the checks, so a resumed run can't check another build either).
+function checkElectron(wt) {
+  const want = lockedElectron(wt);
+  const have = distVersion(path.join(wt, 'node_modules', 'electron'));
+  if (want && have !== want) throw new Stop(`node_modules/electron/dist in ${wt} is Electron ${have || 'missing'}, the lockfile wants ${want}: the checks would run on a build that does not ship. Fix: delete ${path.join(wt, 'node_modules', 'electron', 'dist')} and run node node_modules/electron/install.js there (or copy dist + path.txt from a worktree that has ${want}), then --resume`);
+  return have;
+}
+// An Electron download of exactly `want`: the main checkout's, else another worktree's (realpath, so a junction back to this one is skipped).
+function electronSource(wt, main, want) {
+  const self = (() => { try { return fs.realpathSync(path.join(wt, 'node_modules')); } catch { return null; } })();
+  const dirs = [main, ...(() => { try { return listWorktrees(main).map((w) => w.dir); } catch { return []; } })()];
+  for (const d of dirs) {
+    const nm = path.join(d, 'node_modules');
+    let real; try { real = fs.realpathSync(nm); } catch { continue; }
+    if (real === self) continue;
+    const e = path.join(real, 'electron');
+    if (distVersion(e) === want && fs.existsSync(path.join(e, 'path.txt'))) return e;
+  }
+  return null;
+}
+
 // node_modules for the worktree: a junction to the main checkout's when what npm installed there matches this lockfile (saves the npm ci and
 // the Electron copy), else npm ci. Never run npm ci through the junction: it would delete the main checkout's packages.
 function installDeps(wt, main, opts) {
   const src = path.join(main, 'node_modules', 'electron');
-  const mainHasElectron = fs.existsSync(path.join(src, 'dist')) && fs.existsSync(path.join(src, 'path.txt'));
+  const want = lockedElectron(wt);
+  const mainHasElectron = fs.existsSync(path.join(src, 'dist')) && fs.existsSync(path.join(src, 'path.txt')) && (!want || distVersion(src) === want);
   const target = path.join(wt, 'node_modules');
   if (!opts.freshInstall && mainHasElectron && !fs.existsSync(target)) {
     let verdict = { ok: false, reason: 'no readable lockfile' };
@@ -343,12 +375,18 @@ function installDeps(wt, main, opts) {
   }
   say('install', 'npm ci --ignore-scripts');
   must(run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: wt }), 'npm ci');
-  if (!mainHasElectron) throw new Stop(`the main checkout has no Electron download (${src}); run npm install there once`);
   const dst = path.join(wt, 'node_modules', 'electron');
-  fs.mkdirSync(dst, { recursive: true });
-  fs.cpSync(path.join(src, 'dist'), path.join(dst, 'dist'), { recursive: true });
-  fs.copyFileSync(path.join(src, 'path.txt'), path.join(dst, 'path.txt'));
-  say('install', 'copied electron/dist and path.txt from the main checkout');
+  const from = want ? electronSource(wt, main, want) : (mainHasElectron ? src : null);
+  if (from) {
+    fs.mkdirSync(dst, { recursive: true });
+    fs.cpSync(path.join(from, 'dist'), path.join(dst, 'dist'), { recursive: true });
+    fs.copyFileSync(path.join(from, 'path.txt'), path.join(dst, 'path.txt'));
+    say('install', `copied electron/dist (${want || distVersion(from)}) and path.txt from ${from}`);
+  } else {
+    say('install', `no Electron ${want} download to copy; downloading it (node node_modules/electron/install.js)`);
+    must(run(process.execPath, [path.join(dst, 'install.js')], { cwd: dst }), 'electron install.js');
+  }
+  checkElectron(wt);
 }
 
 // Removes the node_modules junction (the link only, never what it points at).
