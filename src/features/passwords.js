@@ -4,7 +4,8 @@
 // key button in the address field fills a saved login into the page when the user clicks it. Nothing is
 // filled by itself and nothing is ever submitted, with one exception the user turns on: an automation of a
 // Job applications project set to "Sign in and make accounts for me" (signInFor below). That sign-in also reads and saves logins in
-// a 1Password vault when one is connected (Saved passwords → 1Password: features/onepassword.js, a service account).
+// the password manager the user connected (Saved passwords → Password manager: 1Password, Bitwarden, Proton Pass or KeePassXC;
+// features/password-managers.js).
 //
 // Where it works: ordinary tabs of the browser window only, on https pages (and http on localhost).
 // Never in private windows (they have their own code, features/private-window.js, which doesn't use
@@ -392,6 +393,14 @@ function createPasswords(deps) {
     if (got.generated === true) {
       let entry;
       try { entry = vault.upsert({ site, username, password }).entry; } catch (err) { deps.notify?.(deps.t('passwords.saveFailed'), err.message); return; }
+      // [password managers] and a copy in the password manager the user connected, so it is on their other devices too
+      const pm = deps.passwordManager?.();
+      if (pm?.connected()) {
+        const name = pm.name();
+        let url = '';
+        try { url = tab.view.webContents.getURL(); } catch { /* closed: the site's address is used */ }
+        pm.save({ site, url, username: entry.username, password }).catch(() => deps.notify?.(deps.t('passwords.managerSaveFailed', { name }), ''));
+      }
       stateFor(tab).offer = { site, username: entry.username, generated: true, at: now() };
       deps.sendTabs();
       return;
@@ -485,14 +494,16 @@ function createPasswords(deps) {
       if (!scan) return { ok: false, reason: 'none', site };
       let logins;
       try { logins = vault.forSite(site).map((l) => ({ ...l, from: 'lumen' })); } catch { return { ok: false, reason: 'locked', site }; }
-      // [1password] With a vault connected (Saved passwords → 1Password), its logins come first; one with the same username as a
-      // login kept here wins. 1Password not answering stops here: making an account now could make a second one for a login it has.
-      const op = deps.onePassword?.();
-      if (op?.connected()) {
+      // [password managers] With one connected (Saved passwords → Password manager), its logins come first; one with the same username
+      // as a login kept here wins. The manager not answering stops here: making an account now could make a second one for a login it has.
+      const op = deps.passwordManager?.();
+      const manager = op?.connected() ? op.name() : '';
+      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : 'manager', site, manager });
+      if (manager) {
         let theirs;
-        try { theirs = await op.forSite(site); } catch (err) { return { ok: false, reason: err?.code === 'no-cli' ? 'onepassword-cli' : 'onepassword', site }; }
+        try { theirs = await op.forSite(site); } catch (err) { return failed(err); }
         const names = new Set(theirs.map((l) => l.username.toLowerCase()));
-        logins = [...theirs.map((l) => ({ ...l, from: 'onepassword' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
+        logins = [...theirs.map((l) => ({ ...l, from: 'manager' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
       }
       const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
@@ -501,7 +512,7 @@ function createPasswords(deps) {
           return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
         }
         let entry = null;
-        if (mine.from === 'onepassword') { try { const got = await op.get(mine.id); entry = { username: got.username || mine.username, password: got.password }; } catch { return { ok: false, reason: 'onepassword', site }; } } else { try { entry = vault.get(mine.id); } catch {} }
+        if (mine.from === 'manager') { try { const got = await op.get(mine.id); entry = { username: got.username || mine.username, password: got.password }; } catch (err) { return failed(err); } } else { try { entry = vault.get(mine.id); } catch {} }
         if (!entry) return { ok: false, reason: 'locked', site };
         stateFor(tab).filled.add(site); // (before the script runs: a run_script racing it is refused too)
         stateFor(tab).kept.set(site, entry.password);
@@ -509,7 +520,7 @@ function createPasswords(deps) {
         try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from };
+        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}) };
         continue; // the username went: the next page asks for the password
       }
       if (scan.kind === 'signup') {
@@ -517,9 +528,9 @@ function createPasswords(deps) {
         if (!email) return { ok: false, reason: 'no-email', site };
         const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
         if (!password) return { ok: false, reason: 'no-password', site };
-        // Saved before the form goes: in 1Password when it's connected, else (or when 1Password can't take it) here.
+        // Saved before the form goes: in the connected password manager, else (or when it can't take it) here.
         let savedIn = 'lumen';
-        if (op?.connected()) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'onepassword'; } catch { savedIn = 'lumen'; } }
+        if (manager) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'manager'; } catch { savedIn = 'lumen'; } }
         if (savedIn === 'lumen') { try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; } }
         stateFor(tab).filled.add(site);
         stateFor(tab).kept.set(site, password);
@@ -527,7 +538,7 @@ function createPasswords(deps) {
         try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        return { ok: true, did: 'account-made', site, savedIn, ...(savedIn === 'lumen' && op?.connected() ? { fellBack: true } : {}) };
+        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}) };
       }
       return { ok: false, reason: 'none', site };
     }
@@ -746,13 +757,16 @@ function createPasswords(deps) {
     'settings:passwords-import': () => importFile(),
     'settings:passwords-generate': (opts) => generate(opts),
     'settings:passwords-copy-generated': (text) => copyText(text),
-    // [1password] Saved passwords → 1Password (features/onepassword.js). The token comes in once, on Connect, and never goes back out.
-    'settings:passwords-op-state': () => deps.onePassword().status(),
-    'settings:passwords-op-install': () => deps.onePassword().install(),
-    'settings:passwords-op-connect': (token) => deps.onePassword().connect(typeof token === 'string' ? token : ''),
-    'settings:passwords-op-vault': (id) => deps.onePassword().chooseVault(typeof id === 'string' ? id : ''),
-    'settings:passwords-op-disconnect': () => deps.onePassword().disconnect(),
-    'settings:passwords-op-help': (which) => { const lib = require('./onepassword'); deps.openPage?.(which === 'cli' ? lib.CLI_URL : lib.HELP_URL); return true; },
+    // [password managers] Saved passwords → Password manager (features/password-managers.js). A secret comes in once, on Connect (or
+    // Unlock), and never goes back out.
+    'settings:passwords-pm-state': (id) => deps.passwordManager().status(typeof id === 'string' ? id : undefined),
+    'settings:passwords-pm-install': (id) => deps.passwordManager().install(String(id ?? '')),
+    'settings:passwords-pm-connect': (a) => deps.passwordManager().connect(String(a?.provider ?? ''), a?.fields && typeof a.fields === 'object' ? { ...a.fields } : {}),
+    'settings:passwords-pm-vault': (id) => deps.passwordManager().chooseVault(typeof id === 'string' ? id : ''),
+    'settings:passwords-pm-unlock': (master) => deps.passwordManager().unlock(typeof master === 'string' ? master : ''),
+    'settings:passwords-pm-disconnect': () => deps.passwordManager().disconnect(),
+    'settings:passwords-pm-pick': async (kind) => (kind === 'database' || kind === 'keyFile' ? (await deps.pickFile?.(kind)) || null : null),
+    'settings:passwords-pm-help': (a) => { const p = require('./password-managers').PROVIDERS[String(a?.provider ?? '')]; if (p) deps.openPage?.(a?.which === 'cli' ? p.cliHelp : p.help); return Boolean(p); },
     'settings:passwords-never-remove': (site) => {
       if (!validSite(site)) return settingsState();
       deps.writeSettings({ ...deps.readSettings(), passwordsNever: never().filter((s) => s !== site) });

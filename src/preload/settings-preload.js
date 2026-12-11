@@ -88,13 +88,15 @@ if (location.protocol === 'file:' && /\/renderer\/settings\.html$/.test(location
       removeNever: call('settings:passwords-never-remove'),
       generate: call('settings:passwords-generate'), // Generate a password: made in the main process (crypto.randomBytes)
       copyGenerated: call('settings:passwords-copy-generated'), // its Copy: the clipboard is cleared after 30 seconds
-      // [1password] Saved passwords → 1Password: the token goes in once (opConnect) and never comes back out
-      opState: call('settings:passwords-op-state'),
-      opInstall: call('settings:passwords-op-install'),
-      opConnect: call('settings:passwords-op-connect'),
-      opVault: call('settings:passwords-op-vault'),
-      opDisconnect: call('settings:passwords-op-disconnect'),
-      opHelp: call('settings:passwords-op-help'),
+      // [password managers] Saved passwords → Password manager: a secret goes in once (pmConnect, pmUnlock) and never comes back out
+      pmState: call('settings:passwords-pm-state'),
+      pmInstall: call('settings:passwords-pm-install'),
+      pmConnect: call('settings:passwords-pm-connect'),
+      pmVault: call('settings:passwords-pm-vault'),
+      pmUnlock: call('settings:passwords-pm-unlock'),
+      pmDisconnect: call('settings:passwords-pm-disconnect'),
+      pmPick: call('settings:passwords-pm-pick'),
+      pmHelp: call('settings:passwords-pm-help'),
     },
     // [memory] Settings → AI → Instructions and memory (ai/memory.js): the saved entries, edited and deleted here
     memory: {

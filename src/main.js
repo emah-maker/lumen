@@ -10557,27 +10557,34 @@ const passwordDeps = () => ({
   },
   outsideDriver: () => Boolean(aiAgents?.automationClients?.()), // a CDP client could read the page: no filling then
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event),
-  onePassword: () => onePassword(), // [1password] the job-site sign-in's 1Password vault (features/onepassword.js)
-  openPage: (url) => openTab(url), // (1Password's help pages, in a tab)
+  passwordManager: () => passwordManager(), // [password managers] the connected 1Password / Bitwarden / Proton Pass / KeePassXC
+  openPage: (url) => openTab(url), // (a password manager's help pages, in a tab)
+  pickFile: async (kind) => { // (KeePassXC's database or key file, from the settings card)
+    if (TEST) return global.__pmPickFile?.(kind) || null;
+    const { canceled, filePaths } = await electronDialog.showOpenDialog(win, { properties: ['openFile'], ...(kind === 'database' ? { filters: [{ name: 'KeePass', extensions: ['kdbx'] }] } : {}) });
+    return canceled ? null : filePaths[0] || null;
+  },
 });
-// [1password] Saved passwords → 1Password: a service account's vault for job-site logins. Loaded when the settings page or a sign-in
-// asks; `op` (1Password's CLI) is looked for, installed only on the user's press, and run only with the token, never at start-up.
-let onePasswordRt = null;
-function onePassword() {
-  if (onePasswordRt) return onePasswordRt;
-  const lib = require('./features/onepassword');
-  const fake = TEST && process.env.LUMEN_OP_SCRIPT ? { file: process.env.LUMEN_OP_NODE || process.execPath, pre: [process.env.LUMEN_OP_SCRIPT] } : null; // (tests: a stand-in op)
-  onePasswordRt = lib.createOnePassword({
+// [password managers] Saved passwords → Password manager: the vault job-site sign-ins use (1Password, Bitwarden, Proton Pass or
+// KeePassXC). Loaded when the settings page or a sign-in asks; the manager's CLI is looked for, installed only on the user's press,
+// and run only with the connection's secret, never at start-up.
+let passwordManagerRt = null;
+function passwordManager() {
+  if (passwordManagerRt) return passwordManagerRt;
+  const lib = require('./features/password-managers');
+  // (tests: LUMEN_PM_SCRIPT is a stand-in for every manager's CLI, told which one it is; LUMEN_PM_BIN set means no real CLI is looked for)
+  const fake = (id) => (TEST && process.env.LUMEN_PM_SCRIPT ? { file: process.env.LUMEN_PM_NODE || process.execPath, pre: [process.env.LUMEN_PM_SCRIPT, id] } : null);
+  passwordManagerRt = lib.createPasswordManagers({
     file: path.join(app.getPath('userData'), lib.FILE_NAME),
     cipher: { available: () => secretBox.available(), encrypt: (text) => secretBox.encryptBuffer(text), decrypt: (buf) => secretBox.decrypt(buf) },
-    bin: () => fake || (TEST && process.env.LUMEN_OP_BIN !== undefined ? (fs.existsSync(process.env.LUMEN_OP_BIN) ? { file: process.env.LUMEN_OP_BIN, pre: [] } : null) : (() => { const p = lib.findOp(); return p ? { file: p, pre: [] } : null; })()),
-    ...(TEST ? { installer: () => (global.__opInstaller ? global.__opInstaller() : null) } : {}), // (tests never install anything)
+    bin: (id) => fake(id) || (TEST && process.env.LUMEN_PM_BIN !== undefined ? null : (() => { const p = lib.findBin(id); return p ? { file: p, pre: [] } : null; })()),
+    ...(TEST ? { installer: (id) => (global.__pmInstaller ? global.__pmInstaller(id) : null) } : {}), // (tests never install anything)
   });
-  return onePasswordRt;
+  return passwordManagerRt;
 }
-if (TEST) Object.defineProperty(global, '__onePassword', { get: onePassword, configurable: true });
+if (TEST) Object.defineProperty(global, '__passwordManager', { get: passwordManager, configurable: true });
 // The settings page's calls (features/passwords.js checks each one again and knows the same list).
-const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated', 'op-state', 'op-install', 'op-connect', 'op-vault', 'op-disconnect', 'op-help'].map((c) => `settings:passwords-${c}`);
+const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated', 'pm-state', 'pm-install', 'pm-connect', 'pm-vault', 'pm-unlock', 'pm-disconnect', 'pm-pick', 'pm-help'].map((c) => `settings:passwords-${c}`);
 for (const channel of PASSWORD_CHANNELS) ipcMain.handle(channel, (event, ...args) => passwords().invoke(channel, event, ...args));
 ipcMain.on('passwords:act', (_e, action) => {
   if (!passwordsRt || !['menu', 'save', 'never', 'not-now'].includes(action)) return;
