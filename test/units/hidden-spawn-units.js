@@ -20,6 +20,7 @@ const ALLOW = {
   'features/swap-helper.js': 'starts Lumen (a GUI exe) again after an update; SW_HIDE would hide the new Lumen window',
   'automation/launcher.js': 'relaunches Lumen itself with inherited stdio (a GUI exe, no console is made)',
   'features/profiles-ui.js': '[profiles] starts Lumen on another profile, visibly on purpose (a GUI exe, windowsHide would hide its window)',
+  'ai/tts-engine.js': 'forks the natural-voice worker (a Node child on the app binary with windowsHide: true, IPC not stdio); the helper only spawns programs',
   'automation/mcp.js': 'starts Lumen visibly on purpose (windowsHide: false) and runs the --mcp bridge on inherited stdio (a GUI exe)',
 };
 {
