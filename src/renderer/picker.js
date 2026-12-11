@@ -19,7 +19,7 @@
 // search field, each narrowing the list), wide (a wider menu, for long catalog names), effort ({ levels(), value(), set(level) }: the chat's reasoning
 // effort, a small "Effort" row under the list (Auto and the levels the picked model takes; no row when levels() is empty) and the
 // level as a quiet suffix on the button when it is not Auto; Tab from the search field reaches it, Left/Right choose).
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
   const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
   // Auto with a model it last chose (data-last-used) is just "Auto" (the option's text); that model is shown apart,
   // labelled "last used: …" (lastOf), so a name is never taken for the model Auto will use next.
@@ -136,7 +136,27 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     opts[to].focus();
     effChoose(opts[to].dataset.level);
   });
-  menu.append(head, search, chips, list, live, effRow);
+  // [long memory] The memory row: one switch under the effort row. On, the chat compacts at its AI's own, later point (remembers more,
+  // costs more); off, at ~100k tokens. memory: { available(), value(), set(on) }; no row when available() is false or no memory option.
+  const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
+  const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
+  memSwitch.setAttribute('role', 'switch');
+  const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
+  const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
+  memSwitch.setAttribute('aria-describedby', memHint.id);
+  memRow.append(memLabel, memSwitch, memHint);
+  function renderMemory() {
+    const shown = Boolean(memory) && memory.available() !== false;
+    memRow.hidden = !shown;
+    if (!shown) return;
+    const on = memory.value() === true;
+    memLabel.textContent = tr('picker.memory', 'Long memory');
+    memSwitch.checked = on;
+    memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+  }
+  memSwitch.addEventListener('pointerdown', (e) => e.preventDefault()); // the focus stays where it is
+  memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
+  menu.append(head, search, chips, list, live, effRow, memRow);
   let loading = false;
   let slow = false; // the first load has taken more than 3 s
   let slowTimer = 0;
@@ -161,6 +181,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
     button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : ''; // (not "Auto · auto")
     button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
+    renderMemory(); // [long memory] another chat or model: its switch follows (and hides for an AI with no compact setting)
     requestAnimationFrame(fitTag); // a new name (or the list reloaded): shortened again to the room there is
   };
   // The provider tag shows when the header has room for tag and name together (measured against the space the
@@ -484,6 +505,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
     centreNext = true;
     renderEffort();
+    renderMemory();
     render();
     document.addEventListener('pointerdown', outside, true);
     window.addEventListener('resize', onResize);
@@ -507,7 +529,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
   });
   const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
   function onKey(e) {
-    const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt');
+    const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
     if (onControl && (e.key === 'Enter' || e.key === ' ')) return; // the button's own click
     if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus(); // the list's keys: the highlight is announced there
     if (e.key === 'ArrowDown') setActive(active + 1);
@@ -517,9 +539,9 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
     else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
     else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-    else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && !effRow.hidden) {
-      // The effort row is one more stop after the search field (Shift+Tab goes back); past it Tab leaves the menu, as it always did.
-      const stops = [owner(), seg.querySelector('[tabindex="0"]')];
+    else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
+      // The effort row and the memory switch are more stops after the search field (Shift+Tab goes back); past them Tab leaves the menu, as it always did.
+      const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
       const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
       if (next < 0 || next >= stops.length) { close(false); return; }
       stops[next].focus();

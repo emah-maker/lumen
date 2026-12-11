@@ -56,6 +56,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cliaccess-'));
   const ccOff = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S' });
   const ccOn = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S', fullAccess: true });
   check('claude args: still locked down when off, bypassPermissions only when on', flag(ccOff, '--permission-mode') === 'dontAsk' && !ccOff.includes('bypassPermissions') && flag(ccOn, '--permission-mode') === 'bypassPermissions', ccOn.join(' '));
+  // [lean full access] only Lumen's MCP server and the built-ins its chats use, unless the user's own Claude Code setup is on
+  const ccOnMine = cc.buildArgs({ mcpConfig: 'm.json', sessionId: 's', systemPrompt: 'S', fullAccess: true, userSettings: true });
+  const ccTools = String(flag(ccOn, '--tools') || '').split(',');
+  check('claude full access: only Lumen\'s MCP server, the core built-ins, no Skill (no skills list)', ccOn.includes('--strict-mcp-config') && ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Agent'].every((t) => ccTools.includes(t)) && !ccTools.includes('Skill') && !ccTools.includes('WebFetch'), ccOn.join(' '));
+  check('claude full access with my settings: everything the user has, as in a terminal', !ccOnMine.includes('--strict-mcp-config') && !ccOnMine.includes('--tools') && flag(ccOnMine, '--permission-mode') === 'bypassPermissions', ccOnMine.join(' '));
+  check('claude full access: still appends Lumen\'s prompt and the web tools stay off', flag(ccOn, '--append-system-prompt') === 'S' && flag(ccOn, '--disallowedTools') === 'WebFetch,WebSearch', ccOn.join(' '));
+  // [compact window] set through the environment (an older CLI ignores it), never over the user's own value or settings
+  check('claude compact window: 100k by default', cc.compactEnv({}, false).CLAUDE_CODE_AUTO_COMPACT_WINDOW === '100000' && cc.COMPACT_WINDOW >= 100000, JSON.stringify(cc.compactEnv({}, false)));
+  check('claude compact window: the user\'s variable or own settings win', !Object.keys(cc.compactEnv({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }, false)).length && !Object.keys(cc.compactEnv({}, true)).length, '');
 
   const gbBase = { promptFile: 'p.json', sessionId: 's', systemPrompt: 'S', cwd: tmp };
   const gbOff = gb.buildArgs(gbBase);

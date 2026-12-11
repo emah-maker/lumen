@@ -801,6 +801,7 @@ contextBridge.exposeInMainWorld('assistant', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
   setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level),
+  setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true),
   useGrokBuild: () => ipcRenderer.invoke('settings:use-grok-build'),
   useCodex: () => ipcRenderer.invoke('settings:use-codex'),
   useAntigravity: () => ipcRenderer.invoke('settings:use-antigravity'),
