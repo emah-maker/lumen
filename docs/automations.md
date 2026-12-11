@@ -34,10 +34,19 @@ You can keep up to 10 profiles. The résumé is only ever put into a page's file
 
 **Run now** (or the schedule) starts a run. The pages are worked on one at a time, each in a background tab that stays off the tab strip (see [Its tabs](#its-tabs)). For each one:
 
-1. The page opens and the automation's steps run. If the form is a job board's page inside the company's page (Greenhouse, Lever, Ashby, Workday…), that page is opened instead.
+1. The page opens. With **Check each posting fits me first** or **Tailor a copy of my résumé** on (both are, for a new automation), Lumen reads the posting first: see [Fit check and tailored résumés](#fit-check-and-tailored-résumés). Then the automation's steps run. If the form is a job board's page inside the company's page (Greenhouse, Lever, Ashby, Workday…), that page is opened instead.
 2. Lumen reads the form and fills in every field it has an answer for, the way typing would.
 3. The item waits at **Ready to submit**, with a list of what was filled. **Submit** clicks the page's Submit button; **Open tab** shows the page so you can change something first; **Skip** leaves it.
 4. After Submit, Lumen reads the page again. A thank-you or a new page is **Submitted**. Fields marked wrong or an error message bring the item back to **Needs you** with what the page said. If Lumen can't tell, it asks you to look.
+
+### Fit check and tailored résumés
+
+Before it fills anything, Lumen reads the posting and makes one AI call with the model you chose for chats (with Auto, a strong one). The call does two things.
+
+- **The fit check** compares the posting with your profile: school, degree, major, graduation date, GPA, work authorization, sponsorship, start date and the places you want to work, plus your résumé, highlights and saved answers. A posting with a hard requirement you clearly don't meet is **Skipped** before anything is filled, with the reason (for example "Needs US citizenship; your profile says you need sponsorship"). Hard requirements are work authorization, sponsorship, citizenship or a clearance, a required degree or graduation window, a co-op or internship term your dates can't meet, an on-site place you didn't list, or far more years of experience than you have. Something your profile doesn't say is never a reason to skip, and neither is a preferred qualification: a posting where you miss some requirements is marked **A stretch** and is still applied to. **Apply anyway** on a skipped posting puts it back. A search run doesn't pick a posting the check skipped before.
+- **The tailored résumé:** when your profile's résumé is a .docx, Lumen makes a copy for the posting named "Company - Role.docx" in the project's **Tailored résumés** folder (with no project folder, a Tailored résumés folder next to your résumé). That copy goes into the form's file field. The AI rewords up to 8 bullets toward the posting, and Lumen checks each one before it goes in. A reworded bullet keeps the numbers that bullet already had. It names no tool, skill, company or place that your résumé or highlights don't already have, and it stays about as long as before. A bullet that fails any of these checks stays as it was. Only bullets whose words all share one look are reworded, so the copy keeps your formatting. Your base résumé is only read. A copy that is already there, one you made in a chat or an earlier run made, is used as it is and never written over. A PDF résumé goes in as it is.
+
+The AI is sent the posting's text, the profile facts above and your résumé's words. It is never sent your name, email, phone number, address or links. If the call fails (no AI set up, no connection), the posting is still applied to with your base résumé, and its card says why. Each card shows the verdict and which résumé the posting gets. Turn either option off in the automation's settings; with both off, no call is made.
 
 ### Signing in and making accounts
 

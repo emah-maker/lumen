@@ -167,10 +167,17 @@ function kit() {
     const alerts = [...document.querySelectorAll('[role="alert"], .error, .errors, .field-error, .invalid-feedback')].filter(shown).map(textOf).filter(Boolean).slice(0, 5);
     return { url: location.href, text: textOf(document.body).slice(0, 3000), invalid, alerts };
   }
+  // [job fit] The posting itself: its words (the main part of the page when it marks one), for the fit check. Read-only.
+  function posting() {
+    const meta = document.querySelector('meta[property="og:site_name"]');
+    const main = document.querySelector('main, [role="main"], article, #content, .job, .posting, #job-description');
+    const text = (main && textOf(main).length > 400 ? (main.innerText || main.textContent || '') : (document.body.innerText || document.body.textContent || ''));
+    return { url: location.href, page: { title: document.title, h1: textOf(document.querySelector('h1')).slice(0, 200), siteName: meta ? clean(meta.content) : '' }, title: document.title, text: String(text).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 15000) };
+  }
   function links() {
     return [...document.querySelectorAll('a[href]')].slice(0, 2000).map((a) => ({ href: a.href, text: textOf(a).slice(0, 200) })).filter((l) => /^https?:/i.test(l.href)).slice(0, 800);
   }
-  return { scan, fill, find, click, check, links, labelOf };
+  return { scan, fill, find, click, check, links, posting, labelOf };
 }
 
 const call = (fn, arg) => `(${kit.toString()})().${fn}(${arg === undefined ? '' : JSON.stringify(arg)})`;
@@ -180,7 +187,8 @@ const findSource = (locator) => call('find', locator || {});
 const clickSource = (ref) => call('click', String(ref));
 const checkSource = () => call('check');
 const linksSource = () => call('links');
+const postingSource = () => call('posting');
 // The page's main world (the DevTools session's Runtime.evaluate) finds a file field by its ref this way.
 const fileSelector = (ref) => `[data-lumen-auto="${String(ref).replace(/[^a-z0-9]/gi, '')}"]`;
 
-module.exports = { WORLD, kit, scanSource, fillSource, findSource, clickSource, checkSource, linksSource, fileSelector };
+module.exports = { WORLD, kit, scanSource, fillSource, findSource, clickSource, checkSource, linksSource, postingSource, fileSelector };
