@@ -116,4 +116,15 @@ const shouldAutoCompact = (historyChars, budgetChars) => budgetChars > 0 && hist
 // compactTokens (cli-utils COMPACT_TOKENS, ~100k) at fallback.js's 3 characters per token, as every AI's chats compact.
 const autoCompactBudget = (budgetChars, compactTokens) => (compactTokens > 0 ? Math.min(budgetChars, Math.round((compactTokens * 3) / AUTO_AT)) : budgetChars);
 
-module.exports = { autoCompactBudget, COMMANDS, SUMMARY_TAG, SUMMARY_BLOCK, AUTO_AT, chatCommand, cliCommand, turnStarts, compactPlan, summaryBlockOf, summaryOf, summaryRequest, applySummary, estimateTokens, shouldAutoCompact };
+// [compact ahead] A chat whose reply ended at AHEAD_AT of the point where it compacts (`used` and `at` in one unit, tokens or
+// characters) is compacted right after that reply, in the background (agent.js compactAhead), so the next message doesn't wait for it.
+// One more reply rarely adds a fifth of the point (a browser task's page reads: 10-20k of ~67k tokens).
+const AHEAD_AT = 0.8;
+const compactAheadDue = (used, at) => at > 0 && used >= at * AHEAD_AT;
+// Where Claude Code compacts by itself, given the window it compacts in (CLAUDE_CODE_AUTO_COMPACT_WINDOW, or the model's): that window
+// less the room it keeps for a reply (20k) and its margin (13k), ~67k tokens at COMPACT_TOKENS. A chat learns the real point from the
+// CLI's first compaction of its own (agent.js noteCliContext: settings.ccCompactAt).
+const CC_RESERVE = 33000;
+const claudeCodeCompactAt = (window) => (window > CC_RESERVE * 2 ? window - CC_RESERVE : 0);
+
+module.exports = { AHEAD_AT, compactAheadDue, CC_RESERVE, claudeCodeCompactAt, autoCompactBudget, COMMANDS, SUMMARY_TAG, SUMMARY_BLOCK, AUTO_AT, chatCommand, cliCommand, turnStarts, compactPlan, summaryBlockOf, summaryOf, summaryRequest, applySummary, estimateTokens, shouldAutoCompact };
