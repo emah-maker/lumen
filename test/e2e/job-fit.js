@@ -66,6 +66,7 @@ function resumeDocx() {
   const U = (n) => `http://127.0.0.1:${server.address().port}/p/${n}`;
 
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-fit-'));
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-fit-files-')));
   const base = path.join(work, 'Sam Lee resume.docx');
   const baseBuf = resumeDocx();

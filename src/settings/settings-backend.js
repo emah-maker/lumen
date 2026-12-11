@@ -194,6 +194,7 @@ const DEFAULTS = {
   telegramFiles: true, // [phone files] photos and files sent to the bot are saved to Downloads/From phone, and links open as tabs (features/phone-inbox.js)
   telegramSignedIn: false, // [telegram] ...and those tasks use the user's sign-ins (a background task's "Use my sign-ins")
   automationsKeepTabs: false, // [automations] an item's tab stays open after it is done (features/automations-runtime.js)
+  jobAddon: false, // [job add-on] the job features (the Job applications template and dashboard, Automations, the applications tool); decided once on update by decideJobAddon
   bypassBackground: false, // [ai] with Bypass permissions on, background tasks and routines bypass too: their approval cards (new sites, buy / send / submit steps) are answered Allow (features/background-runner.js)
   aiDesktopControl: false, // [ai] the AI may operate other programs on this computer, each one only after the user allows it (src/desktop/; Windows only for now); security prompts, password managers, banking apps and password fields stay out of reach
   aiFilesInApps: 'auto', // [ai] app: the AI opens a file in the app that owns it (Word, Excel, PowerPoint...) and reads and edits it there; auto: it chooses; file: it reads and edits the file's own data and does not open apps (agent.js filesInApps, src/word/)
@@ -428,6 +429,16 @@ const MAX_CHAT_RUNS_MARK = 'maxChatRunsNoLimitDefault';
 function migrateMaxChatRuns(settings) {
   if (!settings || settings[MAX_CHAT_RUNS_MARK] || settings.maxChatRuns === undefined) return null;
   return { ...settings, ...(Number(settings.maxChatRuns) === 3 ? { maxChatRuns: 0 } : {}), [MAX_CHAT_RUNS_MARK]: true };
+}
+
+// [job add-on] Settings → AI → Projects → Job applications (jobAddon). It ships off; a profile from before it was a setting gets it on
+// when it already uses the job features (a Job applications project, or an automations file), once. A jobAddon already in the file
+// (chosen in Settings) is kept. Returns the settings to write, or null when this was decided before.
+const JOB_ADDON_MARK = 'jobAddonDecided';
+function decideJobAddon(settings, { jobProject = false, automations = false } = {}) {
+  if (!settings || settings[JOB_ADDON_MARK] === true) return null;
+  const on = typeof settings.jobAddon === 'boolean' ? settings.jobAddon : Boolean(jobProject || automations);
+  return { ...settings, jobAddon: on, [JOB_ADDON_MARK]: true };
 }
 
 // [dead setting] meetingHelper was written by the settings page's defaults but nothing read it (the meeting panel has no switch).
@@ -977,6 +988,7 @@ function create(deps) {
       // Open tabs are left alone: reloading every one of them lost whatever was typed in their forms.
       case 'adblock': case 'adblockAllow': case 'adblockCname': case 'cookieConsent': case 'warmConnections': break;
       case 'linkPeek': break; // [link peek] read at each click
+      case 'jobAddon': deps.onJobAddonChange?.(); break; // [job add-on] the project lists, the AI's project tools and the automation schedules follow
       case 'safeBrowsing': deps.onSafeBrowsingChange?.(); break;
       case 'focusSites': case 'focusSchedules': deps.onFocusChange?.(); break; // [focus]
       case 'telegramChannel': deps.onTelegramChange?.(); break; // [telegram]
@@ -1031,7 +1043,7 @@ function create(deps) {
     if (key === 'aiSignedInSites') throw new Error('Signed-in sites are added from the AI\'s approval card and removed with settings:remove-signed-in-site'); // [signed-in sites]
     const valid = validate(key, value);
     if (valid === null) throw new Error(`Invalid value for ${key}`);
-    writeSettings({ ...readSettings(), [key]: valid, ...(key === 'maxChatRuns' ? { [MAX_CHAT_RUNS_MARK]: true } : {}) }); // (a 3 chosen now is not the old default)
+    writeSettings({ ...readSettings(), [key]: valid, ...(key === 'maxChatRuns' ? { [MAX_CHAT_RUNS_MARK]: true } : {}), ...(key === 'jobAddon' ? { [JOB_ADDON_MARK]: true } : {}) }); // (a 3 chosen now is not the old default; [job add-on] a choice made here is never decided again)
     await apply(key);
     return state();
   }
@@ -1527,4 +1539,4 @@ function create(deps) {
   };
 }
 
-module.exports = { graphics, create, validate, cleanVersion, cleanHiddenTiles, migrateMaxChatRuns, dropMeetingHelper, ACCENTS, NEW_TAB_BACKGROUNDS, NEW_TAB_EFFECTS, SETTINGS_URL, HTTPS_ONLY_URL, SECTIONS, SECTION_ALIASES, SECTION_SUBPAGES, SECTION_LINKS, isSettingsUrl, urlFor, displayUrl, parseSettingsInput, acceptLanguage, DEFAULTS };
+module.exports = { graphics, create, validate, cleanVersion, cleanHiddenTiles, migrateMaxChatRuns, dropMeetingHelper, decideJobAddon, ACCENTS, NEW_TAB_BACKGROUNDS, NEW_TAB_EFFECTS, SETTINGS_URL, HTTPS_ONLY_URL, SECTIONS, SECTION_ALIASES, SECTION_SUBPAGES, SECTION_LINKS, isSettingsUrl, urlFor, displayUrl, parseSettingsInput, acceptLanguage, DEFAULTS };

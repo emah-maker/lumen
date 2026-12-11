@@ -108,6 +108,7 @@ const OFFERS = [
 
 // Settings keys added since the card learned to list settings (0.5.65) that it leaves out on purpose, and why.
 const QUIET = {
+  jobAddon: 'Lumen decides it once on update (on for a profile with a Job applications project or automations, so nothing is taken away); turned on in Settings → AI → Projects or from the Automations page',
   readAloudVoices: 'asked once, inline, the first time Read aloud or Listen is pressed; changed later in Settings',
   bangUsage: 'Lumen counts the bangs used itself, to rank them while typing',
   secretsMigrated: 'Lumen records it itself, once its secrets are saved in the new format',

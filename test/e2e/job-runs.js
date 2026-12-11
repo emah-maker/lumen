@@ -46,6 +46,7 @@ const html = (title, body) => `<!doctype html><meta charset="utf-8"><title>${tit
   const U = (n) => `http://127.0.0.1:${server.address().port}/p/${n}`;
 
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-runs-'));
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const missing = path.join(profile, 'no-such-cli');
   const app = await electron.launch({ args: [root], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: '', LUMEN_CLAUDE_BIN: missing, LUMEN_CODEX_BIN: missing, LUMEN_GROK_BIN: missing, LUMEN_AGY_BIN: missing } });
   const watchdog = setTimeout(async () => { console.log('FAIL  watchdog: the test took longer than 4 minutes'); try { await app.close(); } catch { /* gone */ } process.exit(1); }, 240000);

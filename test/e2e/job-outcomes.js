@@ -40,6 +40,7 @@ const DASH = [
   const syntax = require('child_process').spawnSync(process.execPath, ['--check', path.join(root, 'src', 'main.js')]);
   if (syntax.status !== 0) { console.error(String(syntax.stderr)); process.exit(1); }
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-outcomes-'));
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const app = await electron.launch({ args: [root], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test' } });
   try {
     const ui = await app.firstWindow({ timeout: 90000 });
