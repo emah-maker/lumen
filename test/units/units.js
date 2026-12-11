@@ -1053,6 +1053,11 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     check('setting: "No limit" (0) is a valid choice for chats working at once', SBm.validate('maxChatRuns', 0) === 0 && SBm.validate('maxChatRuns', 3) === 3 && SBm.validate('maxChatRuns', 5) === null, '');
     const mig = SBm.migrateMaxChatRuns;
     check('setting: a profile on the old default of 3 moves to no limit, once', mig({ maxChatRuns: 3 })?.maxChatRuns === 0 && mig({ maxChatRuns: 3 }).maxChatRunsNoLimitDefault === true && mig({ maxChatRuns: 3, maxChatRunsNoLimitDefault: true }) === null, JSON.stringify(mig({ maxChatRuns: 3 })));
+    // [job add-on] decided once: on for a profile already using the job features, off otherwise; a choice made in Settings is kept
+    const job = SBm.decideJobAddon;
+    check('setting: the job add-on ships off', DEFAULTS.jobAddon === false && SBm.validate('jobAddon', true) === true && SBm.validate('jobAddon', 'yes') === null);
+    check('setting: a profile with a job project or automations gets the job add-on on, once', job({}, { jobProject: true })?.jobAddon === true && job({}, { automations: true })?.jobAddon === true && job({}, { jobProject: true }).jobAddonDecided === true && job({ jobAddonDecided: true }, { jobProject: true }) === null);
+    check('setting: a new profile gets it off, and a choice already made is kept', job({}, {})?.jobAddon === false && job({ jobAddon: false }, { jobProject: true })?.jobAddon === false && job({ jobAddon: true }, {})?.jobAddon === true && job({ theme: 'dark' }, {}).theme === 'dark');
     check('setting: another chosen number is kept, and an unset one is left to the default', mig({ maxChatRuns: 2 })?.maxChatRuns === 2 && mig({ maxChatRuns: 8 })?.maxChatRuns === 8 && mig({}) === null && mig({ theme: 'dark' }) === null, '');
   }
 

@@ -155,6 +155,7 @@ process.stdin.on('end', () => {
   const cliCalls = (id) => { try { return fs.readFileSync(path.join(fakeDir, `${id}-log.jsonl`), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-pm-'));
+  fs.writeFileSync(path.join(profileDir, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const missing = path.join(profileDir, 'no-such-cli');
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],

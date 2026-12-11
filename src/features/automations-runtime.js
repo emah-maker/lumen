@@ -489,6 +489,7 @@ function create(deps) {
   function armSchedule() {
     clearTimeout(scheduleTimer);
     scheduleTimer = null;
+    if (deps.enabled && !deps.enabled()) return; // [job add-on] off: no scheduled run starts (main.js arms it again when it is turned on)
     let soonest = Infinity;
     for (const a of store.automations()) {
       if (!a.schedule || !a.scheduleOn) continue;
@@ -637,6 +638,6 @@ function create(deps) {
 }
 
 // The page's channels (main.js checks each call came from the lumen://automations tab).
-const CHANNELS = ['automations:state', 'automations:save', 'automations:delete', 'automations:run', 'automations:run-act', 'automations:item', 'automations:describe', 'automations:record-start', 'automations:record-stop', 'automations:profile-save', 'automations:profile-delete', 'automations:pick-file', 'automations:export', 'automations:clear-log'];
+const CHANNELS = ['automations:state', 'automations:save', 'automations:delete', 'automations:run', 'automations:run-act', 'automations:item', 'automations:describe', 'automations:record-start', 'automations:record-stop', 'automations:profile-save', 'automations:profile-delete', 'automations:pick-file', 'automations:export', 'automations:clear-log', 'automations:addon-on'];
 
 module.exports = { create, CHANNELS, DRAFT_SCHEMA };

@@ -358,6 +358,14 @@ function draw() {
   const focused = document.activeElement?.id;
   host.replaceChildren();
   $('heading').textContent = T('automations.title', 'Automations');
+  // [job add-on] The job features are off (Settings → AI → Projects → Job applications): say so, and offer to turn them on here.
+  for (const b of document.querySelectorAll('nav button')) b.hidden = Boolean(data.off);
+  if (data.off) {
+    host.append(el('p', { class: 'lede', id: 'addon-off', text: T('automations.off', 'Automations are part of Job applications, which is off. Turn it on to fill job forms from your profile, track what you applied to, and get the Job applications project type.') }),
+      el('div', { class: 'run-actions' }, button(T('automations.off.turnOn', 'Turn on Job applications'), async () => { await api.addonOn(); await refresh(); }, { primary: true, id: 'addon-on' })),
+      el('p', { class: 'hint', text: T('automations.off.where', 'You can turn it off again in Settings → AI → Projects.') }));
+    return;
+  }
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed', String(b.dataset.view === view || (view === 'edit' && b.dataset.view === 'list') || (view === 'run' && b.dataset.view === 'list')));
   if (data.unreadable) host.append(el('p', { class: 'hint error', text: T('automations.unreadable', 'Lumen couldn’t read its automations file (a copy was kept), so nothing is saved until it can.') }));
   if (view === 'edit') drawEdit(host, id);

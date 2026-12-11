@@ -91,6 +91,7 @@ ${kind === 'register' ? '<p>New here? <a href="/register">Create account</a></p>
   sites.C.accounts.set('sam@x.edu', C_PASSWORD);
 
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-accounts-'));
+  fs.writeFileSync(path.join(profileDir, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const missing = path.join(profileDir, 'no-such-cli');
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
