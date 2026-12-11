@@ -1,0 +1,4 @@
+/* Read aloud in the chat (renderer/read-aloud.js): the one-line row under a reply that says what the voice is doing. It uses the notice's own look. */
+.read-aloud-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-8); padding: 0 var(--sp-8); }
+.read-aloud-status .notice-action { text-align: left; }
+.read-aloud-status .notice-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }

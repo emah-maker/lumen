@@ -5426,6 +5426,10 @@ select('dictationProvider', tr('settings.ai.dictationProvider', 'Voice input'), 
 ['auto', 'local', 'openai', 'gemini', 'off'].map((v) => [v, tr(`settings.ai.dictationProvider.${v}`, { auto: 'Automatic', local: 'On this device (no key)', openai: 'OpenAI', gemini: 'Google Gemini', off: 'Off' }[v])])),
 toggle('dictationAutoSend', tr('settings.ai.dictationAutoSend', 'Send voice messages at once'), tr('settings.ai.dictationAutoSendDesc', '')),
 );
+slots.get('ai-chat').group(tr('settings.ai.groupReadAloud', 'Read aloud')).append(
+select('readAloudVoices', tr('settings.ai.readAloudVoices', 'Read aloud voice'), tr('settings.ai.readAloudVoicesDesc', ''),
+['auto', 'natural', 'system'].map((v) => [v, tr(`settings.ai.readAloudVoices.${v}`, { auto: 'Automatic', natural: 'Natural (on this computer)', system: 'This computer\'s voices' }[v])])),
+);
 slots.get('ai-helpers').append(
 select('aiSubagents', tr('settings.ai.subagents', 'Helpers that work in parallel'), tr('settings.ai.subagentsDesc', 'For jobs with several independent parts (reading many sites, comparing items), the AI can hand each part to a helper that runs at the same time and report back. Auto offers helpers only when your request looks like that, so short questions stay cheap and quick. Helpers only read pages and search the web, never click or type, and ask before visiting new sites just as the AI does. Also a row in the sidebar.'),
 ['auto', 'on', 'off'].map((v) => [v, tr(`settings.ai.subagents.${v}`, { auto: 'Auto', on: 'On', off: 'Off' }[v])])),

@@ -185,6 +185,7 @@ const pageTools = require('./features/page-tools').createPageTools({
   showSaveDialog: (options) => (TEST && global.__pageToolsSaveDialog ? global.__pageToolsSaveDialog(options) : dialog.showSaveDialog(win, options)),
   readerPrefs: () => settingsBackend.prefs().readerPrefs, // [reader] the Aa choices, shown when the page opens and saved when the user changes one
   setReaderPrefs: (value) => settingsBackend.set('readerPrefs', value),
+  readAloud: () => readAloudFeature, // [read aloud] Reader's Listen with the natural voice (built on first use: features/read-aloud.js)
   summarize: (text) => { // [reader] Summarize: the same sidebar run as Run skill on selected text; a deleted Summarize skill falls back to Ask AI about selection
     const has = skillsFeature.store.list().some((s) => s.id === 'builtin:summarize');
     ui()?.send(has ? 'skill:run' : 'ask-selection', has ? { id: 'builtin:summarize', selection: text } : text);
@@ -383,6 +384,7 @@ const UI_ONLY_IPC = new Set([
   ...require('./features/background-runner').CHANNELS, // background tasks
   'mission:open', // lumen://tasks from the Tasks panel and the More menu (the page itself is checked in its handlers)
   'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // [dictation] voice input in the chat box (the chat page has them too: CHAT_IPC)
+  'tts:status', 'tts:choose', 'tts:speak', 'tts:cancel', 'tts:page-text', // [read aloud] the natural voice for a reply's Read aloud (features/read-aloud.js; the chat page has them too: CHAT_IPC)
   'offers:get', 'offers:act', // the "New in Lumen" card in the empty chat (the chat page has them too: CHAT_IPC)
   'meeting:state', 'meeting:context-get', 'meeting:context-save', 'meeting:prompt', 'meeting:live-start', 'meeting:live-stop', 'meeting:transcript-chunk', 'meeting:stealth', 'meeting:summarize', 'meeting:save-chat', // meeting helper (features/meeting.js CHANNELS; it loads on first use)
   'profile:info', 'profile:menu', // [profiles] the toolbar's profile button (features/profiles-ui.js)
@@ -11247,6 +11249,31 @@ ipcMain.handle('dictation:live-stop', async (event) => {
   } finally { endLive(id); }
 });
 ipcMain.on('dictation:live-cancel', (event) => { endLive(event.sender.id)?.session.cancel(); });
+
+// [read aloud] A natural on-device voice for a reply's Read aloud and Reader's Listen (features/read-aloud.js: ai/local-tts.js downloads Kokoro
+// into <userData>/text-to-speech on first use, ai/tts-engine.js runs it in its own process and stops it when idle). The chat pages use these
+// channels (UI_ONLY_IPC, chat-page.js CHAT_IPC); Reader mode has no preload and talks through page-tools.js. Nothing here loads before the first press.
+const readAloudFeature = lazy(() => {
+  const feature = require('./features/read-aloud').create({
+    dir: path.join(app.getPath('userData'), 'text-to-speech'), test: TEST,
+    setting: () => readSettings().readAloudVoices,
+    setSetting: (value) => settingsBackend.set('readAloudVoices', value),
+    locale: () => app.getLocale(),
+    readerPrefs: () => settingsBackend.prefs().readerPrefs,
+    // (tests never download: a stand-in hook serves the network, or the download fails at once)
+    fetchImpl: (url, init) => (TEST ? (global.__ttsNetHook ? global.__ttsNetHook(url, init) : Promise.reject(new Error('no network in tests'))) : net.fetch(url, { ...init, headers: { ...(init?.headers || {}), 'user-agent': `Lumen/${app.getVersion()}` } })),
+    pageContents: (event) => { const tab = tabs.find((t) => t.id === (chatPageRt.isChatSender(event) ? chatPageRt.pick() : activeId)); return alive(tab) ? tab.view.webContents : null; },
+    extractArticle: (wc) => pageTools.extractArticle(wc),
+    pageKind: (url) => pageTools.page(url),
+  });
+  app.once('will-quit', () => feature.stopAll());
+  return feature;
+});
+ipcMain.handle('tts:status', () => readAloudFeature.status());
+ipcMain.handle('tts:choose', (_e, answer) => readAloudFeature.choose(answer));
+ipcMain.handle('tts:speak', (event, req) => readAloudFeature.speak(event, req));
+ipcMain.on('tts:cancel', (event, id) => readAloudFeature.cancel(event, id));
+ipcMain.handle('tts:page-text', (event) => readAloudFeature.pageText(event));
 
 ipcMain.handle('meeting:state', () => meetingHelper.getState());
 ipcMain.handle('meeting:context-get', () => meetingHelper.loadContext());

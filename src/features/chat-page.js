@@ -75,6 +75,7 @@ const CHAT_IPC = new Set([
   'chat:routine-preview', 'chat:routine-create', // "Schedule this" on the page: read a schedule phrase, save a routine (registerRoutines below)
   'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // (dictation) voice input in the chat box (main.js; ai/dictation.js, ai/live-stt.js)
   'offers:get', 'offers:act', // the "New in Lumen" card (main.js; features/feature-offers.js)
+  'tts:status', 'tts:choose', 'tts:speak', 'tts:cancel', 'tts:page-text', // (read aloud) the natural voice for Read aloud (main.js; features/read-aloud.js)
 ]);
 
 // The tab an AI run started from the chat page works in: the one the user looked at most recently
