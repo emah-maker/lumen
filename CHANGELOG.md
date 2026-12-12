@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Fixed: a page left a pixel narrower than its tab after the AI worked in it.** When a tab the AI had taken screenshots of came to the front, Lumen laid its page out afresh; a screenshot taken at that moment could leave the page laid out a pixel narrower than the tab, with a 1-pixel strip at the right edge. The fresh layout now waits for the tab's screenshots, and the page is checked again a moment later.
+
 ## 0.5.137 (2026-12-12)
 
 - **Read any text aloud from the right-click menu.** Select text on a page and right-click → **Read aloud**, or right-click the page → **Read page aloud** (its article). It reads with the natural voice (or your computer's voices, as Settings → AI → Read aloud says), and the sidebar opens with a "Reading aloud" line and a Stop. Before, a page could only be read in Reader mode or by asking in the chat.
