@@ -132,6 +132,14 @@ function withoutInstructions(existing, t) {
   if (have.endsWith(`${SEP}${t.instructions}`)) return have.slice(0, -(SEP.length + t.instructions.length));
   return have;
 }
+// [job add-on] A project as the pages and the AI see it. With the job add-on off (Settings → AI → Projects → Job applications), a Job
+// applications project shows as a standard one: no template (so no dashboard, briefcase or applications tool), no profile (no About you)
+// and its instructions without the job rules. Nothing is changed in the store: turned back on, it is all there. -> the project or a copy
+function shownAs(project, on) {
+  if (on || !project || project.template !== 'job-applications') return project;
+  const { profileId, jobSync, ...rest } = project;
+  return { ...rest, template: '', instructions: withoutInstructions(project.instructions, byId('job-applications')) };
+}
 // The fields a project's type change saves: { template, instructions, added }, or null when it is the type it has already (or an unknown
 // type). Nothing else of the project is touched: its files, memory, chats, folder, profile and tracker stay as they are. `added`: the
 // template's instructions are in them now (false when they would not fit after the project's own: the store keeps `max` characters).
@@ -316,4 +324,26 @@ function resumeFor(entry, names) {
   return (role && mine.find((n) => norm(n).includes(role))) || mine[0] || '';
 }
 
-module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, withInstructions, withoutInstructions, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor };
+// [job runs] What a project's automation reads from the tracker before it applies anywhere: every posting the tracker has past Saved
+// (applied, interview, offer, rejected, withdrawn), however it got there (a run, a chat, the dashboard, the linked sheet, an email), by
+// its address without tracking parameters (urlKey). A run never applies to one of these again, whatever "Skip postings already done" says.
+// Saved postings are not in it: they are the ones to apply to. -> Set of urlKeys
+function trackedKeys(entries) {
+  return new Set((entries || []).filter((e) => e?.url && auto.webUrl(e.url) && stageOf(e) && stageOf(e) !== 'saved').map((e) => auto.urlKey(e.url)));
+}
+// [job runs] A run submitted a posting the tracker has as Saved: that entry moves on to Applied and takes the run's details (which
+// automation, what was filled), so the tracker has one row for it, not a Saved and an Applied. Its key (entryKey) stays the same, so the
+// linked sheet's row and the dashboard keep following it. -> the entry
+function takeSubmit(saved, logged) {
+  const when = Number(logged?.submittedAt) || Number(logged?.at) || Date.now();
+  saved.automationId = logged.automationId || saved.automationId || '';
+  saved.automation = logged.automation || saved.automation;
+  saved.status = 'done';
+  saved.need = '';
+  if (!saved.company && logged.company) saved.company = logged.company;
+  if (!saved.role && logged.role) saved.role = logged.role;
+  if (Array.isArray(logged.filled) && logged.filled.length) saved.filled = logged.filled;
+  return setStage(saved, 'applied', when);
+}
+
+module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, shownAs, withInstructions, withoutInstructions, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor, trackedKeys, takeSubmit };

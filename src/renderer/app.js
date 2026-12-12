@@ -1830,6 +1830,8 @@ function layoutSig(state) {
 // [ai manners] The sidebar's toggle (ui-prefs.js sets window.lumenHideAiTabs): the tabs the AI opened are left out of the strip, except the one
 // in front (and one being dragged), and one playing sound (its speaker button would vanish), so nothing you are using vanishes. They stay open; the toggle shows how many are out of sight.
 function aiHiddenTab(tab, state) {
+  // [job runs] an automation's tab the user hasn't opened (main.js runTabHidden) is off the strip whatever the toggle says
+  if (tab.runTab && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id)) return true;
   return window.lumenHideAiTabs === true && Boolean(tab.aiOpened) && !tab.aiForUser && !tab.aiShown && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id);
 }
 const hideAiButton = $('hide-ai-tabs');
@@ -3038,6 +3040,11 @@ window.browser.onAskFromHome?.(({ text, tabId }) => {
 window.browser.onAskSelection((text) => {
   showSidebar(true);
   askInFreshChat(t('ask.selection', { text })); // [ask ai new chat] a new chat with that context
+});
+// [read aloud] Right-click → Read aloud / Read page aloud: read here, where the voice question, the progress and Stop show.
+window.browser.onReadAloud?.((req) => {
+  showSidebar(true);
+  window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
 });
 // [link peek] "Ask AI about it": the peeked page is now the tab in front; the sidebar opens on it with a question ready (selected, so typing replaces it).
 window.browser.onPeekAsk?.(() => {

@@ -58,6 +58,7 @@ const PAGES = {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-automations-'));
+  fs.writeFileSync(path.join(profileDir, 'settings.json'), JSON.stringify({ jobAddon: true })); // [job add-on] the job features on (a new profile has them off)
   const resume = path.join(profileDir, 'Sam Lee resume.pdf');
   fs.writeFileSync(resume, '%PDF-1.4 test résumé');
   const csvFile = path.join(profileDir, 'tracker.csv');

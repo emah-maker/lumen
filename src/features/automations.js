@@ -25,7 +25,7 @@ const MOVES = {
   queued: ['running', 'skipped', 'stopped'],
   running: ['review', 'needs-you', 'done', 'failed', 'skipped', 'stopped'],
   review: ['running', 'needs-you', 'skipped', 'stopped', 'done'],
-  'needs-you': ['running', 'skipped', 'stopped', 'failed'],
+  'needs-you': ['running', 'skipped', 'stopped', 'failed', 'done'], // (done: Mark as done, the user submitted it in its tab)
   done: [],
   failed: ['queued'],
   skipped: ['queued'],
@@ -33,7 +33,9 @@ const MOVES = {
 };
 // Why an item needs the user: a sign-in, a CAPTCHA, questions with no saved answer, a file to choose, no form or no Submit
 // button found, the site refusing what was sent, a step of the recording that failed, or a result Lumen couldn't read.
-const NEEDS = ['login', 'captcha', 'questions', 'file', 'noform', 'nosubmit', 'rejected', 'step', 'check'];
+const NEEDS = ['login', 'captcha', 'questions', 'file', 'noform', 'nosubmit', 'rejected', 'step', 'check', 'verify'];
+// [job site accounts] Why Lumen didn't sign in for an item (features/passwords.js signInFor; each has automations.signIn.reason.<x>).
+const SIGN_IN_REASONS = ['off', 'unavailable', 'basic-text', 'never', 'driven', 'no-login', 'which-login', 'has-login', 'no-email', 'no-password', 'no-button', 'locked', 'save', 'not-secure', 'steps', 'again', 'none', 'manager', 'manager-cli', 'manager-locked'];
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
@@ -129,6 +131,10 @@ function normalizeAutomation(input, { now = Date.now() } = {}) {
       // 'review' (the default): every item stops at Submit with what was filled, for the user to approve. 'auto': submits without
       // asking, but only while Lumen is in Bypass permissions (submitsAlone); otherwise it still stops.
       submitMode: input.submitMode === 'auto' ? 'auto' : 'review',
+      // [job fit] Before each posting: check it fits the profile (skip a clear mismatch) and tailor a copy of the résumé to it. Both on
+      // unless turned off (features/job-fit.js: one AI call a posting).
+      fit: input.fit !== false,
+      tailor: input.tailor !== false,
       schedule,
       scheduleOn: Boolean(schedule) && input.scheduleOn === true,
       lastDue: num(input.lastDue) || 0, // a scheduled run's time it was last due (the schedule's times before it are not run)
@@ -204,6 +210,10 @@ const SECRET = /pass(word|wd|code|phrase)|one.?time|\botp\b|verification code|ca
 // 'decline' (the form's "Decline to self-identify" / "Prefer not to say" option), 'ask' (always the user's).
 const DEMOGRAPHIC = /gender|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]|veteran|disab|sexual orientation|transgender|pronoun/;
 const DEMOGRAPHICS = ['saved', 'decline', 'ask'];
+// [job site accounts] A sign-in page during a run: 'ask' (Needs you, the user signs in) or 'auto' (Lumen signs in with a saved password,
+// or makes the account with a strong one it saves first: features/passwords.js signInFor). Only the user picks 'auto', on the About you
+// tab; the AI's remember never changes it (features/project-about.js).
+const ACCOUNTS = ['ask', 'auto'];
 const DECLINE_OPTION = /decline|prefer not|do not wish|don ?t wish|not wish to|choose not|rather not|not to (say|answer|disclose|identify|self)|no answer|not specified|undisclosed/;
 const declineOption = (options) => (Array.isArray(options) ? options.find((o) => o && !o.placeholder && DECLINE_OPTION.test(normLabel(o.text || o.value))) : null) || null;
 const RESUME = /r[eé]sum[eé]|\bcv\b|curriculum/;
@@ -236,6 +246,7 @@ function normalizeProfile(input, { now = Date.now() } = {}) {
     highlights: clean(r.highlights).trim().slice(0, LIMITS.text), // [about you] résumé facts the AI may use: skills, projects, numbers (the user's own words)
     resumeDrive: isObject(r.resumeDrive) && /^[A-Za-z0-9_-]{10,100}$/.test(String(r.resumeDrive.id)) ? { id: String(r.resumeDrive.id), name: oneLine(r.resumeDrive.name, 120) || 'Résumé in Drive' } : null, // [about you] a résumé kept in Google Drive: read for facts, never changed
     demographics: DEMOGRAPHICS.includes(r.demographics) ? r.demographics : 'saved', // [about you]
+    accounts: ACCOUNTS.includes(r.accounts) ? r.accounts : 'ask', // [job site accounts]
     answers: dedupeAnswers((Array.isArray(r.answers) ? r.answers : []).filter(isObject).map((a) => ({ question: oneLine(a.question, LIMITS.field), answer: clean(a.answer).trim().slice(0, LIMITS.value) }))),
     updatedAt: now,
   };
@@ -374,6 +385,10 @@ function blockerOf(scan, plan) {
   if (scan.captcha) return 'captcha';
   if (scan.password) return 'login';
   if (!(scan.fields || []).length) return scan.signIn ? 'login' : 'noform';
+  // [job site accounts] Step one of a two-step sign-in: only an email (or username) box, on a page that says sign in.
+  const fields = scan.fields || [];
+  const emailish = (f) => f.type === 'email' || /username|email/i.test(f.autocomplete || '') || /e-?mail|user ?name/i.test(`${f.label || ''} ${f.name || ''} ${f.id || ''}`);
+  if (fields.length <= 2 && fields.every(emailish) && (scan.signIn || /\b(sign ?in|log ?in)\b/i.test(`${scan.page?.title || ''} ${scan.page?.h1 || ''}`))) return 'login';
   if (plan && plan.unknown.length) return plan.unknown.some((u) => u.file) && plan.unknown.every((u) => u.file) ? 'file' : 'questions';
   return null;
 }
@@ -508,6 +523,7 @@ function logEntry(run, item, automation, { now = Date.now() } = {}) {
     at: now, automationId: run.automationId, automation: oneLine(automation?.name || run.name, 80), runId: run.id, url: item.url, company: item.company, role: item.role,
     status: item.status, need: item.need || '', submittedAt: item.submittedAt || 0, note: oneLine(item.note, 300),
     filled: (item.filled || []).map((f) => ({ label: oneLine(f.label, LIMITS.field), value: oneLine(f.value, 300), source: f.source })).slice(0, 80),
+    ...(item.resume ? { resume: path.basename(String(item.resume)).slice(0, 200) } : {}), // [job fit] the tailored copy it sent (the tracker's résumé column)
     ...(automation?.projectId ? { projectId: automation.projectId } : {}), // [project templates] the project's applications tracker (features/project-templates.js)
   };
 }
@@ -529,6 +545,8 @@ function toCsv(entries) {
 }
 // The postings the tracker has as submitted (what skipDone leaves out).
 const doneKeys = (log) => new Set((log || []).filter((e) => e.status === 'done' && e.submittedAt).map((e) => urlKey(e.url)));
+// [job fit] The postings the fit check skipped (a search run doesn't pick them again).
+const fitSkippedKeys = (log) => new Set((log || []).filter((e) => e.status === 'skipped' && e.need === 'fit').map((e) => urlKey(e.url)));
 
 // ---------- a draft from a sentence ----------
 
@@ -655,9 +673,9 @@ function createStore({ file, encrypt = null, decrypt = null, available = () => f
 }
 
 module.exports = {
-  FORMAT, LIMITS, ITEM_STATES, FINAL, NEEDS, PROFILE_FIELDS, PROFILE_KEYS, CSV_COLUMNS,
+  FORMAT, LIMITS, ITEM_STATES, FINAL, NEEDS, ACCOUNTS, SIGN_IN_REASONS, PROFILE_FIELDS, PROFILE_KEYS, CSV_COLUMNS,
   webUrl, urlKey, urlsIn, hostOf, normalizeInputs, normalizeSteps, normalizeSchedule, normalizeAutomation, submitsAlone, fromRecording,
-  normalizeProfile, normLabel, similarity, answerFor, matchOption, coverLetter, planFill, blockerOf, outcome, preview, jobOf,
+  normalizeProfile, normLabel, similarity, answerFor, matchOption, coverLetter, planFill, blockerOf, outcome, preview, jobOf, fitSkippedKeys,
   itemsFor, pickLinks, newRun, canMove, moveItem, counts, nextItem, settle, pauseRun, resumeRun, stopRun,
   logEntry, csvCell, toCsv, doneKeys, draftFromText, createStore,
 };

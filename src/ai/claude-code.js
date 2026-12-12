@@ -175,7 +175,7 @@ const MODELS = [
 // only project settings (--setting-sources project; the cwd is an empty folder, so none), which skips the user's CLAUDE.md, rules,
 // memory and hooks (about 1.9k tokens and a few hundred ms of SessionStart hooks per chat) while the OAuth login still works.
 // [full access] always loads them: it runs as in a terminal.
-function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '' }) {
+function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', forkSession = false }) {
   return [
     ...(fullAccess ? ARGS_FULL : workDir ? workArgs(ARGS_BASE, workDir) : ARGS_BASE),
     ...(fullAccess && !userSettings ? LEAN_FULL : []),
@@ -184,6 +184,7 @@ function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'defaul
     ...(model !== 'default' && validModel(model) ? ['--model', model] : []),
     ...effortLib.cliArgs('claudecode', effort), // Settings → AI → AI providers: --effort (none: the CLI's own default)
     '--mcp-config', mcpConfig, fullAccess ? '--append-system-prompt' : '--system-prompt', systemPrompt, resume ? '--resume' : '--session-id', sessionId,
+    ...(resume && forkSession ? ['--fork-session'] : []), // [compact ahead] a copy under a new id; the chat's own session is left as it is (agent.js compactAhead)
   ];
 }
 
@@ -469,7 +470,7 @@ class ClaudeCodeEngine {
   helping() { return this.watched.size > 0 || this.busy; }
 
   // Starts one CLI process: its own tag, its own MCP token (revoked when it ends), its own empty folder.
-  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false }, { emit = null } = {}) {
+  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false }, { emit = null } = {}) {
     const tag = crypto.randomBytes(18).toString('hex');
     let http = null;
     if (this.gate) {
@@ -489,7 +490,7 @@ class ClaudeCodeEngine {
     }
     // [work folder] only a folder that is there is used (one that was deleted or moved since is the old empty folder again)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
-    const argv = buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir });
+    const argv = buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, forkSession });
     const childEnv = { ...process.env };
     delete childEnv.ELECTRON_RUN_AS_NODE;
     // [full access] The CLI loads the user's own MCP servers too, and its first turn waits for every one of them to connect (up to
@@ -924,7 +925,7 @@ class ClaudeCodeEngine {
     }
   }
 
-  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', longMemory = false, adopt = null, onFollowUp = null, steers = null }, { fresh = false, attempt = 0 } = {}) {
+  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false, adopt = null, onFollowUp = null, steers = null }, { fresh = false, attempt = 0 } = {}) {
     const notInstalled = () => {
       emit({ type: 'error', text: `Claude Code isn't installed. ${INSTALL_HINT}` });
       return { text: '', sessionId: null, failed: true };
@@ -935,7 +936,7 @@ class ClaudeCodeEngine {
     // [tools] A kept process was given Lumen's tools when it started: a chat that needs one it lacks (the word tool once the chat is
     // about a Word file) gets a new process, resuming the same session (features/ai-agents.js toolsMissing).
     try { if (!adopt && !fresh && this.proc && !this.proc.exited && this.toolsMissing?.(this.proc.tag, scope?.chat)) fresh = true; } catch {}
-    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory }, { fresh, emit });
+    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory, ...(forkSession ? { forkSession: true } : {}) }, { fresh, emit });
     if (!proc) return notInstalled();
     // The read cache is reset for a process only once a message uses it (spawnProc kept the args): a
     // pre-started one that no message takes must not wipe the chat's reads.

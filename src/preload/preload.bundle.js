@@ -550,6 +550,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onReadAloud: on('read-aloud'),
   onPeekAsk: on('peek:ask'),
   onAttachImage: on('attach-image'),
   onAskFromHome: on('ask-from-home'),

@@ -1297,12 +1297,16 @@ return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
 }
 
 
+const TIGHT_MENU_PX = 320;
 function place() {
 const b = (anchor || button).getBoundingClientRect();
 const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
 menu.style.left = `${wantLeft}px`;
 menu.style.maxHeight = `${maxHeight}px`;
+
+
+menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
 menu.style.top = up ? '' : `${top}px`;
 menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
@@ -5388,7 +5392,9 @@ const projectsRow = row(tr('settings.ai.projectsDir', 'Projects folder'), tr('se
 h('button', { id: 'projects-dir-change', text: tr('settings.ai.projectsDirChange', 'Change…'), onclick: async () => { st = await S.pickProjectsDir(); showProjectsDir(); } }),
 h('button', { id: 'projects-dir-reset', text: tr('settings.ai.projectsDirReset', 'Use Documents'), onclick: async () => { await save('projectsDir', ''); showProjectsDir(); } }));
 projectsRow.querySelector('.text').append(projectsWhere);
-memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow);
+memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow,
+
+withKeywords(toggle('jobAddon', tr('settings.ai.jobAddon', 'Job applications'), tr('settings.ai.jobAddonDesc', 'Adds the Job applications project type (a dashboard, an applications tracker, tailored résumé copies and job rules for the AI), About you, and Automations, which fill job forms from your profile. Off: they are hidden. A job project you already have shows as a standard one, and its tracker, profile and automations are kept for when you turn it back on.')), 'job jobs application applications apply resume résumé tracker automations co-op internship add-on addon'));
 
 slots.get('ai-tabs').append(
 toggle('groupAiTabs', tr('settings.ai.foldAiTabs', 'Group tabs the AI opens'), tr('settings.ai.foldAiTabsDesc', 'Puts every tab the AI opens in a window into one folded "AI tabs" group, so the tab strip gets one label instead of a row of tabs. Click the label to unfold it. A tab you start using leaves the group. Research tabs keep their own "AI: …" groups.'), undefined, { fallback: true }),
@@ -7757,8 +7763,120 @@ if (await importPasswords(result)) renderLogins();
 } }),
 deleteAll)));
 page.append(buildPasswordGenerator(P));
+page.append(buildPasswordManager(P));
 page.append(stackRow(tr('settings.row.neverSavedFor', 'Never saved for'), tr('settings.row.sitesWhereYouChose', 'Sites where you chose “Never for this site”. Remove one to be asked again.'), never));
 renderLogins();
+}
+
+
+
+
+
+function buildPasswordManager(P) {
+const body = h('div', { class: 'pm-card', id: 'pm' });
+const note = status('pm-status');
+let picked = '';
+let name = '';
+const ERR = {
+'bad-token': () => tr('settings.pm.err.badToken', 'Something in that isn’t right: check each field.'),
+token: () => tr('settings.pm.err.token', '{name} didn’t accept that. Check it, or make a new one.', { name }),
+'bad-master': () => tr('settings.pm.err.badMaster', 'That master password didn’t unlock Bitwarden.'),
+locked: () => tr('settings.pm.err.locked', '{name} is locked.', { name }),
+'no-cli': () => tr('settings.pm.err.noCli', '{name}’s command-line tool isn’t installed.', { name }),
+'no-vault': () => tr('settings.pm.err.noVault', 'It can’t see any vault. Give it read and write access to one.'),
+permission: () => tr('settings.pm.err.permission', '{name} refused: it needs read and write access to the vault.', { name }),
+rate: () => tr('settings.pm.err.rate', '{name}’s limit for now was reached. Try again later.', { name }),
+timeout: () => tr('settings.pm.err.timeout', '{name} didn’t answer in time. Check your connection and try again.', { name }),
+encryption: () => tr('settings.pm.err.encryption', 'Your system’s secure storage isn’t available, so Lumen can’t keep the connection safely.'),
+install: () => tr('settings.pm.err.install', 'It didn’t install.'),
+'no-installer': () => tr('settings.pm.err.noInstaller', 'Lumen can’t install it on this computer. Install it with its maker’s instructions, then press Check again.'),
+connected: () => tr('settings.pm.err.connected', 'Disconnect the password manager that’s connected first.'),
+};
+const sayError = (e) => (e ? flash(note, [(ERR[e.code] || (() => tr('settings.pm.err.failed', 'That didn’t work.')))(), e.text].filter(Boolean).join(' '), 'err') : flash(note, '', ''));
+const help = (which, label) => h('button', { type: 'button', text: label, onclick: () => P.pmHelp({ provider: picked, which }) });
+const LABEL = {
+token: () => (picked === 'protonpass' ? tr('settings.pm.field.token.protonpass', 'Personal access token') : tr('settings.pm.field.token.onepassword', 'Service account token')),
+clientId: () => tr('settings.pm.field.clientId', 'API key client_id'),
+clientSecret: () => tr('settings.pm.field.clientSecret', 'API key client_secret'),
+master: () => tr('settings.pm.field.master', 'Master password (used once to unlock; not kept)'),
+server: () => tr('settings.pm.field.server', 'Server (blank for bitwarden.com; https://vault.bitwarden.eu or your own)'),
+database: () => tr('settings.pm.field.database', 'Database file (.kdbx)'),
+password: () => tr('settings.pm.field.password', 'Database password'),
+keyFile: () => tr('settings.pm.field.keyFile', 'Key file (optional)'),
+};
+const HOW = {
+onepassword: () => tr('settings.pm.how.onepassword', 'Make a service account on 1Password.com with read and write access to one vault (not your Personal vault), then paste its token.'),
+bitwarden: () => tr('settings.pm.how.bitwarden', 'In the Bitwarden web vault: Account settings → Security → Keys → View API key. Uses your own vault.'),
+protonpass: () => tr('settings.pm.how.protonpass', 'Make a personal access token in Proton Pass (Settings → Personal access tokens), then paste it.'),
+keepassxc: () => tr('settings.pm.how.keepassxc', 'Pick your KeePassXC database on this computer. New logins go in its “Lumen” group.'),
+};
+const SECRET = new Set(['token', 'clientSecret', 'master', 'password']);
+const PLACEHOLDER = { token: () => (picked === 'protonpass' ? 'pst_…' : 'ops_…'), clientId: () => 'user.…', server: () => 'https://…' };
+function chooser(s) {
+const sel = h('select', { id: 'pm-provider', 'aria-label': tr('settings.pm.provider', 'Password manager') },
+h('option', { value: '', text: tr('settings.pm.none', 'Choose one…') }), ...s.providers.map((p) => h('option', { value: p.id, text: p.name })));
+sel.value = picked;
+sel.onchange = () => { picked = sel.value; flash(note, '', ''); draw(); };
+return sel;
+}
+async function draw(s, keepNote = false) {
+s ||= await P.pmState(picked || undefined).catch(() => null);
+if (!s) { body.replaceChildren(h('span', { class: 'note', text: tr('settings.pm.unreadable', 'Lumen couldn’t read the password manager connection.') })); return; }
+if (s.provider && (s.connected || s.vaults?.length)) picked = s.provider;
+name = s.name || '';
+if (!keepNote) sayError(s.error);
+const off = () => armedButton(tr('settings.pm.disconnect', 'Disconnect'), tr('settings.pm.disconnectSure', 'Disconnect? Click again'), async () => { picked = ''; draw(await P.pmDisconnect()); }, 'danger', 'pm-disconnect');
+if (s.connected && s.locked) {
+const master = h('input', { type: 'password', class: 'grow', id: 'pm-master', autocomplete: 'off', spellcheck: false, 'aria-label': LABEL.master() });
+const go = h('button', { class: 'primary', id: 'pm-unlock', text: tr('settings.pm.unlock', 'Unlock') });
+go.onclick = async () => { go.disabled = true; const r = await P.pmUnlock(master.value).catch(() => null); master.value = ''; go.disabled = false; if (r && !r.locked) await draw(r); else sayError(r?.error || { code: 'failed' }); };
+master.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) go.click(); });
+body.replaceChildren(h('p', { class: 'note', id: 'pm-locked', text: tr('settings.pm.locked', '{name} is locked. Enter your master password to unlock it (it isn’t kept).', { name }) }), h('div', { class: 'controls' }, master, go, off()));
+return;
+}
+if (s.connected) {
+body.replaceChildren(h('div', { class: 'controls' }, h('span', { class: 'grow', id: 'pm-connected', text: tr('settings.pm.connected', 'Connected to {name}, vault “{vault}”. Job-site sign-ins use its logins first and save new accounts there.', { name, vault: s.vault?.name || '' }) }), off()));
+return;
+}
+if (s.vaults?.length) {
+const pick = h('select', { id: 'pm-vault', 'aria-label': tr('settings.pm.vault', 'Vault') }, ...s.vaults.map((v) => h('option', { value: v.id, text: v.name })));
+body.replaceChildren(h('p', { class: 'note', text: tr('settings.pm.pickVault', 'It can see more than one vault. Which one keeps job-site logins?') }),
+h('div', { class: 'controls' }, pick, h('button', { class: 'primary', id: 'pm-use-vault', text: tr('settings.pm.useVault', 'Use this vault'), onclick: async () => draw(await P.pmVault(pick.value)) }), off()));
+return;
+}
+const top = h('div', { class: 'controls' }, chooser(s));
+const icloud = h('p', { class: 'note', text: tr('settings.pm.icloud', 'iCloud Keychain can’t be connected: Apple doesn’t let other apps use it. You can import an Apple Passwords export (Import above).') });
+if (!picked) { body.replaceChildren(top, icloud); return; }
+if (!s.cli) {
+const install = h('button', { class: 'primary', id: 'pm-install', text: s.installing ? tr('settings.pm.installing', 'Installing…') : tr('settings.pm.install', 'Install {name}’s CLI', { name }), disabled: s.installing || !s.canInstall });
+install.onclick = async () => { install.disabled = true; install.textContent = tr('settings.pm.installing', 'Installing…'); flash(note, tr('settings.pm.installNote', 'Installing {name}’s command-line tool. This can take a few minutes.', { name }), ''); await draw(await P.pmInstall(picked).catch(() => null)); };
+body.replaceChildren(top,
+h('p', { class: 'note', text: tr('settings.pm.needCli', 'Lumen talks to {name} through its own command-line tool. It’s installed only if you use this, and only when you press Install.', { name }) }),
+h('div', { class: 'controls' }, s.canInstall ? install : null, h('button', { id: 'pm-recheck', text: tr('settings.pm.recheck', 'Check again'), onclick: () => draw() }), help('cli', tr('settings.pm.cliHelp', 'Install it yourself'))));
+return;
+}
+const inputs = {};
+const rows = s.fields.map((f) => {
+const input = h('input', { type: SECRET.has(f) ? 'password' : 'text', class: 'grow mono', id: `pm-field-${f}`, autocomplete: 'off', spellcheck: false, placeholder: PLACEHOLDER[f]?.() || '', 'aria-label': LABEL[f]() });
+inputs[f] = input;
+const choose = f === 'database' || f === 'keyFile' ? h('button', { type: 'button', id: `pm-pick-${f}`, text: tr('settings.pm.choose', 'Choose…'), onclick: async () => { const file = await P.pmPick(f).catch(() => null); if (file) input.value = file; } }) : null;
+return h('label', { class: 'pm-field' }, h('span', { class: 'note', text: LABEL[f]() }), h('div', { class: 'controls' }, input, choose));
+});
+const go = h('button', { class: 'primary', id: 'pm-connect', text: tr('settings.pm.connect', 'Connect') });
+go.onclick = async () => {
+go.disabled = true;
+flash(note, tr('settings.pm.checking', 'Checking with {name}…', { name }), '');
+const fields = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+const r = await P.pmConnect({ provider: picked, fields }).catch(() => null);
+for (const [k, i] of Object.entries(inputs)) if (SECRET.has(k)) i.value = '';
+go.disabled = false;
+if (r?.connected || r?.vaults?.length) await draw(r); else sayError(r?.error || { code: 'failed' });
+};
+for (const i of Object.values(inputs)) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) go.click(); });
+body.replaceChildren(top, h('p', { class: 'note', text: HOW[picked]?.() || '' }), ...rows, h('div', { class: 'controls' }, go, help('help', tr('settings.pm.help', 'How to set it up'))));
+}
+draw();
+return withKeywords(stackRow(tr('settings.pm.title', 'Password manager'), tr('settings.pm.intro', 'Connect the password manager you use. Job applications automations then sign in with its logins and save the accounts they make there, each with a strong new password. Lumen’s strong-password suggestions also leave a copy there.'), body, h('div', { class: 'controls' }, note)), 'password manager 1password one password bitwarden proton pass keepassxc keepass icloud keychain vault service account token cli job sites');
 }
 
 

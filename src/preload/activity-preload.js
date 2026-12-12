@@ -134,15 +134,25 @@ function install(opts) {
       for (const ch of `${opts.seed}|${site}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
       const seed = h >>> 0;
       const rng = (n) => { let a = (seed ^ Math.imul(n, 2654435761)) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-      // RGBA bytes, `w` x `h`: up to 12 pixels (chosen by size) get one color channel's lowest bit flipped.
+      // RGBA bytes, `w` x `h`: up to 12 drawn pixels (chosen by size) get one color channel's lowest bit flipped. Transparent pixels
+      // are skipped and picked again (with 12 picks and a skip, a canvas with a line of text came back unchanged on about half the
+      // sites); when the picks keep landing on empty space, the next drawn pixels from a chosen point on (up to 65,536 looked at).
+      // So a canvas with anything drawn on it changes; a blank one never does.
       const noisePixels = (data, w, hgt) => {
         const n = Math.floor(data.length / 4);
         if (!n) return;
         const r = rng(w * 65599 + hgt);
-        for (let k = 0; k < Math.min(12, n); k++) {
+        const want = Math.min(12, n);
+        const touched = []; // (a pixel is changed once: a second flip of the same bit would undo the first)
+        for (let k = 0; touched.length < want && k < want * 16; k++) {
           const i = Math.floor(r() * n) * 4;
           const c = Math.floor(r() * 3);
-          if (data[i + 3] !== 0) data[i + c] ^= 1;
+          if (data[i + 3] !== 0 && !touched.includes(i)) { data[i + c] ^= 1; touched.push(i); }
+        }
+        const from = Math.floor(r() * n);
+        for (let k = 0; touched.length < want && k < Math.min(n, 65536); k++) {
+          const i = ((from + k) % n) * 4;
+          if (data[i + 3] !== 0 && !touched.includes(i)) { data[i + Math.floor(r() * 3)] ^= 1; touched.push(i); }
         }
       };
       const replace = (proto, name, make) => {

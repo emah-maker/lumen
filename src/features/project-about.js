@@ -26,6 +26,7 @@ const DEMOGRAPHIC = /gender|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]|veteran|
 // For demographic questions: 'saved' (the user's saved answers; ask once for the rest), 'decline' (pick "Decline to self-identify" or the
 // form's own "prefer not to say"), 'ask' (ask the user each time). automations.js follows the same choice.
 const DEMOGRAPHICS = ['saved', 'decline', 'ask'];
+const ACCOUNTS = ['ask', 'auto']; // [job site accounts] (automations.js ACCOUNTS: kept apart, this file requires nothing of Lumen's)
 const demographicsOf = (profile) => (DEMOGRAPHICS.includes(profile?.demographics) ? profile.demographics : 'saved');
 const DEMOGRAPHICS_LABEL = { saved: 'use my saved answers', decline: 'choose “Decline to self-identify”', ask: 'ask me' };
 const DEMOGRAPHICS_RULE = {
@@ -164,6 +165,8 @@ function pageChange(profile, change) {
   }
   if (c.highlights !== undefined) out.highlights = text(c.highlights, 4000);
   if (c.demographics !== undefined) { if (!DEMOGRAPHICS.includes(c.demographics)) return null; out.demographics = c.demographics; }
+  // [job site accounts] Only from the page: remember() (the AI's save) has no way to change it.
+  if (c.accounts !== undefined) { if (!ACCOUNTS.includes(c.accounts)) return null; out.accounts = c.accounts; }
   const norm = (q) => String(q).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   if (c.answer && typeof c.answer === 'object') {
     const q = line(c.answer.question, 300);
@@ -196,6 +199,7 @@ function view(profile) {
     resumeDrive: profile?.resumeDrive || null,
     highlights: profile?.highlights || '',
     demographics: demographicsOf(profile),
+    accounts: ACCOUNTS.includes(profile?.accounts) ? profile.accounts : 'ask', // [job site accounts]
     answers: (profile?.answers || []).map((a) => ({ question: a.question, answer: a.answer })),
   };
 }

@@ -2225,7 +2225,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.openChatPage'), accelerator: 'CmdOrCtrl+Shift+L', click: toggleChatPage },
         ...bgTasks.menuItems(wc?.getURL()), // Run in the background, Watch this page, Background tasks
         { label: t('menu.missionControl'), accelerator: 'CmdOrCtrl+Shift+X', click: () => managers.open('tasks') }, // [mission control] lumen://tasks
-        { label: t('menu.automations'), click: () => managers.open('automations') }, // [automations] lumen://automations
+        ...(jobsOn() ? [{ label: t('menu.automations'), click: () => managers.open('automations') }] : []), // [automations] lumen://automations ([job add-on] only with the job features on)
         { label: t('menu.macros'), submenu: macrosFeature.menuTemplate({ t }) }, // run, record and manage macros
       ], 'ai', t('menu.aiAndTasks'), 5),
     ],
@@ -2669,6 +2669,7 @@ function tabState() {
           // [ai manners] the AI opened this tab (aiForUser: because the user asked for it, so it shows with theirs; aiShown: see aiTabShown)
           openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window: the strip says whose
           aiKeepOff: manners.isKeptOff(t), // [ai off-tab]
+          runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
           ...splitMark(t),
           ...tabTools.state(t, false),
         };
@@ -2708,6 +2709,7 @@ function tabState() {
         aiOpened: manners.isAiTab(t), aiForUser: manners.forUser(t), aiShown: aiTabShown(t), aiChat: t.fromChat != null ? aiChatTitle(t.fromChat) : null, // [ai tab finder] the chat that opened it ('' while it has no title; kept after the user takes the tab over)
           // [ai manners] the AI opened this tab (a mark in the strip, "Opened by the AI" in its card; aiShown: see aiTabShown)
         openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window ("Opened by Claude Desktop")
+        runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
         aiKeepOff: manners.isKeptOff(t), // [ai off-tab] the user keeps the AI from acting on this tab (the address bar's button, a mark in the strip)
         ...splitMark(t), // [split view]
         ...tabTools.state(t, true), // audible, muted
@@ -3409,7 +3411,7 @@ function prepareAgentTab(wc) {
   try { wc.setBackgroundThrottling(false); } catch {}
   try { wc.setAudioMuted(true); } catch {}
 }
-function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null } = {}) {
+function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null, runTab = false } = {}) {
   const isolated = settings || historyPage || managerPage ? null : isolatedPartition(partition);
   if (isolated) researchSession();
   const account = settings || historyPage || managerPage || isolated ? null : accountOfPartition(partition); // [account tabs]
@@ -3438,7 +3440,7 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
     try { view.setBackgroundColor(pageBackground()); } catch {} }
   if (plainNewTab) { try { view.setBackgroundColor(pageBackground()); } catch { /* gone */ } } // (a spare or adopted one too: made before the theme may have changed)
   const id = nextTabId++;
-  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}) };
+  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}), ...(runTab ? { runTab: true } : {}) }; // runTab: [job runs] runTabHidden
   if (openedBy && !curRec?.agent) manners.markOpened(tab, openedBy); // [ai manners] a tab the AI opened (an agent's own window is not marked: nothing there is the user's, so nothing is hidden or closed for them)
   if (curRec?.agent) tab.muted = true; // [agent window] no sound from the agent's window unless the user unmutes a tab
   tabs.push(tab);
@@ -4673,6 +4675,7 @@ function switchTab(id, { wake = true } = {}) {
     if (peekRt[LOADED]) peekRt.close(win, { quiet: true }); // [link peek] a peek belongs to the tab it was opened over
     tab.fillDue = true;
     if (input && manners.isAiTab(tab)) tab.userSeen = true; // [ai tabs] the user went to it: it stays in sight (aiTabShown)
+    if (input && tab.runTab) tab.runShown = true; // [job runs] likewise an automation's tab
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
@@ -6650,6 +6653,16 @@ function applyChromeIdentity(wc) {
 
 // ---------- context menu ----------
 
+// [read aloud] Right-click → Read aloud (the selected text) or Read page aloud (the tab's article): read by the sidebar (renderer/read-aloud.js),
+// which opens for it, as for Ask AI: the first-time voice question, the download, the "Reading aloud" line and its Stop show there. The
+// natural voice reads English; other text (by the page's language) is read with the computer's own voices.
+async function readAloudFromMenu(wc, selection) {
+  if (!selection) { ui()?.send('read-aloud', { kind: 'page' }); return; }
+  let lang = '';
+  try { lang = String(await wc.executeJavaScript('document.documentElement.lang || ""')); } catch { /* the page went */ }
+  ui()?.send('read-aloud', { kind: 'text', text: selection.slice(0, 100000), english: readAloudFeature.english(lang) });
+}
+
 // "Run skill ▸" for selected text: the skills that read a selection, run in the sidebar.
 function skillMenuItems(selection) {
   const items = skillsFeature.menuTemplate(selection, (id, text) => ui()?.send('skill:run', { id, selection: text }));
@@ -6696,6 +6709,7 @@ function showContextMenu(wc, p) {
       { role: 'copy' },
       { label: t('menu.searchFor', { engine: engineFor(readSettings().searchEngine).label, text: short }), click: () => openTab(searchUrlFor(readSettings().searchEngine, selection)) },
       { label: t('menu.askAboutSelection'), click: () => ui()?.send('ask-selection', selection) },
+      { label: t('menu.readAloud'), click: () => readAloudFromMenu(wc, selection) }, // [read aloud]
       ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy
       { label: t('menu.addToNotes'), click: () => addSelectionToNotes(wc, selection) },
       { label: t('menu.qrSelection'), enabled: selection.length <= 500, click: () => showQrCode(wc, selection, 'text') },
@@ -6715,6 +6729,7 @@ function showContextMenu(wc, p) {
         { label: t('menu.savePageAs'), ...shortcutHint('CmdOrCtrl+S'), click: () => pageTools.savePage(wc).catch(() => {}) },
         ...(isolatedOf(wc) ? [] : [{ label: t('menu.saveForLater'), ...shortcutHint('CmdOrCtrl+Shift+Y'), click: () => saveForLater(tabByContents(wc)) }]),
         ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), wc.getURL(), aid)) }] : []), // [account tabs]
+        { label: t('menu.readPageAloud'), click: () => readAloudFromMenu(wc, null) }, // [read aloud]
         { label: t('menu.print'), ...shortcutHint('CmdOrCtrl+P'), click: () => printTab(wc) },
         { label: t('menu.viewSource'), ...shortcutHint('CmdOrCtrl+U'), click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: tabByContents(wc)?.id }) },
         { label: t('menu.screenshot'), ...shortcutHint('CmdOrCtrl+Shift+S'), click: () => takeScreenshot(wc) },
@@ -6878,7 +6893,11 @@ function focusAddress(opts) {
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
-const aiTabHidden = (t) => readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+// [job runs] An automation's tabs (a job application each) stay off the strip, whatever the AI-tabs toggle says: the run's page and the
+// job dashboard (Applying now) list them. One shows while it is in front or playing sound, and for good once the user opens it.
+const runTabOff = (t) => Boolean(t?.runTab && !t.runShown);
+const runTabHidden = (t) => runTabOff(t) && t.id !== activeId && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+const aiTabHidden = (t) => runTabHidden(t) || readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
 function cycleTab(direction) {
   const list = tabs.filter((t) => !aiTabHidden(t));
   const index = list.findIndex((t) => t.id === activeId);
@@ -6945,7 +6964,7 @@ const projectAllows = (messages, what) => {
 const projectOnlyApps = (messages) => { const d = projectForChat(chatIdOfMessages(messages))?.defaults; return d ? projectToolsLib.onlyApps(d) : null; }; // [project tools] the apps the connector tool lists (null: every connected one)
 const projectBlockFor = (id) => {
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: a job project's rules and About you are left out)
     if (!project) return '';
     const files = projectFiles().list(project.id);
     const index = files.length || project.links?.length ? require('./ai/project-context').block({ files, links: project.links || [] }) : '';
@@ -6959,7 +6978,7 @@ const projectBlockFor = (id) => {
 function projectSettingsFor(id) {
   const out = {};
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: no applications tool)
     const block = projectBlockFor(id);
     if (block) out.projectInstructions = block;
     if (project) { out.projectId = project.id; if (project.links?.length || project.folders?.length || projectFiles().list(project.id).length) out.projectTools = true; } // ([linked folders] read with the same tool)
@@ -7044,7 +7063,24 @@ function lookAtProjectFolders() {
 // A project as the project page shows it: its folder state, and each pinned page's icon when Lumen already has one (from a tab or a visit; never fetched here).
 const withLinkIcons = (p) => (p.links?.length ? { ...p, links: p.links.map((l) => { const icon = faviconStore.get(hostOf(l.url)); return icon ? { ...l, icon } : l; }) } : p);
 const withFolderState = (p) => { const st = folderState.get(p.id); return p.folder && st && st.folder === p.folder && !st.ok ? { ...p, folderMissing: true } : p; };
-const projectPage = (p) => withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
+// [job add-on] Settings → AI → Projects → Job applications (jobAddon): the job features as an add-on. Off (a new profile's default), the
+// Job applications template, its dashboard, About you and applications tool, the Automations page and its schedules are hidden; a job
+// project made before shows as a standard one (project-templates.js shownAs) and nothing in it is changed. A profile from before the
+// setting has it decided once, at its first use (settings-backend.js decideJobAddon): on when it has a job project or automations.
+// (No module is loaded for it on the way up: project-templates.js only when a job project is shown with the add-on off.)
+const JOB_TEMPLATE = 'job-applications';
+function jobsOn() {
+  const s = readSettings();
+  if (s.jobAddonDecided !== true) {
+    let jobProject = false;
+    try { jobProject = chats().projects().some((p) => p.template === JOB_TEMPLATE); } catch { /* no projects yet */ }
+    const next = settingsPage.decideJobAddon(s, { jobProject, automations: fs.existsSync(AUTOMATIONS_FILE) });
+    if (next) { writeSettings(next); return next.jobAddon === true; }
+  }
+  return s.jobAddon === true;
+}
+const shownProject = (p) => (p?.template === JOB_TEMPLATE && !jobsOn() ? require('./features/project-templates').shownAs(p, false) : p);
+const projectPage = (p) => { p = shownProject(p); return withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); }; // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
 // What a project's chats work in: its working folder, else its own folder.
 const projectWorkFolderFor = (id) => { try { const pid = pendingProject.get(id); const p = pid ? projectById(pid) : chats().projectOf(id); return p ? (p.workFolder || p.folder || '') : ''; } catch { return ''; } };
 // The open chat's working folder as the composer shows it: { path, shown, source: 'chat' | 'project' } or null.
@@ -10550,9 +10586,34 @@ const passwordDeps = () => ({
   },
   outsideDriver: () => Boolean(aiAgents?.automationClients?.()), // a CDP client could read the page: no filling then
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event),
+  passwordManager: () => passwordManager(), // [password managers] the connected 1Password / Bitwarden / Proton Pass / KeePassXC
+  openPage: (url) => openTab(url), // (a password manager's help pages, in a tab)
+  pickFile: async (kind) => { // (KeePassXC's database or key file, from the settings card)
+    if (TEST) return global.__pmPickFile?.(kind) || null;
+    const { canceled, filePaths } = await electronDialog.showOpenDialog(win, { properties: ['openFile'], ...(kind === 'database' ? { filters: [{ name: 'KeePass', extensions: ['kdbx'] }] } : {}) });
+    return canceled ? null : filePaths[0] || null;
+  },
 });
+// [password managers] Saved passwords → Password manager: the vault job-site sign-ins use (1Password, Bitwarden, Proton Pass or
+// KeePassXC). Loaded when the settings page or a sign-in asks; the manager's CLI is looked for, installed only on the user's press,
+// and run only with the connection's secret, never at start-up.
+let passwordManagerRt = null;
+function passwordManager() {
+  if (passwordManagerRt) return passwordManagerRt;
+  const lib = require('./features/password-managers');
+  // (tests: LUMEN_PM_SCRIPT is a stand-in for every manager's CLI, told which one it is; LUMEN_PM_BIN set means no real CLI is looked for)
+  const fake = (id) => (TEST && process.env.LUMEN_PM_SCRIPT ? { file: process.env.LUMEN_PM_NODE || process.execPath, pre: [process.env.LUMEN_PM_SCRIPT, id] } : null);
+  passwordManagerRt = lib.createPasswordManagers({
+    file: path.join(app.getPath('userData'), lib.FILE_NAME),
+    cipher: { available: () => secretBox.available(), encrypt: (text) => secretBox.encryptBuffer(text), decrypt: (buf) => secretBox.decrypt(buf) },
+    bin: (id) => fake(id) || (TEST && process.env.LUMEN_PM_BIN !== undefined ? null : (() => { const p = lib.findBin(id); return p ? { file: p, pre: [] } : null; })()),
+    ...(TEST ? { installer: (id) => (global.__pmInstaller ? global.__pmInstaller(id) : null) } : {}), // (tests never install anything)
+  });
+  return passwordManagerRt;
+}
+if (TEST) Object.defineProperty(global, '__passwordManager', { get: passwordManager, configurable: true });
 // The settings page's calls (features/passwords.js checks each one again and knows the same list).
-const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated'].map((c) => `settings:passwords-${c}`);
+const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated', 'pm-state', 'pm-install', 'pm-connect', 'pm-vault', 'pm-unlock', 'pm-disconnect', 'pm-pick', 'pm-help'].map((c) => `settings:passwords-${c}`);
 for (const channel of PASSWORD_CHANNELS) ipcMain.handle(channel, (event, ...args) => passwords().invoke(channel, event, ...args));
 ipcMain.on('passwords:act', (_e, action) => {
   if (!passwordsRt || !['menu', 'save', 'never', 'not-now'].includes(action)) return;
@@ -11044,7 +11105,18 @@ const skillSurfaces = () => [ui(), ...chatPageRt.chatTabs().map((t) => t.view.we
 async function completeSkillJson(args) {
   return withFallback(String(cheapTopicModel()), (m) => completeSkillJsonOn(m, args));
 }
-async function completeSkillJsonOn(model, { system, user, schema }) {
+// [job fit] The fit check and résumé tailoring (features/job-fit.js) are written work: the model the user chose for chats (auto: a strong
+// one), not the cheap one, with room for the reworded bullets.
+function workModel() {
+  let chosen = agent.messages.settings?.model || readSettings().model || DEFAULT_MODEL;
+  if (autoModel.isAuto(chosen)) chosen = autoConcrete(chosen, 'reasoning') || DEFAULT_MODEL;
+  if (/^codex:/.test(chosen)) return cheapTopicModel(); // (Codex answers chats only)
+  return standInOf(chosen);
+}
+async function completeWorkJson(args) {
+  return withFallback(String(workModel()), (m) => completeSkillJsonOn(m, { ...args, maxTokens: 4000 }));
+}
+async function completeSkillJsonOn(model, { system, user, schema, maxTokens }) {
   const route = await groupingRoute(model);
   if (route.engine) {
     const bin = await agent.engines[route.engine].detect();
@@ -11053,13 +11125,13 @@ async function completeSkillJsonOn(model, { system, user, schema }) {
   }
   const { provider, model: id } = providers.splitModel(model);
   if (provider === 'anthropic') {
-    const res = await agent.getClient().messages.create({ model: id, max_tokens: 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
+    const res = await agent.getClient().messages.create({ model: id, max_tokens: maxTokens || 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
     if (res.stop_reason === 'refusal') throw new Error('The model declined.');
     return JSON.parse(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
   }
   const apiKey = providerKey(provider);
   if (!apiKey) throw new Error(`Add your ${providers.PROVIDERS[provider].label} API key in Settings first.`);
-  return providers.completeJSON({ provider, model: id, apiKey, system, user });
+  return providers.completeJSON({ provider, model: id, apiKey, system, user, maxTokens });
 }
 // [skills] The skills the AI may use on its own, as the system prompt lists them (fixed when a chat starts). '' before
 // skillsFeature exists (a chat begun during start-up) or when there are none.
@@ -11355,12 +11427,11 @@ agent.browser.readingList = (input, tab, hidden) => require('./features/reading-
 if (TEST) global.__macros = macrosFeature;
 
 // ---------- [automations] lumen://automations: a repeating job on a list of pages (features/automations-runtime.js) ----------
-// Each item runs in a background tab of its own, in a group named after the automation; the recorded steps run like a user's
+// Each item runs in a background tab of its own, off the tab strip (runTabHidden); the recorded steps run like a user's
 // macro (agent.inTask with userRun: the AI's primitives, no AI limits, since the user made the steps); forms are filled from the
 // saved profile and every item stops at Submit for the user to approve, unless the automation submits alone in Bypass permissions.
 // Loaded on first use: when the page opens, or (for its schedules) a while after start-up when there are automations saved.
 const AUTOMATIONS_FILE = path.join(app.getPath('userData'), 'automations.json');
-const automationGroups = new Map(); // a run's key -> its tab group's id
 let automationsRt = null;
 const automations = () => automationsRt || (automationsRt = require('./features/automations-runtime').create({
   file: AUTOMATIONS_FILE,
@@ -11368,15 +11439,12 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   decrypt: (b64) => secretBox.decrypt(b64),
   available: () => secretBox.available(),
   t,
-  openTab: (url, { group, key } = {}) => {
-    const known = key && automationGroups.get(key);
-    const groupId = known && tabGroups.groups.has(known) ? known : null;
-    const tab = openTab(url, { background: true, ...(groupId ? { groupId } : {}) });
-    if (group && !groupId) { try { automationGroups.set(key, tabGroups.create(String(group).slice(0, 40), [tab.id]).id); sendTabs(); } catch { /* a group is a nicety */ } }
+  openTab: (url) => { // [job runs] a background tab off the strip (runTabHidden), listed on the run's page and the job dashboard
+    const tab = openTab(url, { background: true, runTab: true });
     return { id: tab.id, webContents: tab.webContents };
   },
   closeTab: (id) => { if (tabs.some((x) => x.id === id)) closeTab(id); },
-  switchTab: (id) => switchTab(id),
+  switchTab: (id) => { const tab = tabs.find((x) => x.id === id); if (tab?.runTab) tab.runShown = true; switchTab(id); }, // (the user opened it: it stays on the strip)
   tabById: (id) => macroTab(tabs.find((x) => x.id === id)),
   tabLoaded: (tab) => new Promise((resolve) => {
     const wc = tab.webContents;
@@ -11401,7 +11469,17 @@ const automations = () => automationsRt || (automationsRt = require('./features/
     },
   }), null, null, { userRun: true }).catch((err) => ({ ok: false, text: String(err?.message || err) })),
   permissionMode: () => require('./features/permission-mode').modeOf(readSettings()),
+  signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
+  enabled: () => jobsOn(), // [job add-on] off: no scheduled run starts
+  tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
+  // [job fit] the fit check and the tailored résumé: the chat model (a test run has none unless the test sets a stand-in)
+  get assess() { if (!TEST) return completeWorkJson; return global.__automationsAssess ? (args) => global.__automationsAssess(args) : null; },
+  tailoredDir: (projectId, profile) => { // [job fit] where tailored copies go: the project's "Tailored résumés" folder, else one beside the base résumé
+    const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
+    if (p?.folder) return path.join(p.folder, 'Tailored résumés');
+    return profile?.resumePath ? path.join(path.dirname(profile.resumePath), 'Tailored résumés') : '';
+  },
   complete: (args) => (TEST && global.__automationsComplete ? global.__automationsComplete(args) : completeSkillJson(args)),
   record: { start: () => macrosFeature.startRecording(), stop: () => macrosFeature.stopRecording({ keep: true }) },
   pickFile: async (kind) => {
@@ -11426,7 +11504,8 @@ const automations = () => automationsRt || (automationsRt = require('./features/
 {
   const fromPage = (event) => managers.fromPage(event, 'automations');
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => (fromPage(event) ? fn(...args) : null));
-  handle('automations:state', () => automations().state());
+  handle('automations:state', () => (jobsOn() ? automations().state() : { off: true })); // [job add-on] off: the page says so and offers to turn it on
+  handle('automations:addon-on', async () => { await settingsBackend.set('jobAddon', true); return true; }); // (the page's Turn on button: the user's click)
   handle('automations:save', (a) => automations().saveAutomation(a));
   handle('automations:delete', (id) => automations().removeAutomation(id));
   handle('automations:run', (id) => automations().start(String(id)));
@@ -11442,7 +11521,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   handle('automations:clear-log', () => automations().clearLog());
 }
 // Scheduled automations: the runtime (and its one timer) starts a while after start-up, only when something is saved.
-setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
+setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE) && jobsOn()) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
 app.on('will-quit', () => { try { automationsRt?.shutdown(); } catch { /* nothing running */ } });
 if (TEST) global.__automations = { rt: () => automations(), file: AUTOMATIONS_FILE, open: () => managers.open('automations') };
 
@@ -11895,6 +11974,12 @@ const settingsBackend = settingsPage.create({
   onTelegramChange: () => telegram.refresh(), // [telegram] start or stop listening to the bot
   onKeysOffChange: () => { client = null; for (const p of Object.keys(providers.PROVIDERS)) if (p !== 'local') refreshModels(p).catch(() => {}); modelsChanged(); }, // [key switches] the picker drops or regains that provider's models
   onTabSleepChange: () => tabSleepSettingChanged(),
+  onJobAddonChange: () => { // [job add-on]
+    pushAttention(); // (the chat lists and project pages ask again)
+    if (automationsRt) automationsRt.armSchedule(); // (off: armSchedule leaves the timer off)
+    else if (jobsOn() && fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch { /* starts at the next launch */ } }
+    for (const x of allTabsEverywhere()) if (x.managerPage === 'automations' && alive(x)) x.view.webContents.send('automations:changed');
+  },
   onBookmarksBarChange: () => { for (const r of [...winRecs].filter(rcAlive)) withWindow(r, () => { layout(); sendTabs(); }); bookmarkBarRt.push(); }, // [bookmarks bar]
   onScreenReaderChange: () => a11yMode?.settingChanged(), // [a11y mode]
   onRoutineWebhooksChange: () => bgTasks.syncWebhooks(), // [routines] Settings → Routines → web links: the 127.0.0.1 listener follows the switch and the port
@@ -13476,7 +13561,7 @@ ipcMain.handle('chats:list', (event) => readForSender(event, () => {
     currentUsage: describeUsage(agent.messages.settings?.usage),
     currentContext: contextView(agent.messages.settings?.context), // [context]
     maxRuns: runSlots.limit,
-    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(p), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
+    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(shownProject(p)), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
     chats: (() => {
       const badges = chatBadges();
       const saved = chats().list().filter((c) => !c.missing); // (a chat whose file is gone is not shown: it would open empty)
@@ -13551,7 +13636,15 @@ async function pickFolder(event, title, defaultPath) {
 ipcMain.handle('chats:project-save', async (_e, project) => {
   const fields = projectFields(project);
   // [project templates] A new project made from a template (features/project-templates.js): its name, goal line and instructions unless typed.
-  const template = !fields.id && project?.template ? require('./features/project-templates').byId(project.template) : null;
+  // [job add-on] Off: no new Job applications project and no switch to that type; a job project's instructions edited on its page (shown
+  // without the job rules) keep them, so turning the add-on back on finds them as they were (when they still fit the 4000 kept).
+  const jobsShown = jobsOn();
+  if (!jobsShown && fields.id && fields.instructions !== undefined && projectById(fields.id)?.template === JOB_TEMPLATE) {
+    const lib = require('./features/project-templates');
+    const kept = lib.withInstructions(fields.instructions, lib.byId(JOB_TEMPLATE));
+    if (kept.length <= 4000) fields.instructions = kept;
+  }
+  const template = !fields.id && project?.template && (jobsShown || project.template !== JOB_TEMPLATE) ? require('./features/project-templates').byId(project.template) : null;
   if (template) Object.assign(fields, require('./features/project-templates').fieldsFor(template.id, fields));
   // [project tools] A new project's tools: the template's (its apps, plan first), with what was ticked in the dialog on top.
   if (!fields.id && (template?.tools || (project?.tools && typeof project.tools === 'object'))) fields.defaults = projectToolsLib.mergeChosen(projectToolsLib.templateDefaults(template), project?.tools);
@@ -13578,7 +13671,7 @@ ipcMain.handle('chats:project-save', async (_e, project) => {
   if (!out) { if (made) fs.promises.rmdir(made).catch(() => {}); return null; }
   if (template) out = (await applyProjectTemplate(out, template)) || out;
   let typed = null;
-  if (fields.id && project?.type !== undefined) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
+  if (fields.id && project?.type !== undefined && (jobsShown || project.type !== JOB_TEMPLATE)) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
   syncProjectInstructions();
   pushAttention();
   if (out.portable && out.folder) portableSoon(out.id);
@@ -14020,7 +14113,7 @@ if (TEST) global.__projectDrive = { fake: (client) => { driveClientOverride = cl
 // Everything the project page shows about one project.
 // [project templates] The New project dialog's templates, and a project's applications tracker (its page's Applications card): the newest
 // entries with a count per stage and its automation profile in short; Export CSV; Edit profile / Make an automation open lumen://automations.
-ipcMain.handle('chats:project-templates', () => require('./features/project-templates').list());
+ipcMain.handle('chats:project-templates', () => { const all = require('./features/project-templates').list(); return jobsOn() ? all : all.filter((t) => t.id !== JOB_TEMPLATE); }); // ([job add-on] off: no Job applications)
 // The dashboard (renderer/chat-job-board.js) also moves one to a stage (its drag: 'stage', { key, stage }), adds a posting ('add', { company,
 // role, url, stage }: Saved unless said) and opens the tailored résumé a row used ('resume', { key }: a file in the project's "Tailored
 // résumés" folder, never anywhere else). 'get' answers the rows, the stat tiles, the follow-ups due and the timeline.
@@ -14207,6 +14300,9 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
   const lib = require('./features/project-templates');
   if (action === 'export') return automations().exportProjectCsv(p.id);
   if (action === 'open') { managers.open('automations'); return { ok: true }; }
+  // [job runs] Applying now: the project's live automation runs, and its buttons (Open tab, Submit, Continue, Mark as done, Skip)
+  if (action === 'runs') return { ok: true, runs: automations().projectRuns(p.id) };
+  if (action === 'run-item') return automations().projectItemAct(p.id, { op: String(arg?.op ?? ''), runId: String(arg?.runId ?? ''), itemId: String(arg?.itemId ?? '') });
   if (action === 'stage') { const r = automations().moveApplication(p.id, String(arg?.key ?? ''), String(arg?.stage ?? '')); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   if (action === 'add') { const r = automations().logApplication(p.id, { company: arg?.company, role: arg?.role, url: arg?.url, stage: lib.STAGES.includes(arg?.stage) ? arg.stage : 'saved', from: 'page' }); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   // [project templates] the user's own tracker sheet and Gmail (job-sync.js, above)
@@ -14279,6 +14375,7 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
     timeline: lib.timeline(entries, 80),
     folder: Boolean(p.folder),
     profile: prof ? { name: prof.name, resume: base(prof.resumePath), cover: base(prof.coverLetterPath), filled: Object.values(prof.fields || {}).filter(Boolean).length } : null,
+    runs: automations().projectRuns(p.id), // [job runs] Applying now
   };
 });
 // [about you] The project's profile (features/project-about.js): one store with Automations' profile, so the project page, Edit profile and the
@@ -14326,6 +14423,12 @@ ipcMain.handle('chats:project-about', async (event, id, change) => {
   } else if (c.clear === 'resume' || c.clear === 'cover') {
     saveAbout(p, c.clear === 'resume' ? { resumePath: '' } : { coverLetterPath: '' });
   } else {
+    // [job site accounts] "Sign in and make accounts for me" keeps the passwords in Saved passwords: it is turned on with it (refused
+    // where this computer can't encrypt them).
+    if (c.accounts === 'auto' && !passwords().enabled()) {
+      const on = await passwords().setEnabled(true);
+      if (on?.refused) return { ok: false, error: t('about.accounts.needsVault') };
+    }
     const patch = aboutLib().pageChange(prof, c);
     if (patch) { const r = saveAbout(p, patch); if (!r?.ok) return { ok: false, error: r?.error || 'Could not save it.' }; } else if (Object.keys(c).some((k) => k !== 'create')) return { ok: false, error: 'That could not be saved. Check what you typed.' };
   }
@@ -14373,7 +14476,7 @@ ipcMain.handle('chats:project-get', async (_e, id) => {
   const snippets = {};
   const recent = chats().list().filter((c) => !c.missing && !c.archived && c.project === p.id).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6);
   await Promise.all(recent.map(async (c) => { snippets[c.id] = await chats().lastWords(c.id); }));
-  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available() };
+  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available(), jobs: jobsOn() }; // (jobs: [job add-on] the Job applications type is offered)
 });
 // Files chosen in the page (its file picker or a drop): [{ name, bytes }]. Each is read with Lumen's own readers (PDF, Word, PowerPoint, email,
 // text, pictures) and kept as text in the profile. Answers { results: [{ ok, name, file | error }], files }.
@@ -15706,11 +15809,16 @@ app.on('will-quit', () => updates.applyOnQuit()); // a downloaded update install
 
 // A second launch (or a link from another app) brings a window forward, whatever state the last one is in: minimized, hidden, or
 // closed (macOS keeps running with no window; an instance whose window is gone gets a new one rather than a silent no-op).
+// [two windows] Start-up makes its first window only after a few awaits (the secret box, the chats). A second launch in that gap
+// (a second click while a slow start after a crash took the lock over, a link from another app) or the Dock made a window of its own,
+// and then start-up made another: two identical windows, each restoring the same session. Until start-up's window is made, nothing
+// else makes one (it comes in front by itself; a link waits in pendingLinks).
+let startupWindowMade = false;
 const focusWindow = () => {
   if (!win || win.isDestroyed()) {
     const other = [...winRecs].find(rcAlive);
     if (other) raiseWindow(other.win);
-    else if (app.isReady() && !quitting) { dropDeadWindowViews(); createWindow(); }
+    else if (app.isReady() && !quitting && startupWindowMade) { dropDeadWindowViews(); createWindow(); }
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -15802,6 +15910,7 @@ app.whenReady().then(async () => {
   setAboutPanel();
   wireSchedulerPower();
   adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
+  startupWindowMade = true; // [two windows] start-up's window comes next (nothing below awaits): from then on a second launch or the Dock may make one when none is left
   startMemoryLog();
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));
@@ -15845,7 +15954,7 @@ function dropDeadWindowViews() {
   activeId = null;
 }
 app.on('activate', () => {
-  if (app.isReady() && singleInstance && (!win || win.isDestroyed())) {
+  if (app.isReady() && singleInstance && startupWindowMade && (!win || win.isDestroyed())) { // [two windows] (not before start-up's own window)
     dropDeadWindowViews();
     createWindow();
   }

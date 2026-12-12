@@ -53,6 +53,7 @@ if (page === 'bookmarks') {
     recordStart: call('automations:record-start'), recordStop: call('automations:record-stop'),
     saveProfile: call('automations:profile-save'), removeProfile: call('automations:profile-delete'), pickFile: call('automations:pick-file'),
     exportCsv: call('automations:export'), clearLog: call('automations:clear-log'),
+    addonOn: call('automations:addon-on'), // [job add-on] the page's Turn on button
     onChange: onChange('automations:changed'),
   });
 }

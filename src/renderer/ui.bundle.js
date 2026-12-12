@@ -1773,12 +1773,16 @@ return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
 }
 
 
+const TIGHT_MENU_PX = 320;
 function place() {
 const b = (anchor || button).getBoundingClientRect();
 const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
 menu.style.left = `${wantLeft}px`;
 menu.style.maxHeight = `${maxHeight}px`;
+
+
+menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
 menu.style.top = up ? '' : `${top}px`;
 menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
@@ -4705,7 +4709,17 @@ const el = firstShown();
 reading.el = el && el.id !== 'empty' ? el : null;
 if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
+
+
+
+const notePlace = () => {
+if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+};
 const keepReading = () => {
+keepReadingNow();
+notePlace();
+};
+const keepReadingNow = () => {
 if (holdingView() && !restoring && !document.hidden) {
 const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
 if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
@@ -4725,7 +4739,7 @@ if (Date.now() - jumping < 700) { stuck = true; return; }
 stuck = atBottom();
 jump.hidden = stuck || !messages.querySelector('.msg');
 noteReading();
-if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+notePlace();
 }, { passive: true });
 let lazyItems = null;
 let historyTarget = null;
@@ -11509,6 +11523,8 @@ return `${state.activeId}#${groups}#${tabs}`;
 
 
 function aiHiddenTab(tab, state) {
+
+if (tab.runTab && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id)) return true;
 return window.lumenHideAiTabs === true && Boolean(tab.aiOpened) && !tab.aiForUser && !tab.aiShown && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id);
 }
 const hideAiButton = $('hide-ai-tabs');
@@ -12717,6 +12733,11 @@ askInNewChat(text);
 window.browser.onAskSelection((text) => {
 showSidebar(true);
 askInFreshChat(t('ask.selection', { text }));
+});
+
+window.browser.onReadAloud?.((req) => {
+showSidebar(true);
+window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
 });
 
 window.browser.onPeekAsk?.(() => {

@@ -2,7 +2,10 @@
 // Settings → Privacy and security → Save passwords. When it is on, signing in on a web page offers
 // "Save password for <site>?" (Save / Never for this site / Not now) in a bar under the toolbar, and a
 // key button in the address field fills a saved login into the page when the user clicks it. Nothing is
-// filled by itself and nothing is ever submitted.
+// filled by itself and nothing is ever submitted, with one exception the user turns on: an automation of a
+// Job applications project set to "Sign in and make accounts for me" (signInFor below). That sign-in also reads and saves logins in
+// the password manager the user connected (Saved passwords → Password manager: 1Password, Bitwarden, Proton Pass or KeePassXC;
+// features/password-managers.js).
 //
 // Where it works: ordinary tabs of the browser window only, on https pages (and http on localhost).
 // Never in private windows (they have their own code, features/private-window.js, which doesn't use
@@ -313,8 +316,11 @@ function createVault({ file, cipher, now = () => Date.now(), onChange = null }) 
 function createPasswords(deps) {
   const now = deps.now || (() => Date.now());
   const vault = createVault({ file: deps.file, cipher: deps.cipher, now, onChange: deps.onChange });
-  const states = new WeakMap(); // tab -> { doc, armed, offering, offer, filled: Set of sites }
-  const stateFor = (tab) => { let s = states.get(tab); if (!s) { s = { doc: 0, armed: 0, offering: 0, offer: null, filled: new Set() }; states.set(tab, s); } return s; };
+  const states = new WeakMap(); // tab -> { doc, armed, offering, offer, filled: Set of sites, kept: Map site -> password }
+  // kept: the login an automation's sign-in (signInFor) took from a vault or saved itself, per site; the page's own save offer leaves
+  // that one alone (a login from 1Password is not copied into Lumen's vault, a new account's is saved once, where it was meant to go).
+  // A different password the user types there later is offered as usual.
+  const stateFor = (tab) => { let s = states.get(tab); if (!s) { s = { doc: 0, armed: 0, offering: 0, offer: null, filled: new Set(), kept: new Map() }; states.set(tab, s); } return s; };
   const live = (tab) => (tab?.view?.webContents && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
 
   // Why OS encryption can't protect saved passwords here, or null when it can. Linux's "basic_text"
@@ -378,6 +384,7 @@ function createPasswords(deps) {
     const username = cleanUsername(got?.username ?? '');
     const password = cleanPassword(got?.password);
     if (username === null || password === null) return;
+    if (stateFor(tab).kept.get(site) === password) return;
     let had;
     try { had = vault.find(site, username); } catch { return; } // an unreadable vault: don't offer what can't be saved
     if (had && had.password === password) return;
@@ -386,6 +393,14 @@ function createPasswords(deps) {
     if (got.generated === true) {
       let entry;
       try { entry = vault.upsert({ site, username, password }).entry; } catch (err) { deps.notify?.(deps.t('passwords.saveFailed'), err.message); return; }
+      // [password managers] and a copy in the password manager the user connected, so it is on their other devices too
+      const pm = deps.passwordManager?.();
+      if (pm?.connected()) {
+        const name = pm.name();
+        let url = '';
+        try { url = tab.view.webContents.getURL(); } catch { /* closed: the site's address is used */ }
+        pm.save({ site, url, username: entry.username, password }).catch(() => deps.notify?.(deps.t('passwords.managerSaveFailed', { name }), ''));
+      }
       stateFor(tab).offer = { site, username: entry.username, generated: true, at: now() };
       deps.sendTabs();
       return;
@@ -445,6 +460,89 @@ function createPasswords(deps) {
     }
     stateFor(tab).filled.add(v.site); // before the script runs: a run_script racing it is refused too
     try { return await run(tab, page.fill(entry.username, entry.password)); } catch { return 'none'; }
+  }
+
+  // [job site accounts] An automation's sign-in page (features/automations-runtime.js, a Job applications project whose About you says
+  // "Sign in and make accounts for me"). Lumen does it here, in this module, with no AI involved: a saved login for the site (the one
+  // under the profile's email, else the only one) is filled and submitted, a two-step sign-in included; with none, the page's "Create
+  // account" link is followed, and a sign-up form gets the email and a strong password, which is saved to the vault BEFORE the form is
+  // sent (a sign-up that goes through is never left without its password). The tab counts as filled on the site (agent.js refuses
+  // run_script there), as with the user's own fill. Refused while Save passwords is off, for a site the user said Never to, a tab the
+  // vault doesn't work in (verdict()), and while an outside program drives Lumen over CDP.
+  // who: { email, firstName, lastName } (the profile). -> { ok: true, did: 'signed-in' | 'account-made', site } | { ok: false, reason, site }
+  // No password, username or field value ever leaves this function.
+  const settle = (wc) => new Promise((resolve) => {
+    const after = () => setTimeout(resolve, deps.settleMs ?? 800);
+    if (wc.isDestroyed() || !wc.isLoading()) { setTimeout(() => (wc.isDestroyed() || !wc.isLoading() ? after() : wc.once('did-stop-loading', after)), deps.settleMs ?? 800); return; }
+    const timer = setTimeout(after, 15000);
+    wc.once('did-stop-loading', () => { clearTimeout(timer); after(); });
+  });
+  async function signInFor(wc, who = {}) {
+    const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
+    if (!tab) return { ok: false, reason: 'closed', site: '' };
+    if (!enabled()) return { ok: false, reason: unavailable() || 'off', site: '' };
+    if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
+    const email = cleanUsername(String(who.email || '')) || '';
+    let opened = false;
+    for (let step = 0; step < 4; step++) {
+      const v = verdictFor(tab);
+      if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
+      const site = v.site;
+      if (never().includes(site)) return { ok: false, reason: 'never', site };
+      let scan;
+      try { scan = await run(tab, page.accountScan()); } catch { scan = null; }
+      if (!scan) return { ok: false, reason: 'none', site };
+      let logins;
+      try { logins = vault.forSite(site).map((l) => ({ ...l, from: 'lumen' })); } catch { return { ok: false, reason: 'locked', site }; }
+      // [password managers] With one connected (Saved passwords → Password manager), its logins come first; one with the same username
+      // as a login kept here wins. The manager not answering stops here: making an account now could make a second one for a login it has.
+      const op = deps.passwordManager?.();
+      const manager = op?.connected() ? op.name() : '';
+      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : 'manager', site, manager });
+      if (manager) {
+        let theirs;
+        try { theirs = await op.forSite(site); } catch (err) { return failed(err); }
+        const names = new Set(theirs.map((l) => l.username.toLowerCase()));
+        logins = [...theirs.map((l) => ({ ...l, from: 'manager' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
+      }
+      const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
+      if (scan.kind === 'signin' || scan.kind === 'username') {
+        if (!mine) {
+          if (scan.signUpLink && !opened) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
+        }
+        let entry = null;
+        if (mine.from === 'manager') { try { const got = await op.get(mine.id); entry = { username: got.username || mine.username, password: got.password }; } catch (err) { return failed(err); } } else { try { entry = vault.get(mine.id); } catch {} }
+        if (!entry) return { ok: false, reason: 'locked', site };
+        stateFor(tab).filled.add(site); // (before the script runs: a run_script racing it is refused too)
+        stateFor(tab).kept.set(site, entry.password);
+        let r;
+        try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
+        if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+        await settle(wc);
+        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}) };
+        continue; // the username went: the next page asks for the password
+      }
+      if (scan.kind === 'signup') {
+        if (mine) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        if (!email) return { ok: false, reason: 'no-email', site };
+        const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
+        if (!password) return { ok: false, reason: 'no-password', site };
+        // Saved before the form goes: in the connected password manager, else (or when it can't take it) here.
+        let savedIn = 'lumen';
+        if (manager) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'manager'; } catch { savedIn = 'lumen'; } }
+        if (savedIn === 'lumen') { try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; } }
+        stateFor(tab).filled.add(site);
+        stateFor(tab).kept.set(site, password);
+        let r;
+        try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
+        if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+        await settle(wc);
+        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}) };
+      }
+      return { ok: false, reason: 'none', site };
+    }
+    return { ok: false, reason: 'steps', site: '' };
   }
 
   // The key button's menu: one "Fill" per saved login for this site, then Manage passwords.
@@ -659,6 +757,16 @@ function createPasswords(deps) {
     'settings:passwords-import': () => importFile(),
     'settings:passwords-generate': (opts) => generate(opts),
     'settings:passwords-copy-generated': (text) => copyText(text),
+    // [password managers] Saved passwords → Password manager (features/password-managers.js). A secret comes in once, on Connect (or
+    // Unlock), and never goes back out.
+    'settings:passwords-pm-state': (id) => deps.passwordManager().status(typeof id === 'string' ? id : undefined),
+    'settings:passwords-pm-install': (id) => deps.passwordManager().install(String(id ?? '')),
+    'settings:passwords-pm-connect': (a) => deps.passwordManager().connect(String(a?.provider ?? ''), a?.fields && typeof a.fields === 'object' ? { ...a.fields } : {}),
+    'settings:passwords-pm-vault': (id) => deps.passwordManager().chooseVault(typeof id === 'string' ? id : ''),
+    'settings:passwords-pm-unlock': (master) => deps.passwordManager().unlock(typeof master === 'string' ? master : ''),
+    'settings:passwords-pm-disconnect': () => deps.passwordManager().disconnect(),
+    'settings:passwords-pm-pick': async (kind) => (kind === 'database' || kind === 'keyFile' ? (await deps.pickFile?.(kind)) || null : null),
+    'settings:passwords-pm-help': (a) => { const p = require('./password-managers').PROVIDERS[String(a?.provider ?? '')]; if (p) deps.openPage?.(a?.which === 'cli' ? p.cliHelp : p.help); return Boolean(p); },
     'settings:passwords-never-remove': (site) => {
       if (!validSite(site)) return settingsState();
       deps.writeSettings({ ...deps.readSettings(), passwordsNever: never().filter((s) => s !== site) });
@@ -671,7 +779,7 @@ function createPasswords(deps) {
   }
   const register = (ipcMain) => { for (const channel of Object.keys(handlers)) ipcMain.handle(channel, (event, ...args) => invoke(channel, event, ...args)); };
 
-  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
+  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
 }
 
 module.exports = {

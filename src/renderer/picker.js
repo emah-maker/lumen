@@ -432,12 +432,16 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
   }
   // The menu is a popover in the page's top layer (picker.css): above the sidebar's header and any other layer, whatever stacking
   // context the picker sits in (the composer's). Where it goes and how tall: picker-match.js place(), inside the clip box and the window.
+  const TIGHT_MENU_PX = 320; // below this the hints under the effort and Long memory controls give their room to the list
   function place() {
     const b = (anchor || button).getBoundingClientRect();
     const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
     menu.style.width = `${width}px`;
     menu.style.left = `${wantLeft}px`;
     menu.style.maxHeight = `${maxHeight}px`;
+    // A short menu (a small window at 125-175% scale) keeps its rows: the effort and Long memory hints step out of view there (picker.css
+    // .picker-tight; screen readers still read them), so the list keeps room for a whole row under its sticky heading.
+    menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
     menu.style.top = up ? '' : `${top}px`;
     menu.style.bottom = up ? `${bottom}px` : '';
     menu.classList.toggle('up', up);
