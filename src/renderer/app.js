@@ -3041,6 +3041,11 @@ window.browser.onAskSelection((text) => {
   showSidebar(true);
   askInFreshChat(t('ask.selection', { text })); // [ask ai new chat] a new chat with that context
 });
+// [read aloud] Right-click → Read aloud / Read page aloud: read here, where the voice question, the progress and Stop show.
+window.browser.onReadAloud?.((req) => {
+  showSidebar(true);
+  window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
+});
 // [link peek] "Ask AI about it": the peeked page is now the tab in front; the sidebar opens on it with a question ready (selected, so typing replaces it).
 window.browser.onPeekAsk?.(() => {
   showSidebar(true);

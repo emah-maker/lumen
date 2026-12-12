@@ -12732,6 +12732,11 @@ showSidebar(true);
 askInFreshChat(t('ask.selection', { text }));
 });
 
+window.browser.onReadAloud?.((req) => {
+showSidebar(true);
+window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
+});
+
 window.browser.onPeekAsk?.(() => {
 showSidebar(true);
 if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }

@@ -170,6 +170,34 @@ ${[1, 2, 3, 4].map((n) => `<p>${n}. ${PARA.repeat(3)}</p>`).join('\n')}
     await inTab("document.getElementById('stop').click(); 1");
     check('Stop cancels the voice, clears the highlight and the button reads Listen', await waitFor(async () => (await fakeState()).cancels > cancelsBefore && (await inTab("document.querySelectorAll('.speaking').length")) === 0 && (await inTab("document.getElementById('listen').textContent")) === 'Listen'), JSON.stringify(await fakeState()));
 
+    // ---- Right-click on a page: Read aloud (the selected text) and Read page aloud, read by the sidebar (`ui`)
+    await app.evaluate(async (_e, u) => { const t = global.__agent.browser.openTab(u); await new Promise((r) => t.webContents.once('did-finish-load', r)); global.__raTab = t; }, `${base}/article`);
+    await app.evaluate(() => { global.__menu = null; global.__captureContextMenu = (items) => { global.__menu = items; }; });
+    const menuFor = (selectionText) => app.evaluate((_e, s) => {
+      global.__menu = null;
+      global.__raTab.webContents.emit('context-menu', { preventDefault() {} }, { x: 20, y: 20, selectionText: s, isEditable: false, mediaType: 'none', srcURL: '', linkURL: '', mediaFlags: {}, editFlags: {}, dictionarySuggestions: [], misspelledWord: '', frame: null });
+      return (global.__menu || []).map((i) => i.label || i.role || i.type);
+    }, selectionText);
+    const clickItem = (label) => app.evaluate((_e, l) => { global.__menu.find((i) => i.label === l).click(); }, label);
+    const uiRow = () => ui.evaluate(() => { const r = document.querySelector('.read-aloud-status'); return r ? { phase: r.dataset.phase, text: r.textContent } : null; });
+    let labels = await menuFor('Owls hunt at night and sleep by day.');
+    check('right-click on selected text offers Read aloud', labels.includes('Read aloud'), labels.join(' | '));
+    let spoken = (await fakeState()).speaks.length;
+    await app.evaluate(() => { global.__ttsFake.hold = true; });
+    await clickItem('Read aloud');
+    check('Read aloud speaks the selected text with the natural voice', await waitFor(async () => { const s = await fakeState(); return s.speaks.length === spoken + 1 && /Owls hunt at night/.test(s.speaks[s.speaks.length - 1]); }), JSON.stringify(await fakeState()));
+    check('...in the sidebar: a "Reading the selection aloud" line with a Stop', await waitFor(async () => { const r = await uiRow(); return Boolean(r) && /Reading the selection aloud/.test(r.text) && /Stop/.test(r.text); }), JSON.stringify(await uiRow()));
+    const stopsBefore = (await fakeState()).cancels;
+    await ui.evaluate(() => { [...document.querySelectorAll('.read-aloud-status button')].find((b) => /Stop/.test(b.textContent))?.click(); });
+    check('...and its Stop stops the voice', await waitFor(async () => (await fakeState()).cancels > stopsBefore && !(await uiRow())), JSON.stringify([await fakeState(), await uiRow()]));
+    await app.evaluate(() => { global.__ttsFake.hold = false; });
+    labels = await menuFor('');
+    check('right-click on the page offers Read page aloud', labels.includes('Read page aloud'), labels.join(' | '));
+    spoken = (await fakeState()).speaks.length;
+    await clickItem('Read page aloud');
+    check('Read page aloud reads the tab\'s article', await waitFor(async () => { const s = await fakeState(); return s.speaks.length === spoken + 1 && s.speaks[s.speaks.length - 1].includes('Read Aloud Fixture Article'); }), JSON.stringify(await fakeState()));
+    await app.evaluate(() => { global.__captureContextMenu = null; });
+
     check('no script errors on the chat page or the window', errors.length === 0, errors.join(' | '));
   } finally {
     await app.close().catch(() => {});
