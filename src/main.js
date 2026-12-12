@@ -6653,6 +6653,16 @@ function applyChromeIdentity(wc) {
 
 // ---------- context menu ----------
 
+// [read aloud] Right-click → Read aloud (the selected text) or Read page aloud (the tab's article): read by the sidebar (renderer/read-aloud.js),
+// which opens for it, as for Ask AI: the first-time voice question, the download, the "Reading aloud" line and its Stop show there. The
+// natural voice reads English; other text (by the page's language) is read with the computer's own voices.
+async function readAloudFromMenu(wc, selection) {
+  if (!selection) { ui()?.send('read-aloud', { kind: 'page' }); return; }
+  let lang = '';
+  try { lang = String(await wc.executeJavaScript('document.documentElement.lang || ""')); } catch { /* the page went */ }
+  ui()?.send('read-aloud', { kind: 'text', text: selection.slice(0, 100000), english: readAloudFeature.english(lang) });
+}
+
 // "Run skill ▸" for selected text: the skills that read a selection, run in the sidebar.
 function skillMenuItems(selection) {
   const items = skillsFeature.menuTemplate(selection, (id, text) => ui()?.send('skill:run', { id, selection: text }));
@@ -6699,6 +6709,7 @@ function showContextMenu(wc, p) {
       { role: 'copy' },
       { label: t('menu.searchFor', { engine: engineFor(readSettings().searchEngine).label, text: short }), click: () => openTab(searchUrlFor(readSettings().searchEngine, selection)) },
       { label: t('menu.askAboutSelection'), click: () => ui()?.send('ask-selection', selection) },
+      { label: t('menu.readAloud'), click: () => readAloudFromMenu(wc, selection) }, // [read aloud]
       ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy
       { label: t('menu.addToNotes'), click: () => addSelectionToNotes(wc, selection) },
       { label: t('menu.qrSelection'), enabled: selection.length <= 500, click: () => showQrCode(wc, selection, 'text') },
@@ -6718,6 +6729,7 @@ function showContextMenu(wc, p) {
         { label: t('menu.savePageAs'), ...shortcutHint('CmdOrCtrl+S'), click: () => pageTools.savePage(wc).catch(() => {}) },
         ...(isolatedOf(wc) ? [] : [{ label: t('menu.saveForLater'), ...shortcutHint('CmdOrCtrl+Shift+Y'), click: () => saveForLater(tabByContents(wc)) }]),
         ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), wc.getURL(), aid)) }] : []), // [account tabs]
+        { label: t('menu.readPageAloud'), click: () => readAloudFromMenu(wc, null) }, // [read aloud]
         { label: t('menu.print'), ...shortcutHint('CmdOrCtrl+P'), click: () => printTab(wc) },
         { label: t('menu.viewSource'), ...shortcutHint('CmdOrCtrl+U'), click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: tabByContents(wc)?.id }) },
         { label: t('menu.screenshot'), ...shortcutHint('CmdOrCtrl+Shift+S'), click: () => takeScreenshot(wc) },

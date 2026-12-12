@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onReadAloud: on('read-aloud'), // [read aloud] right-click → Read aloud / Read page aloud (main.js readAloudFromMenu)
   onPeekAsk: on('peek:ask'), // [link peek] "Ask AI about it": the peeked page is now the tab in front
   onAttachImage: on('attach-image'), // a screenshot for the sidebar composer (features/screenshot.js)
   onAskFromHome: on('ask-from-home'),

@@ -66,7 +66,7 @@
       say(tr('readAloud.loading', 'Starting the voice…'));
       row.append(actionButton(tr('readAloud.cancel', 'Cancel'), () => stop()));
     } else if (phase === 'reading') {
-      say(c.kind === 'page' ? tr('readAloud.reading.page', 'Reading the page aloud') : tr('readAloud.reading.reply', 'Reading the reply aloud'));
+      say(c.kind === 'page' ? tr('readAloud.reading.page', 'Reading the page aloud') : c.kind === 'selection' ? tr('readAloud.reading.selection', 'Reading the selection aloud') : tr('readAloud.reading.reply', 'Reading the reply aloud'));
       row.append(actionButton(tr('readAloud.stop', 'Stop'), () => stop()));
     } else {
       say(detail.text || '');
@@ -222,6 +222,13 @@
     if (!page || !page.chunks?.length) { note(tr('readAloud.noPage', 'There is no article on this page to read.')); return; }
     await start({ kind: 'page', parts: page.chunks, forceSystem: !page.english });
   }
+  // Text selected on a page (right-click → Read aloud: app.js). `english`: the page's language is (else the computer's voices read it).
+  async function readText(text, english = true) {
+    const T = window.lumenTtsText;
+    const parts = T ? T.chunkText(String(text || '')) : [];
+    if (!parts.length) { note(tr('readAloud.noText', 'There is no text to read.')); return false; }
+    return start({ kind: 'selection', parts, forceSystem: !english });
+  }
 
   // Called by sendComposer with a message that mentions reading: 'handled' (a command: not sent), 'auto' (sent as it is, and read when it ends) or 'send'.
   async function fromComposer(text) {
@@ -246,6 +253,6 @@
     start({ bubble, button, kind: 'button' });
   }
 
-  window.readAloud = { toggle, fromComposer, stop, start, prefetch: refresh, isReading: () => Boolean(current), state: () => (current ? { kind: current.kind, phase: current.phase, system: current.system, firstMs: current.firstMs ?? null } : null) };
+  window.readAloud = { toggle, fromComposer, readText, readPage, stop, start, prefetch: refresh, isReading: () => Boolean(current), state: () => (current ? { kind: current.kind, phase: current.phase, system: current.system, firstMs: current.firstMs ?? null } : null) };
   refresh();
 })();
