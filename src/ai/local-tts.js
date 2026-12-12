@@ -224,8 +224,11 @@ function createLocalTts({
       if (!jobs.has(key)) jobs.set(key, fn().finally(() => { jobs.delete(key); if (!jobs.size) parts.clear(); })); // (the bar keeps counting both files until both are done)
       return jobs.get(key);
     };
-    return Promise.all([once('addon', installAddon), once('model', installModel)]).then(() => undefined, (err) => {
-      throw Object.assign(new Error(short(err)), { key: err?.key || 'readAloud.error.download' });
+    // (Both are waited for: a failed model used to reject while the addon was still downloading, so "it failed" came with a download
+    // still running, and a try again at once found it half there.)
+    return Promise.allSettled([once('addon', installAddon), once('model', installModel)]).then((results) => {
+      const err = results.find((r) => r.status === 'rejected')?.reason;
+      if (results.some((r) => r.status === 'rejected')) throw Object.assign(new Error(short(err)), { key: err?.key || 'readAloud.error.download' });
     });
   }
 
