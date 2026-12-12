@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.137 (2026-12-12)
+
 - **Read any text aloud from the right-click menu.** Select text on a page and right-click → **Read aloud**, or right-click the page → **Read page aloud** (its article). It reads with the natural voice (or your computer's voices, as Settings → AI → Read aloud says), and the sidebar opens with a "Reading aloud" line and a Stop. Before, a page could only be read in Reader mode or by asking in the chat.
 - **A failed natural-voice download no longer says "failed" while part of it is still downloading.** The voice is two downloads; when one failed, the other was left running behind the error, so trying again at once found it half there.
 - **A long chat no longer makes you wait while it is compacted.** When a long chat was summarized to make room, the summary was written right when you sent your next message (API models before the request; Claude Code, Codex and Grok Build in the middle of their reply), so that answer started 15-60 s late. A chat that ends a reply close to that point is now compacted right then, in the background, while you read. Claude Code compacts a copy of the chat's session and the chat moves to it; the other AIs' summary is put in place when your next message starts. Send before it is done and your message just goes on as before. Settings → AI → **Compact long chats automatically** turns it off with the rest.
