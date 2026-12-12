@@ -484,6 +484,15 @@ function setupAiAgents(deps) {
     // [warm per chat] The chat's own engine outside a message (agent.js prewarm), and whether a message of that chat holds it.
     warmFor: (kind, key) => (kind === 'claudecode' && key != null && !oneShotClaude() ? chatClaudeCode(warmChats.peek(key)) : null),
     warmed: () => warmChats.warmed(),
+    // [compact ahead] A one-message Claude Code engine for a chat's background /compact (agent.js compactAhead): its own process, no
+    // Lumen tools (a background engine), so it runs beside the chat's own kept process and any message. -> { engine, release } | null
+    compactEngine: (kind) => {
+      if (kind !== 'claudecode' || !claudeCodeEngine()?.bin) return null;
+      const engine = newClaudeCode({ keepAlive: false });
+      engine.bin = claudeCodeEngine().bin;
+      bgEngines.add(engine);
+      return { engine, release: () => { bgEngines.delete(engine); try { engine.dispose?.(); } catch { /* already gone */ } } };
+    },
     busyFor: (kind, key) => kind === 'claudecode' && key != null && warmChats.busy(key),
     warmChats };
   if (require('../test-mode').isTest()) {

@@ -2933,12 +2933,22 @@ class Agent {
       args[5] = (event) => { timer.event(event); return emit(event); };
       if (scope) scope.turnTimer = timer;
     }
+    const [messages, , , , controller, emit] = args;
+    const busy = (this.busyChats ||= new WeakSet()); // [compact ahead] a chat with a message running: a background copy is not swapped in under it
+    let done = false;
+    if (messages) busy.add(messages);
     try {
-      return await this.runTaskOnce(...args);
+      try { await this.settleAhead(messages, args[5]); } catch { /* the message goes on without it */ } // [compact ahead]
+      const out = await this.runTaskOnce(...args);
+      done = true;
+      return out;
     } finally {
+      busy.delete(messages);
       if (timer) { try { timer.finish(); } catch { /* a log line never fails a task */ } if (scope?.turnTimer === timer) delete scope.turnTimer; }
       if (scope?.engineLeases === leases) delete scope.engineLeases;
       for (const lease of leases.values()) { try { lease?.release?.(); } catch { /* already freed */ } }
+      // [compact ahead] A reply that ended close to where the chat compacts: compacted now, while the user reads.
+      if (done && !controller?.signal?.aborted && emit) { try { this.compactAhead(messages, { key: scope?.chatId ?? undefined }); } catch { /* compacts as before */ } }
     }
   }
 
@@ -3513,6 +3523,7 @@ class Agent {
     const c = out.compacted;
     if (out.context) recordContext(messages, { ...out.context, model }, emit);
     else if (c && c.pre > 0) recordContext(messages, { tokens: c.post, window: out.window || messages.settings?.context?.window, model, estimated: true }, emit);
+    if (c && c.trigger === 'auto' && c.pre > 0 && messages.settings) messages.settings.ccCompactAt = { tokens: c.pre, long: messages.settings.longMemory === true }; // [compact ahead] where it compacts, learned
     if (c && !command) emit({ type: 'notice', text: `Claude Code compacted this conversation to make room (${shortCount(c.pre)} → ${shortCount(c.post)} tokens).` });
   }
 
@@ -3522,22 +3533,10 @@ class Agent {
   async compactApi(messages, instructions, signal, emit, { auto = false, cli = null } = {}) { // cli: [engine parity] the CLI engine that writes the summary (cliSummary)
     const plan = compactLib.compactPlan(messages, 1);
     if (!plan) { if (!auto) emit({ type: 'notice', text: 'Nothing to compact yet: this chat has only one exchange.' }); return false; }
-    const model = String(messages.settings.model);
-    const older = messages.slice(0, plan.cut);
-    const items = transcriptFor(older, null);
-    const temp = [{ role: 'user', content: [{ type: 'text', text: compactLib.summaryRequest({ items, prior: compactLib.summaryOf(messages), instructions }) }] }];
-    temp.settings = { ...messages.settings };
-    const beforeChars = historyChars(messages);
-    const before = messages.settings.context?.tokens || compactLib.estimateTokens(beforeChars);
     emit({ type: 'status', text: auto ? 'This chat is long: summarizing its earlier part…' : 'Compacting the conversation…' });
-    const quiet = () => {};
-    let message;
+    let made;
     try {
-      message = cli
-        ? await this.cliSummary(cli, temp, signal)
-        : providers.splitModel(model).provider === 'anthropic'
-        ? await this.claudeTurn(temp, signal, quiet, this.contextBudget(model), true)
-        : await this.otherTurn(temp, signal, quiet, this.contextBudget(model), true).catch((err) => { err.__provider = providers.splitModel(model).provider; err.__model = model; throw err; });
+      made = await this.compactSummary(messages, plan, instructions, signal, cli);
     } catch (err) {
       if (signal.aborted) throw err;
       emit({ type: 'notice', text: `Couldn’t compact this chat (${cli ? String(err?.message || err).slice(0, 200) : describeError(err, this.browser.anthropicAuth?.()).text}). Nothing was changed.` });
@@ -3545,12 +3544,43 @@ class Agent {
     } finally {
       emit({ type: 'status', text: '' });
     }
-    if (!cli) recordUsage(messages, { model: message.model || model, usage: message.usage }, emit); // (a CLI's own run counts its usage itself)
-    const summary = (message.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-    if (!summary || summary === '(no reply)' || !compactLib.applySummary(messages, plan.cut, summary, items)) {
+    if (!cli) recordUsage(messages, { model: made.model, usage: made.usage }, emit); // (a CLI's own run counts its usage itself)
+    if (!this.applyCompaction(messages, made, emit, { auto })) {
       emit({ type: 'notice', text: 'Couldn’t compact this chat: the model sent no summary. Nothing was changed.' });
       return false;
     }
+    return true;
+  }
+
+  // The summary half of a compaction (compactApi, compactAhead): the chat's own model (or its CLI engine, `cli`) summarizes
+  // messages[0, plan.cut). -> { plan, items, summary, model, usage, first, at }: `first` and `at` are the messages that began the
+  // chat and the kept turns when it was asked, so a summary that comes back later is applied only to the same turns. Throws on failure.
+  async compactSummary(messages, plan, instructions, signal, cli = null) {
+    const model = String(messages.settings.model);
+    const items = transcriptFor(messages.slice(0, plan.cut), null);
+    const temp = [{ role: 'user', content: [{ type: 'text', text: compactLib.summaryRequest({ items, prior: compactLib.summaryOf(messages), instructions }) }] }];
+    temp.settings = { ...messages.settings };
+    const first = messages[0];
+    const at = messages[plan.cut];
+    const quiet = () => {};
+    const message = cli
+      ? await this.cliSummary(cli, temp, signal)
+      : providers.splitModel(model).provider === 'anthropic'
+      ? await this.claudeTurn(temp, signal, quiet, this.contextBudget(model), true)
+      : await this.otherTurn(temp, signal, quiet, this.contextBudget(model), true).catch((err) => { err.__provider = providers.splitModel(model).provider; err.__model = model; throw err; });
+    const summary = (message.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+    return { plan, items, summary: summary === '(no reply)' ? '' : summary, model: message.model || model, usage: message.usage, first, at };
+  }
+
+  // The apply half: the summary takes its turns' place, if they are still the chat's first ones (no rewind or edit since it was
+  // asked for: compactAhead's summary may come back after more messages). `ahead`: it was written in the background. True when applied.
+  applyCompaction(messages, made, emit, { auto = false, ahead = false } = {}) {
+    const { plan, items, summary } = made;
+    if (!summary || messages[0] !== made.first || messages[plan.cut] !== made.at) return false;
+    const model = String(messages.settings.model);
+    const beforeChars = historyChars(messages);
+    const before = messages.settings.context?.tokens || compactLib.estimateTokens(beforeChars);
+    if (!compactLib.applySummary(messages, plan.cut, summary, items)) return false;
     const after = Math.max(0, before - compactLib.estimateTokens(beforeChars - historyChars(messages)));
     recordContext(messages, { tokens: after, window: messages.settings.context?.window || fallback.capsOf(model, this.fallbackOptionsList()).context, model, estimated: true }, emit);
     messages.simpleTurn = null;
@@ -3560,7 +3590,9 @@ class Agent {
     // a new one, handed the summary and the turns after it.
     for (const [session, seen] of CLI_SESSIONS) { delete messages.settings[session]; delete messages.settings[seen]; }
     delete messages.settings.gbModel; delete messages.settings.agyModel; delete messages.settings.cxModel;
-    emit({ type: 'notice', text: auto
+    emit({ type: 'notice', text: ahead
+      ? `This chat was getting long, so its earlier part was summarized for the AI while you read (about ${shortCount(before)} → ${shortCount(after)} tokens). It stays on screen.`
+      : auto
       ? `This chat was getting long, so its earlier part was summarized for the AI (about ${shortCount(before)} → ${shortCount(after)} tokens). It stays on screen.`
       : `Compacted: about ${shortCount(before)} → ${shortCount(after)} tokens. The earlier messages stay on screen; the AI now sees a summary of them.` });
     return true;
@@ -3570,12 +3602,103 @@ class Agent {
   // summarized before the request, instead of having its oldest turns left out (fitContext).
   async autoCompact(messages, signal, emit) {
     if (this.browser.autoCompact?.() === false) return false;
-    const model = String(messages.settings.model);
     // [compact window] never later than COMPACT_TOKENS (cli-utils; ~100k tokens at fallback's 3 characters per token), as every AI's chats:
     // a 1M-window model's budget let the history reach ~240k tokens, re-read on every call
-    if (!compactLib.shouldAutoCompact(historyChars(messages), compactLib.autoCompactBudget(this.contextBudget(model), messages.settings.longMemory === true ? 0 : COMPACT_TOKENS))) return false; // [long memory]
+    if (!compactLib.shouldAutoCompact(historyChars(messages), this.apiCompactChars(messages))) return false; // [long memory]
     return this.compactApi(messages, '', signal, emit, { auto: true });
   }
+  // The history, in characters, past which an API chat compacts before its next request (autoCompact).
+  apiCompactChars(messages) {
+    return compactLib.autoCompactBudget(this.contextBudget(String(messages.settings.model)), messages.settings.longMemory === true ? 0 : COMPACT_TOKENS);
+  }
+
+  // ---- [compact ahead] A compaction made the user's next message wait while the earlier part of the chat was summarized (an API chat
+  // before its request; Claude Code, Codex and Grok Build inside the reply, when their CLI reached its limit). A chat that ends a reply
+  // close to that point (compactLib.compactAheadDue) is compacted right then, in the background, while the user reads and types:
+  //  - Claude Code: /compact runs on a copy of the chat's session (--fork-session) in a process of its own. The chat moves to the
+  //    compacted copy if no message came in meanwhile; otherwise it is dropped and the CLI compacts by itself, as before.
+  //  - The others: the summary compactApi would ask for is written in the background and applied when the next message starts
+  //    (settleAhead), if the turns it replaces are still the chat's first ones.
+  // A message never waits for it, except an API chat that is already past its own point (it would compact before the request anyway).
+  compactAhead(messages, { key } = {}) {
+    const settings = messages?.settings;
+    if (!settings || this.browser.autoCompact?.() === false) return null;
+    const runs = (this.aheadRuns ||= new WeakMap());
+    if (runs.has(messages)) return runs.get(messages).job;
+    const kind = /^(claudecode|grokbuild|antigravity|codex):/.exec(String(settings.model))?.[1] || null;
+    if (kind && !this.engines?.[kind]) return null;
+    const longMemory = settings.longMemory === true;
+    const tokens = Number(settings.context?.tokens) || 0;
+    let due;
+    if (kind === 'claudecode') {
+      const window = Number(settings.context?.window) || 0;
+      const ownWindow = longMemory || this.browser.ccUserSettings?.() === true; // (the CLI's own, later point: its model window)
+      const seen = settings.ccCompactAt; // (where this chat's CLI last compacted by itself, at this Long memory choice)
+      const at = (seen && seen.long === longMemory && Number(seen.tokens)) || compactLib.claudeCodeCompactAt(ownWindow ? window : Math.min(window || COMPACT_TOKENS, COMPACT_TOKENS));
+      due = Boolean(settings.ccSession && this.engines.compactEngine) && compactLib.compactAheadDue(tokens, at);
+    } else if (kind) {
+      due = !longMemory && compactLib.compactAheadDue(tokens, COMPACT_TOKENS); // (Long memory: the CLI's own, later point, not known here)
+    } else {
+      due = compactLib.compactAheadDue(historyChars(messages), this.apiCompactChars(messages) * compactLib.AUTO_AT);
+    }
+    if (!due) return null;
+    const plan = kind === 'claudecode' ? null : compactLib.compactPlan(messages, 1);
+    if (kind !== 'claudecode' && !plan) return null;
+    const controller = new AbortController();
+    const entry = { controller, made: null, kind };
+    entry.job = (kind === 'claudecode' ? this.claudeCodeAhead(messages, controller.signal, key ?? this.chatKey(messages)) : this.compactSummary(messages, plan, '', controller.signal, kind).then((made) => {
+      if (!kind) recordUsage(messages, { model: made.model, usage: made.usage }, () => {});
+      entry.made = made;
+      return true;
+    })).catch(() => false).finally(() => { if (kind === 'claudecode' || !entry.made) runs.delete(messages); });
+    runs.set(messages, entry);
+    return entry.job;
+  }
+
+  // A message is starting on `messages`: a background summary that is ready is applied now (said in the chat). An API chat already
+  // past its point waits for one still being written, as it would wait for autoCompact. A Claude Code copy is left to finish (it is
+  // dropped: this message goes on the chat's own session).
+  async settleAhead(messages, emit) {
+    const entry = this.aheadRuns?.get(messages);
+    if (!entry || entry.kind === 'claudecode') return false;
+    if (this.browser.autoCompact?.() === false) { entry.controller.abort(); this.aheadRuns.delete(messages); return false; } // (turned off since)
+    if (!entry.made && !entry.kind && compactLib.shouldAutoCompact(historyChars(messages), this.apiCompactChars(messages))) await entry.job;
+    if (!entry.made) return false;
+    this.aheadRuns.delete(messages);
+    return this.applyCompaction(messages, entry.made, emit, { auto: true, ahead: true });
+  }
+
+  // Claude Code's background /compact on a copy of the chat's session. True when the chat moved to the compacted copy.
+  async claudeCodeAhead(messages, signal, key) {
+    const settings = messages.settings;
+    const from = settings.ccSession;
+    const length = messages.length;
+    const lease = this.engines.compactEngine('claudecode');
+    if (!lease) return false;
+    let out;
+    try {
+      const { routed, spawn } = this.claudeCodePlan(messages, '', 0, 0);
+      out = await lease.engine.run({ ...spawn, sessionId: from, resume: true, forkSession: true, prompt: '/compact', images: [], signal, emit: () => {}, quietExpired: true, prestart: false, scope: null });
+      recordUsage(messages, { model: settings.model, cost: out.cost }, () => {});
+      this.reportUsage('claudecode', { usage: out.usage, model: routed.model });
+    } finally {
+      lease.release();
+    }
+    const c = out?.compacted;
+    // (A message came in, the chat moved to another session or model, or it was rewound: the copy is behind it, and is dropped.)
+    if (!c || out.failed || out.stopped || !out.sessionId || out.sessionId === from || settings.ccSession !== from || messages.length !== length || this.busyChats?.has(messages)) return false;
+    settings.ccSession = out.sessionId;
+    recordContext(messages, { tokens: c.post, window: settings.context?.window, model: settings.model, estimated: true }, () => {});
+    settings.compactions = (settings.compactions || 0) + 1;
+    // The chat's kept process still holds the old session: it goes, and the open chat is warmed again on the compacted one.
+    try {
+      const own = this.engines?.warmFor?.('claudecode', key);
+      if (own && !this.engines.busyFor?.('claudecode', key)) own.release();
+    } catch { /* nothing kept */ }
+    if (messages === this.messages && !this.running) { try { this.prewarm(); } catch { /* warms on the next focus */ } }
+    return true;
+  }
+  // ---- [/compact ahead]
 
   // /context for a chat Lumen measures itself (API models, Grok Build, Antigravity): the last request's figure.
   contextReport(messages, emit, engine = null) {
