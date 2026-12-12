@@ -411,8 +411,44 @@ async function checkPageSize(view, { shown = () => true, skip = () => false, rel
     if (!shown() || (!layoutOff && !smaller)) return null;
     lastFix.set(view, now());
     clipped.delete(wc);
-    const dbg = wc.debugger;
+    const cleared = await relayOut(view, relayout);
+    const entry = { at: new Date(t).toISOString(), source, kind: wasClipped ? 'clipped' : layoutOff ? 'layout' : 'surface', inner, bounds: { width: bounds.width, height: bounds.height }, zoom, cleared };
+    // A clipped capture lays the page out at the clip's size for its moment and puts back the size it found when it began. One in flight while the
+    // view was a pixel narrower (an outside client's own DevTools screenshot, not in the page's queue) put back that size after the view had its width
+    // again: the page stayed laid out a pixel narrower than its view, which TOLERANCE hides from every later read (test/e2e/ai-tab-size.js, mix).
+    // So the page is read again a moment later, and one still off by a pixel or more is laid out afresh; a fresh layout that reads the same again
+    // is the page's real size (rounding at a fractional display scale), and is left alone.
+    let last = null;
+    for (let again = 1; again <= CONFIRM_TRIES; again++) {
+      await new Promise((r) => setTimeout(r, CONFIRM_MS)); // (not unref: awaited, and a plain Node test would end here)
+      if (wc.isDestroyed() || !shown()) break;
+      let now2 = null;
+      try { now2 = await wc.executeJavaScript('[innerWidth, innerHeight]', false); } catch { break; }
+      if (!offByAPixel(now2, view.getBounds(), zoom) || (last && last[0] === now2[0] && last[1] === now2[1])) break;
+      last = now2;
+      entry.again = again;
+      entry.offAfter = now2;
+      await relayOut(view, relayout);
+    }
+    try { log(entry); } catch { /* diagnostics are best effort */ }
+    return entry;
+  } catch { return null; }
+}
+const CONFIRM_MS = 400; // after the fix, before the page is read again
+const CONFIRM_TRIES = 2;
+// Pure: is the page laid out at a size other than its view's, by a pixel or more? (layoutMismatch allows TOLERANCE for a page nobody touched)
+function offByAPixel(inner, bounds, zoom = 1) {
+  if (!Array.isArray(inner) || inner.length < 2 || !(bounds.width > 8) || !(bounds.height > 8)) return false;
+  const z = zoom > 0 ? zoom : 1;
+  return Math.abs(inner[0] - bounds.width / z) >= 1 || Math.abs(inner[1] - bounds.height / z) >= 1;
+}
+// Clears any device-metrics override and sets the view's bounds a pixel off and back (a bounds change makes the engine lay the page out afresh).
+// In the page's capture queue: none of Lumen's own captures runs between the two sizes. -> whether the override was cleared
+function relayOut(view, relayout) {
+  const wc = view.webContents;
+  return oneAtATime(wc, async () => {
     let cleared = false;
+    const dbg = wc.debugger;
     try {
       const had = dbg.isAttached();
       if (!had) dbg.attach('1.3');
@@ -421,12 +457,10 @@ async function checkPageSize(view, { shown = () => true, skip = () => false, rel
     } catch { /* another debugger owns it */ }
     const b = view.getBounds();
     view.setBounds({ ...b, width: Math.max(1, b.width - 1) });
-    const timer = setTimeout(() => { try { relayout(); } catch { /* going away */ } }, 60);
-    timer.unref?.();
-    const entry = { at: new Date(t).toISOString(), source, kind: wasClipped ? 'clipped' : layoutOff ? 'layout' : 'surface', inner, bounds: { width: bounds.width, height: bounds.height }, zoom, cleared };
-    try { log(entry); } catch { /* diagnostics are best effort */ }
-    return entry;
-  } catch { return null; }
+    await new Promise((r) => setTimeout(r, 60));
+    try { relayout(); } catch { /* going away */ }
+    return cleared;
+  });
 }
 
 // The tab's visible area as a JPEG already scaled to maxWidth, drawn and encoded by the browser's own processes: { data (base64), width,
