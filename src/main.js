@@ -6709,8 +6709,8 @@ function showContextMenu(wc, p) {
       { role: 'copy' },
       { label: t('menu.searchFor', { engine: engineFor(readSettings().searchEngine).label, text: short }), click: () => openTab(searchUrlFor(readSettings().searchEngine, selection)) },
       { label: t('menu.askAboutSelection'), click: () => ui()?.send('ask-selection', selection) },
+      ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy (right after Ask AI: the two AI actions on the selection stay together)
       { label: t('menu.readAloud'), click: () => readAloudFromMenu(wc, selection) }, // [read aloud]
-      ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy
       { label: t('menu.addToNotes'), click: () => addSelectionToNotes(wc, selection) },
       { label: t('menu.qrSelection'), enabled: selection.length <= 500, click: () => showQrCode(wc, selection, 'text') },
       ...skillMenuItems(selection),
