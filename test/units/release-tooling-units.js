@@ -437,20 +437,7 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
     stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
     check('electron dist: no download at all stops too', stopped instanceof Stop && /missing/.test(stopped.message), String(stopped && stopped.message));
   }
-  // the dry run itself, when origin/main is here
-  const root = path.join(__dirname, '..', '..');
-  const have = spawnSync('git', ['rev-parse', '-q', '--verify', 'origin/main'], { cwd: root, encoding: 'utf8' }).status === 0;
-  if (have) {
-    const offline = { ...process.env, LUMEN_RELEASE_OFFLINE: '1' }; // no gh lookup of an old tag's release PR, no fetch of a missing commit
-    const dry = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), 'patch', '--dry-run', ...a], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    const d = dry();
-    const at = (re) => d.stdout.search(re);
-    check('dry-run: prints the new plan (preflight before checks, the lanes, the retry policy) and changes nothing', d.status === 0 && at(/preflight: push release/) > 0 && at(/preflight: push release/) < at(/\| checks:/) && /checks lanes:/.test(d.stdout) && /retry up to 5 times/.test(d.stdout) && /nothing was fetched, created, stopped, pushed, dispatched or tagged/.test(d.stdout), d.stdout.slice(-600) + d.stderr);
-    const dc = dry('--checks-only', '--serial-checks');
-    check('dry-run: --checks-only --serial-checks plans no push and one lane', dc.status === 0 && !/pr: push/.test(dc.stdout) && /one after another/.test(dc.stdout) && /stop here/.test(dc.stdout), dc.stdout.slice(-400));
-    const dr = spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), '--resume', '--dry-run'], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    check('dry-run: --resume --dry-run runs and says what it would do', dr.status === 0 && /--resume/.test(dr.stdout), dr.stdout.slice(-300) + dr.stderr);
-  } else console.log('SKIP  dry-run: no origin/main here');
+  // (the dry run itself: test/units/release-dryrun-units.js. Each run diffs everything since the last tag, ~15 s apiece on Windows, which pushed this suite past the 120 s unit limit)
 }
 
 // ---- main moving during a release (0.5.115 and #1124), and what the next release diffs against (0.5.116 ran 9 of 323 suites)
