@@ -11205,6 +11205,12 @@ function localStt() {
   }
   return localSttInstance;
 }
+// macOS's own answer for the microphone (System Settings → Privacy & Security → Microphone): 'denied' or 'restricted' means every request
+// fails until the user allows Lumen there. 'not-determined' is left to the first request, which shows macOS's prompt.
+function macMicDenied() {
+  if (process.platform !== 'darwin') return false;
+  try { return ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('microphone')); } catch { return false; }
+}
 const localSttSupported = () => require('./ai/local-stt').supported(process.platform, process.arch);
 function dictationState() {
   const s = readSettings();
@@ -11215,7 +11221,8 @@ function dictationState() {
   return {
     provider: choice.provider, engines: choice.engines, label: lib.LABELS[choice.provider], format: lib.formatFor(choice.engines),
     live: lib.isLive(choice.engines), maxSeconds: lib.isLive(choice.engines) ? 0 : lib.MAX_SECONDS, maxBytes: lib.MAX_BYTES, autoSend: s.dictationAutoSend === true, // (live: the words appear as they are spoken, with no limit on the length: ai/live-stt.js)
-    local: local && { ready: local.ready, bytesNeeded: local.bytesNeeded }, // (the first use downloads; the page says so)
+    local: local && { ready: local.ready, warm: local.warm, bytesNeeded: local.bytesNeeded }, // (the first use downloads, then the first start sets the engine up; the page says so)
+    micDenied: macMicDenied(), // (macOS refused the microphone to Lumen: the page says where to allow it)
   };
 }
 ipcMain.handle('dictation:status', () => {

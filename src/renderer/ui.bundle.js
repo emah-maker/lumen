@@ -9063,6 +9063,7 @@ let state = 'idle';
 let session = null;
 let pressAt = 0;
 let prep = '';
+let setup = false;
 
 
 const changed = () => box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertTranscription' }));
@@ -9086,7 +9087,7 @@ hintEl.textContent = prep || (state === 'sending' ? tr('dictation.sending') : tr
 }
 api.onProgress?.((p) => {
 if (!(p?.total > 0)) return;
-prep = p.done >= p.total ? '' : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
+prep = p.done >= p.total ? (setup ? tr('dictation.firstStart') : '') : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
 if (state === 'recording' || state === 'sending') render();
 });
 render();
@@ -9154,6 +9155,7 @@ changed();
 api.live?.onText?.((msg) => {
 if (!session?.live || (state !== 'recording' && state !== 'sending')) return;
 if (msg?.error) { const m = msg.error; cancel(); note(m, Boolean(msg.settings)); return; }
+if (setup && msg?.text) { setup = false; prep = ''; render(); }
 show(String(msg?.text || ''));
 });
 
@@ -9212,7 +9214,8 @@ note(status?.message || tr('dictation.error.other', { provider: '', status: '?' 
 return;
 }
 const live = Boolean(status.live && api.live);
-prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : '';
+setup = MAC && live && status.provider === 'local' && status.local?.warm === false;
+prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : setup ? tr('dictation.firstStart') : '';
 let stream;
 try {
 stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
@@ -9220,7 +9223,7 @@ stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: 
 if (!current()) return;
 state = 'idle';
 render();
-note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocked'));
+note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : status.micDenied ? 'dictation.micBlockedMac' : 'dictation.micBlocked'));
 return;
 }
 if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; }
