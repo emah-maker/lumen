@@ -89,7 +89,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError, HANDLER_BROKE } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, fullAccessRejected, startChild, describeStart, reportHandlerError, HANDLER_BROKE, withoutPasswordManagers } = require('./cli-utils');
 const { agyAllowed, helperRows } = require('./agy-tools'); // the allowlist the hook gate (mcp-http.js agyDecision) shares
 const { gateScript } = require('./grok-build'); // the curl script that posts a hook's stdin to Lumen and prints the answer
 const { isLimitText } = require('../features/grok-limit');
@@ -369,7 +369,7 @@ const ENV_KEEP = /^(GEMINI_API_KEY|GOOGLE_CLOUD_PROJECT|GOOGLE_GEMINI_BASE_URL|P
 // agy still updates when the user runs it in a terminal (or `agy update`).
 function buildEnv({ home, base = process.env, run = null, fullAccess = false, platform = process.platform }) {
   const kept = Object.fromEntries(Object.entries(base).filter(([k, v]) => (fullAccess ? k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string' : ENV_KEEP.test(k))));
-  return { ...kept, ...(run ? { LUMEN_HOOK_URL: run.hookUrl } : {}), ...(platform === 'win32' ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {}), HOME: home, USERPROFILE: home, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...(run ? { LUMEN_HOOK_URL: run.hookUrl } : {}), ...(platform === 'win32' ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {}), HOME: home, USERPROFILE: home, NO_COLOR: '1' }); // [AI sign-in]
 }
 
 // The user's own modelProvider (e.g. "gemini"), the one key of their settings.json that is carried over.

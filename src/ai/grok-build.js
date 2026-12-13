@@ -186,7 +186,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { turnLimitHit } = require('./loop-guard');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -530,7 +530,7 @@ function buildEnv({ userData, base = process.env, run = null, home: grokHome = g
   const home = fullAccess ? os.homedir() : workDir;
   const kept = fullAccess ? Object.fromEntries(Object.entries(base).filter(([k, v]) => k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string')) : Object.fromEntries(Object.entries(base).filter(([k]) => ENV_KEEP.test(k)));
   const gate = run ? { LUMEN_MCP_URL: run.mcpUrl, LUMEN_MCP_TOKEN: run.mcpToken, LUMEN_HOOK_URL: run.hookUrl } : {};
-  return { ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' }); // [AI sign-in]
 }
 
 // The hook command Grok runs for UserPromptSubmit and PreToolUse: hands the event (stdin) to

@@ -67,6 +67,19 @@ function hiddenOptions(options, ctx = {}) {
   return o;
 }
 
+// [AI sign-in] A sidebar engine's environment, and so every shell command it runs: no password manager is reachable from it. 1Password's
+// CLI would ask the user, in its desktop app, to give the engine's shell every vault (a user saw "Allow Lumen to get CLI access"); a token
+// or session in the user's own environment would give it without asking. Lumen's own manager calls (features/password-managers.js) set
+// their variables per call, so they are not touched. -> a copy of env.
+const PASSWORD_MANAGER_ENV = /^(OP_SERVICE_ACCOUNT_TOKEN|OP_CONNECT_TOKEN|OP_CONNECT_HOST|OP_SESSION(_\w+)?|BW_SESSION|BW_CLIENTID|BW_CLIENTSECRET|BW_PASSWORD|PROTON_PASS_\w+|KEEPASSXC_\w+)$/i;
+function withoutPasswordManagers(env) {
+  const out = Object.fromEntries(Object.entries(env || {}).filter(([k]) => !PASSWORD_MANAGER_ENV.test(k) && k.toUpperCase() !== 'OP_BIOMETRIC_UNLOCK_ENABLED'));
+  out.OP_BIOMETRIC_UNLOCK_ENABLED = 'false'; // (op then never turns to the desktop app: it fails instead of asking the user)
+  return out;
+}
+// [AI sign-in] The same, told to the engines with a shell (full access): the run fails rather than asks, but the AI should not try.
+const NO_PASSWORD_CLI = 'Never run a password manager’s tool (op, bw, pass-cli, keepassxc-cli): Lumen holds the token. At a sign-in or create-account page, call sign_in.';
+
 function spawn(file, args, options) { return real().spawn(file, args || [], hiddenOptions(options)); }
 function spawnSync(file, args, options) { return real().spawnSync(file, args || [], hiddenOptions(options)); }
 // A hidden test copy of Lumen (electron . with CLAUDE_BROWSER_TEST) must not run the user's real claude / codex / grok / agy / ant for its
@@ -359,4 +372,4 @@ function chatHomes(dirName) {
 // with Claude Code's lean full access, ~50% fewer cost-weighted tokens, and recall of early facts unchanged (12/12, old and new).
 const COMPACT_TOKENS = 100000;
 
-module.exports = { COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+module.exports = { withoutPasswordManagers, NO_PASSWORD_CLI, COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };

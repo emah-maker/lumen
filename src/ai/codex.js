@@ -59,7 +59,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS } = require('./cli-utils');
+const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { removeDir, removeDirSync } = require('./temp-dirs');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -310,7 +310,7 @@ const ENV_KEEP = /^(CODEX_API_KEY|OPENAI_API_KEY|OPENAI_BASE_URL|PATH|PATHEXT|SY
 // [full access] fullAccess: the user's whole environment (as in a terminal, minus Electron's own switch).
 function buildEnv({ home, base = process.env, run = null, extra = {}, fullAccess = false } = {}) {
   const kept = Object.fromEntries(Object.entries(base).filter(([k, v]) => (fullAccess ? k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string' : ENV_KEEP.test(k) && typeof v === 'string')));
-  return { ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' }); // [AI sign-in]
 }
 // [full access] The picture files a finished shell command or file change names (command line, output, changed paths), for agent.js enginePictures to check.
 // A reported item that is not one of Lumen's tools: the label to stop the run with, else null.
