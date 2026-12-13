@@ -309,7 +309,14 @@ const http = require('http');
     const inCoopChat = typeof blockText === 'string' ? blockText : '';
     check('the AI\'s index of the project lists websites apart from pinned pages', /Websites:/.test(inCoopChat) && /Pinned pages:/.test(inCoopChat) && /docs\.python\.org\//.test(inCoopChat), inCoopChat.slice(0, 600));
     // the header: goal line, quick actions
-    check('the header has a goal line, New chat, Add files and a ⋯ menu (no Open folder: the project has no folder)', (await inPage("Boolean(document.querySelector('.pjp-desc'))")) === true && (await inPage("document.querySelector('.pjp-new-chat').textContent")) === 'New chat' && (await inPage("document.querySelector('.pjp-add-files').textContent")) === 'Add files' && (await inPage("document.querySelector('.pjp-open-folder').hidden")) === true && (await inPage("document.querySelector('.pjp-more-btn').getAttribute('aria-label')")) === 'More actions');
+    check('the header has a goal line, New chat and a ⋯ menu (no Open folder: the project has no folder; Add files is in the menu and on the Sources card)', (await inPage("Boolean(document.querySelector('.pjp-desc'))")) === true && (await inPage("document.querySelector('.pjp-new-chat').textContent")) === 'New chat' && (await inPage("Boolean(document.querySelector('.pjp-add-files'))")) === false && (await inPage("document.querySelector('.pjp-open-folder').hidden")) === true && (await inPage("document.querySelector('.pjp-more-btn').getAttribute('aria-label')")) === 'More actions');
+    await inPage("document.querySelector('.pjp-more-btn').click()");
+    check('...the ⋯ menu has Add files…', ((await menuItems()) || []).includes('Add files…'), JSON.stringify(await menuItems()));
+    await inPage("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    check('...Escape closes it', await waitFor(() => inPage("!document.querySelector('.cp-pj-actions')")));
+    // [project assistant] the box talks to the project's assistant: one ongoing chat
+    check('the box is the project assistant: it says so, with what it does', (await inPage("document.querySelector('.pjp-compose-title').textContent")) === 'Assistant' && /One ongoing chat/.test(await inPage("document.querySelector('.pjp-compose-hint').textContent")) && (await inPage("document.querySelector('.pjp-go').getAttribute('aria-label')")) === 'Send to the assistant');
+    check('...and no Open the chat yet (there is no assistant chat yet)', (await inPage("document.querySelector('.pjp-compose-open').hidden")) === true);
     await inPage("(() => { const d = document.querySelector('.pjp-desc'); d.focus(); d.value = 'Land a mechanical engineering co-op in Boston for fall'; d.blur(); })()");
     check('the goal line is saved when it loses focus', await waitFor(async () => (await app.evaluate((_e, id) => global.__chats.store().projects().find((p) => p.id === id).description, seed.coop)) === 'Land a mechanical engineering co-op in Boston for fall'), '');
     // the latest chats as cards
@@ -360,6 +367,9 @@ const http = require('http');
     check('...it was sent with the project\'s instructions', await waitFor(async () => { const f = await app.evaluate(() => global.__fake); return f.requests.some((r) => /mechanical engineering co-op/.test(r.system)); }), JSON.stringify(await app.evaluate(() => global.__fake)));
     check('...and the message and the project chip are on screen', await waitFor(async () => /Draft a thank-you note/.test(await inPage("document.getElementById('messages').textContent")) && /Coop\/Internships/.test(await inPage("document.getElementById('cp-project-chip').textContent"))), JSON.stringify([await inPage("document.getElementById('messages').textContent"), await inPage("document.getElementById('cp-project-chip').textContent")]));
     check('...the chat is saved in the project', await waitFor(() => app.evaluate((_e, id) => global.__chats.store().list().filter((c) => c.project === id).length === 8, seed.coop)), '');
+    const mainNow = () => app.evaluate((_e, id) => global.__chats.store().projects().find((p) => p.id === id)?.mainChat || '', seed.coop);
+    const assistantId = await mainNow();
+    check('...it is the project assistant chat from now on, named for the project', Boolean(assistantId) && await waitFor(() => app.evaluate((_e, [pid, cid]) => global.__chats.store().list().find((c) => c.id === cid && c.project === pid)?.title === 'Coop/Internships assistant', [seed.coop, assistantId])), JSON.stringify(await app.evaluate((_e, cid) => global.__chats.store().list().find((c) => c.id === cid), assistantId)));
     // a reply that is still working shows on the project page, first, with a mark
     await inPage("(() => { const p = document.getElementById('prompt'); p.value = 'slow follow-up'; p.dispatchEvent(new Event('input')); document.getElementById('composer').requestSubmit(); })()");
     await waitFor(async () => (await inPage("document.getElementById('messages').getAttribute('aria-busy')")) === 'true');
@@ -373,6 +383,14 @@ const http = require('http');
     await shot('10-page-running-dark');
     await app.evaluate(() => global.__fakeRelease());
     check('when the reply is done the mark goes', await waitFor(async () => (await inPage("document.querySelectorAll('.pjp-badge-live.running').length")) === 0, 15000), await inPage("document.querySelector('.pjp-recent')?.innerText"));
+    // [project assistant] the box again: the same chat, not a new one
+    check('the box now offers Open the chat', (await inPage("document.querySelector('.pjp-compose-open').hidden")) === false);
+    await inPage("(() => { const t = document.querySelector('.pjp-compose-text'); t.focus(); t.value = 'And a short follow-up email'; t.dispatchEvent(new Event('input')); document.querySelector('.pjp-composer').requestSubmit(); })()");
+    check('a second message from the box goes to the same assistant chat, not a new one', await waitFor(async () => (await inPage("Boolean(document.getElementById('cp-project-page'))")) === false && /And a short follow-up email/.test(await inPage("document.getElementById('messages').textContent")) && /Draft a thank-you note/.test(await inPage("document.getElementById('messages').textContent"))) && (await app.evaluate((_e, id) => global.__chats.store().list().filter((c) => c.project === id).length, seed.coop)) === 8 && (await mainNow()) === assistantId, '');
+    check('...and the AI is told it is the project assistant there', /<project_assistant>/.test((await app.evaluate((_e, id) => global.__projectWorkspace.settingsFor(id), assistantId))?.projectInstructions || ''));
+    await waitFor(async () => (await inPage("document.getElementById('messages').getAttribute('aria-busy')")) !== 'true', 15000);
+    await inPage("document.getElementById('cp-project-chip').click()");
+    await waitFor(() => inPage("Boolean(document.getElementById('cp-project-page'))"));
     // New chat in the header
     await inPage("document.querySelector('.pjp-new-chat').click()");
     check('New chat in the header starts an empty chat in the project', await waitFor(() => inPage("Boolean(document.getElementById('cp-project-page')) === false && /Coop\\/Internships/.test(document.getElementById('cp-project-chip').textContent) && document.getElementById('messages').children.length < 3")), await inPage("document.getElementById('cp-project-chip').textContent"));

@@ -363,6 +363,8 @@
     const exportCsv = async () => { const out = await api.projectApplications(id, 'export').catch(() => null); say.textContent = out?.ok ? tr('projecttpl.apps.exported', 'Saved.') : out?.canceled ? '' : tr('projecttpl.apps.exportFailed', 'Could not save the file.'); };
     const editProfile = () => api.projectApplications(id, 'open').catch(() => null);
     const actBtn = (label, iconName, run, className = '') => { const b = el('button', { type: 'button', className: `jb-act ${className}`.trim() }, icon(iconName), el('span', { textContent: label })); b.onclick = () => run(b); return b; };
+    // (an icon button: its name in the tooltip; the same action is in the Ctrl+K palette with its words)
+    const iconBtn = (label, iconName, run, className = '') => { const b = actBtn(label, iconName, run, `jb-act-icon ${className}`); b.lastChild.className = 'jb-sr'; b.title = label; b.setAttribute('aria-label', label); return b; };
     function actionBar() {
       const switcher = el('div', { className: 'jb-switch' });
       switcher.setAttribute('role', 'tablist');
@@ -384,8 +386,8 @@
       const bar = el('div', { className: 'jb-panel jb-actions' }, switcher, el('span', { className: 'jb-grow' }),
         src?.gmail ? actBtn(tr('jobs.email.check', 'Check email'), 'mail', (b) => act('check-email', null, b), 'jb-check-email') : null,
         src?.sheet && src?.sheets ? actBtn(tr('jobs.sheet.sync', 'Sync now'), 'sync', (b) => act('sync', null, b), 'jb-sync') : null,
-        actBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
-        actBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
+        iconBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
+        iconBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
         kbd, add);
       bar.setAttribute('role', 'toolbar');
       bar.setAttribute('aria-label', tr('jobs.actions', 'Dashboard actions'));

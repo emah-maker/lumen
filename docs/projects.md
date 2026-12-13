@@ -4,10 +4,10 @@ A **project** groups chats and gives the AI things to work from. Its page is the
 
 ## The project page
 
-- **Header**: the project's name and a one-line goal (both editable in place), and quick actions: **New chat**, **Add files** and **Open folder** (when the project has one). The ⋯ menu has Folder and more… and Delete project.
-- **Start a chat**: the big box at the top starts a chat in the project, with a model picker (the project's default model, or the one you use) and an attach button. Enter sends.
+- **Header**: the project's name and a one-line goal (both editable in place), and quick actions: **Open folder** (when the project has one) and **New chat**. The ⋯ menu has Add files…, Folder and more…, Export project…, the project type and Delete project. (Files can also be added on the Sources card, or dropped on the page.)
+- **The Assistant**: the box at the top talks to the project's **Assistant**, one ongoing chat that knows the project (made the first time you write there and named for the project, e.g. "Thermo II assistant"). Every later message from the box goes to that same chat, so you can pick up where you left off; **Open the chat** in the box opens it, and **New chat** still starts a separate chat. The AI there is told it is the project's assistant: it carries on from before, uses the project's instructions, sources and memory, and hands bigger work to background tasks. A Job applications project's assistant is the **Job assistant** (below). To have the box start a new chat each time instead, turn off **Assistant** in **Tools** → Defaults. The box has a model picker (the project's default model, or the one you use) and an attach button. Enter sends.
 - **Continue where you left off**: the latest chats as cards with the last thing said, the time, and a mark while a reply is working or needs your OK. Below them are all the project's chats, with a search that looks in the chats and the project's files.
-- **Overview**: instructions (shown as text; Edit changes them), **Sources**, the folder, defaults and memory. The fine print is in each card's ⓘ tooltip.
+- **Overview**: one panel beside the chats with the instructions (shown as text; Edit changes them), **Sources**, tools, the folder, defaults and memory, one section each. The fine print is in each section's ⓘ tooltip.
 
 ## About you: what a job project remembers
 

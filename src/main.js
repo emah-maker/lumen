@@ -6970,7 +6970,8 @@ const projectBlockFor = (id) => {
     const index = files.length || project.links?.length ? require('./ai/project-context').block({ files, links: project.links || [] }) : '';
     const about = project.profileId ? aboutFor(project) : ''; // [about you] what the user told Lumen about themselves (the project's profile)
     const folders = project.folders?.length ? require('./features/project-linked-folders').index(project.folders) : ''; // [linked folders]
-    return [require('./ai/project-instructions').block(project), about, index, folders, isJobMain(project, id) ? JOB_ASSISTANT_BLOCK : ''].filter(Boolean).join('\n\n');
+    const main = isJobMain(project, id) ? JOB_ASSISTANT_BLOCK : isProjectMain(project, id) ? PROJECT_ASSISTANT_BLOCK : ''; // [project assistant]
+    return [require('./ai/project-instructions').block(project), about, index, folders, main].filter(Boolean).join('\n\n');
   } catch { return ''; }
 };
 // [job assistant] A job project's main chat (chat-store.js setMainChat): the chat its page's box talks to. It hands applications out to the
@@ -6985,6 +6986,12 @@ You are this project's Job assistant: the one chat where the user runs their job
 - Finding postings: applications search; reading pages: delegate or parallel_tasks.
 Where the runs stand comes at the end of each user message (job_runs_now). Say what you handed out and what needs the user in a line or two.
 </job_assistant>`;
+// [project assistant] Every project's page box talks to one ongoing chat, its main chat (a job project's is the Job assistant above), unless
+// the project's Defaults turn it off (defaults.assistant false: the box starts a new chat each time).
+const isProjectMain = (project, id) => Boolean(project && id && project.mainChat === id && project.defaults?.assistant !== false);
+const PROJECT_ASSISTANT_BLOCK = `<project_assistant>
+You are this project's Assistant: the one ongoing chat the user comes back to from the project's page. Each message continues the last: pick up from what was said and done before, and keep track of what is still open. Use the project's instructions, sources and memory; save what should last with memory. Hand bigger pieces of work out with delegate or parallel_tasks and say what you started. Say what needs the user.
+</project_assistant>`;
 // The chat's project as its settings carry it: the context block, the id (memory saved in the chat belongs to the project), whether the
 // project_files tool is offered (the project has files or pinned pages), and the folder the chat works in.
 function projectSettingsFor(id) {
@@ -7021,7 +7028,8 @@ function keepPendingProject(id) {
   if (pid && chats().has(id)) {
     chats().setProject(id, pid);
     pendingProject.delete(id);
-    if (projectById(pid)?.mainChat === id) chats().rename(id, t('jobs.assistant.title')); // [job assistant] named once, when it is first saved (the user can rename it)
+    const p = projectById(pid);
+    if (p?.mainChat === id) chats().rename(id, p.template === JOB_TEMPLATE && jobsOn() ? t('jobs.assistant.title') : t('projectws.assistant.chatName', { name: p.name })); // [job assistant] [project assistant] named once, when it is first saved (the user can rename it)
   }
 }
 // ---------- [project folders] (features/project-folders.js)
@@ -7097,7 +7105,7 @@ function jobsOn() {
   return s.jobAddon === true;
 }
 const shownProject = (p) => (p?.template === JOB_TEMPLATE && !jobsOn() ? require('./features/project-templates').shownAs(p, false) : p);
-const projectPage = (p) => { p = shownProject(p); return withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); }; // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
+const projectPage = (p) => { const id = p.id; p = shownProject(p); return { ...withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))), assistant: Boolean(assistantProject(id)) }; }; // ([project assistant] `assistant`: the page box talks to its main chat) // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
 // What a project's chats work in: its working folder, else its own folder.
 const projectWorkFolderFor = (id) => { try { const pid = pendingProject.get(id); const p = pid ? projectById(pid) : chats().projectOf(id); return p ? (p.workFolder || p.folder || '') : ''; } catch { return ''; } };
 // The open chat's working folder as the composer shows it: { path, shown, source: 'chat' | 'project' } or null.
@@ -13864,7 +13872,7 @@ ipcMain.handle('chats:new-in-project', (event, projectId, opts) => {
   if (!chats().projects().some((p) => p.id === String(projectId))) return null;
   startNewChat(event);
   pendingProject.set(chatId, String(projectId));
-  if (opts?.jobMain === true && jobAssistantProject(projectId)) chats().setMainChat(String(projectId), chatId); // [job assistant] the job project's main chat, from now on
+  if ((opts?.main === true || opts?.jobMain === true) && assistantProject(projectId)) chats().setMainChat(String(projectId), chatId); // [project assistant] the project's main chat, from now on
   // [project workspace] The project's default model starts this chat (only this chat: the saved pick of every other chat is not changed).
   const want = projectById(String(projectId))?.defaults?.model;
   if (want) { try { if (effectiveModel(want) === want) { agent.setModel(want); shownPick = want; announceModelIfChanged(); } } catch { /* the saved pick stays */ } }
@@ -13872,11 +13880,16 @@ ipcMain.handle('chats:new-in-project', (event, projectId, opts) => {
   chatPageRt.broadcast('chat:sync', { view: chatView() }, event.sender); // (the other views now know the chat's project)
   return chatView();
 });
-// [job assistant] A job project's page box talks to the project's main chat. -> its id while it is there (a saved chat, or the new one still
-// open and not yet saved), or null: the page then starts a new chat with { jobMain: true }, which becomes the main chat.
-const jobAssistantProject = (projectId) => { const p = shownProject(projectById(String(projectId ?? ''))); return p?.template === JOB_TEMPLATE && jobsOn() ? p : null; };
-ipcMain.handle('chats:job-assistant', (_e, projectId) => {
-  const p = jobAssistantProject(projectId);
+// [project assistant] A project's page box talks to the project's main chat (a job project's: the Job assistant). -> its id while it is there
+// (a saved chat, or the new one still open and not yet saved), or null: the page then starts a new chat with { main: true }, which becomes the
+// main chat. Not when the project's Defaults turn the assistant off, nor for a job project with the job add-on off (its main chat is hidden).
+const assistantProject = (projectId) => {
+  const raw = projectById(String(projectId ?? ''));
+  if (!raw || raw.defaults?.assistant === false || (raw.template === JOB_TEMPLATE && !jobsOn())) return null;
+  return shownProject(raw);
+};
+ipcMain.handle('chats:job-assistant', (_e, projectId) => { // (the channel keeps its first name: every project has one now)
+  const p = assistantProject(projectId);
   const id = p?.mainChat || '';
   if (!id) return null;
   if (chats().has(id) ? chats().projectOf(id)?.id === p.id : (id === chatId && pendingProject.get(id) === p.id)) return id;
@@ -14851,6 +14864,7 @@ ipcMain.handle('chats:project-defaults', (_e, id, defaults) => {
   const next = { ...(p.defaults || {}) };
   if ('model' in d) next.model = String(d.model || '').slice(0, 120);
   if ('plan' in d) next.plan = d.plan === true;
+  if ('assistant' in d) { if (d.assistant === false) next.assistant = false; else delete next.assistant; } // [project assistant] off: the page box starts a new chat each time
   if ('connectors' in d) next.connectors = d.connectors !== false;
   if ('mcp' in d) next.mcp = d.mcp !== false;
   for (const k of ['apps', 'servers', 'skills']) if (k in d) { if (Array.isArray(d[k])) next[k] = d[k]; else delete next[k]; } // [project tools] null: every one

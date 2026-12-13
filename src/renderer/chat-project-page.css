@@ -209,7 +209,7 @@ button.pjp-hit { cursor: pointer; }
 .pjp-seg { display: inline-flex; align-self: flex-start; padding: var(--sp-1); border-radius: var(--r-pill); background: var(--field); box-shadow: 0 0 0 1px var(--hairline); }
 .pjp-seg-btn { height: 26px; padding: 0 var(--sp-6); border: none; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .pjp-seg-btn.on { background: var(--accent-soft); color: var(--accent-text, var(--accent)); font-weight: 500; }
-.pjp-tabs { max-height: 220px; overflow-y: auto; }
+.pjp-list.pjp-tabs { max-height: 220px; overflow-y: auto; }
 .pjp-tab-label { display: flex; align-items: center; gap: var(--sp-1); min-height: 36px; padding: var(--sp-1) var(--sp-3); border-radius: 8px; cursor: pointer; }
 .pjp-tab-label:hover { background: var(--hover); }
 .pjp-tab-label input { margin: 0 var(--sp-4) 0 0; }
@@ -322,3 +322,24 @@ body.cp-full .pjp-full .cp-full-out { display: inline; }
 .pjp-type-opt.job.on { background: var(--accent-deep); color: var(--on-accent, #fff); }
 .pjp-type-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pjp-type-opt:disabled { opacity: 0.6; cursor: default; }
+/* [project assistant] a calmer page: a smaller header, the box says who it talks to, and the overview is one panel with rows, not a stack of cards */
+.pjp-mark { width: 44px; height: 44px; border-radius: 12px; }
+.pjp-mark .pjp-ic svg { width: 22px; height: 22px; }
+.pjp-title { height: 36px; font-size: 24px; }
+.pjp-desc { height: 28px; font-size: 14px; }
+.pjp-tabs { overflow: visible; max-height: none; }
+.pjp-compose-head { display: flex; align-items: center; gap: var(--sp-5); }
+.pjp-compose-mark { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.pjp-composer.assistant .pjp-compose-mark { background: var(--accent-deep, var(--accent)); color: var(--on-accent, #fff); }
+.pjp-compose-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pjp-compose-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.pjp-compose-who .pjp-compose-hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pjp-compose-open { flex: none; height: 28px; padding: 0 var(--sp-6); border: none; border-radius: var(--r-pill); background: var(--hover); color: var(--text-2, var(--muted)); font: inherit; font-size: 12.5px; cursor: pointer; }
+.pjp-compose-open:hover { color: var(--text); }
+.pjp-compose-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pjp-compose-open[hidden] { display: none; }
+.pjp-compose-text { min-height: 52px; }
+.pjp-side, .pjp-tpl .pjp-side { gap: 0; padding: var(--sp-2) 0; border-radius: 16px; background: var(--surface-raised, var(--surface)); box-shadow: 0 0 0 1px var(--hairline); }
+.pjp-side .pjp-card { padding: var(--sp-8) var(--sp-10); border-radius: 0; background: transparent; box-shadow: none; }
+.pjp-side .pjp-card:not([hidden]) ~ .pjp-card:not([hidden]) { border-top: 1px solid var(--hairline); }
+.pjp-side .pjp-card.dropping { border-radius: 12px; box-shadow: inset 0 0 0 2px var(--accent); }

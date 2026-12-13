@@ -275,8 +275,8 @@
       tools.undoToast(trv('projectws.list.archivedToast', 'Archived “{name}”. Its chats, files and memory are kept.', { name: p.name }), 8000, async () => { await api.projectFlag(p.id, 'archived', false).catch(() => false); if (p.pinned) await api.projectFlag(p.id, 'pinned', true).catch(() => false); await renderList(); });
     }
   }
-  // [job assistant] A job project's page box talks to the project's main chat: opened when there is one (the new one still open counts), else a
-  // new chat that becomes it. The text and files then go there, as from the box.
+  // [project assistant] A project's page box talks to the project's main chat (a job project's: the Job assistant): opened when there is one
+  // (the new one still open counts), else a new chat that becomes it. The text and files then go there, as from the box.
   async function jobAssistant(p, text = '', opts = {}) {
     const id = await api.jobAssistant?.(p.id).catch(() => null);
     if (!id) return newChatInProject(p, text, { ...opts, jobMain: true });
