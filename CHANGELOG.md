@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **"Submit" means submit.** Telling the AI to submit a job application now covers the form's certification and consent boxes (the information is true, the terms, consent to reference or background checks, an e-signature with your name): it ticks them and submits instead of stopping to ask you to tick them.
 ## 0.5.140 (2026-12-13)
 
 - **The AI knows how Lumen reaches your password manager.** When 1Password (or another manager) fails during a sign-in, the AI now hears how Lumen connects to it (1Password: its command-line tool with the service account token in Settings → Saved passwords → Password manager, not the 1Password app) and tells you the fix that works, never asking for the token in the chat. 1Password's "You are not currently signed in" is now read as a refused token: the sign-in and the Password manager card say to make a new one instead of "unlock it", which did nothing.
