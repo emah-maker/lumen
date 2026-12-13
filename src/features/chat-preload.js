@@ -118,7 +118,7 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
       moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
       restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
       runNow: () => ipcRenderer.invoke('chats:run-now'),
-      newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+      newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId), // [job assistant] a job project's main chat ({ jobMain: true } makes the new one it)
       pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'), // [project folders] "Use an existing folder…"
       projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg), // open / locate / recreate / rename / work / work-clear / write-all
       workFolder: (action, arg, confirmed) => ipcRenderer.invoke('chats:work-folder', action, arg, confirmed), // [work folder] the open chat's folder: get / pick / set / clear / open

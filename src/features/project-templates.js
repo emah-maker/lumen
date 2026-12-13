@@ -137,7 +137,7 @@ function withoutInstructions(existing, t) {
 // and its instructions without the job rules. Nothing is changed in the store: turned back on, it is all there. -> the project or a copy
 function shownAs(project, on) {
   if (on || !project || project.template !== 'job-applications') return project;
-  const { profileId, jobSync, ...rest } = project;
+  const { profileId, jobSync, mainChat, ...rest } = project; // ([job assistant] no main chat either: its box starts chats again)
   return { ...rest, template: '', instructions: withoutInstructions(project.instructions, byId('job-applications')) };
 }
 // The fields a project's type change saves: { template, instructions, added }, or null when it is the type it has already (or an unknown

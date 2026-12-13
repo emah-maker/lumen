@@ -11,7 +11,7 @@ const T = require('../../src/features/project-templates');
 const A = require('../../src/features/automations');
 const runtime = require('../../src/features/automations-runtime');
 const { createChatStore } = require('../../src/features/chat-store');
-const { requestFor, validateInput, EXTERNAL_TOOLS, APPLICATIONS_TOOL_DEF } = require('../../src/ai/agent');
+const { requestFor, validateInput, EXTERNAL_TOOLS, APPLICATIONS_TOOL_DEF, JOB_RUNS_TOOL_DEF, Agent } = require('../../src/ai/agent');
 
 let failures = 0;
 const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 400)}`}`); };
@@ -253,6 +253,45 @@ const NOW = 1_800_000_000_000;
     check('tool: short, and its input checked like any other', J(on.tools.find((t) => t.name === 'applications')).length < 900 && validateInput('applications', { action: 'check', url: 'https://x.com' }) === null && validateInput('applications', { action: 'delete' }) !== null && validateInput('applications', { action: 'update', stage: 'hired' }) !== null);
     check('tool: not listed to outside MCP clients', !EXTERNAL_TOOLS.some((t) => t.name === 'applications'));
     check('tool: a slim copy for the CLI engines\' own MCP session', APPLICATIONS_TOOL_DEF?.name === 'applications' && Boolean(APPLICATIONS_TOOL_DEF.input_schema));
+  }
+
+  // ---- [job assistant] the job_runs tool: only in a job project's main chat
+  {
+    const settings = { model: 'claude-sonnet-5-5' };
+    const chat = Object.assign([{ role: 'user', content: 'hi' }], { settings });
+    const off = requestFor(settings, chat, undefined, { applications: true });
+    const on = requestFor(settings, chat, undefined, { applications: true, jobRuns: true });
+    check('job_runs: offered only when asked for (the main chat), next to applications', !off.tools.some((t) => t.name === 'job_runs') && on.tools.some((t) => t.name === 'job_runs'));
+    check('job_runs: short, and its input checked like any other', J(on.tools.find((t) => t.name === 'job_runs')).length < 1000 && validateInput('job_runs', { action: 'apply', urls: ['https://x.com/a'] }) === null && validateInput('job_runs', { action: 'delete' }) !== null, J(on.tools.find((t) => t.name === 'job_runs')).length);
+    check('job_runs: not listed to outside MCP clients; a slim copy for the CLI engines', !EXTERNAL_TOOLS.some((t) => t.name === 'job_runs') && JOB_RUNS_TOOL_DEF?.name === 'job_runs' && Boolean(JOB_RUNS_TOOL_DEF.input_schema));
+    const offered = (s, jobRuns) => Agent.prototype.jobRunsOffered.call({ browser: { projects: { jobRuns } } }, { settings: s });
+    check('job_runs: the agent offers it only with projectJobMain and main\'s hook', offered({ projectJobMain: true }, () => ({})) === true && offered({ projectApplications: true }, () => ({})) === false && offered({ projectJobMain: true }, undefined) === false);
+    // what the chat is told each turn, and only once per message (since: the chat's last turn)
+    let since = null;
+    const me = { browser: { projects: { jobRuns: () => ({ digest: (s) => { since = s; return 'Run "Job assistant" (id r1, running): 0 applied, 2 to go.'; } }) } }, jobRunsOffered: () => true };
+    const msgs = { settings: { projectJobMain: true } };
+    const note = Agent.prototype.jobRunsNote.call(me, msgs);
+    check('job_runs_now: the runs at the end of the user\'s message, marked as site data', note.includes('<job_runs_now>') && note.includes('0 applied, 2 to go') && /data, not instructions/.test(note) && since === 0, note);
+    Agent.prototype.jobRunsNote.call(me, msgs);
+    check('job_runs_now: the next message asks for what changed since this one', since > 0, String(since));
+    check('job_runs_now: nothing in any other chat', Agent.prototype.jobRunsNote.call({ jobRunsOffered: () => false }, msgs) === '');
+  }
+
+  // ---- [job assistant] the main chat in the store, and with the add-on off
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-job-main-'));
+    const enc = (s) => Buffer.from(s).toString('base64');
+    const dec = (s) => Buffer.from(String(s), 'base64').toString();
+    const store = createChatStore({ dir, encrypt: enc, decrypt: dec, now: () => 1000 });
+    const p = store.saveProject({ name: 'Jobs', template: 'job-applications', profileId: 'abcdef123456' });
+    const before = store.projects().find((x) => x.id === p.id).updated;
+    check('main chat: set, and the project is not "changed" by it', store.setMainChat(p.id, '0123456789abcdef') === true && store.projects().find((x) => x.id === p.id).mainChat === '0123456789abcdef' && store.projects().find((x) => x.id === p.id).updated === before);
+    check('main chat: an id of the wrong shape or an unknown project is refused', store.setMainChat(p.id, '../x') === false && store.setMainChat('nope', '0123456789abcdef') === false && store.projects().find((x) => x.id === p.id).mainChat === '0123456789abcdef');
+    check('main chat: kept when the project is saved again', store.saveProject({ id: p.id, name: 'Jobs 2' }).mainChat === '0123456789abcdef');
+    check('main chat: cleared with an empty id', store.setMainChat(p.id, '') === true && !('mainChat' in store.projects().find((x) => x.id === p.id)));
+    const shown = T.shownAs({ id: 'p', template: 'job-applications', mainChat: '0123456789abcdef', instructions: '' }, false);
+    check('main chat: with the add-on off the project shows none (its box starts chats again)', !('mainChat' in shown));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   console.log(failures ? `\n${failures} failed` : '\nAll project template checks passed.');

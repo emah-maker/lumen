@@ -260,7 +260,7 @@ contextBridge.exposeInMainWorld('assistant', {
     restoreProject: (id) => ipcRenderer.invoke('chats:project-undo', id),
     moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
     restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
-    newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+    newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId), // [job assistant] a job project's main chat ({ jobMain: true } makes the new one it)
     pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'),
     projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg),
     projectTemplates: () => ipcRenderer.invoke('chats:project-templates'), // [project templates] the New project dialog's templates
