@@ -97,6 +97,8 @@
 .jb-act { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 9px; background: transparent; color: var(--d-text); font: var(--jt-caption); font-weight: 600; cursor: pointer; transition: background-color 160ms ease-out, border-color 160ms ease-out; }
 .jb-act:hover { background: var(--d-hover); border-color: color-mix(in srgb, var(--d-text) 24%, transparent); }
 .jb-act:disabled { opacity: 0.55; cursor: default; }
+.jb-act.jb-act-icon { width: 32px; padding: 0; justify-content: center; }
+.jb-act.jb-act-icon .jb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .jb-kbd { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 10px; border: 1px solid var(--d-line); border-radius: 9px; background: transparent; color: var(--d-muted); font: var(--jt-caption); cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; }
 .jb-kbd:hover { background: var(--d-hover); color: var(--d-text); }
 .jb-kbd kbd { font: inherit; font-weight: 650; }

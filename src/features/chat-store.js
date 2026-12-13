@@ -648,6 +648,7 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
       const model = cleanText(d.model, 120);
       if (model) out.model = model;
       if (d.plan === true) out.plan = true;
+      if (d.assistant === false) out.assistant = false; // [project assistant] the page box starts a new chat each time
       if (d.connectors === false) out.connectors = false;
       if (d.mcp === false) out.mcp = false;
       // [project tools] which connected apps, MCP servers and skills its chats get (features/project-tools.js; unset: every one, [] none)
