@@ -500,7 +500,7 @@ function createPasswords(deps) {
       const op = deps.passwordManager?.();
       const manager = op?.connected() ? op.name() : '';
       // detail: what the manager's own tool said (never a secret: password-managers.js said()), so the user can act on it.
-      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : 'manager', site, manager, detail: String(err?.message || '').slice(0, 240) });
+      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : err?.code === 'token' ? 'manager-token' : 'manager', site, manager, detail: String(err?.message || '').slice(0, 240) });
       // [AI sign-in] A chat's sign_in (who.withoutManager) goes on when the manager doesn't answer: Lumen's own logins, and a new account's
       // password saved here; the answer says what the manager said (trouble). An automation still stops, as above.
       let trouble = null;
