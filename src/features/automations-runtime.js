@@ -373,6 +373,92 @@ function create(deps) {
     return itemAct({ op: input.op, runId: ctx.run.id, itemId: input.itemId });
   }
 
+  // ---- [job assistant] what the project's Job assistant chat hands out (agent.js job_runs, through main.js projects.jobRuns)
+  // Postings the chat was asked to apply to go in one queue of the project's own: an automation marked `assistant` (made the first time, one per
+  // project), with no recorded steps, so each posting is opened, checked and filled like any run's. Postings added while its run is live join
+  // that run (one posting at a time, as always); the tracker is read first, so a posting past Saved is never applied to again.
+  // -> { ok, runId, added: [urls], skipped: [{ url, why }] } | { ok: false, error }
+  async function assistantApply(projectId, { profileId = '', urls = [], fit, tailor } = {}) {
+    const pid = String(projectId ?? '');
+    if (!pid) return { ok: false, error: t('automations.error.gone') };
+    if (!store.profile(String(profileId))) return { ok: false, error: t('automations.error.noProfile') };
+    const tracked = templates().trackedKeys(applications(pid));
+    const seen = new Set();
+    const want = [];
+    const skipped = [];
+    for (const raw of (Array.isArray(urls) ? urls : [urls]).slice(0, 20)) {
+      const url = auto.webUrl(raw);
+      if (!url) { skipped.push({ url: String(raw ?? '').slice(0, 200), why: 'not a web address' }); continue; }
+      const key = auto.urlKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (tracked.has(key)) { skipped.push({ url, why: 'already in the tracker past Saved' }); continue; }
+      want.push(url);
+    }
+    let automation = store.automations().find((a) => a.assistant && a.projectId === pid) || null;
+    const settings = { ...(typeof fit === 'boolean' ? { fit } : {}), ...(typeof tailor === 'boolean' ? { tailor } : {}) }; // (said once, kept for the next postings)
+    const live = automation ? [...active.values()].find((x) => x.automation.id === automation.id && (x.run.state === 'running' || x.run.state === 'paused')) : null;
+    if (live) { // (the queue is running: the postings join it)
+      const inRun = new Set(live.run.items.map((i) => auto.urlKey(i.url)));
+      const fresh = want.filter((u) => { if (!inRun.has(auto.urlKey(u))) return true; skipped.push({ url: u, why: 'already in the queue' }); return false; });
+      const room = Math.max(0, auto.LIMITS.items - live.run.items.length);
+      for (const u of fresh.slice(room)) skipped.push({ url: u, why: 'the queue is full' });
+      const items = auto.itemsFor({ inputs: { kind: 'urls', urls: fresh.slice(0, room), skipDone: false } });
+      live.run.items.push(...items);
+      if (live.run.state === 'running') setTimeout(() => pump(live.run.id), 0);
+      save();
+      changed();
+      return { ok: true, runId: live.run.id, added: items.map((i) => i.url), skipped };
+    }
+    if (!want.length) return { ok: true, runId: '', added: [], skipped };
+    const r = store.saveAutomation({ ...(automation || {}), id: automation?.id, name: automation?.name || t('automations.assistant.name'), assistant: true, projectId: pid, profileId: String(profileId), inputs: { kind: 'urls', urls: want, skipDone: false }, steps: [], ...settings });
+    if (!r.ok) return r;
+    automation = r.automation;
+    const started = await start(automation.id, { trigger: 'assistant' });
+    if (!started.ok) return started;
+    const run = store.runs().find((x) => x.id === started.runId);
+    return { ok: true, runId: started.runId, added: (run?.items || []).map((i) => i.url), skipped };
+  }
+  // The project's saved automations the chat may start (not its own queue), each with whether a run of it is live.
+  function projectAutomations(projectId) {
+    const pid = String(projectId ?? '');
+    if (!pid) return [];
+    return store.automations().filter((a) => a.projectId === pid && !a.assistant).map((a) => ({
+      id: a.id, name: a.name, kind: a.inputs.kind, live: [...active.values()].some((x) => x.automation.id === a.id), schedule: a.scheduleOn ? 'on a schedule' : '',
+    }));
+  }
+  // Start, pause, resume or stop: only a run or an automation of the project's own.
+  async function projectStart(projectId, automationId) {
+    const a = store.automation(String(automationId ?? ''));
+    if (!a || !projectId || a.projectId !== String(projectId) || a.assistant) return { ok: false, error: t('automations.error.gone') };
+    return start(a.id, { trigger: 'assistant' });
+  }
+  function projectRunAct(projectId, input = {}) {
+    const ctx = active.get(String(input.runId ?? ''));
+    if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
+    if (!['pause', 'resume', 'stop'].includes(input.op)) return { ok: false };
+    return runAct({ op: input.op, runId: ctx.run.id });
+  }
+  // What the chat is told at the start of each turn: the project's live runs (each posting that waits, and why) and what ended since `since`
+  // (the chat's last turn). Short on purpose: it goes into every request of that chat. '' when nothing ran.
+  function projectDigest(projectId, since = 0) {
+    const pid = String(projectId ?? '');
+    if (!pid) return '';
+    const name = (i) => [i.company, i.role || i.title].filter(Boolean).join(' — ') || i.url;
+    const lines = [];
+    for (const { run } of [...active.values()].filter((x) => x.automation.projectId === pid)) {
+      const c = auto.counts(run);
+      lines.push(`Run "${run.name}" (id ${run.id}, ${run.state}): ${c.done} applied, ${c.queued + c.running} to go, ${c.review} ready to submit, ${c['needs-you']} need the user, ${c.failed + c.skipped} failed or skipped.`);
+      for (const i of run.items.filter((x) => x.status === 'review' || x.status === 'needs-you').slice(0, 8)) {
+        const qs = (i.questions || []).slice(0, 4).map((q) => String(q?.label ?? q ?? '').slice(0, 60)).filter(Boolean);
+        lines.push(`- item ${i.id} ${name(i)}: ${i.status === 'review' ? 'filled, waiting for approve' : `needs the user (${i.need || 'check'})${qs.length ? `: ${qs.join('; ')}` : ''}`}`);
+      }
+    }
+    const ended = store.runs().filter((r) => r.endedAt && r.endedAt > since && !active.has(r.id) && store.automation(r.automationId)?.projectId === pid).slice(-3);
+    for (const r of ended) { const c = auto.counts(r); lines.push(`Ended since the last message: "${r.name}" ${r.state}, ${c.done} applied, ${c.failed} failed, ${c.skipped} skipped${r.error ? ` (${String(r.error).slice(0, 80)})` : ''}.`); }
+    return lines.join('\n').slice(0, 1500);
+  }
+
   // ---- what the user does on the run screen
   function itemAct({ op, runId, itemId } = {}) {
     const ctx = active.get(String(runId));
@@ -630,6 +716,7 @@ function create(deps) {
     init, shutdown, state, start, itemAct, runAct, describe, recordStart, recordStop, saveAutomation, removeAutomation, saveProfile, removeProfile, exportCsv, clearLog,
     applications, logApplication, updateApplication, moveApplication, applySheetPlan, applyEmail, exportProjectCsv, // [project templates]
     projectRuns, projectItemAct, // [job runs] the job dashboard's Applying now
+    assistantApply, projectAutomations, projectStart, projectRunAct, projectDigest, // [job assistant] the project's Job assistant chat (job_runs)
     profile: (id) => store.profile(String(id ?? '')),
     pickFile: (kind) => deps.pickFile(kind), runDue, armSchedule,
     // Test hooks (test/e2e/automations.js): nothing in the app itself uses these.

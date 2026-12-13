@@ -362,7 +362,7 @@ const UI_ONLY_IPC = new Set([
   'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
   'chat:sidebar-state', 'sidebar:set', 'chat:resync', 'chat:sidebar-target', // the sidebar asking which chat its window's front tab shows
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // [ai preferences] the chat's Changed row and the project page's list // [memory] the chat's "Remembered" row and /memory (ai/memory.js)
-  'chats:list', 'chats:open', 'chats:share', 'chats:show-tab', 'chats:stop', 'chats:rename', 'chats:delete', 'chats:undo-delete', 'chats:pin', 'chats:archive', 'chats:search', 'chats:export', 'chats:markdown', 'chats:temporary', 'chats:project-save', 'chats:project-permissions', 'chats:project-delete', 'chats:project-set', 'chats:project-move', 'chats:project-restore', 'chats:new-in-project', 'chats:project-pick-folder', 'chats:project-folder', 'chats:work-folder', 'chats:run-now', 'chats:close-tabs', 'chats:project-get', 'chats:project-files-add', 'chats:project-file-remove', 'chats:project-search', 'chats:project-link', 'chats:project-add-tab', 'chats:project-import', 'chats:project-tabs', 'chats:project-file-rename', 'chats:project-memory-forget', 'chats:project-memory', 'chats:project-places', 'chats:project-defaults', 'chats:project-flag', 'chats:project-drive', 'chats:drive-list', 'chats:drive-import', 'chats:project-temp-new', 'chats:projects-overview', 'chats:project-undo', 'chats:current-project', 'chats:project-templates', 'chats:project-applications', 'chats:project-tools', 'chats:project-connect', 'chats:project-about', 'chats:project-folders',
+  'chats:list', 'chats:open', 'chats:share', 'chats:show-tab', 'chats:stop', 'chats:rename', 'chats:delete', 'chats:undo-delete', 'chats:pin', 'chats:archive', 'chats:search', 'chats:export', 'chats:markdown', 'chats:temporary', 'chats:project-save', 'chats:project-permissions', 'chats:project-delete', 'chats:project-set', 'chats:project-move', 'chats:project-restore', 'chats:new-in-project', 'chats:job-assistant', 'chats:project-pick-folder', 'chats:project-folder', 'chats:work-folder', 'chats:run-now', 'chats:close-tabs', 'chats:project-get', 'chats:project-files-add', 'chats:project-file-remove', 'chats:project-search', 'chats:project-link', 'chats:project-add-tab', 'chats:project-import', 'chats:project-tabs', 'chats:project-file-rename', 'chats:project-memory-forget', 'chats:project-memory', 'chats:project-places', 'chats:project-defaults', 'chats:project-flag', 'chats:project-drive', 'chats:drive-list', 'chats:drive-import', 'chats:project-temp-new', 'chats:projects-overview', 'chats:project-undo', 'chats:current-project', 'chats:project-templates', 'chats:project-applications', 'chats:project-tools', 'chats:project-connect', 'chats:project-about', 'chats:project-folders',
   'images:data', 'images:save', 'images:copy', 'images:remote', 'images:open-tab', // pictures the AI made (features/gen-images.js)
   'aifiles:preview', 'aifiles:open', // files the AI made: the file card's preview and Open / Show in folder (features/ai-files.js)
   'chat:open-page', 'chatpage:state', 'chatpage:back', 'chatpage:link',
@@ -6970,9 +6970,21 @@ const projectBlockFor = (id) => {
     const index = files.length || project.links?.length ? require('./ai/project-context').block({ files, links: project.links || [] }) : '';
     const about = project.profileId ? aboutFor(project) : ''; // [about you] what the user told Lumen about themselves (the project's profile)
     const folders = project.folders?.length ? require('./features/project-linked-folders').index(project.folders) : ''; // [linked folders]
-    return [require('./ai/project-instructions').block(project), about, index, folders].filter(Boolean).join('\n\n');
+    return [require('./ai/project-instructions').block(project), about, index, folders, isJobMain(project, id) ? JOB_ASSISTANT_BLOCK : ''].filter(Boolean).join('\n\n');
   } catch { return ''; }
 };
+// [job assistant] A job project's main chat (chat-store.js setMainChat): the chat its page's box talks to. It hands applications out to the
+// project's background runs with job_runs (agent.js) and is told where they stand at each message (agent.js jobRunsNote). Only with the add-on
+// on (shownProject drops mainChat when it is off) and a profile to fill forms from.
+const isJobMain = (project, id) => Boolean(project && id && project.mainChat === id && project.template === JOB_TEMPLATE && project.profileId);
+const JOB_ASSISTANT_BLOCK = `<job_assistant>
+You are this project's Job assistant: the one chat where the user runs their job search. Hand work out instead of doing it step by step here, and keep talking while it runs:
+- Postings to apply to: job_runs apply with their addresses. Each is opened in a background tab, checked against the profile, the résumé tailored, the form filled; it then waits at Submit, or for answers.
+- Questions a run could not answer: ask the user, save each answer with applications remember, then job_runs continue that item. Submit (approve) only when the user says to.
+- A saved automation (a search page): job_runs list, then start. Pause, resume or stop a run when asked.
+- Finding postings: applications search; reading pages: delegate or parallel_tasks.
+Where the runs stand comes at the end of each user message (job_runs_now). Say what you handed out and what needs the user in a line or two.
+</job_assistant>`;
 // The chat's project as its settings carry it: the context block, the id (memory saved in the chat belongs to the project), whether the
 // project_files tool is offered (the project has files or pinned pages), and the folder the chat works in.
 function projectSettingsFor(id) {
@@ -6983,13 +6995,14 @@ function projectSettingsFor(id) {
     if (block) out.projectInstructions = block;
     if (project) { out.projectId = project.id; if (project.links?.length || project.folders?.length || projectFiles().list(project.id).length) out.projectTools = true; } // ([linked folders] read with the same tool)
     if (project?.template && require('./features/project-templates').byId(project.template)?.tracker) out.projectApplications = true; // [project templates] the applications tool
+    if (isJobMain(project, id)) out.projectJobMain = true; // [job assistant] the job_runs tool
     if (Array.isArray(project?.defaults?.skills)) { out.skillsList = skillsListNow({ only: project.defaults.skills }); out.projectSkills = true; } // [project tools] only the project's skills are listed to the AI
     const work = projectWorkFolderFor(id); // [work folder] the project's folder the chat works in (a folder picked for the chat itself wins, agent.js)
     if (work) out.projectWorkFolder = work;
   } catch { /* no project settings: the chat goes on as any other */ }
   return out;
 }
-const PROJECT_SETTING_KEYS = ['projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectSkills'];
+const PROJECT_SETTING_KEYS = ['projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectJobMain', 'projectSkills'];
 // The open chat's settings follow its project (a chat opened, moved into a project, or its project edited).
 function syncProjectInstructions() {
   const follow = (messages, id) => {
@@ -7005,7 +7018,11 @@ function syncProjectInstructions() {
 }
 function keepPendingProject(id) {
   const pid = pendingProject.get(id);
-  if (pid && chats().has(id)) { chats().setProject(id, pid); pendingProject.delete(id); }
+  if (pid && chats().has(id)) {
+    chats().setProject(id, pid);
+    pendingProject.delete(id);
+    if (projectById(pid)?.mainChat === id) chats().rename(id, t('jobs.assistant.title')); // [job assistant] named once, when it is first saved (the user can rename it)
+  }
 }
 // ---------- [project folders] (features/project-folders.js)
 // A project can have a real folder; its chats are mirrored there as Markdown files (plain text, NOT encrypted: the project's settings say
@@ -10710,6 +10727,22 @@ const agent = new Agent({
       const after = (r) => { if (r?.ok) kickJobSheet(p.id); return r; }; // [project templates] the linked tracker sheet follows
       return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
     },
+    // [job assistant] The job_runs tool's runs, for a job project's main chat only (isJobMain), or null. Every call is checked against the
+    // project again: a run or an automation of another project is never touched.
+    jobRuns: (messages) => {
+      const cid = chatIdOfMessages(messages);
+      const p = shownProject(projectForChat(cid));
+      if (!isJobMain(p, cid)) return null;
+      const rt = automations();
+      return {
+        digest: (since) => rt.projectDigest(p.id, since),
+        automations: () => rt.projectAutomations(p.id),
+        apply: (input) => rt.assistantApply(p.id, { ...input, profileId: p.profileId }),
+        start: (automationId) => rt.projectStart(p.id, automationId),
+        runAct: (input) => rt.projectRunAct(p.id, input),
+        itemAct: (input) => rt.projectItemAct(p.id, input), // (approve, continue, skip, done, open: the dashboard's own buttons)
+      };
+    },
   },
 }, getClient, () => ({ adhdMode: readSettings().adhdMode !== false, handsOff: readSettings().aiHandsOff === true, preferFractions: readSettings().aiPreferFractions === true, customInstructions: require('./ai/custom-instructions').block(readSettings()), skillsList: skillsListNow(), ...projectSettingsFor(chatId), model: effectiveModel() || DEFAULT_MODEL, ...(temporaryChats.has(chatId) ? { noMemory: true } : {}) }), providerKey); // ([memory] a temporary chat never reads or writes memory)
 // The sidebar's "Working in: <tab>" line: which tab the running task works in (it stays there when
@@ -13823,16 +13856,28 @@ ipcMain.handle('chats:project-restore', (event, moves) => {
 });
 // The sidebar's project strip: the open chat's project ({ id, name } or null), and how many projects there are.
 ipcMain.handle('chats:current-project', () => ({ id: chatId, project: projectChipFor(chatId).project || null, count: chats().projects().length }));
-ipcMain.handle('chats:new-in-project', (event, projectId) => {
+ipcMain.handle('chats:new-in-project', (event, projectId, opts) => {
   if (!chats().projects().some((p) => p.id === String(projectId))) return null;
   startNewChat(event);
   pendingProject.set(chatId, String(projectId));
+  if (opts?.jobMain === true && jobAssistantProject(projectId)) chats().setMainChat(String(projectId), chatId); // [job assistant] the job project's main chat, from now on
   // [project workspace] The project's default model starts this chat (only this chat: the saved pick of every other chat is not changed).
   const want = projectById(String(projectId))?.defaults?.model;
   if (want) { try { if (effectiveModel(want) === want) { agent.setModel(want); shownPick = want; announceModelIfChanged(); } } catch { /* the saved pick stays */ } }
   syncProjectInstructions();
   chatPageRt.broadcast('chat:sync', { view: chatView() }, event.sender); // (the other views now know the chat's project)
   return chatView();
+});
+// [job assistant] A job project's page box talks to the project's main chat. -> its id while it is there (a saved chat, or the new one still
+// open and not yet saved), or null: the page then starts a new chat with { jobMain: true }, which becomes the main chat.
+const jobAssistantProject = (projectId) => { const p = shownProject(projectById(String(projectId ?? ''))); return p?.template === JOB_TEMPLATE && jobsOn() ? p : null; };
+ipcMain.handle('chats:job-assistant', (_e, projectId) => {
+  const p = jobAssistantProject(projectId);
+  const id = p?.mainChat || '';
+  if (!id) return null;
+  if (chats().has(id) ? chats().projectOf(id)?.id === p.id : (id === chatId && pendingProject.get(id) === p.id)) return id;
+  chats().setMainChat(p.id, ''); // (deleted, or moved to another project: the next message starts a new one)
+  return null;
 });
 // [project folders] The folder picker of the project editor ("Use an existing folder…").
 ipcMain.handle('chats:project-pick-folder', (event) => pickFolder(event, 'Choose a folder for this project', documentsDir()));
@@ -15672,7 +15717,7 @@ const aiAgents = setupAiAgents({
   tools: EXTERNAL_TOOLS,
   secrets: secretBox, // [external apps] the tokens other apps are given are kept with it (features/secret-box.js)
   connectorTools: (chat) => (!chat || projectAllows(chat, 'connectors') ? connectorsFacade.defs(chat ? { only: projectOnlyApps(chat) } : undefined) : []), // [connectors] offered only to runs Lumen owns (features/ai-agents.js runTools); [project workspace] a project can turn them off
-  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : [])], // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
+  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : []), ...(chat?.settings?.projectJobMain === true ? [require('./ai/agent').JOB_RUNS_TOOL_DEF] : [])], // [job assistant] job_runs, in a job project's main chat // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
   desktopTools: (chat) => agent.cliDesktopToolDefs(chat), // [desktop apps] the desktop tool, to a run whose chat may use other apps (agent.js cliDesktopNote)
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)

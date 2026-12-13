@@ -1149,8 +1149,10 @@
   // ---- the box that starts a chat in this project: the real composer's parts (message, attach, model), Enter sends
   function composer(data) {
     const form = el('form', { className: 'pjp-composer' });
-    const text = el('textarea', { className: 'pjp-compose-text', rows: 3, placeholder: tr('projectws.compose.placeholder', 'Start a chat in {name}…', { name: data.project.name }) });
-    text.setAttribute('aria-label', tr('projectws.compose.label', 'Message for a new chat in this project'));
+    // [job assistant] In a job project the box talks to the project's Job assistant (its one main chat, which hands applications out to runs)
+    const assistant = isJob(data.project) && Boolean(host().jobAssistant);
+    const text = el('textarea', { className: 'pjp-compose-text', rows: 3, placeholder: assistant ? tr('jobs.assistant.placeholder', 'Tell your Job assistant what to apply to, or ask how it’s going…') : tr('projectws.compose.placeholder', 'Start a chat in {name}…', { name: data.project.name }) });
+    text.setAttribute('aria-label', assistant ? tr('jobs.assistant.label', 'Message for your Job assistant') : tr('projectws.compose.label', 'Message for a new chat in this project'));
     const picked = el('div', { className: 'pjp-attached', hidden: true });
     let files = [];
     const drawFiles = () => {
@@ -1185,17 +1187,18 @@
     model.hidden = !model.options.length;
     model.onchange = () => { touched = true; };
     page.syncModel = () => { if (!touched) fill(); };
-    const go = el('button', { type: 'submit', className: 'btn primary pjp-go', title: tr('projectws.compose.go', 'Start chat') });
-    go.setAttribute('aria-label', tr('projectws.compose.go', 'Start chat'));
+    const goLabel = assistant ? tr('jobs.assistant.send', 'Send to your Job assistant') : tr('projectws.compose.go', 'Start chat');
+    const go = el('button', { type: 'submit', className: 'btn primary pjp-go', title: goLabel });
+    go.setAttribute('aria-label', goLabel);
     go.append(icon('send'));
-    form.append(text, picked, el('div', { className: 'pjp-compose-bar' }, el('div', { className: 'pjp-compose-left' }, attach, model), el('span', { className: 'pjp-compose-hint', textContent: tr('projectws.compose.hint', 'Uses this project’s instructions, files and defaults.') }), go), input);
+    form.append(text, picked, el('div', { className: 'pjp-compose-bar' }, el('div', { className: 'pjp-compose-left' }, attach, model), el('span', { className: 'pjp-compose-hint', textContent: assistant ? tr('jobs.assistant.hint', 'One chat: it applies in the background and tells you what needs you.') : tr('projectws.compose.hint', 'Uses this project’s instructions, files and defaults.') }), go), input);
     const grows = () => grow(text, 72, 240);
     text.addEventListener('input', grows);
     form.onsubmit = (e) => {
       e.preventDefault();
       if (!text.value.trim() && !files.length) { text.focus(); return; }
       go.disabled = true;
-      host().newChat(page.data.project, text.value, { model: touched ? model.value : '', files });
+      (assistant ? host().jobAssistant : host().newChat)(page.data.project, text.value, { model: touched ? model.value : '', files });
     };
     text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isImeEnter(e)) { e.preventDefault(); form.requestSubmit(); } });
     // files dropped on the box are attached to the chat it starts

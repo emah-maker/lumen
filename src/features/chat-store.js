@@ -723,6 +723,17 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
     writeIndex();
     return true;
   }
+  // [job assistant] A job project's main chat: the one its page's box talks to, which hands work out to the project's runs. Kept, like jobSync,
+  // without making the project "changed". chatId '' clears it. False for an unknown project, a degraded index or an id that is not a chat id.
+  function setMainChat(id, chatId) {
+    const idx = readIndex();
+    const project = projectById(id);
+    const c = String(chatId ?? '');
+    if (idx.degraded || !project || (c && !ID_RE.test(c))) return false;
+    if (c) project.mainChat = c; else delete project.mainChat;
+    writeIndex();
+    return true;
+  }
   function removeProject(id) {
     const idx = readIndex();
     if (idx.degraded || !projectById(id)) return false;
@@ -1044,7 +1055,7 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
   const isForeign = (id) => foreign.has(id);
   // True when the chat list and projects can be trusted to decide what to delete: the index was read, and not rebuilt this run.
   function trusted() { return !readIndex().degraded && !rebuilt; }
-  return { trusted, isForeign, list, has, load, loadAsync, save, saveAsync, drain, projects, saveProject, setProjectFlag, setJobSync, removeProject, projectSnapshot, restoreProject, adoptProject, setProjectPermissions, setProject, moveToProject, restoreProjects, projectOf, lastWords, rename, remove, trash, restore, trashed, touch, setPinned, setArchived, search, current, setCurrent, flush, migrate, upgradeLegacy, newId, clearAll, adopt, usable };
+  return { trusted, isForeign, list, has, load, loadAsync, save, saveAsync, drain, projects, saveProject, setProjectFlag, setJobSync, setMainChat, removeProject, projectSnapshot, restoreProject, adoptProject, setProjectPermissions, setProject, moveToProject, restoreProjects, projectOf, lastWords, rename, remove, trash, restore, trashed, touch, setPinned, setArchived, search, current, setCurrent, flush, migrate, upgradeLegacy, newId, clearAll, adopt, usable };
 }
 
 // A chat as Markdown, for Export chat. `items` is transcriptFor()'s output.

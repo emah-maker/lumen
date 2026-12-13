@@ -275,8 +275,22 @@
       tools.undoToast(trv('projectws.list.archivedToast', 'Archived “{name}”. Its chats, files and memory are kept.', { name: p.name }), 8000, async () => { await api.projectFlag(p.id, 'archived', false).catch(() => false); if (p.pinned) await api.projectFlag(p.id, 'pinned', true).catch(() => false); await renderList(); });
     }
   }
-  async function newChatInProject(p, text = '', { model = '', files = [] } = {}) {
-    const next = await api.newInProject(p.id).catch(() => null);
+  // [job assistant] A job project's page box talks to the project's main chat: opened when there is one (the new one still open counts), else a
+  // new chat that becomes it. The text and files then go there, as from the box.
+  async function jobAssistant(p, text = '', opts = {}) {
+    const id = await api.jobAssistant?.(p.id).catch(() => null);
+    if (!id) return newChatInProject(p, text, { ...opts, jobMain: true });
+    if (id === shownChatId) closeProjectPage();
+    else if (!await openChat(id)) return newChatInProject(p, text, { ...opts, jobMain: true });
+    return sendFromPage(text, opts);
+  }
+  async function sendFromPage(text = '', { model = '', files = [] } = {}) {
+    if (model && $('model').value !== model && await window.assistant.setModel(model).catch(() => false)) { $('model').value = model; $('model').pickerSync?.(); $('model').dispatchEvent(new Event('change')); }
+    if (files.length) await addFiles(files);
+    if (text.trim() || files.length) { prompt.value = text; prompt.dispatchEvent(new Event('input')); $('composer').requestSubmit(); } // (typed in the project page's box)
+  }
+  async function newChatInProject(p, text = '', { model = '', files = [], jobMain = false } = {}) {
+    const next = await api.newInProject(p.id, jobMain ? { jobMain: true } : undefined).catch(() => null);
     if (!next) return;
     closeProjectPage();
     clearChatView();
@@ -289,9 +303,7 @@
     if (narrowQuery.matches && drawerOpen) toggleRail(false);
     prompt.focus();
     // (the project page's box: a model picked there is for this chat only, files attached there go with its first message)
-    if (model && $('model').value !== model && await window.assistant.setModel(model).catch(() => false)) { $('model').value = model; $('model').pickerSync?.(); $('model').dispatchEvent(new Event('change')); }
-    if (files.length) await addFiles(files);
-    if (text.trim() || files.length) { prompt.value = text; prompt.dispatchEvent(new Event('input')); $('composer').requestSubmit(); } // (typed in the project page's box)
+    await sendFromPage(text, { model, files });
   }
   // ---- [project workspace] a project's own page (chat-project-page.js, loaded the first time), the name chip in a project chat's header, and
   // "Add this tab to the project" in the + menu
@@ -343,7 +355,7 @@
       api, id, focus,
       host: {
         chats: () => lastChats, projects: () => lastProjects,
-        openChat: (cid) => openChat(cid), newChat: (p, text, opts) => newChatInProject(p, text, opts), currentModel: () => $('model').value, editFolder: (p) => editProject(p), moveChats: (ids, pid) => moveChats(ids, pid),
+        openChat: (cid) => openChat(cid), newChat: (p, text, opts) => newChatInProject(p, text, opts), jobAssistant: (p, text, opts) => jobAssistant(p, text, opts), currentModel: () => $('model').value, editFolder: (p) => editProject(p), moveChats: (ids, pid) => moveChats(ids, pid),
         moveToNewProject: (chat) => editProject(null, async (saved) => { await moveChats([chat.id], saved.id); }),
         undoToast: (text, ms, undo) => tools.undoToast(text, ms, undo), toast: (text) => toast(text),
         models: () => [...document.querySelectorAll('#model option')].map((o) => ({ value: o.value, label: o.textContent })),
