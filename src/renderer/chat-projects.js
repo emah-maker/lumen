@@ -211,11 +211,13 @@
       if (open && onOpen) {
         const list = el('div', { className: 'cp-pj-chats' });
         list.dataset.project = p.id;
-        const mine = chats.filter((c) => c.project === p.id && !c.archived);
+        const main = p.defaults?.assistant !== false ? p.mainChat || '' : ''; // [assistant view] the project's Assistant: first, with its mark
+        const mine = chats.filter((c) => c.project === p.id && !c.archived).sort((a, b) => (b.id === main) - (a.id === main));
         // the first few, and past them the open chat and any working one (they are not in the dated list, so they stay in sight here)
         const listed = mine.filter((c, i) => i < SHOWN_CHATS || c.id === current || live(c));
         for (const c of listed) {
-          const b = el('button', { type: 'button', className: `cp-pj-chat${c.id === current ? ' current' : ''}${live(c) ? ` live ${c.badge}` : ''}`, title: c.title || '' });
+          const b = el('button', { type: 'button', className: `cp-pj-chat${c.id === current ? ' current' : ''}${live(c) ? ` live ${c.badge}` : ''}${c.id === main ? ' main' : ''}`, title: c.title || '' });
+          if (c.id === main) { const m = el('span', { className: 'cp-pj-chat-mark', innerHTML: "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 2.5l1.3 3.7 3.7 1.3-3.7 1.3L8 12.5l-1.3-3.7L3 7.5l3.7-1.3z\"/></svg>" }); m.setAttribute('role', 'img'); m.setAttribute('aria-label', tr('projectws.assistant.mark', 'Project assistant')); b.append(m); }
           b.dataset.id = c.id;
           if (c.id === current) b.setAttribute('aria-current', 'true');
           b.append(el('span', { className: 'cp-pj-chat-title', textContent: c.title || tr('chats.untitled', 'Chat') }));

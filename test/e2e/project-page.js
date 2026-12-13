@@ -389,11 +389,22 @@ const http = require('http');
     check('a second message from the box goes to the same assistant chat, not a new one', await waitFor(async () => (await inPage("Boolean(document.getElementById('cp-project-page'))")) === false && /And a short follow-up email/.test(await inPage("document.getElementById('messages').textContent")) && /Draft a thank-you note/.test(await inPage("document.getElementById('messages').textContent"))) && (await app.evaluate((_e, id) => global.__chats.store().list().filter((c) => c.project === id).length, seed.coop)) === 8 && (await mainNow()) === assistantId, '');
     check('...and the AI is told it is the project assistant there', /<project_assistant>/.test((await app.evaluate((_e, id) => global.__projectWorkspace.settingsFor(id), assistantId))?.projectInstructions || ''));
     await waitFor(async () => (await inPage("document.getElementById('messages').getAttribute('aria-busy')")) !== 'true', 15000);
+    // [assistant view] the Assistant is shown alone: the chat list folds, its mark is on the title, Side chats lists the rest
+    check('the assistant chat is shown alone: the chat list folds and the title has the Assistant mark', await waitFor(() => inPage("document.body.classList.contains('cp-assistant-view') && document.body.classList.contains('cp-rail-hidden') && !document.querySelector('.cp-assistant-mark').hidden")), await inPage("document.body.className"));
+    check('...with Side chats beside the project chip', (await inPage("!document.getElementById('cp-side-chats').hidden && /Side chats/.test(document.getElementById('cp-side-chats').textContent)")) === true, await inPage("document.getElementById('cp-side-chats').textContent"));
+    await inPage("document.getElementById('cp-side-chats').click()");
+    const sideItems = (await menuItems()) || [];
+    check('...Side chats offers a new side chat, the project’s other chats and its page', sideItems[0] === 'New side chat' && sideItems[sideItems.length - 1] === 'Project page' && sideItems.length >= 3 && !sideItems.includes('Coop/Internships assistant'), JSON.stringify(sideItems));
+    await inPage("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    await waitFor(() => inPage("!document.querySelector('.cp-pj-actions')"));
     await inPage("document.getElementById('cp-project-chip').click()");
     await waitFor(() => inPage("Boolean(document.getElementById('cp-project-page'))"));
     // New chat in the header
     await inPage("document.querySelector('.pjp-new-chat').click()");
     check('New chat in the header starts an empty chat in the project', await waitFor(() => inPage("Boolean(document.getElementById('cp-project-page')) === false && /Coop\\/Internships/.test(document.getElementById('cp-project-chip').textContent) && document.getElementById('messages').children.length < 3")), await inPage("document.getElementById('cp-project-chip').textContent"));
+    check('another chat of the project is not the Assistant: the chat list is back and Side chats is gone', await waitFor(() => inPage("!document.body.classList.contains('cp-assistant-view') && !document.body.classList.contains('cp-rail-hidden') && document.getElementById('cp-side-chats').hidden")), await inPage("document.body.className"));
+    await inPage(`(() => { const item = document.querySelector('.cp-pj-item[data-project="${seed.coop}"]'); if (!item.classList.contains('open')) item.querySelector('.cp-pj-chev').click(); })()`); // (open the project in the list)
+    check('...and in the chat list the project’s Assistant comes first, with its mark', await waitFor(() => inPage(`(() => { const first = document.querySelector('.cp-pj-chats[data-project="${seed.coop}"] .cp-pj-chat'); return Boolean(first && first.classList.contains('main') && first.querySelector('.cp-pj-chat-mark')); })()`)), await inPage(`document.querySelector('.cp-pj-chats[data-project="${seed.coop}"]')?.innerHTML.slice(0, 400) || 'no list'`));
     // + on a row
     const rowB = `.cp-pj-item[data-project="${seed.search}"]`;
     await inPage(`document.querySelector('${rowB} .cp-pj-new').click()`);
