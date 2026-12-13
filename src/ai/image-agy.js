@@ -1,6 +1,6 @@
 // Pictures from Antigravity (agy), through the user's own Google sign-in (no API key). One headless run per picture in a fresh
 // temporary folder: `agy --sandbox --mode accept-edits --add-dir <folder> --print-timeout 3m --output-format stream-json
-// --disable-slash-commands -p "Use your generate_image tool once …"`, never --always-approve or --dangerously-skip-permissions. The run
+// --disable-slash-commands -p "Generate one image … (image-generator subagent or generate_image)"`, never --always-approve or --dangerously-skip-permissions. The run
 // gets a home of its own (<userData>/antigravity-image, like the one-shot home in ai/cli-json.js): a settings.json that denies commands,
 // URLs and MCP tools and trusts only the temporary folder, and no mcp_config.json, so the user's own servers (Lumen's among them) are
 // not started. The sign-in stays in the OS keyring.
@@ -73,10 +73,12 @@ function namedImages(text, roots) {
   return out;
 }
 
-// The prompt agy gets: one tool, once, nothing else; the picture is left where agy saves it.
+// The prompt agy gets: one picture, nothing else; the picture is left where agy saves it. agy 1.5.1 had a generate_image tool; in later versions (1.5.30 seen)
+// the agent has none and hands pictures to its built-in image-generator subagent (invoke_subagent), so the prompt names
+// both and an agy of either kind draws (a prompt naming only generate_image made 1.5.30 refuse: "I do not have a generate_image tool").
 function askFor(prompt, sourceFile = null) {
   const what = sourceFile ? `edit the image ${sourceFile} as follows: ${prompt}` : `make this picture: ${prompt}`;
-  return `Use your generate_image tool once to ${what}. Leave the image where generate_image saves it (do not copy, move or convert it) and use no other tool. Then reply with only the image's full path.`;
+  return `Generate one image to ${what}. Hand it to your built-in image-generator subagent once (invoke_subagent), or call generate_image once if you have that tool. Leave the image where it is saved (do not copy, move or convert it) and do nothing else. Then reply with only the image's full path.`;
 }
 
 // The argv for one picture (exported for tests; never joined into a shell string).
