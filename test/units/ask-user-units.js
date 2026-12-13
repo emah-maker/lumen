@@ -63,7 +63,7 @@ const WHICH = { question: 'Which application did you mean?', options: ['Northpor
   const agent = new agentLib.Agent(browser, () => null, () => ({ model: 'claude-opus-5-5' }));
   check('offered to the sidebar agent', agent.askOffered() === true);
   check('not offered to a background task (nobody watches it)', new agentLib.Agent({ ...browser, background: true }, () => null, () => ({})).askOffered() === false);
-  check('CLI engines: ask_user is an extra of every sidebar run (Claude Code, Codex, Grok Build, Antigravity)', agent.cliAskToolDefs().map((t) => t.name).join() === 'ask_user' && /askTools: \(\) => agent\.cliAskToolDefs\(\)/.test(src('src/main.js')));
+  check('CLI engines: ask_user is an extra of every sidebar run (Claude Code, Codex, Grok Build, Antigravity)', agent.cliAskToolDefs().map((t) => t.name).join() === 'ask_user' && /askTools: \(chat\) => \[\.\.\.agent\.cliAskToolDefs\(\), /.test(src('src/main.js'))); // ([AI sign-in] sign_in rides along: password-units)
   const aiAgents = src('src/features/ai-agents.js');
   check('CLI engines: runTools and toolsMissing both list it', (aiAgents.match(/deps\.askTools\?\.\(chat\)/g) || []).length === 2);
   check('the call goes through execute', /case 'ask_user': return this\.askUserTool\(input\);/.test(src('src/ai/agent.js')));

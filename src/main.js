@@ -10685,6 +10685,10 @@ const agent = new Agent({
   grokBuildFullAccess: () => readSettings().grokBuildFullAccess === true, // [full access] ai/grok-build.js ARGS_FULL
   antigravityFullAccess: () => readSettings().antigravityFullAccess === true, // [full access] ai/antigravity.js FULL_FLAGS
   codexFullAccess: () => readSettings().codexFullAccess === true, // [full access] ai/codex.js FULL_ON
+  // [AI sign-in] The sign_in tool (agent.js signInTool): Lumen signs in on the chat's tab itself (features/passwords.js signInFor), with the user's
+  // saved login or their password manager's. Offered while Save passwords works; the AI gets what happened, never a password or username.
+  signInOn: () => { try { return passwords().enabled() === true; } catch { return false; } },
+  signIn: (wc, messages) => aiSignIn(wc, messages),
   autoFallback: fallbackOn, fallbackOptions: () => modelOptions(), onFallback: () => modelsChanged(), // [model fallback] the picker shows the stand-in
   autoRoute, autoEscalate, autoDeny: (id) => autoDenied.add(id), onAuto: () => modelsChanged(), // [auto model] ai/auto-model.js
   chatAutocomplete: () => readSettings().chatAutocomplete !== false, // [autocomplete] Settings → AI → Tab to finish what I'm typing (agent.js autocomplete)
@@ -14416,6 +14420,21 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
     runs: automations().projectRuns(p.id), // [job runs] Applying now
   };
 });
+// [AI sign-in] signInFor for a chat's sign_in call. In a Job applications project its About you gives the email (which login, when there are
+// several) and, set to "Sign in and make accounts for me", lets Lumen make the account; anywhere else Lumen only signs in with a login it has.
+// -> signInFor's answer, with `said` (why not, as an automation tells the user) and `manager` (the connected password manager's name, or '').
+async function aiSignIn(wc, messages) {
+  const p = shownProject(projectForChat(chatIdOfMessages(messages)));
+  const prof = p?.profileId ? automations().profile(p.profileId) : null;
+  const fields = prof?.fields || {};
+  const [first, ...rest] = String(fields.fullName || '').trim().split(/\s+/);
+  const manager = (() => { try { const op = passwordManager(); return op?.connected() ? op.name() : ''; } catch { return ''; } })();
+  let r;
+  try { r = await passwords().signInFor(wc, { email: fields.email || '', firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: prof?.accounts === 'auto' }); } catch { r = { ok: false, reason: 'none', site: '' }; }
+  const reason = require('./features/automations').SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none';
+  return { ...r, manager: r?.manager || manager, said: r?.ok ? '' : t(`automations.signIn.reason.${reason}`, { site: r?.site || '', name: r?.manager || manager }) };
+}
+
 // [about you] The project's profile (features/project-about.js): one store with Automations' profile, so the project page, Edit profile and the
 // AI change the same thing. aboutFor: the block each chat of the project gets; rememberAbout: the AI's save (applications tool, remember).
 const aboutLib = () => require('./features/project-about');
@@ -15722,7 +15741,7 @@ const aiAgents = setupAiAgents({
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
   skillTools: (chat) => agent.cliSkillToolDefs(chat), // [engine parity] use_skill, to a run whose chat lists the user's skills
-  askTools: () => agent.cliAskToolDefs(), // [ask options] ask_user, to every sidebar CLI run
+  askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them
   validateToolInput,
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event), // Antigravity's install button answers only the settings page

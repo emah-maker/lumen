@@ -469,7 +469,8 @@ function createPasswords(deps) {
   // sent (a sign-up that goes through is never left without its password). The tab counts as filled on the site (agent.js refuses
   // run_script there), as with the user's own fill. Refused while Save passwords is off, for a site the user said Never to, a tab the
   // vault doesn't work in (verdict()), and while an outside program drives Lumen over CDP.
-  // who: { email, firstName, lastName } (the profile). -> { ok: true, did: 'signed-in' | 'account-made', site } | { ok: false, reason, site }
+  // who: { email, firstName, lastName, makeAccounts } (the profile; makeAccounts false: sign in only, never make an account, as a chat's
+  // sign_in tool asks unless its Job applications profile says "Sign in and make accounts for me"). -> { ok: true, did: 'signed-in' | 'account-made', site } | { ok: false, reason, site }
   // No password, username or field value ever leaves this function.
   const settle = (wc) => new Promise((resolve) => {
     const after = () => setTimeout(resolve, deps.settleMs ?? 800);
@@ -508,7 +509,7 @@ function createPasswords(deps) {
       const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
         if (!mine) {
-          if (scan.signUpLink && !opened) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          if (scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
           return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
         }
         let entry = null;
@@ -525,6 +526,7 @@ function createPasswords(deps) {
       }
       if (scan.kind === 'signup') {
         if (mine) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        if (who.makeAccounts === false) return { ok: false, reason: 'no-login', site }; // [AI sign-in] a chat's sign_in only signs in
         if (!email) return { ok: false, reason: 'no-email', site };
         const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
         if (!password) return { ok: false, reason: 'no-password', site };
