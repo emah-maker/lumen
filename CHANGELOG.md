@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **Fixed: a page left a pixel narrower than its tab after the AI worked in it.** When a tab the AI had taken screenshots of came to the front, Lumen laid its page out afresh; a screenshot taken at that moment could leave the page laid out a pixel narrower than the tab, with a 1-pixel strip at the right edge. The fresh layout now waits for the tab's screenshots, and the page is checked again a moment later.
+- **Fixed: "Codex stopped (exit 1): thread-store conflict … already has an active writer".** Codex lets one process at a time use a chat's conversation. Two cases started a second one: a message sent right after Stop, while the stopped reply's Codex was still ending, and any message in a chat with a work folder, while a Codex Lumen had kept ready for that chat still held the conversation. A new message now waits for the stopped reply's Codex to end, and a work-folder chat's kept Codex is closed first (and no longer started ahead of time).
 
 ## 0.5.137 (2026-12-12)
 
