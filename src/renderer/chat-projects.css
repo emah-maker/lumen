@@ -125,3 +125,6 @@
 .pjp-job, .cp-pj.job, .pja-card.job, .pja-row.job { --job: var(--accent-deep); --job-2: var(--accent); } /* [job dashboard look] the job colours are the theme's accent */
 .cp-pj.job .cp-pj-icon { color: var(--job); }
 .cp-pj.job .cp-pj-icon svg { stroke-width: 1.7; }
+/* [assistant view] the project's Assistant row: first, with its mark */
+.cp-pj-chat-mark { flex: none; order: -1; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: var(--sp-3); color: var(--accent); }
+.cp-pj-chat-mark svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }

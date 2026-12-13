@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **A project’s Assistant on its own.** Open a project’s Assistant chat and it is shown alone, like one ongoing conversation: the chat list folds (Show sidebar brings it back), the title has the Assistant’s mark, and **Side chats** lists the project’s other chats, a new side chat and the project’s page. In the chat list the Assistant comes first under its project.
 - **Every project has an Assistant, and its page is calmer.** The box at the top of a project's page now talks to one ongoing chat, the project's Assistant (named for the project), like a job project's Job assistant: each message picks up where you left off, Open the chat opens it, and New chat still starts a separate one. Turn it off in Tools → Defaults to have the box start a new chat each time. The page itself is less cluttered: the box says who it talks to, the overview beside the chats is one panel with a section each instead of a stack of cards, the header has New chat and ⋯ (Add files moved to the ⋯ menu; it is still on the Sources card), the job dashboard's Export CSV and Edit profile are icon buttons (with their names on hover and in Ctrl+K), and the project tabs no longer show stray scroll arrows.
 
 ## 0.5.141 (2026-12-13)
