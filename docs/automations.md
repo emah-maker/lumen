@@ -56,6 +56,8 @@ An automation of a Job applications project whose **About you** tab says **Job s
 
 This is done by Lumen itself, not the AI: the passwords never leave the encrypted vault, and the run only learns whether it worked. Lumen tries a page twice, then hands it to you with the reason (no saved password and no Create account link, several logins for the site and none under your email, a site you chose Never for, and so on). It never signs in on plain http pages or while an outside program controls Lumen. Choosing it turns on Save passwords. CAPTCHAs, text-message codes and passkeys still wait for you. With **Ask me to sign in** (the default), sign-in pages wait for you as before.
 
+The sidebar's AI can do the sign-in part in any chat: at a sign-in page it calls **sign in**, and Lumen fills and sends the login saved for that site, or your connected password manager's, the same way. The AI only learns whether it worked. In a chat it never makes a new account, unless the chat is in a Job applications project set to **Sign in and make accounts for me**. It needs Save passwords on.
+
 #### With your password manager
 
 Settings → Privacy and security → Saved passwords → **Password manager** connects one password manager, and the run's sign-in uses it:

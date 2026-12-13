@@ -706,6 +706,25 @@ const APPLICATIONS_TOOL = {
   input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'check', 'add', 'update', 'search', 'remember'] }, url: { type: 'string' }, company: { type: 'string' }, role: { type: 'string' }, stage: { type: 'string', enum: ['saved', 'applied', 'interview', 'offer', 'rejected', 'withdrawn'] }, resume: { type: 'string' }, note: { type: 'string' }, query: { type: 'string' }, location: { type: 'string' }, job_type: { type: 'string', enum: ['internship', 'fulltime', 'parttime', 'contract'] } }, required: ['action'] },
   eager_input_streaming: true,
 };
+// [AI sign-in] sign_in: at a site's sign-in page, Lumen signs in itself (main.js aiSignIn, features/passwords.js signInFor) with the user's
+// saved login or their password manager's (1Password, Bitwarden, Proton Pass, KeePassXC). The password and username never reach the AI: it
+// gets what happened. Offered while Save passwords works, to the sidebar API chats and, as an extra of the run's own MCP session, to the
+// CLI engines; never to an outside MCP client (features/passwords.js also refuses while one drives Lumen).
+const SIGN_IN_TOOL = {
+  name: 'sign_in',
+  description: "At a sign-in page in the tab: Lumen signs in itself with the user's saved login (Lumen's passwords or their password manager, such as 1Password). You never see or type the password. Use it before asking the user to sign in; if it can't, it says why.",
+  input_schema: { type: 'object', properties: {} },
+};
+// What the AI reads after sign_in (r: main.js aiSignIn): what Lumen did, or why it didn't and what to do then. Never a password or username.
+function signInSaid(r) {
+  const site = String(r?.site || 'the site').slice(0, 200);
+  const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
+  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen'}. Read the page to go on.`;
+  if (r?.ok) return `Lumen signed in to ${site} with ${where}. Read the page to go on.`;
+  const why = String(r?.said || 'Lumen couldn’t sign in on this page.').slice(0, 300);
+  if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''}. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
+  return `${why} Ask the user to sign in on the page themselves.`;
+}
 // [ai preferences] preferences: a short list of safe settings the AI changes itself (ai/preferences.js, loaded on first use): the browser's look
 // and, in a project's chat, the project's goal, its new-chat defaults and standing notes in its instructions. Never permissions, privacy or security.
 // Listed only when the user's latest words are about a setting or something to remember (every request pays for it), or the chat used it already.
@@ -776,6 +795,7 @@ const OTHER_TOOLS = [...TOOLS, SEARCH_TOOL].map(slimTool);
 const OTHER_TOOLS_BOARD = [...OTHER_TOOLS, slimTool(BOARD_TOOL)];
 const OTHER_NOTES = slimTool(NOTES_TOOL); // [notes]
 const OTHER_APPLICATIONS = slimTool(APPLICATIONS_TOOL); // [project templates]
+const OTHER_SIGN_IN = slimTool(SIGN_IN_TOOL); // [AI sign-in]
 const OTHER_PREFERENCES = slimTool(PREFERENCES_TOOL); // [ai preferences]
 const OTHER_READING = slimTool(READING_LIST_TOOL); // [reading list]
 const OTHER_TOOLS_DELEGATE = [...OTHER_TOOLS_BOARD, slimTool(DELEGATE_TOOL)];
@@ -1194,7 +1214,7 @@ const isContextError = fallback.isContextError; // one matcher for every "too lo
 // stubbed prefix is the same on every later request and caches again at once.
 const pagesFor = (messages) => stubOldImages(messages.pageStubUpTo ? stubOldPages(messages, messages.pageStubUpTo) : messages);
 
-function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, preferences = false, filesInApps = 'auto', ask = false, pdf = false } = {}) { // pdf: [save as pdf] save_pdf is offered; ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
+function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, preferences = false, filesInApps = 'auto', ask = false, pdf = false, signIn = false } = {}) { // signIn: [AI sign-in] sign_in is offered; pdf: [save as pdf] save_pdf is offered; ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
   const picked = LEGACY_MODELS[settings.model] || settings.model;
   const model = MODELS[picked] ? picked : DEFAULT_MODEL;
   const cfg = MODELS[model];
@@ -1209,7 +1229,7 @@ function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { dele
     // Explicit breakpoint on system: tools+system (the stable prefix) always cache, independent of
     // whatever the moving tail (page context, tool results) does to the top-level auto-breakpoint.
     system: [{ type: 'text', text: systemFor(settings) + (skillsBlockOf(settings) ? `\n\n${skillsBlockOf(settings)}` : ''), cache_control: { type: 'ephemeral' } }],
-    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], pdf ? [SAVE_PDF_TOOL] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
+    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], pdf ? [SAVE_PDF_TOOL] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], signIn ? [SIGN_IN_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
     messages: historyFor(fitContext(pagesFor(messages), budget), model),
   };
   if (cfg.fallbacks) params.fallbacks = 'default';
@@ -1258,7 +1278,7 @@ const DROP_CHUNK = 3 * 1024 * 1024;
 const ONE_OF = { annotate: [['marks', 'clear']], click: [['element_id', 'text']], wait_for: [['text', 'url', 'gone', 'network_idle', 'loaded', 'download']], drag: [['from_id', 'from_x'], ['to_id', 'to_x']] };
 // Tools that change a page; the first use per site per chat needs the user's OK.
 // (handle_dialog: accepting a page's confirm is part of the interaction the user allowed on that site, so it asks like a click does.)
-const ACTING_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'run_script', 'hover', 'close_tab', 'upload_file', 'handle_dialog', 'document', ...snapshot.ACTING]);
+const ACTING_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'run_script', 'hover', 'close_tab', 'upload_file', 'handle_dialog', 'document', 'sign_in', ...snapshot.ACTING]);
 // Tools that hand page content (or other tabs' addresses) to the model. After one of them, a run is
 // "tainted": whatever the page said could have told the model to carry data off in a URL.
 // (delegate is not here: it marks the chat tainted itself once a helper has read a page, delegate(), so the helpers' own first reads are judged like the chat's)
@@ -2090,7 +2110,7 @@ async function searchWebInView(query) {
 
 // What the sidebar shows for a restored chat: user/assistant text and pasted images, no tool steps.
 // Also used for chats in the history list and for exporting one (main.js).
-const ACTING_TOOL_NAMES = new Set(['click', 'click_at', 'drag', 'type_text', 'press_key', 'fill_form', 'upload_file', 'navigate', 'open_tab', 'close_tab', 'switch_tab', 'go_back', 'go_forward', 'reload', 'run_script', 'group_tabs', 'ungroup_tabs', 'hover', 'scroll', 'document']);
+const ACTING_TOOL_NAMES = new Set(['click', 'click_at', 'drag', 'type_text', 'press_key', 'fill_form', 'upload_file', 'navigate', 'open_tab', 'close_tab', 'switch_tab', 'go_back', 'go_forward', 'reload', 'run_script', 'group_tabs', 'ungroup_tabs', 'hover', 'scroll', 'document', 'sign_in']);
 // settings.compactedItems: turns an API chat's /compact replaced with a summary (features/chat-compact.js), still shown.
 // The extra fields of a transcript item (see transcriptFor).
 function itemExtras(chatMessages, m, mi) {
@@ -4873,7 +4893,7 @@ ${prompt}` : prompt), historyImages: [] };
 
   // One Claude turn (streamed). Returns the final message, or null to re-issue the turn.
   async claudeTurn(messages, signal, emit, budget = CONTEXT_CHARS.anthropic, noTools = false) {
-    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), pdf: this.pdfOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
+    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), pdf: this.pdfOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), signIn: this.signInOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
     // Settings → AI → AI providers: the user's effort for a model that already takes one (Opus 5.5), over the built-in choice.
     const userEffort = effortLib.anthropicEffort(this.effortFor('anthropic', messages.settings), Boolean(MODELS[params.model]?.effort));
     if (userEffort) params.output_config = { effort: userEffort };
@@ -4929,7 +4949,7 @@ ${prompt}` : prompt), historyImages: [] };
       // byte-identical and the provider's prefix cache keeps hitting; a second, moving trim here
       // rewrote a turn deep in the history on every call.
       messages: (blind ? withoutImages : (m) => m)(historyFor(fitContext(pagesFor(messages), budget), messages.settings.model)),
-      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
+      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.signInOffered(messages) ? [OTHER_SIGN_IN] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
       signal,
       emit,
       noTools,
@@ -5525,6 +5545,18 @@ ${prompt}` : prompt), historyImages: [] };
 
   // The tool is listed only when the conversation is about the notepad (the tool list is paid for in every request): the user's latest words mention
   // their notes, or the chat has already used it (a call in the history keeps its tool).
+  // [AI sign-in] sign_in: while Save passwords works (main.js signInOn), in a sidebar chat (never a background run).
+  signInOffered(messages) {
+    try { return this.browser.background !== true && Boolean(messages) && typeof this.browser.signIn === 'function' && this.browser.signInOn?.() === true; } catch { return false; }
+  }
+  async signInTool(input) {
+    const scope = taskScope.getStore();
+    if (!scope?.chat || scope.gate?.external || !this.signInOffered(scope.chat)) throw new Error('Lumen can’t sign in from here: ask the user to sign in on the page themselves.');
+    const wc = this.debugTarget(input);
+    const r = await this.browser.signIn(wc, scope.chat);
+    return signInSaid(r);
+  }
+
   // [project templates] The applications tracker, in a project made from a template that has one.
   applicationsOffered(messages) {
     try { return messages?.settings?.projectApplications === true && Boolean(this.browser.projects?.applications); } catch { return false; }
@@ -6025,6 +6057,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (name === 'project_files') return projectCtx.stepLabel(input); // [project workspace]
       if (name === 'notes') return require('./notes').stepLabel(input); // [notes]
       if (name === 'preferences') return require('./preferences').stepLabel(input); // [ai preferences]
+      if (name === 'sign_in') return 'Signing in'; // [AI sign-in]
       if (name === 'applications') return ({ list: 'Reading the applications tracker', check: 'Checking the applications tracker', add: `Logging the application${input?.company ? ` to ${input.company}` : ''}`, search: `Searching job boards${input?.query ? ` for ${String(input.query).slice(0, 60)}` : ''}`, update: `Updating the application${input?.company ? ` to ${input.company}` : ''}` })[input?.action] || 'Applications tracker'; // [project templates]
       if (name === 'research_board') return { add: 'Adding to the research board', quote: 'Pinning a quote', star: 'Starring a source', remove: 'Removing a source', list: 'Reading the research board', cite: `Formatting citations (${input.style || 'apa'})` }[input.action] || 'Using the research board';
       if (name === 'analyze_posts') return `Comparing ${Array.isArray(input.posts) ? input.posts.length : 0} posts`;
@@ -8292,6 +8325,7 @@ ${CLI_DESKTOP_RULE}`;
   // [ask options] ask_user, to every sidebar CLI run (Claude Code, Codex, Grok Build, Antigravity) through the run's MCP session (features/ai-agents.js
   // runTools). Its call waits on the card as an approval card's does (callBegin pauses the engine's watchdog), for at most askUser().WAIT_MS.
   cliAskToolDefs() { return [otherAsk()]; }
+  cliSignInToolDefs(chat) { return chat && this.signInOffered(chat) ? [OTHER_SIGN_IN] : []; } // [AI sign-in] (main.js askTools)
   cliSkillToolDefs(chat) { return skillsBlockOf(chat?.settings) && this.browser.skills ? [OTHER_SKILL, OTHER_REVIEW] : []; } // ([review loop] review_round with it)
   cliExternalToolDefs(chat) {
     try {
@@ -9401,7 +9435,7 @@ ${same}
         noteAsked(wc, url);
         let loaded = `${kind === 'hash' ? 'Jumped to the #fragment on the same page (no reload needed)' : kind === 'reload' ? 'Same URL, reloaded' : 'Loaded'} ${wc.getURL()} — "${wc.getTitle()}"${captchaNote(wc.getURL())}`;
         const wall = await pageReading.landedWall(url, wc.getURL(), (code) => runScript(wc, code, 5000)).catch(() => ''); // sent to a sign-in page or a front page asking to sign in
-        if (wall) loaded += `\n${wall}`;
+        if (wall) loaded += `\n${wall}${this.signInOffered(taskScope.getStore()?.chat) ? ' Call sign_in first: Lumen signs in itself with the user’s saved login.' : ''}`; // [AI sign-in]
         const captcha = !captchaNote(wc.getURL()) && await runScript(wc, scripts.captchaProbe, 2000).catch(() => '');
         if (captcha) loaded += `\n${captchaText(captcha)}`;
         if (input.wait_for) {
@@ -9966,6 +10000,7 @@ ${same}
       case 'project_files': return this.projectFilesTool(input); // [project workspace]
       case 'notes': return this.notesTool(input); // [notes]
       case 'applications': return this.applicationsTool(input); // [project templates]
+      case 'sign_in': return this.signInTool(input); // [AI sign-in]
       case 'preferences': return this.preferencesTool(input); // [ai preferences]
       case 'document': { // [document tool]
         const store = this.docStore();
@@ -10293,4 +10328,4 @@ const EXTERNAL_TOOLS = [...OTHER_TOOLS, OTHER_SAVE_PDF];
 // What prewarm() routes when the composer is empty: a typical short first browser prompt (light tier).
 const PREWARM_GUESS = 'open a page';
 
-module.exports = { MONEY_CLICK, moneyRisk, SEND_CLICK, askedToSend, sendKind, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };
+module.exports = { SIGN_IN_TOOL_DEF: OTHER_SIGN_IN, signInSaid, MONEY_CLICK, moneyRisk, SEND_CLICK, askedToSend, sendKind, historyFor, producedBy, NOTES_TOOL, PROJECT_TOOL_DEF: OTHER_PROJECT, APPLICATIONS_TOOL_DEF: OTHER_APPLICATIONS, setMemorySource, memoryEdited, slimTabRow, requestFor, Agent, pageDebugShared, handoffTurns, missedItems, withoutImages, historyChars, hasImages, cliSystemPrompt, systemFor, grokBuildNote, antigravityNote, codexNote, transcriptFor, normalizeUrl, validateInput, MODELS, LEGACY_MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, fitContext, parseSearchHtml, settleAfterAction, DOM_QUIET, domQuiet, loadPage };

@@ -416,6 +416,17 @@ module.exports = async function passwordUnits(check) {
     check('accounts: the new password fits the field\'s rules and is the one sent', madeEntry && madeEntry.password.length >= 10 && madeEntry.password.length <= 16 && up.code.includes(JSON.stringify(madeEntry.password).slice(1, -1)), madeEntry && madeEntry.password.length);
     check('accounts: the answer carries no password', madeEntry && !JSON.stringify(r).includes(madeEntry.password), JSON.stringify(r));
 
+    // [AI sign-in] A chat's sign_in (makeAccounts false): signs in with a login Lumen has, never follows Create account or makes one.
+    wc = page('https://chat.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup' }]);
+    r = await art.signInFor(wc, { ...who, makeAccounts: false });
+    check('AI sign-in: with no saved login, a chat\'s sign_in does not follow Create account', !r.ok && r.reason === 'no-login' && !wc.calls.includes('open') && art.vault.count('chat.example.com') === 0, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+    wc = page('https://chat2.example.com/join', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, { ...who, makeAccounts: false });
+    check('AI sign-in: on a sign-up page a chat\'s sign_in makes no account', !r.ok && r.reason === 'no-login' && !wc.calls.some((c) => c.op === 'signUp') && art.vault.count('chat2.example.com') === 0, JSON.stringify(r));
+    wc = page('https://jobs.example.com/login', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, { makeAccounts: false });
+    check('AI sign-in: a chat\'s sign_in signs in with the one saved login, no profile needed, and says nothing secret', r.ok && r.did === 'signed-in' && wc.calls.some((c) => c.op === 'signIn') && !JSON.stringify(r).includes('saved-pw-1') && !JSON.stringify(r).includes('me@example.com'), JSON.stringify(r));
+
     wc = page('https://none.example.com/', [{ kind: 'signin', signUpLink: false }]);
     r = await art.signInFor(wc, who);
     check('accounts: no saved login and no Create account link: the user signs in', !r.ok && r.reason === 'no-login' && !wc.calls.some((c) => c.op), JSON.stringify(r));
@@ -442,6 +453,32 @@ module.exports = async function passwordUnits(check) {
     check('isolation: the automation runner reaches the vault only through main.js\'s signIn (a word back)', !/require\([^)]*passwords?['"/]|password-page/.test(read('src/features/automations-runtime.js'))
       && /signIn: \(tab, who\) => passwords\(\)\.signInFor\(tab\.webContents, who\)/.test(read('src/main.js')), '');
     fs.rmSync(adir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
+  }
+
+  // ---- [AI sign-in] the sign_in tool: a chat asks, Lumen signs in itself (main.js aiSignIn -> signInFor), the AI reads one sentence
+  {
+    const A = require('../../src/ai/agent');
+    const def = A.SIGN_IN_TOOL_DEF;
+    check('AI sign-in: the tool takes no input and its description is short', def && def.name === 'sign_in' && Object.keys(def.input_schema?.properties || {}).length === 0 && def.description.length <= 330, JSON.stringify(def));
+    check('AI sign-in: never offered to an outside MCP client (not in the shared tool list)', !A.EXTERNAL_TOOLS.some((x) => x.name === 'sign_in'));
+    const said = [
+      A.signInSaid({ ok: true, did: 'signed-in', site: 'arup.example.com', from: 'manager', manager: '1Password' }),
+      A.signInSaid({ ok: true, did: 'signed-in', site: 'arup.example.com', from: 'lumen' }),
+      A.signInSaid({ ok: false, reason: 'no-login', site: 'arup.example.com', manager: '1Password', said: 'x' }),
+      A.signInSaid({ ok: false, reason: 'manager-locked', site: 'arup.example.com', manager: '1Password', said: 'Lumen didn’t sign in to arup.example.com: 1Password is locked.' }),
+    ];
+    check('AI sign-in: the AI is told what Lumen did, where the login came from, and to go on', /signed in to arup\.example\.com with the user’s 1Password login\. Read the page/.test(said[0]) && /saved password/.test(said[1]), said.join(' | '));
+    check('AI sign-in: no login: the AI asks the user, and says to add the site to the 1Password login', /no saved login for arup\.example\.com in its passwords or 1Password\. Ask the user to sign in/.test(said[2]) && /add arup\.example\.com to the login's website in 1Password/.test(said[2]), said[2]);
+    check('AI sign-in: another reason is passed on, then the user is asked', /1Password is locked\. Ask the user to sign in on the page themselves\./.test(said[3]), said[3]);
+    const agentSrc = read('src/ai/agent.js');
+    const mainSrc = read('src/main.js');
+    check('AI sign-in: an acting tool (site approval, Stop, hands-off mode)', /const ACTING_TOOLS = new Set\(\[[^\]]*'sign_in'/.test(agentSrc) && /const ACTING_TOOL_NAMES = new Set\(\[[^\]]*'sign_in'/.test(agentSrc) && /const ACTION_TOOLS = new Set\(\[[^\]]*'sign_in'/.test(read('src/features/ai-manners.js')));
+    check('AI sign-in: API chats get it while Save passwords works; CLI runs get it as an extra of their own MCP session', /signIn \? \[SIGN_IN_TOOL\] : \[\]/.test(agentSrc) && /this\.signInOffered\(messages\) \? \[OTHER_SIGN_IN\] : \[\]/.test(agentSrc) && /askTools: \(chat\) => \[\.\.\.agent\.cliAskToolDefs\(\), \.\.\.agent\.cliSignInToolDefs\(chat\)\]/.test(mainSrc) && /signInOn: \(\) => \{ try \{ return passwords\(\)\.enabled\(\) === true;/.test(mainSrc));
+    check('AI sign-in: makes accounts only where the Job profile says "Sign in and make accounts for me"', /makeAccounts: prof\?\.accounts === 'auto'/.test(mainSrc));
+    check('AI sign-in: a sign-in page after navigate points the AI at sign_in', /if \(wall\) loaded \+= `\\n\$\{wall\}\$\{this\.signInOffered\(/.test(agentSrc));
+    // The offer: needs the bridge and Save passwords on, never in a background run.
+    const offered = (browser) => A.Agent.prototype.signInOffered.call({ browser }, { settings: {} });
+    check('AI sign-in: offered only with Save passwords on, in a sidebar chat', offered({ signIn: () => {}, signInOn: () => true }) === true && offered({ signIn: () => {}, signInOn: () => false }) === false && offered({ signIn: () => {}, signInOn: () => true, background: true }) === false && offered({ signInOn: () => true }) === false);
   }
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
 };

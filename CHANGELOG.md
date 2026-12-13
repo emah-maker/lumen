@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI signs in for you with your saved logins.** At a site's sign-in page, the sidebar's AI (API models and Claude Code, Codex, Grok Build, Antigravity) now asks Lumen to sign in instead of handing the page back to you. Lumen fills the login from Settings → Saved passwords or your connected password manager (1Password, Bitwarden, Proton Pass, KeePassXC) and sends it; the AI only learns whether it worked, never the password or the username. It only signs in with a login you have: it makes a new account only in a Job applications project whose About you says **Sign in and make accounts for me**. It needs Save passwords on; with no login for the site, the AI tells you so (for a password manager: add the site's address to that login).
 - **Fixed: a page left a pixel narrower than its tab after the AI worked in it.** When a tab the AI had taken screenshots of came to the front, Lumen laid its page out afresh; a screenshot taken at that moment could leave the page laid out a pixel narrower than the tab, with a 1-pixel strip at the right edge. The fresh layout now waits for the tab's screenshots, and the page is checked again a moment later.
 
 ## 0.5.137 (2026-12-12)
