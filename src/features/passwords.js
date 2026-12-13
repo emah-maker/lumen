@@ -499,10 +499,14 @@ function createPasswords(deps) {
       // as a login kept here wins. The manager not answering stops here: making an account now could make a second one for a login it has.
       const op = deps.passwordManager?.();
       const manager = op?.connected() ? op.name() : '';
-      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : 'manager', site, manager });
+      // detail: what the manager's own tool said (never a secret: password-managers.js said()), so the user can act on it.
+      const failed = (err) => ({ ok: false, reason: err?.code === 'no-cli' ? 'manager-cli' : err?.code === 'locked' ? 'manager-locked' : 'manager', site, manager, detail: String(err?.message || '').slice(0, 240) });
+      // [AI sign-in] A chat's sign_in (who.withoutManager) goes on when the manager doesn't answer: Lumen's own logins, and a new account's
+      // password saved here; the answer says what the manager said (trouble). An automation still stops, as above.
+      let trouble = null;
       if (manager) {
-        let theirs;
-        try { theirs = await op.forSite(site); } catch (err) { return failed(err); }
+        let theirs = [];
+        try { theirs = await op.forSite(site); } catch (err) { if (who.withoutManager !== true) return failed(err); trouble = err; }
         const names = new Set(theirs.map((l) => l.username.toLowerCase()));
         logins = [...theirs.map((l) => ({ ...l, from: 'manager' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
       }
@@ -510,6 +514,7 @@ function createPasswords(deps) {
       if (scan.kind === 'signin' || scan.kind === 'username') {
         if (!mine) {
           if (scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          if (trouble) return failed(trouble); // (the login may well be in the manager)
           return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
         }
         let entry = null;
@@ -521,7 +526,7 @@ function createPasswords(deps) {
         try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}) };
+        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         continue; // the username went: the next page asks for the password
       }
       if (scan.kind === 'signup') {
@@ -532,7 +537,8 @@ function createPasswords(deps) {
         if (!password) return { ok: false, reason: 'no-password', site };
         // Saved before the form goes: in the connected password manager, else (or when it can't take it) here.
         let savedIn = 'lumen';
-        if (manager) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'manager'; } catch { savedIn = 'lumen'; } }
+        let saveTrouble = trouble;
+        if (manager && !trouble) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'manager'; } catch (err) { savedIn = 'lumen'; saveTrouble = err; } }
         if (savedIn === 'lumen') { try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; } }
         stateFor(tab).filled.add(site);
         stateFor(tab).kept.set(site, password);
@@ -540,7 +546,7 @@ function createPasswords(deps) {
         try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}) };
+        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}) };
       }
       return { ok: false, reason: 'none', site };
     }

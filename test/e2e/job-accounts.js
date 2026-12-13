@@ -4,6 +4,9 @@
 //      that fits the field's rules (saved to the vault before the form went), the terms box ticked; then the application form.
 //   B: a saved login: filled and sent; then the application form.
 //   C: a two-step sign-in (email, then password).
+//   D: [AI sign-in] a Workday-style site, through a chat's sign_in (main.js aiSignIn): no <form>, fields named only by their <label> and
+//      data-automation-id, a header "Sign In" button before the fields, a "Create Account" button; the account is made with the email the AI
+//      passed, its password saved first, the terms box ticked, and the header button never pressed.
 // Each item must reach Ready to submit with its form filled. Checks that the passwords the sites got are the vault's, that no password
 // is in the run's state or the automations page's data, that each tab counts as filled (the AI's run_script refused there), and that
 // "Ask me to sign in" still leaves a sign-in page to the user. Hidden windows only (LUMEN_TEST_BACKGROUND), a throwaway profile.
@@ -78,11 +81,43 @@ ${kind === 'register' ? '<p>New here? <a href="/register">Create account</a></p>
   return { server, accounts };
 }
 
+// D: a Workday-like site. No <form>: the buttons post with fetch, then move on. The header's Sign In button goes to /wrong.
+const WD_HEAD = '<header><button data-automation-id="utilityButtonSignIn" onclick="location.href=\'/wrong\'">Sign In</button></header>';
+const wdField = (id, auto, label, type = 'text') => `<div><label for="${id}">${label}</label><input id="${id}" data-automation-id="${auto}" type="${type}"></div>`;
+function workday(log) {
+  const accounts = new Map();
+  const server = http.createServer((req, res) => {
+    const url = req.url.split('?')[0];
+    const send = (body) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(body); };
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.method === 'POST') log.push({ kind: 'workday', url, data: JSON.parse(body || '{}') });
+      if (url === '/wrong') { log.push({ kind: 'workday', url: '/wrong', data: {} }); return send(html('Sign In', '<p>header sign in</p>')); }
+      if (url === '/apply' && cookieOf(req, 'wd') === 'ok') return send(APPLY('workday'));
+      if (url === '/apply') {
+        return send(html('Sign In', `${WD_HEAD}<main><h2>Sign In</h2>${wdField('input-1', 'email', 'Email Address')}${wdField('input-2', 'password', 'Password', 'password')}
+<button data-automation-id="signInSubmitButton" onclick="fetch('/login',{method:'POST',body:JSON.stringify({email:document.getElementById('input-1').value,password:document.getElementById('input-2').value})}).then(()=>location.href='/apply')">Sign In</button>
+<button data-automation-id="createAccountLink" onclick="location.href='/register'">Create Account</button></main>`));
+      }
+      if (url === '/register' && req.method === 'GET') {
+        return send(html('Create Account', `${WD_HEAD}<main><h2>Create Account</h2>${wdField('input-3', 'email', 'Email Address')}${wdField('input-4', 'password', 'Password', 'password')}${wdField('input-5', 'verifyPassword', 'Verify New Password', 'password')}
+<div><input id="input-6" data-automation-id="createAccountCheckbox" type="checkbox"><label for="input-6">Yes, I have read and consent to the terms and conditions</label></div>
+<button data-automation-id="createAccountSubmitButton" onclick="fetch('/register',{method:'POST',body:JSON.stringify({email:document.getElementById('input-3').value,password:document.getElementById('input-4').value,verify:document.getElementById('input-5').value,terms:document.getElementById('input-6').checked})}).then(()=>{document.cookie='wd=ok; path=/';location.href='/apply'})">Create Account</button></main>`));
+      }
+      if (url === '/register') { const d = JSON.parse(body || '{}'); if (d.email && d.password && d.password === d.verify && d.terms) accounts.set(d.email, d.password); return send('{}'); }
+      if (url === '/login') return send('{}');
+      return send(html('Not found', '<p>Nothing here.</p>'));
+    });
+  });
+  return { server, accounts };
+}
+
 (async () => {
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 600)}`}`); };
   const posts = [];
-  const sites = { A: site('register', posts), B: site('login', posts), C: site('twostep', posts) };
+  const sites = { A: site('register', posts), B: site('login', posts), C: site('twostep', posts), D: workday(posts) };
   for (const s of Object.values(sites)) await new Promise((r) => s.server.listen(0, '127.0.0.1', r));
   const host = (k) => `127.0.0.1:${sites[k].server.address().port}`;
   const B_PASSWORD = 'Saved-B-pw-4242!';
@@ -169,6 +204,19 @@ ${kind === 'register' ? '<p>New here? <a href="/register">Create account</a></p>
     const askRun = await settled(askStart.runId);
     check('"Ask me to sign in": the sign-in page waits for the user, nothing is filled or sent', askRun?.items[0]?.status === 'needs-you' && askRun.items[0].need === 'login' && posts.length === before, JSON.stringify(askRun?.items[0]));
     await rt('(r, id) => r.runAct({ op: \'stop\', runId: id })', askStart.runId);
+
+    // D: [AI sign-in] a chat's sign_in on a Workday-style site: the email the AI passed, the account made, the password saved first
+    const dAnswer = await app.evaluate(async (_e, u) => {
+      const t = global.__agent.browser.openTab(u);
+      await new Promise((r) => { t.webContents.once('did-stop-loading', r); setTimeout(r, 8000); });
+      return global.__agent.browser.signIn(t.webContents, { settings: {} }, { email: 'sam.wd@x.edu' });
+    }, `http://${host('D')}/apply`);
+    const dReg = posts.find((p) => p.kind === 'workday' && p.url === '/register');
+    const dVault = await app.evaluate((_e, site) => global.__passwords.vault.forSite(site).map((l) => ({ username: l.username, password: global.__passwords.vault.get(l.id).password })), host('D'));
+    check('D (Workday-style): a chat\'s sign_in follows Create Account and makes the account with the AI\'s email', dAnswer?.ok === true && dAnswer.did === 'account-made' && dReg?.data.email === 'sam.wd@x.edu', JSON.stringify({ dAnswer, reg: dReg && { ...dReg.data, password: '…', verify: '…' } }));
+    check('D: the password and its verify box match, the terms box is ticked, and the password is the one saved', dReg && dReg.data.password && dReg.data.password === dReg.data.verify && dReg.data.terms === true && dVault.length === 1 && dVault[0].password === dReg.data.password && dVault[0].username === 'sam.wd@x.edu', JSON.stringify({ terms: dReg?.data.terms, saved: dVault.length }));
+    check('D: the header\'s "Sign In" button was never pressed', !posts.some((p) => p.kind === 'workday' && p.url === '/wrong'), JSON.stringify(posts.filter((p) => p.kind === 'workday').map((p) => p.url)));
+    check('D: the answer carries no password', dReg && !JSON.stringify(dAnswer).includes(dReg.data.password), '');
 
     check('no page errors in Lumen\'s window', errors.length === 0, errors.join(' | '));
   } catch (err) {
