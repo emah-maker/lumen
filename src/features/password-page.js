@@ -110,7 +110,7 @@ function accountForm(fields) {
   const passwords = fields.filter((f) => f.type === 'password' && usable(f));
   const none = { kind: 'none', form: -1, minLength: 0, maxLength: 0, pattern: '' };
   if (!passwords.length) {
-    const user = fields.find((f) => usable(f) && (f.type === 'email' || /username|email/.test(ac(f)) || /e-?mail|user.?name|login/i.test(`${f.name || ''} ${f.id || ''}`)) && ['text', 'email', ''].includes(f.type));
+    const user = fields.find((f) => usable(f) && (f.type === 'email' || /username|email/.test(ac(f)) || /e-?mail|user.?name|login/i.test(`${f.name || ''} ${f.id || ''} ${f.hint || ''}`)) && ['text', 'email', ''].includes(f.type));
     return user ? { ...none, kind: 'username', form: user.form } : none;
   }
   const first = passwords[0];
@@ -136,6 +136,9 @@ const HELPERS = `
   ${fillTargets.toString()}
   ${generatorTargets.toString()}
   const state = window.__lumenPasswords || (window.__lumenPasswords = { seen: new WeakSet() });
+  // [job site accounts] What a field says about itself besides name and id: Workday's data-automation-id, its <label>, aria-label and
+  // placeholder (Workday's email box is id="input-4", labelled "Email Address" only by its <label>).
+  const hintOf = (el) => [el.getAttribute('data-automation-id'), el.labels && el.labels[0] && el.labels[0].innerText, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase().slice(0, 200);
   const collect = () => {
     const els = [];
     const walk = (root, depth) => {
@@ -151,7 +154,7 @@ const HELPERS = `
       const s = getComputedStyle(el);
       const visible = r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
       const type = state.seen.has(el) ? 'password' : String(el.type || '').toLowerCase();
-      return { el, info: { type, value: el.value, autocomplete: el.getAttribute('autocomplete') || '', name: el.name || '', id: el.id || '', visible, form, order, readOnly: el.readOnly, disabled: el.disabled, minLength: el.minLength, maxLength: el.maxLength, pattern: el.getAttribute('pattern') || '' } };
+      return { el, info: { type, value: el.value, autocomplete: el.getAttribute('autocomplete') || '', name: el.name || '', id: el.id || '', visible, form, order, readOnly: el.readOnly, disabled: el.disabled, minLength: el.minLength, maxLength: el.maxLength, pattern: el.getAttribute('pattern') || '', hint: hintOf(el) } };
     });
   };
 `;
@@ -381,10 +384,15 @@ const ACCOUNT_HELPERS = `
   };
   // The form's own submit button (else the one a sign-in or sign-up page shows), clicked; a form with none is submitted. -> 'submitted' | 'none'
   const SUBMIT_TEXT = /^(sign ?in|log ?in|next|continue|submit|create( an| my)? account|sign ?up|register|verify|get started)\\b/i;
-  const submitFrom = (el) => {
+  // A page with no <form> (Workday): a button after the field, the one for this page's kind first (want), so a header's "Sign In" is
+  // never pressed for a Create Account form.
+  const submitFrom = (el, want = null) => {
     const form = el && el.form;
     const inForm = form ? [...form.querySelectorAll('button, input[type="submit"], input[type="image"]')].filter((b) => shownEl(b) && !b.disabled && String(b.type || 'submit').toLowerCase() === 'submit') : [];
-    const button = inForm[0] || [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].find((b) => shownEl(b) && !b.disabled && SUBMIT_TEXT.test(textOf(b)));
+    const all = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((b) => shownEl(b) && !b.disabled && SUBMIT_TEXT.test(textOf(b)));
+    const after = el ? all.filter((b) => el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
+    const pick = (list) => (want && list.find((b) => want.test(textOf(b)))) || list[0];
+    const button = inForm[0] || pick(after) || pick(all);
     if (button) { button.click(); return 'submitted'; }
     if (form) { try { form.requestSubmit(); return 'submitted'; } catch { return 'none'; } }
     return 'none';
@@ -423,7 +431,7 @@ function signIn(username, password) {
       const user = list.find((d) => d.info.form === got.form && accountForm([d.info]).kind === 'username');
       if (!user) return 'none';
       put(user.el, username);
-      return submitFrom(user.el);
+      return submitFrom(user.el, /^(next|continue|sign ?in|log ?in)\\b/i);
     }
     if (got.kind !== 'signin') return 'none';
     const target = fillTargets(list.map((d) => d.info), -1);
@@ -432,7 +440,7 @@ function signIn(username, password) {
     const pw = list[target.password].el;
     put(pw, ${JSON.stringify(String(password))});
     state.seen.add(pw);
-    return submitFrom(pw);
+    return submitFrom(pw, /^(sign ?in|log ?in|continue|submit)\\b/i);
   })()`;
 }
 
@@ -453,7 +461,7 @@ function signUp(who, password) {
     if (!gen) return 'none';
     const same = list.filter((d) => d.info.form === got.form && d.info.visible && !d.info.readOnly && !d.info.disabled);
     const ac = (d) => String(d.info.autocomplete || '').toLowerCase();
-    const words = (d) => (d.info.name + ' ' + d.info.id + ' ' + ac(d) + ' ' + String(d.el.getAttribute('aria-label') || '') + ' ' + String(d.el.placeholder || '')).toLowerCase();
+    const words = (d) => (d.info.name + ' ' + d.info.id + ' ' + ac(d) + ' ' + String(d.info.hint || '') + ' ' + String(d.el.getAttribute('aria-label') || '') + ' ' + String(d.el.placeholder || '')).toLowerCase();
     const email = same.find((d) => d.info.type === 'email' || /email/.test(words(d)));
     if (!email || !who.email) return 'none';
     put(email.el, who.email);
@@ -471,7 +479,7 @@ function signUp(who, password) {
       const label = String((box.labels && box.labels[0] && box.labels[0].innerText) || box.getAttribute('aria-label') || (box.closest('label') && box.closest('label').innerText) || '');
       if (TERMS_TEXT.test(label)) box.click();
     }
-    return submitFrom(first.el);
+    return submitFrom(first.el, /^(create|sign ?up|register|join|get started)\\b/i);
   })()`;
 }
 

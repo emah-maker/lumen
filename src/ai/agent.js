@@ -712,18 +712,22 @@ const APPLICATIONS_TOOL = {
 // CLI engines; never to an outside MCP client (features/passwords.js also refuses while one drives Lumen).
 const SIGN_IN_TOOL = {
   name: 'sign_in',
-  description: "At a sign-in page in the tab: Lumen signs in itself with the user's saved login (Lumen's passwords or their password manager, such as 1Password). You never see or type the password. Use it before asking the user to sign in; if it can't, it says why.",
-  input_schema: { type: 'object', properties: {} },
+  description: "At a sign-in or create-account page in the tab: Lumen signs in itself with the user's saved login (Lumen or their password manager, such as 1Password), or makes the account with a strong password it saves there. You never see or type the password. Use it before asking the user. email: the one to sign up with.",
+  input_schema: { type: 'object', properties: { email: { type: 'string' } } },
 };
 // What the AI reads after sign_in (r: main.js aiSignIn): what Lumen did, or why it didn't and what to do then. Never a password or username.
+// r.trouble / r.detail: what the password manager's own tool said, passed on so the user can fix that (never a secret: password-managers.js said()).
 function signInSaid(r) {
   const site = String(r?.site || 'the site').slice(0, 200);
+  const said = (x) => (x?.detail ? ` (${x.manager || r?.manager || 'The password manager'} said: ${String(x.detail).slice(0, 200)})` : '');
+  const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
-  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen'}. Read the page to go on.`;
-  if (r?.ok) return `Lumen signed in to ${site} with ${where}. Read the page to go on.`;
+  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (a "check your email" page needs the user).`;
+  if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
+  if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
+  if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''} and found no Create account form. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
   const why = String(r?.said || 'Lumen couldn’t sign in on this page.').slice(0, 300);
-  if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''}. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
-  return `${why} Ask the user to sign in on the page themselves.`;
+  return `${why}${said(r)} Ask the user to sign in on the page themselves.`;
 }
 // [job assistant] job_runs: the Job assistant chat hands applications out to the project's background runs (features/automations-runtime.js) and
 // acts on them. Offered only in a job project's main chat (settings.projectJobMain, set by main), to the API chats and, as an extra of the run's MCP
@@ -5565,7 +5569,7 @@ ${prompt}` : prompt), historyImages: [] };
     const scope = taskScope.getStore();
     if (!scope?.chat || scope.gate?.external || !this.signInOffered(scope.chat)) throw new Error('Lumen can’t sign in from here: ask the user to sign in on the page themselves.');
     const wc = this.debugTarget(input);
-    const r = await this.browser.signIn(wc, scope.chat);
+    const r = await this.browser.signIn(wc, scope.chat, { email: typeof input?.email === 'string' ? input.email : '' });
     return signInSaid(r);
   }
 
