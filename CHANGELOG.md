@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Job applications: one Job assistant chat you talk to, which hands the work out.** In a Job applications project, the box on the project page now talks to one ongoing chat, the project's **Job assistant**, instead of starting a new chat each time. Give it postings and it hands them to a background run (each opened in its own tab off the tab strip, checked against your profile, the résumé tailored, the form filled, then waiting at Submit or for your answers) and keeps talking while that runs. It starts your saved job automations, pauses or stops runs, asks you a run's open questions and saves your answers to your profile, and submits only when you say so. At each message it is told where the runs stand: what is going, what needs you and why, and what finished since you last wrote. Other chats in the project are unchanged.
 - **Fixed: a page left a pixel narrower than its tab after the AI worked in it.** When a tab the AI had taken screenshots of came to the front, Lumen laid its page out afresh; a screenshot taken at that moment could leave the page laid out a pixel narrower than the tab, with a 1-pixel strip at the right edge. The fresh layout now waits for the tab's screenshots, and the page is checked again a moment later.
 
 ## 0.5.137 (2026-12-12)

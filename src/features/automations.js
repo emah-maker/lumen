@@ -128,6 +128,7 @@ function normalizeAutomation(input, { now = Date.now() } = {}) {
       submit: submit && Object.keys(submit).length ? submit : null, // the recorded Submit button, else the form's own is looked for
       profileId: typeof input.profileId === 'string' ? input.profileId.slice(0, 32) : '',
       projectId: typeof input.projectId === 'string' ? input.projectId.slice(0, 100) : '', // [projects] the project it belongs to, or ''
+      ...(input.assistant === true ? { assistant: true } : {}), // [job assistant] the project's own queue of postings the Job assistant chat hands out (automations-runtime.js assistantApply)
       // 'review' (the default): every item stops at Submit with what was filled, for the user to approve. 'auto': submits without
       // asking, but only while Lumen is in Bypass permissions (submitsAlone); otherwise it still stops.
       submitMode: input.submitMode === 'auto' ? 'auto' : 'review',
