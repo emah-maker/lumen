@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Antigravity makes pictures again.** Newer Antigravity versions (agy 1.5.30 here) draw through a built-in image-generator helper instead of a generate_image tool, so a picture request failed with "I do not have a generate_image tool". Lumen now asks for the picture in a way both old and new versions follow.
+
 ## 0.5.142 (2026-12-13)
 
 - **A project’s Assistant on its own.** Open a project’s Assistant chat and it is shown alone, like one ongoing conversation: the chat list folds (Show sidebar brings it back), the title has the Assistant’s mark, and **Side chats** lists the project’s other chats, a new side chat and the project’s page. In the chat list the Assistant comes first under its project.
