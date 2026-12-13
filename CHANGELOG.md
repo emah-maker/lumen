@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **No AI reaches your vaults through 1Password's app.** An engine with full access (Codex here) ran 1Password's `op` in its own shell, and 1Password asked you to give "Lumen" CLI access to every vault. Lumen now starts Claude Code, Codex, Grok Build and Antigravity with that desktop-app link off and without any password manager token or session from your environment, and tells them Lumen holds the token: they use sign in instead. Lumen's own 1Password connection (the service account token in Settings) is unchanged.
 ## 0.5.140 (2026-12-13)
 
 - **The AI knows how Lumen reaches your password manager.** When 1Password (or another manager) fails during a sign-in, the AI now hears how Lumen connects to it (1Password: its command-line tool with the service account token in Settings → Saved passwords → Password manager, not the 1Password app) and tells you the fix that works, never asking for the token in the chat. 1Password's "You are not currently signed in" is now read as a refused token: the sign-in and the Password manager card say to make a new one instead of "unlock it", which did nothing.

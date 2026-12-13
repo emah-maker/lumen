@@ -19,7 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { removeDir, removeDirSync } = require('./temp-dirs');
-const { exists, lookup, killTree, validModel, usageOf, perTurnResult } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, usageOf, perTurnResult, withoutPasswordManagers } = require('./cli-utils');
 const { turnLimitHit } = require('./loop-guard');
 const { isSignedOutText } = require('./auth-sync');
 const effortLib = require('./effort'); // Settings → AI → AI providers: reasoning effort per AI
@@ -491,7 +491,7 @@ class ClaudeCodeEngine {
     // [work folder] only a folder that is there is used (one that was deleted or moved since is the old empty folder again)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
     const argv = buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, forkSession });
-    const childEnv = { ...process.env };
+    const childEnv = withoutPasswordManagers(process.env); // [AI sign-in] (cli-utils)
     delete childEnv.ELECTRON_RUN_AS_NODE;
     // [full access] The CLI loads the user's own MCP servers too, and its first turn waits for every one of them to connect (up to
     // MCP_TIMEOUT, 30 s): measured with six of them, a cold start took 8 to 20 s before the first token, against 2.5 s with Lumen's
