@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **Antigravity makes pictures again.** Newer Antigravity versions (agy 1.5.30 here) draw through a built-in image-generator helper instead of a generate_image tool, so a picture request failed with "I do not have a generate_image tool". Lumen now asks for the picture in a way both old and new versions follow.
+- **"Here" means the page you're on.** With a page or PDF open, a question that points with "here" ("how did you find v2 here", "why is b = -a here") now sends the AI what's on screen, the way "this" already did. Before, it got no page and no screenshot and guessed from earlier in the chat, so it could answer about the wrong slide.
 
 ## 0.5.142 (2026-12-13)
 

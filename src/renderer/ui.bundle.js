@@ -3290,6 +3290,11 @@ const ITEM_RULES = [
 [new RegExp(String.raw`(?<!\w)${ITEM}\b[^.?!]{0,12}\b(?:answer|solution|solve|asking|says?)\b`, 'i'), 5, 'an item and its answer'],
 ];
 
+
+
+
+const HERE_QUESTION = /\b(?:how|why|what|where|which|who|when)\b[^.!?]{0,60}\bhere\b(?!'s|’s| (?:is|are)\b)/i;
+
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function lastAssistant(lastTurns) {
@@ -3311,6 +3316,7 @@ if (hasPage) {
 for (const [re, weight, label] of ITEM_RULES) {
 if (re.test(t)) { score += weight; why.push(label); break; }
 }
+if (!score && HERE_QUESTION.test(t)) { score += THRESHOLD; why.push('a question about here'); }
 }
 
 let nouns = 0;
