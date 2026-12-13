@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **"Here" means the page you're on.** With a page or PDF open, a question that points with "here" ("how did you find v2 here", "why is b = -a here") now sends the AI what's on screen, the way "this" already did. Before, it got no page and no screenshot and guessed from earlier in the chat, so it could answer about the wrong slide.
+
 ## 0.5.142 (2026-12-13)
 
 - **A project’s Assistant on its own.** Open a project’s Assistant chat and it is shown alone, like one ongoing conversation: the chat list folds (Show sidebar brings it back), the title has the Assistant’s mark, and **Side chats** lists the project’s other chats, a new side chat and the project’s page. In the chat list the Assistant comes first under its project.
