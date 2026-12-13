@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI never types a password.** On a Create account page the AI could skip Lumen's sign-in, make up a password, type it and leave it on your clipboard, so it never reached 1Password. Typing, filling a form, a key or a paste into a password field is now refused, and the AI is told to call sign in, which makes a strong password and saves it in your password manager (else Lumen) before the form goes. One-time code fields stay typeable.
 ## 0.5.140 (2026-12-13)
 
 - **The AI knows how Lumen reaches your password manager.** When 1Password (or another manager) fails during a sign-in, the AI now hears how Lumen connects to it (1Password: its command-line tool with the service account token in Settings → Saved passwords → Password manager, not the 1Password app) and tells you the fix that works, never asking for the token in the chat. 1Password's "You are not currently signed in" is now read as a refused token: the sign-in and the Password manager card say to make a new one instead of "unlock it", which did nothing.

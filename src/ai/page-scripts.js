@@ -121,6 +121,10 @@ const HELPERS = `
   // button turns the field into a text field, but its value is still the password.
   const secretField = (el) => el.tagName === 'INPUT' && (String(el.type).toLowerCase() === 'password'
     || /password|one-time-code/i.test(el.getAttribute('autocomplete') || '') || /pass(word|wd|code)|pwd/i.test((el.name || '') + ' ' + (el.id || '')));
+  // [AI sign-in] A password the AI may not type (Lumen fills it: sign_in). A one-time code field is a secret to read but the AI types the
+  // code the user or their email gave, so it stays typeable.
+  const passwordInput = (el) => secretField(el) && !/one-time-code/i.test(el.getAttribute('autocomplete') || '')
+    && (String(el.type).toLowerCase() === 'password' || /password/i.test(el.getAttribute('autocomplete') || '') || /pass(word|wd)|pwd/i.test((el.name || '') + ' ' + (el.id || '')));
   const entryFor = (id) => {
     const entry = (window.__claudeEls || [])[id - 1];
     return entry && entry.el.isConnected ? entry : null;
@@ -407,6 +411,7 @@ function focusForTyping(id) {
       if (['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(el.type)) return 'setvalue';
     }
     if (!(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return 'notext'; // a button, a link, a plain element: typed text goes nowhere
+    if (passwordInput(el)) return 'secret'; // [AI sign-in] the AI never types a password: Lumen fills it (sign_in)
     el.focus();
     if (typeof el.select === 'function') el.select();
     else if (el.isContentEditable) {
@@ -1008,7 +1013,7 @@ const focusedField = `(() => {
   // into it works, and an empty read-back means nothing)
   const r = a.getBoundingClientRect();
   const sink = r.width < 4 || r.height < 4 || r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight || Number(getComputedStyle(a).opacity) < 0.05;
-  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60), value, sink };
+  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60), value, sink, secret: text && passwordInput(a) };
 })()`;
 
 // What a field holds now (after typing): its value, or an editor's text. null: gone. Never a secret field's value (secret: true).

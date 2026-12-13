@@ -6294,6 +6294,13 @@ ${prompt}` : prompt), historyImages: [] };
   // [browser control] type_text with no element_id: types into whatever has the keyboard focus (an editor that takes keys in an off-screen
   // field, like Google Docs; a command palette a key opened; a field a click just focused). Refused, saying why, when nothing that takes
   // text has the focus.
+  // [AI sign-in] What the AI reads when it tries to type into a password field (type_text, fill_form, press_key): it never types a password,
+  // since it would make one up (seen by the AI, saved nowhere: a user reported an account whose made-up password went to the clipboard).
+  // Lumen fills it itself with sign_in, which saves a new account's password in the user's password manager.
+  secretTyping() {
+    const offered = this.signInOffered(taskScope.getStore()?.chat);
+    return `That is a password field, and you never type passwords, so nothing was typed. ${offered ? 'Call sign_in: Lumen fills it itself, signing in with the saved login or making the account with a strong password it saves in the user’s password manager (such as 1Password). If sign_in can’t, ask the user to type it.' : 'Ask the user to type it themselves.'}`;
+  }
   async typeFocused(wc, input, urlBefore) {
     this.stopCheck();
     await this.waitForUserTyping(wc);
@@ -6301,6 +6308,7 @@ ${prompt}` : prompt), historyImages: [] };
     const field = inFrame ? { frame: true } : await runScript(wc, scripts.focusedField, 3000).catch(() => null);
     if (!field || field.none) throw new Error('Nothing on the page has the keyboard focus, so nothing was typed. Click the field first (or pass its element_id).');
     if (!field.frame && !field.text) throw new Error(`The focus is on ${field.tag} ${quote(field.label || '')}, which takes no text, so nothing was typed. Click the field first (or pass its element_id).`);
+    if (field.secret) throw new Error(this.secretTyping()); // [AI sign-in]
     if (field.disabled || field.readOnly) throw new Error(`The focused ${field.tag} ${quote(field.label || '')} is ${field.disabled ? 'disabled' : 'read-only'}, so nothing was typed.`);
     if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'submit'); // [browser control] Enter sends a checkout form
     if (inFrame) await manners.agentInputAsync(wc, () => frames.insertText(wc, input.text)); // (as type_text with an id does)
@@ -9802,6 +9810,7 @@ ${same}
           if (st === 'missing') throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
           if (st === 'toggle') throw new Error(`Element ${input.element_id} is a checkbox or radio button. Use click instead.`);
           if (st === 'unfocusable') throw new Error(`Element ${input.element_id} cannot take text input.`);
+          if (st === 'secret') throw new Error(this.secretTyping()); // [AI sign-in]
           if (st === 'notext') throw new Error(`Element ${input.element_id} takes no typing (it is not a text field), so nothing was typed. Click it if it is a control, or type into a field.`);
           if (st === 'disabled') throw new Error(`Element ${input.element_id} is disabled, so nothing was typed. Do what enables it first (a checkbox, an earlier field), then try again.`);
           if (st === 'readonly') throw new Error(`Element ${input.element_id} is read-only, so nothing was typed. If clicking it opens a picker (a date, a list), click it and pick there; else it is not for editing.`);
@@ -9854,6 +9863,8 @@ ${same}
         const modifiers = input.modifiers || [];
         await this.waitForUserTyping(wc); // [ai manners]
         const command = editKeys.editCommand(input.key, modifiers);
+        // [AI sign-in] A character or a paste into a password field: the AI never types a password (a made-up one, or one it copied).
+        if ((/^paste/.test(command || '') || (!command && [...input.key].length === 1 && !modifiers.some((m) => m !== 'shift'))) && (await runScript(wc, scripts.focusedField, 2000).catch(() => null))?.secret) throw new Error(this.secretTyping());
         if (command) return this.editShortcut(wc, command, [...modifiers, input.key].join('+'));
         const pdfMove = pdfInput.keyMove(input.key, modifiers); // paging keys on a PDF tab scroll the viewer (it takes keys only with the plugin focused)
         const pdfScroll = pdfMove && await pdfInput.scrollPdf(wc, pdfMove);

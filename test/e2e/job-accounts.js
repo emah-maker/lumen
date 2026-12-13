@@ -4,6 +4,7 @@
 //      that fits the field's rules (saved to the vault before the form went), the terms box ticked; then the application form.
 //   B: a saved login: filled and sent; then the application form.
 //   C: a two-step sign-in (email, then password).
+//   E: [AI sign-in] the AI's own typing into a password field (type_text, fill_form, a key, a paste) is refused: sign_in fills passwords.
 //   D: [AI sign-in] a Workday-style site, through a chat's sign_in (main.js aiSignIn): no <form>, fields named only by their <label> and
 //      data-automation-id, a header "Sign In" button before the fields, a "Create Account" button; the account is made with the email the AI
 //      passed, its password saved first, the terms box ticked, and the header button never pressed.
@@ -217,6 +218,26 @@ function workday(log) {
     check('D: the password and its verify box match, the terms box is ticked, and the password is the one saved', dReg && dReg.data.password && dReg.data.password === dReg.data.verify && dReg.data.terms === true && dVault.length === 1 && dVault[0].password === dReg.data.password && dVault[0].username === 'sam.wd@x.edu', JSON.stringify({ terms: dReg?.data.terms, saved: dVault.length }));
     check('D: the header\'s "Sign In" button was never pressed', !posts.some((p) => p.kind === 'workday' && p.url === '/wrong'), JSON.stringify(posts.filter((p) => p.kind === 'workday').map((p) => p.url)));
     check('D: the answer carries no password', dReg && !JSON.stringify(dAnswer).includes(dReg.data.password), '');
+
+    // E: [AI sign-in] the AI never types a password (a user's AI made one up, typed it and put it on the clipboard instead of using
+    // sign_in): type_text, fill_form, typing into the focused field, a key and a paste into a password field are refused and say sign_in.
+    const eAnswers = await app.evaluate(async (_e, u) => {
+      const t = global.__agent.browser.openTab(u);
+      await new Promise((r) => { t.webContents.once('did-stop-loading', r); setTimeout(r, 8000); });
+      const run = async (n, i) => { try { const r = await global.__agent.execute(n, i); return typeof r === 'string' ? r : JSON.stringify(r); } catch (err) { return `ERROR: ${err.message}`; } };
+      const out = {};
+      out.fill = await run('fill_form', { fields: [{ label: 'Email Address', value: 'sam.e@x.edu' }, { label: 'Password', value: 'Made-Up-pw-1!' }, { label: 'Verify New Password', value: 'Made-Up-pw-1!' }] });
+      await t.webContents.executeJavaScript('document.getElementById("input-4").focus()');
+      out.focused = await run('type_text', { text: 'Made-Up-pw-2!' });
+      out.key = await run('press_key', { key: 'x' });
+      out.paste = await run('press_key', { key: 'v', modifiers: ['control'] });
+      out.values = await t.webContents.executeJavaScript('[document.getElementById("input-3").value, document.getElementById("input-4").value, document.getElementById("input-5").value]');
+      return out;
+    }, `http://${host('D')}/register`);
+    const said = /password field, and you never type passwords, so nothing was typed\. Ask the user to type it themselves\./; // (no chat here, so no sign_in: password-units checks a chat's words)
+    check('E: fill_form types the email but refuses both password boxes', /Email Address: Typed into/.test(eAnswers.fill) && !/Email Address: FAILED/.test(eAnswers.fill) && (eAnswers.fill.match(/FAILED — That is a password field/g) || []).length === 2 && said.test(eAnswers.fill), eAnswers.fill);
+    check('E: typing into a focused password field, a key and a paste are refused too', [eAnswers.focused, eAnswers.key, eAnswers.paste].every((x) => /^ERROR: /.test(x) && said.test(x)), JSON.stringify(eAnswers));
+    check('E: the password boxes stay empty; the email went in', JSON.stringify(eAnswers.values) === JSON.stringify(['sam.e@x.edu', '', '']), JSON.stringify(eAnswers.values));
 
     check('no page errors in Lumen\'s window', errors.length === 0, errors.join(' | '));
   } catch (err) {
