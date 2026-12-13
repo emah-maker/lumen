@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI knows how Lumen reaches your password manager.** When 1Password (or another manager) fails during a sign-in, the AI now hears how Lumen connects to it (1Password: its command-line tool with the service account token in Settings → Saved passwords → Password manager, not the 1Password app) and tells you the fix that works, never asking for the token in the chat. 1Password's "You are not currently signed in" is now read as a refused token: the sign-in and the Password manager card say to make a new one instead of "unlock it", which did nothing.
+
 ## 0.5.139 (2026-12-12)
 
 - **The AI makes the account too, and Workday works.** At a site's Create account page (or a sign-in page with no saved login), the sidebar AI's sign-in now makes the account: Lumen fills the email (the one you gave the AI, else your Job profile's), a strong new password saved first in your password manager (1Password and the others) or Lumen's Saved passwords, ticks the terms box and sends it. Workday sign-in and Create Account pages are filled now (their fields named only by labels, no form, a header "Sign In" button that was being pressed instead of Create Account). A password manager that doesn't answer no longer stops it: Lumen uses its own saved passwords and tells you what the manager said, instead of "1Password is locked".

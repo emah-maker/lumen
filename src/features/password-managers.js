@@ -76,7 +76,7 @@ function whyFailed(r) {
   if (r?.timedOut) return 'timeout';
   const err = `${r?.stderr || ''}\n${r?.code ? r?.stdout || '' : ''}`;
   if (/rate limit|too many requests|429/i.test(err)) return 'rate';
-  if (/vault is locked|not logged in|requires an authenticated client|session.*(expired|invalid)|you are not logged/i.test(err)) return 'locked';
+  if (/vault is locked|not logged in|not currently signed in|requires an authenticated client|session.*(expired|invalid)|you are not logged/i.test(err)) return 'locked';
   if (/invalid.*token|token.*invalid|unauthori[sz]ed|authentication|401|invalid_client|client_id or client_secret|invalid master password|invalid credentials|wrong password|HMAC mismatch|key file|failed to (decode|parse).*token|service account.*(deleted|disabled|expired)/i.test(err)) return 'token';
   if (/permission|forbidden|403|not allowed|isn.t a vault|no vault|access denied/i.test(err)) return 'permission';
   return 'failed';
@@ -496,6 +496,9 @@ function createPasswordManagers({ file, dir = path.join(path.dirname(file), DIR_
         throw err;
       }
     } catch (err) {
+      // Only Bitwarden locks (its master password). For the others "not logged in" after a fresh login means the token or key was refused:
+      // the user makes a new one, so the card and the AI say that, not "unlock it" (1Password's app being unlocked changes nothing here).
+      if (err.code === 'locked' && s.provider !== 'bitwarden') err.code = 'token';
       if (err.code === 'locked' && s.provider === 'bitwarden') { try { persist({ ...s, session: null }); } catch { /* the card says */ } }
       fail(err);
       throw err;

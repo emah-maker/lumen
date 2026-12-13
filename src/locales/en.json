@@ -5738,6 +5738,7 @@
   "automations.signIn.reason.manager": "Lumen didn’t sign in to {site}: {name} didn’t answer. Check Settings → Saved passwords → Password manager.",
   "automations.signIn.reason.manager-cli": "Lumen didn’t sign in to {site}: {name}’s command-line tool isn’t installed any more. Install it again in Settings → Saved passwords → Password manager.",
   "automations.signIn.reason.manager-locked": "Lumen didn’t sign in to {site}: {name} is locked. Unlock it in Settings → Saved passwords → Password manager.",
+  "automations.signIn.reason.manager-token": "Lumen didn’t sign in to {site}: {name} refused the token Lumen uses to reach it. Make a new one and paste it in Settings → Saved passwords → Password manager.",
   "automations.signIn.reason.off": "Lumen didn’t sign in: Save passwords is off (Settings → Privacy and security).",
   "automations.signIn.reason.unavailable": "Lumen didn’t sign in: this computer’s secure storage isn’t available.",
   "automations.signIn.reason.basic-text": "Lumen didn’t sign in: this computer has no keychain to keep passwords safe.",

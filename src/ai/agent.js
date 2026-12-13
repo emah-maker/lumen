@@ -717,17 +717,27 @@ const SIGN_IN_TOOL = {
 };
 // What the AI reads after sign_in (r: main.js aiSignIn): what Lumen did, or why it didn't and what to do then. Never a password or username.
 // r.trouble / r.detail: what the password manager's own tool said, passed on so the user can fix that (never a secret: password-managers.js said()).
+// MANAGER_HOW: how Lumen reaches each password manager (features/password-managers.js), told with a manager's failure so the AI gives the
+// fix that works: the AI can't see Settings, and "unlock 1Password" does nothing when Lumen talks to it through op and a service account token.
+const MANAGER_HOW = {
+  '1Password': 'Lumen reaches 1Password through its command-line tool (op) with a service account token set in Settings → Saved passwords → Password manager, not through the 1Password app: unlocking the app changes nothing. The fix: a new service account token (1Password.com → Developer → Service accounts, with read and write access to a vault), pasted there.',
+  Bitwarden: 'Lumen reaches Bitwarden through its command-line tool (bw) with an API key set in Settings → Saved passwords → Password manager; the master password is typed there to unlock it.',
+  'Proton Pass': 'Lumen reaches Proton Pass through pass-cli with a personal access token set in Settings → Saved passwords → Password manager; a refused one is fixed by pasting a new token there.',
+  KeePassXC: 'Lumen reaches KeePassXC through keepassxc-cli with the database file and its password set in Settings → Saved passwords → Password manager.',
+};
+const managerHow = (name) => (MANAGER_HOW[name] ? ` ${MANAGER_HOW[name]} Never ask for a token or password in the chat.` : '');
 function signInSaid(r) {
   const site = String(r?.site || 'the site').slice(0, 200);
   const said = (x) => (x?.detail ? ` (${x.manager || r?.manager || 'The password manager'} said: ${String(x.detail).slice(0, 200)})` : '');
-  const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.` : '';
+  const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.${managerHow(r.manager)}` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
   if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (a "check your email" page needs the user).`;
   if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
   if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
   if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''} and found no Create account form. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
   const why = String(r?.said || 'Lumen couldn’t sign in on this page.').slice(0, 300);
-  return `${why}${said(r)} Ask the user to sign in on the page themselves.`;
+  const how = /^manager/.test(String(r?.reason || '')) ? managerHow(r.manager) : '';
+  return `${why}${said(r)}${how} Ask the user to ${how ? 'fix that, or to ' : ''}sign in on the page themselves.`;
 }
 // [job assistant] job_runs: the Job assistant chat hands applications out to the project's background runs (features/automations-runtime.js) and
 // acts on them. Offered only in a job project's main chat (settings.projectJobMain, set by main), to the API chats and, as an extra of the run's MCP
