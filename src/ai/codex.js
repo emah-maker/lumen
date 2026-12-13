@@ -472,10 +472,14 @@ class CodexEngine {
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
     // [keep connected] The chat's kept `codex app-server` (features/codex-warm.js) takes the message when it can: null means it did not
     // (setting off, no app-server, a thread it can't resume...), and nothing was sent, so a headless run below does it.
-    if (this.keepWarm && scope?.chatId != null && !workDir) {
-      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
-      if (warm) return warm;
-      this.keepWarm.dropChat(scope.chatId); // (the headless run rewrites this chat's config.toml: no kept process may be left on the old one)
+    if (this.keepWarm && scope?.chatId != null) {
+      if (!workDir) {
+        const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
+        if (warm) return warm;
+      }
+      // [one writer] The headless run rewrites this chat's config.toml and resumes its thread, which Codex lets one process hold at a time:
+      // every kept process of the chat goes first (a work-folder chat's too: a prewarm may have started one), a turn still ending included.
+      await this.keepWarm.quiet(scope.chatId);
     }
     try { steers?.off?.(); } catch { /* optional */ } // [mid-run messages] `codex exec` takes nothing mid-run: what the user types waits for the reply's end
     const { spec, gate } = await this.prepare();

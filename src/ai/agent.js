@@ -3987,6 +3987,7 @@ class Agent {
   codexWarmSpec() {
     const settings = this.messages?.settings;
     if (!settings || !String(settings.model).startsWith('codex:') || this.running) return null;
+    if (projectFolders.workFolderOf(settings)) return null; // [one writer] a work-folder chat's messages run headless (codex.js): a kept process would only hold its thread
     const chatId = this.chatKey(this.messages);
     if (typeof chatId !== 'string' && typeof chatId !== 'number') return null;
     const fullAccess = this.browser.codexFullAccess?.() === true;
