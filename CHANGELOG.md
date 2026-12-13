@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.141 (2026-12-13)
+
 - **No AI reaches your vaults through 1Password's app.** An engine with full access (Codex here) ran 1Password's `op` in its own shell, and 1Password asked you to give "Lumen" CLI access to every vault. Lumen now starts Claude Code, Codex, Grok Build and Antigravity with that desktop-app link off and without any password manager token or session from your environment, and tells them Lumen holds the token: they use sign in instead. Lumen's own 1Password connection (the service account token in Settings) is unchanged.
 - **The AI never types a password.** On a Create account page the AI could skip Lumen's sign-in, make up a password, type it and leave it on your clipboard, so it never reached 1Password. Typing, filling a form, a key or a paste into a password field is now refused, and the AI is told to call sign in, which makes a strong password and saves it in your password manager (else Lumen) before the form goes. One-time code fields stay typeable.
 - **"Submit" means submit.** Telling the AI to submit a job application now covers the form's certification and consent boxes (the information is true, the terms, consent to reference or background checks, an e-signature with your name): it ticks them and submits instead of stopping to ask you to tick them.
