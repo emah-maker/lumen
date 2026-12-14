@@ -3219,11 +3219,13 @@ class Agent {
     const screenShot = screenPlan.capture && screenPlan.how === 'image' ? this.screenCapture(tab).catch((err) => ({ error: err })) : null;
     let attached;
     let page;
+    // A PDF or deck open in the viewer goes with every message (pageContextFor): a short follow-up about it is never a "simple question".
+    const docOpen = Boolean(tab && (pdfViewer.pdfUrlOf(tab.webContents.getURL()) || slidesViewer.deckUrlOf(tab.webContents.getURL())));
     try {
       attached = wanted.length ? await abortable(this.tabsContextFor(wanted), controller.signal) : { block: '', tabs: [] };
       if (attached.tabs.length) emit({ type: 'tabs_attached', tabs: attached.tabs });
       // A plain question that needs neither the page nor a tool (isSimpleQuestion) is sent without the page's text.
-      page = wanted.includes(tab?.id) || (!screenPlan.capture && !needsContext && isSimpleQuestion(userText, images.length + attachedFiles + wanted.length)) || (!wanted.length && isPictureQuestion(userText, images.length)) ? '' : await abortable(this.pageContextFor(tab, { messages, screen: screenPlan.capture || needsContext, ask: userText, fresh: (viaClaudeCode && !messages.settings.ccSession) || (viaGrokBuild && !messages.settings.gbSession) || (viaAntigravity && !messages.settings.agySession) || (viaCodex && !messages.settings.cxSession) }), controller.signal);
+      page = wanted.includes(tab?.id) || (!screenPlan.capture && !needsContext && !docOpen && isSimpleQuestion(userText, images.length + attachedFiles + wanted.length)) || (!wanted.length && isPictureQuestion(userText, images.length)) ? '' : await abortable(this.pageContextFor(tab, { messages, screen: screenPlan.capture || needsContext, ask: userText, fresh: (viaClaudeCode && !messages.settings.ccSession) || (viaGrokBuild && !messages.settings.gbSession) || (viaAntigravity && !messages.settings.agySession) || (viaCodex && !messages.settings.cxSession) }), controller.signal);
     } catch (err) {
       if (ccPlan) this.engineFor('claudecode').release?.(); // stopped or failed before the message was sent: the warm process is of no use
       throw err;
@@ -3525,10 +3527,10 @@ class Agent {
     const url = wc.getURL();
     if (this.browser.aiOff?.(url)) return ''; // [ai controls]
     const local = this.localFileOf(url);
-    if (local && !(screen && this.fileShared(url, messages))) return ''; // a file on this computer: only once the user shared it
+    if (local && !((screen || pdfViewer.pdfUrlOf(url) || slidesViewer.deckUrlOf(url)) && this.fileShared(url, messages))) return ''; // a file on this computer: only once the user shared it
     const doc = pdfViewer.pdfUrlOf(url) || slidesViewer.deckUrlOf(url) || '';
     const mail = emlViewer.emlUrlOf(url) || '';
-    if (!/^https?:/i.test(url) && !(screen && (doc || local))) return '';
+    if (!/^https?:/i.test(url) && !(doc || (screen && local))) return '';
     let page;
     let kind = 'page';
     if (mail) { // an email in Lumen's viewer: its headers, text and attachment list (features/eml.js), never a remote image
@@ -3536,7 +3538,8 @@ class Agent {
       try { const full = await emlViewer.loadText(mail, { limit: 400000 }); page = { text: full.slice(0, DOC_CONTEXT_CHARS), totalTextChars: full.length }; } catch { return ''; }
       kind = 'email';
     } else if (doc) { // a PDF or deck in Lumen's viewer (a web one counts as its own site: the AI-off check above looked at that address)
-      if (!screen) return '';
+      // Sent with every message, like a web page's text, not only when the words point at it: a follow-up about the document ("part b",
+      // "12 b", "what is the transform of b") is about the pages on screen however it is worded (2026-12-14: it was answered blind).
       try { page = await this.documentText(wc, doc, { around: ask !== null && !pdfText.wantsWholeDocument(ask) }); } catch { return ''; }
       kind = 'document';
     } else {
