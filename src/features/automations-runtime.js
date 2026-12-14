@@ -19,7 +19,7 @@
 //   tabById(id) -> { id, webContents } | null, tabLoaded(tab), runSteps(tab, steps, signal) -> { ok, text }, permissionMode() -> 'ask'|'auto'|'bypass',
 //   keepTabs() -> boolean, complete({ system, user, schema }), record: { start(), stop() -> { ok, steps } }, pickFile(kind) -> path|'',
 //   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params),
-//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows) }
+//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows), instructions(projectId) -> the project's instructions block ('' for none) }
 const fs = require('fs');
 const path = require('path');
 const auto = require('./automations');
@@ -222,8 +222,7 @@ function create(deps) {
   // the base résumé goes in and the run goes on.
   async function assess(ctx, item, tab, signal) {
     const a = ctx.automation;
-    const tailor = a.tailor !== false && ctx.profile?.resume !== 'base'; // [base résumé] the user said to use their base résumé: never a tailored copy
-    if (!deps.assess || item.assessed || (a.fit === false && !tailor)) return;
+    if (!deps.assess || item.assessed || (a.fit === false && a.tailor === false)) return;
     const posting = await inPage(tab, page.postingSource()).catch(() => null);
     if (signal?.aborted || !posting?.text) return;
     const job = auto.jobOf({ ...posting.page, url: posting.url || item.url });
@@ -234,7 +233,7 @@ function create(deps) {
     changed();
     try {
       const r = await require('./job-fit').assess(
-        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor, company: item.company, role: item.role },
+        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role, instructions: deps.instructions?.(a.projectId) || '' }, // [standing notes] what the user told the project's chats
         { assess: deps.assess, tailoredDir: (profile) => deps.tailoredDir?.(a.projectId, profile) || '' },
       );
       if (signal?.aborted) return;

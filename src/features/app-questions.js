@@ -115,20 +115,4 @@ function questionsIn(text) {
   return String(text || '').split(/\n+|(?<=[.!?])\s+/).map((s) => s.replace(/^[\s>*\-•\d.)]+/, '').trim()).filter((s) => /\?\s*\**$/.test(s) && s.length >= 12);
 }
 
-// [base résumé] What the user's own words say about the résumé to upload: 'base' ("use my base résumé", "don't tailor it"), 'tailor' ("tailor my
-// résumé for each one"), or ''. Only the user's typed words are read (agent.js recordTyped), never a page.
-const RESUME_WORD = 'r[eé]sum[eé]s?|cvs?';
-const SAYS_BASE = new RegExp(`\\b(?:use|upload|attach|submit|send|keep|stick (?:with|to)|go with|only)\\b[^.!?\\n]{0,30}\\b(?:base|master|original|regular|normal|main|untailored|un-tailored|own|actual|real)\\s+(?:${RESUME_WORD})(?![a-z])|\\b(?:base|master|original|untailored)\\s+(?:${RESUME_WORD})(?![a-z])[^.!?\\n]{0,20}\\b(?:only|please|for (?:all|every|each|these|them))\\b|\\b(?:don'?t|do not|no need to|stop|never|without) (?:\\w+ )?tailor(?:ing|ed)?\\b|\\bno tailor(?:ing|ed)\\b`, 'i');
-const SAYS_TAILOR = new RegExp(`\\b(?:tailor|customi[sz]e)\\b[^.!?\\n]{0,30}\\b(?:${RESUME_WORD})(?![a-z])|\\b(?:use|upload) (?:a |the )?tailored (?:${RESUME_WORD}|copy|copies)\\b`, 'i');
-const resumeSaid = (text) => { const t = String(text || ''); return SAYS_BASE.test(t) ? 'base' : SAYS_TAILOR.test(t) ? 'tailor' : ''; };
-// The upload a 'base' choice refuses: a résumé (named so, or in a "Tailored résumés" folder, where Lumen's "Company - Role.docx" copies go;
-// never a cover letter) that isn't the saved base file. `said` is the user's recent
-// words, newest last (the latest that names a choice wins over the saved one); `saved` is {choice, path}. Returns the file, or null.
-function notBaseResume(files, saved, said = [], same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()) {
-  const words = [...said].reverse().map(resumeSaid).find(Boolean);
-  if (!saved?.path || (words || saved.choice) !== 'base') return null;
-  const resume = (f) => /r[eé]sum[eé]|\bcv\b/i.test(String(f?.name || '')) || /[\\/][^\\/]*tailored[^\\/]*[\\/][^\\/]+$/i.test(String(f?.path || ''));
-  return (files || []).find((f) => resume(f) && !/cover/i.test(String(f?.name || '')) && !same(f.path, saved.path)) || null;
-}
-
-module.exports = { resumeSaid, notBaseResume, classify, isConsent, consentOption, savedFor, questionsIn, PERSONAL, CONSENT };
+module.exports = { classify, isConsent, consentOption, savedFor, questionsIn, PERSONAL, CONSENT };

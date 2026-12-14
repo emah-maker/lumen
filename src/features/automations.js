@@ -248,7 +248,6 @@ function normalizeProfile(input, { now = Date.now() } = {}) {
     resumeDrive: isObject(r.resumeDrive) && /^[A-Za-z0-9_-]{10,100}$/.test(String(r.resumeDrive.id)) ? { id: String(r.resumeDrive.id), name: oneLine(r.resumeDrive.name, 120) || 'Résumé in Drive' } : null, // [about you] a résumé kept in Google Drive: read for facts, never changed
     demographics: DEMOGRAPHICS.includes(r.demographics) ? r.demographics : 'saved', // [about you]
     accounts: ACCOUNTS.includes(r.accounts) ? r.accounts : 'ask', // [job site accounts]
-    resume: r.resume === 'base' ? 'base' : 'tailor', // [base résumé] 'base': the user said to use their base résumé, so runs and chats never upload a tailored copy
     answers: dedupeAnswers((Array.isArray(r.answers) ? r.answers : []).filter(isObject).map((a) => ({ question: oneLine(a.question, LIMITS.field), answer: clean(a.answer).trim().slice(0, LIMITS.value) }))),
     updatedAt: now,
   };

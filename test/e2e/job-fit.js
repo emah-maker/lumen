@@ -7,6 +7,9 @@
 //   - what the model was sent has the posting and the profile's facts but not the name, email or phone;
 //   - Submit puts the copy's name on the tracker row; the run page shows the fit line, the copy and Apply anyway;
 //   - an automation with both turned off makes no call, and the base résumé goes in;
+//   - [standing notes] what the user says in the project's chat, kept with the preferences tool ("use my base résumé", "always answer No
+//     to relocation": no special words needed), is in the next run's prompt and in a new chat's; a model that follows it makes no copy and
+//     the base goes in;
 //   - no page errors.
 // Hidden: LUMEN_TEST_BACKGROUND=1, a temp profile.
 require('../helpers/_tmp-cleanup');
@@ -88,6 +91,7 @@ function resumeDocx() {
       global.__assessCalls = [];
       global.__automationsAssess = async (args) => {
         global.__assessCalls.push(args);
+        if (/Noted for this project:[\s\S]*base résumé/.test(args.user)) return { verdict: 'apply', reasons: [], edits: [] }; // (a model that follows the user's note: no rewording)
         if (/US citizens/.test(args.user) && !/fit check is off/.test(args.user)) return { verdict: 'skip', reasons: ['Needs US citizenship; your profile says you need sponsorship'], edits: [] };
         return { verdict: 'stretch', reasons: ['Wants a CAD course you haven\'t listed'], edits: [{ id: 1, text: 'Cut assembly-line setup time by 30% with a fixture designed in SolidWorks.' }, { id: 2, text: 'Wrote Python scripts logging 40 load cells and plotting the test data.' }] };
       };
@@ -173,50 +177,50 @@ function resumeDocx() {
     check('with both turned off: no call, and the base résumé goes in', off.automation.fit === false && off.automation.tailor === false && (await app.evaluate(() => global.__assessCalls.length)) === before && plain.Resume === 'Sam Lee resume.docx', JSON.stringify({ plain, calls: await app.evaluate(() => global.__assessCalls.length), before }));
     await rt('(r, id) => r.runAct({ op: \'stop\', runId: id })', s2.runId);
 
-    // [base résumé] the user said to use their base résumé (kept on the profile): tailoring on, yet no copy is made and the base goes in;
-    // the fit check still runs (one call, with no bullets offered)
+    // [standing notes] In the project's chat the user says how to apply from now on, in their own words; the AI keeps each with the
+    // preferences tool (offered in a project's chat whatever the words), and the project's next run and its next chat get them.
+    await app.evaluate((_e, [pid, profId]) => global.__chats.store().saveProject({ id: pid, name: 'Co-op 2027', profileId: profId }), [job.id, prof.profile.id]); // (the project's About you is this profile)
+    await api('newInProject', job.id);
+    const saved = await app.evaluate(async () => {
+      const agent = global.__agent;
+      const m = agent.messages;
+      m.settings = { ...(m.settings || {}), ...global.__projectWorkspace.settingsFor(global.__chats.id()), model: 'claude-opus-5' };
+      const out = { offered: [], chatId: global.__chats.id(), projectId: m.settings.projectId || '' };
+      for (const said of ['did I not tell you to use the base resumes', 'and no to relocation, every time']) {
+        m.push({ role: 'user', content: [{ type: 'text', text: said }] });
+        out.offered.push(agent.preferencesOffered(m) && agent.cliPreferencesToolDefs(m).some((d) => d.name === 'preferences'));
+      }
+      const scope = { chat: m, gate: { emit: () => {} } };
+      out.notes = [];
+      for (const value of ['Use my base résumé for every application; never a tailored copy', 'Always answer No to relocation questions']) {
+        try { out.notes.push(String(await agent.inScope(scope, () => agent.preferencesTool({ action: 'set', key: 'project.note', value })))); } catch (err) { out.notes.push(`ERROR ${err.message}`); }
+      }
+      return out;
+    });
+    check('the chat is the job project\'s', saved.projectId === job.id, JSON.stringify(saved));
+    check('in the project\'s chat the preferences tool is offered for the user\'s own words (API and CLI engines)', saved.offered.length === 2 && saved.offered.every(Boolean), JSON.stringify(saved));
+    check('…and the AI keeps both as notes of the project', saved.notes.length === 2 && !saved.notes.some((n) => n.startsWith('ERROR')), JSON.stringify(saved.notes));
+    const newChat = await app.evaluate((_e, id) => global.__projectWorkspace.settingsFor(id).projectInstructions || '', saved.chatId); // (the chat the notes were said in: what its next message's system prompt gets)
+    check('a chat of the project gets both notes, said to win over the template\'s "Upload the tailored copy"', /base résumé for every application/.test(newChat) && /No to relocation/.test(newChat) && /Upload the tailored copy/.test(newChat) && /they win/.test(newChat), newChat.slice(-900));
+    await app.evaluate(() => global.__settings.backend.set('aiMemory', true));
+    const mem = await api('projectMemory', job.id, { add: 'Prefers on-site roles in Boston' }); // (what an API chat may keep with memory instead)
     const tailoredDir = path.join(projectDir, 'Tailored résumés');
     const copiesBefore = fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir).sort() : [];
-    const asBase = await rt('(r, a) => r.saveProfile(a)', { ...prof.profile, resume: 'base' });
-    check('the profile keeps the base-résumé choice', asBase?.ok && asBase.profile?.resume === 'base', JSON.stringify(asBase?.profile?.resume));
-    const onBase = await rt('(r, a) => r.saveAutomation(a)', { name: 'Base', projectId: job.id, inputs: { kind: 'urls', urls: [U(4)], skipDone: false }, profileId: prof.profile.id });
+    const noted = await rt('(r, a) => r.saveAutomation(a)', { name: 'After the notes', projectId: job.id, inputs: { kind: 'urls', urls: [U(4)], skipDone: false }, profileId: prof.profile.id });
     const before3 = await app.evaluate(() => global.__assessCalls.length);
-    const s3 = await rt('(r, id) => r.start(id)', onBase.automation.id);
+    const s3 = await rt('(r, id) => r.start(id)', noted.automation.id);
     const run3 = await waitFor(async () => { const r = (await rt('(r) => r.state()')).runs.find((x) => x.id === s3.runId); return r && ['review', 'needs-you', 'skipped'].includes(r.items[0]?.status) ? r : null; }, 40000);
     const four = run3?.items[0];
-    const filled4 = Object.fromEntries((four?.filled || []).map((f) => [f.label.replace(/\s*\*$/, ''), f.value]));
     const calls3 = await app.evaluate((_e, n) => global.__assessCalls.slice(n).map((c) => c.user), before3);
-    check('with tailoring on and the base-résumé choice: the fit check runs once, offered no bullets', onBase.automation.tailor === true && calls3.length === 1 && /\(none\)\s*$/.test(calls3[0] || ''), JSON.stringify({ tailor: onBase.automation.tailor, calls: calls3.map((u) => u.slice(-200)) }));
-    check('…the base résumé goes in, and no tailored .docx is made', four?.status === 'review' && filled4.Resume === 'Sam Lee resume.docx' && !four.resume && JSON.stringify(fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir).sort() : []) === JSON.stringify(copiesBefore), JSON.stringify({ status: four?.status, filled: filled4, resume: four?.resume, copies: fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir) : [] }));
+    check('the next run\'s AI call (tailoring on) has the user\'s notes', noted.automation.tailor === true && calls3.length === 1 && /base résumé for every application/.test(calls3[0]) && /No to relocation/.test(calls3[0]), JSON.stringify({ tailor: noted.automation.tailor, calls: calls3.map((u) => u.slice(0, 1500)) }));
+    check('…and the project\'s memory', mem?.ok && /on-site roles in Boston/.test(calls3[0] || ''), JSON.stringify({ mem: mem?.ok, error: mem?.error, call: (calls3[0] || '').slice(0, 1500) }));
+    const filled4 = Object.fromEntries((four?.filled || []).map((f) => [f.label.replace(/\s*\*$/, ''), f.value]));
+    check('…the model follows them: the base résumé goes in, no tailored .docx is made', four?.status === 'review' && filled4.Resume === 'Sam Lee resume.docx' && !four.resume && JSON.stringify(fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir).sort() : []) === JSON.stringify(copiesBefore), JSON.stringify({ status: four?.status, filled: filled4, resume: four?.resume }));
     const tab4 = await app.evaluate((_e, [id, url]) => { const ctx = global.__automations.rt().active().get(id); const item = ctx.run.items.find((i) => i.url === url); return ctx.tabs.get(item.id); }, [s3.runId, U(4)]);
     const onPage4 = await app.evaluate((_e, id) => global.__agent.browser.tabById(id).webContents.executeJavaScript("document.getElementById('cv').files[0]?.name || ''"), tab4);
     check('…and the page\'s file field holds the base', onPage4 === 'Sam Lee resume.docx', onPage4);
     await rt('(r, id) => r.runAct({ op: \'stop\', runId: id })', s3.runId);
-    // [base résumé] in the project's chat: the user's own words are kept on the profile, and the AI's upload of a tailored résumé is refused
-    // (a Workday form got "…_Resume_PG.docx" after the user said to use the base résumés); the base goes in
-    await rt('(r, a) => r.saveProfile(a)', { ...prof.profile, resume: 'tailor' });
-    await app.evaluate((_e, [pid, profId]) => global.__chats.store().saveProject({ id: pid, name: 'Co-op 2027', profileId: profId }), [job.id, prof.profile.id]); // (the project's About you is this profile)
-    await api('newInProject', job.id);
-    const resumeOf = async () => (await rt('(r) => r.state()')).profiles.find((p) => p.id === prof.profile.id)?.resume;
-    const said = await app.evaluate((_e) => { const agent = global.__agent; const m = agent.messages; m.settings = { ...(m.settings || {}), ...global.__projectWorkspace.settingsFor(global.__chats.id()), model: 'claude-opus-5' }; agent.recordTyped(m, 'did I not tell you to use the base resumes', () => {}); return m.settings.projectApplications === true; });
-    check('"did I not tell you to use the base resumes" in the project\'s chat saves the choice', said && (await resumeOf()) === 'base', JSON.stringify({ said, resume: await resumeOf() }));
-    const formTab = await app.evaluate(async (_e, u) => { const t = global.__agent.browser.openTab(u); await new Promise((r) => { t.webContents.once('did-stop-loading', r); setTimeout(r, 5000); }); return t.id; }, U(4));
-    const outline = await app.evaluate(async (_e, id) => global.__agent.inTask(id, new AbortController().signal, () => global.__agent.execute('read_page', { mode: 'compact' }), global.__agent.messages, null, { chatId: global.__chats.id(), hosts: new Set() }), formTab);
-    const cvId = Number((/\[(\d+)\] file "Resume/.exec(outline) || [])[1]);
-    const upload = (file) => app.evaluate(async (_e, a) => {
-      const agent = global.__agent;
-      const was = [agent.browser.autoApprove, agent.browser.deviceAccess];
-      agent.browser.autoApprove = () => true;
-      agent.browser.deviceAccess = () => true; // (files on this computer, as with Settings > AI > device access on)
-      const m = agent.messages;
-      const input = { element_id: a.id, paths: [a.file] };
-      try { return { ok: true, out: await agent.inTask(a.tab, new AbortController().signal, async () => { await agent.ensureAllowed('upload_file', () => {}, null, { hosts: new Set(), who: 'Claude', input }); return agent.execute('upload_file', input); }, m, null, { chatId: global.__chats.id(), hosts: new Set() }) }; } catch (e) { return { ok: false, error: e.message }; } finally { [agent.browser.autoApprove, agent.browser.deviceAccess] = was; }
-    }, { id: cvId, file, tab: formTab });
-    const refused = await upload(copy);
-    check('…then the AI\'s upload of the tailored copy is refused, naming the base file', cvId > 0 && !refused.ok && /the user said to use their base résumé/.test(refused.error) && refused.error.includes(base), JSON.stringify({ cvId, refused }));
-    const ok = await upload(base);
-    const onPage5 = await app.evaluate((_e, id) => global.__agent.browser.tabById(id).webContents.executeJavaScript("document.getElementById('cv').files[0]?.name || ''"), formTab);
-    check('…and the base résumé goes in', ok.ok && onPage5 === 'Sam Lee resume.docx', JSON.stringify({ ok, onPage5 }));
+
     check('no errors in Lumen\'s window', uiErrors.length === 0, uiErrors.join(' | '));
   } catch (err) {
     failures++;
