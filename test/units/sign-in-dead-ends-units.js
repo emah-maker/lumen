@@ -45,7 +45,7 @@ const ASK_USER = /ask the user to sign in|sign in on the page themselves|require
   const off = refused({ browser: {} }, { chat: [] });
   const bg = refused({ browser: { background: true } }, { chat: [] });
   const out = refused({ browser: {} }, { chat: [], gate: { external: true } });
-  check('refused: Save passwords off says where to turn it on', /Save passwords is off \(Settings → Privacy and security → Save passwords\)/.test(off) && !ASK_USER.test(off), off);
+  check('refused: Save passwords off (and no manager) says where to turn it on', /Save passwords is off and no password manager is connected \(Settings → Privacy and security → Saved passwords\)/.test(off) && !ASK_USER.test(off), off);
   check('refused: a background run is told the run signs in itself and to go on', /the run itself signs in or makes the account/.test(bg) && /Go on with the page/.test(bg) && !ASK_USER.test(bg), bg);
   check('refused: an outside program is told Lumen never hands it a login, and to fill the other fields', /never hands a login to an outside program/.test(out) && /Fill the other fields/.test(out), out);
 }

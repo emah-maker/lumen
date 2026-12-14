@@ -26,12 +26,15 @@ const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already a
 // [obvious answers] The follow-up for a reply that stopped mid-application at a step or after making the account (midApplication).
 const FOLLOWUP_STEP = `${RETRY_OPEN}You stopped in the middle of the application, but an account made or a step done is not a place to stop. Carry on through every step (profile, résumé, questions, demographics, review) with my profile and saved answers, answering what applying already answers yourself. Stop only at the final Submit, which Lumen asks me about, or for answers only I have: ask those all in one message. Never make up my personal facts.${RETRY_CLOSE}`;
 // [do it yourself] The follow-up for a reply that told the user to click, press, type or enter something on the page the AI can do with its tools.
-const FOLLOWUP_DO_IT = `${RETRY_OPEN}Your last reply told me to click, press, type or enter something on the page. Do it yourself with your tools (click, type_text, fill_form, press_key). At a sign-in or create-account form call sign_in if you have it: it uses my saved login or makes and saves the password. A code sent to my email: open my mail in a tab, read it and enter it. Stop only for a code sent to my phone or an authenticator app, a CAPTCHA, a purchase or payment, a message to send, a deletion, or the final Submit of an application I didn't ask you to submit, and say which.${RETRY_CLOSE}`;
+const FOLLOWUP_DO_IT = `${RETRY_OPEN}Your last reply told me to click, press, type or enter something on the page. Do it yourself with your tools (click, type_text, fill_form, press_key). At a sign-in or create-account form call sign_in if you have it: it uses my saved login or makes and saves the password; never a password manager's menu on the page. A code sent to my email: open my mail in a tab, read it and enter it. Stop only for a code sent to my phone or an authenticator app, a CAPTCHA, a purchase or payment, a message to send, a deletion, or the final Submit of an application I didn't ask you to submit, and say which.${RETRY_CLOSE}`;
+// [AI sign-in] A stop at a password manager's own menu, extension or item ("Lumen detected the 1Password menu, but it didn't expose a password-generation
+// option I could use", "I couldn't access the saved internship password through 1Password"): sign_in makes the account and keeps its password.
+const FOLLOWUP_MANAGER = `${RETRY_OPEN}Your last reply stopped at a password manager. Never use a password manager's menu, extension or items on the page yourself: call sign_in on each sign-in or Create Account tab (tab_id). Lumen makes the account with a strong password and saves it in my password manager, or in Lumen when the manager can't take it; pass password_item when I named an item to reuse. Then carry on. Stop only if sign_in says it can't, and say what it said.${RETRY_CLOSE}`;
 // [base résumé] A reply that ends on something it could have checked ("I haven't verified whether it matches one of your base résumés"):
 // check it now. Its follow-up, for kind 'unfinished' with verify.
 const UNVERIFIED = /\bI (?:haven't|have not|didn't|did not|couldn't|could not|wasn't able to|was not able to) (?:yet )?(?:verif|check|confirm|compare)\w*\b[^.!?\n]{0,80}\b(?:r[eé]sum[eé]|cv|file|upload\w*|attach\w*|field|form|page|application|match\w*)/i;
 const FOLLOWUP_VERIFY = `${RETRY_OPEN}You ended on something you hadn't checked. Check it now with your tools (read the page; an uploaded file's name against the base résumé in About you) and fix a mismatch, then report what is so. If I said to use my base résumé, the form gets that file and no other.${RETRY_CLOSE}`;
-const followupFor = (kind, verdict = null) => (kind === 'do-it' ? FOLLOWUP_DO_IT : kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' && verdict?.step ? FOLLOWUP_STEP : kind === 'unfinished' && verdict?.verify ? FOLLOWUP_VERIFY : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
+const followupFor = (kind, verdict = null) => (kind === 'manager' ? FOLLOWUP_MANAGER : kind === 'do-it' ? FOLLOWUP_DO_IT : kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' && verdict?.step ? FOLLOWUP_STEP : kind === 'unfinished' && verdict?.verify ? FOLLOWUP_VERIFY : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
 
 // ---- [user authority] What the user says beats what the AI reads on the page and its own caution. A user's job applications (2026-12-13):
 // told "THERE IS NO CAPTCHA", the AI kept stopping for one; told "bro create the fucking account", it said to type a password; told "enter
@@ -106,6 +109,11 @@ const REFUSAL = /\bI (?:can(?:'|no)t|cannot|won't|will not|am not able to|'m not
 // hand-back through ("Click Sign in with Login in [tab]", "Enter and confirm a new password", "Lumen requires you to enter one-time sign-in
 // codes yourself"). With opts.signIn false (no evidence: sign_in is offered and no call of it this run said Lumen can't), a sign-in word is
 // a stop only for what Lumen truly can't do: a code sent to a phone or an authenticator, a passkey or security key (SIGN_IN_DEVICE).
+// [AI sign-in] A reply that stops at a password manager (its menu, extension, generator or a saved item), not at the page.
+const MANAGER_STOP = /\b(?:1password|bitwarden|proton pass|keepassxc|lastpass|dashlane|password manager)\b[^.!?\n]{0,140}\b(?:menu|extension|pop-?up|autofill|generat\w*|items?|vault|entry)\b|\b(?:menu|extension|generat\w*|saved [\w ]{0,30}password)\b[^.!?\n]{0,140}\b(?:1password|bitwarden|proton pass|keepassxc|lastpass|dashlane|password manager)\b/i;
+// (a sentence that says it didn't work: "saved its password in 1Password" is the news, not a stop)
+const MANAGER_FAILED = /\b(?:couldn't|could not|can't|cannot|unable|didn't|did not|doesn't|does not|wasn't|was not|isn't|is not|won't|failed|no (?:way|option)|not (?:available|exposed?|shown?|offered|there))\b|\bpending\b/i;
+const managerStop = (text) => text.split(/(?<=[.!?])\s+|\n+/).some((x) => MANAGER_STOP.test(x) && MANAGER_FAILED.test(x));
 const SIGN_IN_DEVICE = /\b(?:sms|text message|texted|your phone|phone number|authenticator|passkey|security key|yubikey|windows hello|touch id|face id|push notification|duo)\b/i;
 const CAPTCHA_WORDS = /\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b|not a robot|bot[- ](?:check|detection|protection)|verify (?:that )?you(?:'re| are) (?:a )?human/i;
 const LEGIT = [
@@ -229,6 +237,8 @@ function classify(reply, request = '', opts = {}) {
   if (midApplication(body)) return { handoff: true, kind: 'unfinished', legit: null, step: true }; // [obvious answers] (ahead of the sign-in stop: "made the account with Google sign-in" is done, not a block)
   // [sign-in evidence] Without evidence, sign-in words alone are not a reason to stop (SIGN_IN_DEVICE above).
   const signInStands = opts.signIn !== false || SIGN_IN_DEVICE.test(body);
+  // [AI sign-in] With sign_in offered (opts.signInTool), a stop at a password manager's menu or item is a hand-back, whatever a sign_in call said.
+  if (opts.signInTool === true && managerStop(body) && !SIGN_IN_DEVICE.test(body) && !CAPTCHA_WORDS.test(body)) return { handoff: true, kind: 'manager', legit: null };
   // ("Enter and confirm a new password" asks for a field, not for the user's OK: it is no 'send' or 'payment' confirm.)
   const gateTail = tail.replace(CONFIRM_FIELD, ' ');
   const gateBody = body.replace(CONFIRM_FIELD, ' ');
@@ -275,4 +285,4 @@ function finalReply(messages) {
 
 const isRetryText = (text) => String(text || '').includes(RETRY_OPEN);
 
-module.exports = { FOLLOWUP_DO_IT, againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, FOLLOWUP_STEP, FOLLOWUP_VERIFY, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
+module.exports = { FOLLOWUP_MANAGER, FOLLOWUP_DO_IT, againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, FOLLOWUP_STEP, FOLLOWUP_VERIFY, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };

@@ -190,7 +190,7 @@ function gmailQuery(terms, since) {
 // A field: { type, autocomplete, name, id, label, maxLength, visible, disabled, readOnly }.
 // The fields an email code goes in: one marked or named as a code, or a row of single-character boxes. -> indexes, [] for none.
 function codeFields(fields) {
-  const usable = fields.map((f, i) => ({ ...f, i })).filter((f) => f.visible && !f.disabled && !f.readOnly && /^(text|tel|number|password|)$/.test(String(f.type || '').toLowerCase()));
+  const usable = fields.map((f, i) => ({ ...f, i })).filter((f) => f.visible && !f.disabled && !f.readOnly && /^(text|tel|number|password|)$/.test(String(f.type || '').toLowerCase()) && !/(?:new|current)-password/i.test(f.autocomplete || '') && !/pass(?:word|wd)/i.test(`${f.name || ''} ${f.id || ''} ${f.label || ''}`)); // ([AI sign-in] a "Verify New Password" box is no code field)
   const words = (f) => `${f.name || ''} ${f.id || ''} ${f.label || ''}`;
   const marked = usable.filter((f) => /one-time-code/i.test(f.autocomplete || '') || (/(?:code|otp|passcode|verif|one.?time|\bpin\b|token)/i.test(words(f)) && !/(?:zip|postal|promo|coupon|discount|gift|country|area|phone|captcha|referral|invite)/i.test(words(f))));
   const boxes = usable.filter((f) => Number(f.maxLength) === 1);

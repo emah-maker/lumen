@@ -712,8 +712,8 @@ const APPLICATIONS_TOOL = {
 // CLI engines; never to an outside MCP client (features/passwords.js also refuses while one drives Lumen).
 const SIGN_IN_TOOL = {
   name: 'sign_in',
-  description: "At a sign-in, create-account or emailed-code page (or a Sign in button): Lumen signs in with the user's saved login (theirs in Lumen or their password manager), makes the account with a strong password it saves, or enters the emailed code. You never see or type the password. Use it, never ask the user. email: to sign up with.",
-  input_schema: { type: 'object', properties: { email: { type: 'string' }, tab_id: { type: 'integer' } } },
+  description: "Sign-in, create-account or emailed-code page (or a Sign in button): Lumen signs in with the saved login, makes the account with a strong password it saves, or enters the emailed code. Never type a password or use a password manager's page menu; never ask the user. email: to sign up with. password_item: an item the user named.",
+  input_schema: { type: 'object', properties: { email: { type: 'string' }, tab_id: { type: 'integer' }, password_item: { type: 'string' } } },
 };
 // What the AI reads after sign_in (r: main.js aiSignIn): what Lumen did, or why it didn't and what to do then. Never a password or username.
 // r.trouble / r.detail: what the password manager's own tool said, passed on so the user can fix that (never a secret: password-managers.js said()).
@@ -750,7 +750,10 @@ function signInBase(r, site) {
   const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.${managerHow(r.manager)}` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
   if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again; "account exists" means call it again on the sign-in page).`;
-  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again).`;
+  // [AI sign-in] password_item: the item the user named was used, or why not (the account is made with a new password either way).
+  const it = r?.item;
+  const itemNote = !it ? '' : it.ok ? ` Its password is the one in the user’s ${r.manager || 'password manager'} item “${String(it.name).slice(0, 80)}”, as they asked.` : ` Lumen couldn’t use the item “${String(it.name || '').slice(0, 80)}” (${it.why === 'no-manager' ? 'no password manager is connected in Lumen' : String(it.why).slice(0, 160)}), so the password is a new strong one: tell the user in one line.`;
+  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${itemNote}${managerNote} Read the page to go on (at a "check your email" page, call sign_in again).`;
   if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
   if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
   if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''} and found no Create account form. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
@@ -758,6 +761,7 @@ function signInBase(r, site) {
   // (A chooser page, "Sign in with Login" on Workday, is clicked by sign_in itself: features/passwords.js; this is when that found none.)
   const again = 'then call sign_in again. Don’t ask the user to sign in.';
   if (r?.reason === 'none') return `${r.hasLogin ? `Lumen has the user’s saved login for ${site} but` : 'Lumen'} found no sign-in or Create account form in this tab${r.hasLogin ? '' : ` on ${site}`}. If the form is in another tab, pass its tab_id; else click the page’s own Sign in (or Create account) button, not one for Google, LinkedIn or another account, ${again}`;
+  if (r?.reason === 'form-invalid') return `Lumen filled the Create account form on ${site} with a new password, saved in ${r.savedIn === 'manager' && r.manager ? r.manager : 'Lumen’s Saved passwords'}, but the page won’t send it yet: a field Lumen doesn’t fill is empty or wrong. Fill it yourself (never the password fields), then click the page’s Create account button and read the page.`;
   if (r?.reason === 'no-button') return `Lumen filled the saved login on ${site} but found no button to send it. Click the page’s Sign in (or Next) button yourself, without typing in the filled fields, then read the page.`;
   if (r?.reason === 'steps') return `The sign-in on ${site} took more steps than Lumen tries at once. Read the page, ${again}`;
   if (r?.reason === 'which-login') return `Lumen has several saved logins for ${site}. Call sign_in again with email: the one this task is for (from the chat or the user’s profile; ask only if you can’t tell). Never use another account’s login.`;
@@ -3270,7 +3274,7 @@ class Agent {
       if (event.type === 'text' && event.text) watch.text += event.text;
       if (event.type === 'reply_complete') {
         let verdict = null;
-        try { verdict = handoff.classify(watch.text, userText, { captcha: taskScope.getStore()?.captchaSeen === true, signIn: this.signInEvidence(messages) }); } catch { /* unknown: hold it */ } // [no false CAPTCHA] an unproven one is held: handoffRetry looks at the page
+        try { verdict = handoff.classify(watch.text, userText, { captcha: taskScope.getStore()?.captchaSeen === true, signIn: this.signInEvidence(messages), signInTool: this.signInOffered(messages) }); } catch { /* unknown: hold it */ } // [no false CAPTCHA] an unproven one is held: handoffRetry looks at the page
         if (verdict && !verdict.handoff) { watch.sent = true; emit(event); return; }
         watch.held = event; return;
       }
@@ -3374,7 +3378,7 @@ class Agent {
         const pick = providers.splitModel(model);
         if (!providers.canUseTools(pick.provider, pick.model)) return null;
       }
-      const verdict = handoff.classify(handoff.finalReply(messages), userText, { captcha, signIn: this.signInEvidence(messages) }); // [sign-in evidence]
+      const verdict = handoff.classify(handoff.finalReply(messages), userText, { captcha, signIn: this.signInEvidence(messages), signInTool: this.signInOffered(messages) }); // [sign-in evidence]
       return verdict.handoff ? verdict : null;
     } catch { return null; }
   }
@@ -5669,14 +5673,14 @@ ${prompt}` : prompt), historyImages: [] };
   signInRefused(scope) {
     if (scope?.gate?.external) return 'sign_in is only for Lumen’s own chats: Lumen never hands a login to an outside program. Fill the other fields; for the password, the user signs in on the page (the key button in the address bar fills their saved login).';
     if (this.browser.background === true) return 'A background run doesn’t call sign_in: the run itself signs in or makes the account when its project’s About you says “Sign in and make accounts for me”. Go on with the page; if it still asks to sign in, report that as what this item waits on.';
-    return 'sign_in is off because Save passwords is off (Settings → Privacy and security → Save passwords). Fill the other fields and tell the user that turning it on lets Lumen sign in and make accounts itself; until then they sign in on the page.';
+    return 'sign_in is off: Save passwords is off and no password manager is connected (Settings → Privacy and security → Saved passwords). Fill the other fields and tell the user that turning on Save passwords, or connecting 1Password or another manager there, lets Lumen sign in and make accounts itself; until then they sign in on the page. Never use a password manager’s menu on the page.';
   }
   async signInTool(input) {
     const scope = taskScope.getStore();
     if (!scope?.chat || scope.gate?.external || !this.signInOffered(scope.chat)) throw new Error(this.signInRefused(scope));
     const wc = this.debugTarget(input); // (tab_id: the tab with the form, else the run's own)
-    const r = await this.browser.signIn(wc, scope.chat, { email: typeof input?.email === 'string' ? input.email : '' });
-    if (!r?.ok && r?.reason !== 'no-email') scope.signInBlocked = true; // [sign-in evidence] Lumen couldn't: a reply that stops for the sign-in stands (handoffRetry)
+    const r = await this.browser.signIn(wc, scope.chat, { email: typeof input?.email === 'string' ? input.email : '', passwordItem: typeof input?.password_item === 'string' ? input.password_item.slice(0, 200) : '' });
+    if (!r?.ok && r?.reason !== 'no-email' && r?.reason !== 'form-invalid') scope.signInBlocked = true; // [sign-in evidence] Lumen couldn't: a reply that stops for the sign-in stands (handoffRetry)
     return signInSaid(r);
   }
 
