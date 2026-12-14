@@ -77,6 +77,7 @@ function cleanMeta(raw) {
   if (raw.auto && typeof raw.auto === 'object' && typeof raw.auto.label === 'string') out.auto = { label: raw.auto.label.slice(0, 120), ...(typeof raw.auto.reason === 'string' ? { reason: raw.auto.reason.slice(0, 300) } : {}) };
   if (raw.feedback === 'up' || raw.feedback === 'down') out.feedback = raw.feedback;
   if (raw.read === true) out.read = true; // a user message the AI answered (the chat's two-check mark)
+  if (raw.reply && typeof raw.reply === 'object') { const reply = require('../ai/reply-quote').clean(raw.reply); if (reply) out.reply = reply; } // [reply] the message it replied to (ai/reply-quote.js)
   return Object.keys(out).length ? out : null;
 }
 

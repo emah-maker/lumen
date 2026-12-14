@@ -13300,6 +13300,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
     const planOpts = askOpts && typeof askOpts === 'object' ? askOpts : {};
     if (planOpts.approvedPlan) for (const key of planModeLib.approvedKeys(planOpts.approvedPlan)) hosts.add(key);
     else if (planOpts.plan === true) askExtra.plan = true;
+    if (planOpts.reply) askExtra.reply = require('./ai/reply-quote').clean(planOpts.reply); // [reply] the message this one replies to (renderer/chat-reply.js)
     // [working-on chip] A chat-page run takes a tab at once only when the request is about the page the user is looking at; any other
     // request (a downloaded file, a search) takes one when its tools first need it (agentActiveTab).
     if (fromChatPage && agent.aboutCurrentPage(askText, askExtra)) { const cand = chatPageRt.pick(); if (cand != null) chatPageRt.retarget(cand); }
