@@ -485,6 +485,7 @@ function createPasswords(deps) {
     if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
     const email = cleanUsername(String(who.email || '')) || '';
     let opened = false;
+    let acted = false; // [email codes] something was sent (a username step): a page after it may be the site's emailed-code step
     for (let step = 0; step < 4; step++) {
       const v = verdictFor(tab);
       if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
@@ -525,6 +526,7 @@ function createPasswords(deps) {
         let r;
         try { r = await run(tab, page.signIn(entry.username, entry.password)); } catch { r = 'none'; }
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+        acted = true;
         await settle(wc);
         if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         continue; // the username went: the next page asks for the password
@@ -566,9 +568,30 @@ function createPasswords(deps) {
         await settle(wc);
         return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}) };
       }
-      return { ok: false, reason: 'none', site };
+      return { ok: false, reason: 'none', site, ...(acted ? { acted } : {}) };
     }
     return { ok: false, reason: 'steps', site: '' };
+  }
+
+  // [email codes] The emailed-code step after a chat's sign_in (features/email-codes.js finish, main.js aiSignIn): its page scripts run in
+  // this module's own world, on a tab the vault works in (verdict()), never while an outside program drives Lumen. The code goes from main.js
+  // straight into the page's field here; the tab counts as filled on the site, so the AI's run_script is refused there (it could read the field).
+  // -> { site, scan(), enter(code), clear(), settle() } | { reason } when Lumen may not act on this tab.
+  function emailStep(wc) {
+    const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
+    if (!tab) return { reason: 'closed' };
+    if (deps.outsideDriver?.()) return { reason: 'driven' };
+    const v = verdictFor(tab);
+    if (!v.ok) return { reason: v.reason };
+    const EC = require('./email-codes');
+    const same = () => verdictFor(tab).site === v.site; // (the tab may have moved to another site meanwhile)
+    return {
+      site: v.site,
+      scan: () => (same() ? run(tab, EC.scanScript()) : null),
+      enter: (code) => { if (!same()) return 'none'; stateFor(tab).filled.add(v.site); return run(tab, EC.enterScript(code)); },
+      clear: () => (same() ? run(tab, EC.clearScript()) : 0),
+      settle: () => settle(wc),
+    };
   }
 
   // The key button's menu: one "Fill" per saved login for this site, then Manage passwords.
@@ -805,7 +828,7 @@ function createPasswords(deps) {
   }
   const register = (ipcMain) => { for (const channel of Object.keys(handlers)) ipcMain.handle(channel, (event, ...args) => invoke(channel, event, ...args)); };
 
-  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
+  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, emailStep, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
 }
 
 module.exports = {

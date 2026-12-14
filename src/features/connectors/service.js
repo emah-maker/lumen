@@ -67,7 +67,7 @@ const why = (err) => { const m = String(err?.cause?.message || err?.message || '
 
 function create({
   userData, secrets, fetch = globalThis.fetch, fallbackFetch = null, sessionFetch = null, endpoints = () => ({}), detectHosts = async () => [],
-  google = null, workspace = {}, microsoft = {}, mcp = null, alwaysList = () => [], openSignIn = () => {}, now = Date.now, onChange = () => {}, testLoopback = false, shared = {},
+  google = null, workspace = {}, microsoft = {}, mcp = null, imap = {}, alwaysList = () => [], openSignIn = () => {}, now = Date.now, onChange = () => {}, testLoopback = false, shared = {},
 }) {
   const file = path.join(userData, FILE);
   let googleSealed = ''; // the shared Google sign-in (Drive, Sheets, Docs, Calendar, Tasks, Contacts), sealed
@@ -296,7 +296,7 @@ function create({
     const sending = drafts === 'on' && google?.send ? (sendingOn() ? 'on' : 'off') : null; // the "send without the card" switch, under Allow drafts
     const sends = def.id === 'gmail' && status === 'connected' && sendOffered(); // (each send on its card; Google's permission asked for after it when missing)
     return {
-      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '',
+      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '', lumenOnly: def.lumenOnly === true, // [email codes] Email (IMAP): Lumen's own, no "Let the AI use it"
       status, paused: Boolean(e?.config?.paused), statusText: upgrade ? `Reconnect to let the AI change all your files${account ? ` · ${account}` : ''}` : status === 'connected' ? `Connected${account ? ` · ${account}` : ''}${e?.config?.mode === 'session' ? ' (unread only)' : ''}${e?.config?.shared ? ' (signed in)' : ''}` : STATUS_TEXT[status],
       fields: def.fields.map(({ id, label, placeholder, secret, help }) => ({ id, label, placeholder, secret: Boolean(secret), help: help || '' })),
       config: def.id === 'canvas' ? { domain: e?.config?.domain || '' } : {},
@@ -323,6 +323,7 @@ function create({
     if (def.id === 'gmail') return connectGmail(def);
     if (def.kind === 'google') return connectGoogle(def);
     if (def.kind === 'microsoft') return connectMicrosoft(def, input);
+    if (def.id === 'imap') return connectImap(def, input);
     let entry;
     if (def.kind === 'session') {
       let domain = registry.cleanDomain(input.domain);
@@ -354,6 +355,83 @@ function create({
     persist();
     changed();
     return list();
+  }
+
+  // [email codes] Email (IMAP): the address, an app password (sealed like a token) and the server (typed, else found from the address).
+  // One sign-in proves it (features/imap-mail.js verify: LOGIN and a read-only look at INBOX, nothing read).
+  const imapLib = () => require('../imap-mail');
+  async function connectImap(def, input) {
+    const address = String(input.address || '').trim().toLowerCase().slice(0, 254);
+    const pass = String(input.secret || '').replace(/\s+/g, ' ').trim();
+    if (!/^[^\s@]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+$/.test(address)) throw new Error('Enter your email address.');
+    if (!pass) throw new Error('Enter an app password from your email provider.');
+    const server = await imapLib().serverFor(address, input.server, { resolveMx: imap.resolveMx });
+    if (!server) throw new Error('That IMAP server name isn’t right. Leave it empty to let Lumen find it.');
+    const cfg = { host: server.host, port: server.port, user: address, pass: /^[a-z]{4}( [a-z]{4}){3}$/.test(pass) ? pass.replace(/ /g, '') : pass, connect: imap.connect };
+    const r = await imapLib().verify(cfg);
+    if (!r.ok) {
+      const ms = server.host === 'outlook.office365.com' ? ' Outlook and Microsoft 365 don’t allow app passwords for IMAP any more.' : '';
+      throw new Error(r.code === 'auth' ? `${server.host} refused that address and app password.${ms} Make a new app password and try again.` : r.code === 'timeout' ? `${server.host} didn’t answer in time. Check the server name.` : `Lumen couldn’t reach ${server.host}. Check the server name, or that your provider allows IMAP.`);
+    }
+    connected[def.id] = { at: now(), account: address, config: { host: server.host, port: server.port }, secret: seal(cfg.pass) };
+    runtime.set(def.id, 'ok');
+    persist();
+    changed();
+    return list();
+  }
+
+  // [email codes] The mailboxes Lumen may read a sign-in code from: Gmail (not paused) and Email (IMAP). -> ['gmail', 'imap'], in that order.
+  const codeMailboxes = () => ['gmail', 'imap'].filter((id) => connected[id] && !connected[id].config?.paused);
+  // [email codes] Mail from one site since a time, for features/email-codes.js: Gmail's search with that sender and time (then only those
+  // messages), Gmail's unread list (subject and first line; the rest dropped here at once), or IMAP (the same search, read-only).
+  // -> [{ id, at, from, fromName, subject, text, html, snippet }]. Nothing is cached or written.
+  async function codeMail({ query, terms, since }) {
+    const out = [];
+    let failed = null;
+    let ok = 0;
+    for (const id of codeMailboxes()) {
+      try {
+        if (id === 'gmail') out.push(...await gmailCodeMail(query, terms, since));
+        else {
+          const e = connected.imap;
+          out.push(...await imapLib().fetchSince({ host: e.config.host, port: e.config.port, user: e.account, pass: open(e.secret), connect: imap.connect }, { since, from: [...terms.domains, ...terms.names].slice(0, 6), max: 5 }));
+        }
+        ok++;
+      } catch (err) { failed ||= err; if (err?.code === 'auth') runtime.set(id, id === 'imap' ? 'bad-token' : 'needs-signin'); }
+    }
+    if (!ok && failed) throw new Error(`${failed?.code === 'auth' ? 'the mailbox refused Lumen’s sign-in' : String(failed?.message || failed).slice(0, 160)}`);
+    return out.map((m) => ({ ...m, id: `${m.id}` }));
+  }
+  async function gmailCodeMail(query, terms, since) {
+    const mode = connected.gmail?.config?.mode;
+    const GV = require('../gmail-view');
+    if (mode === 'oauth') {
+      const ids = GV.messageIds(await google.api(`/users/me/messages?${new URLSearchParams({ q: query, maxResults: '5', fields: 'messages/id' })}`), 5);
+      const full = await Promise.all(ids.map((mid) => google.api(`/users/me/messages/${encodeURIComponent(mid)}?format=full&fields=id,internalDate,payload`).catch(() => null)));
+      return full.filter(Boolean).map((m) => gmailParts(m, GV)).filter((m) => m.at >= since);
+    }
+    const res = await google.feed();
+    const parsed = res?.status === 200 ? require('../gmail-atom').parseFeed(res.body) : null;
+    if (!parsed?.ok) { const e = new Error('Google’s sign-in in Lumen ended'); e.code = 'auth'; throw e; }
+    const EC = require('../email-codes');
+    return parsed.messages.map((m) => ({ id: `g${m.id}`, at: m.at, from: m.address, fromName: m.from, subject: m.subject, snippet: m.snippet })).filter((m) => m.at >= since && EC.fromSite(m, terms)); // (the rest of the unread list goes no further)
+  }
+  function gmailParts(m, GV) {
+    const header = (n) => String((m.payload?.headers || []).find((h) => String(h?.name).toLowerCase() === n)?.value || '').slice(0, 600);
+    const fromRaw = GV.decodeWords ? GV.decodeWords(header('from')) : header('from');
+    const addr = (/<([^<>\s]+@[^<>\s]+)>/.exec(fromRaw) || /([^\s<>"]+@[^\s<>"]+)/.exec(fromRaw) || [])[1] || '';
+    const found = { text: '', html: '' };
+    const walk = (p, depth = 0) => {
+      if (!p || depth > 8) return;
+      const data = p.body?.data;
+      if (data && /^text\/(plain|html)/i.test(p.mimeType || '')) {
+        const text = Buffer.from(String(data).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').slice(0, 200000);
+        if (/^text\/plain/i.test(p.mimeType)) found.text ||= text; else found.html ||= text;
+      }
+      for (const child of Array.isArray(p.parts) ? p.parts : []) walk(child, depth + 1);
+    };
+    walk(m.payload);
+    return { id: String(m.id), at: Number(m.internalDate) || 0, from: addr.toLowerCase(), fromName: fromRaw.replace(/<[^>]*>/, '').replace(/"/g, '').trim(), subject: GV.decodeWords ? GV.decodeWords(header('subject')) : header('subject'), ...found };
   }
 
   async function connectGmail(def) {
@@ -700,7 +778,7 @@ function create({
 
   const isSend = (input) => input?.app === 'gmail' && input?.action === 'send';
   const googleHolds = (clientId, email) => { try { return Boolean(googleSealed) && googleAuth().holds?.(clientId, email) === true; } catch { return true; } }; // (unknown: kept, never revoked)
-  return { googleHolds, setPaused, setSending, sendingOn, sendOffered, sendLog: () => sendLog().list(), isSend, list, detect, connect, disconnect, allowDrafts, syncShared, usesShared, signInUrl, pageTarget, pageOk, pageSignedOut, defs, validate, label, isWrite, hasAny, connectedIds, describeWrite, call, sheetsRequest, driveRequest, forgetAll: () => { cache.clear(); } };
+  return { codeMail, codeMailboxes, googleHolds, setPaused, setSending, sendingOn, sendOffered, sendLog: () => sendLog().list(), isSend, list, detect, connect, disconnect, allowDrafts, syncShared, usesShared, signInUrl, pageTarget, pageOk, pageSignedOut, defs, validate, label, isWrite, hasAny, connectedIds, describeWrite, call, sheetsRequest, driveRequest, forgetAll: () => { cache.clear(); } };
 }
 
 module.exports = { create };
