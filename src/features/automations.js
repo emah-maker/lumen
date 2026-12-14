@@ -289,6 +289,13 @@ function answerFor(field, profile) {
     if (score >= ANSWER_MATCH && (!best || score > best.score)) best = { score, value: a.answer };
   }
   if (best) return { value: best.value, source: 'answer' };
+  // [obvious answers] (features/app-questions.js) A saved answer to the same question in other words; then a demographic question with no
+  // saved answer gets the form's decline option; then a question applying already answers ("willing to interview?") is a Yes.
+  const qa = require('./app-questions');
+  const reworded = qa.savedFor(label, profile?.answers);
+  if (reworded) return { value: reworded.answer, source: 'answer' };
+  if (DEMOGRAPHIC.test(label) && (profile?.demographics || 'saved') === 'saved') return { value: 'Decline to self-identify', source: 'decline' };
+  if (qa.isConsent(label)) return { value: 'Yes', source: 'assumed' };
   if (SENSITIVE.test(label)) return null;
   const f = profile?.fields || {};
   const ac = String(field.autocomplete || '').toLowerCase().split(/\s+/).pop();
@@ -360,12 +367,13 @@ function planFill(fields, profile, ctx = {}) {
     const answer = answerFor(f, profile);
     if (!answer) { ask(f); continue; }
     if (kind === 'select' || kind === 'radio') {
-      const option = answer.source === 'decline' ? declineOption(f.options) : matchOption(f.options, answer.value);
+      const option = answer.source === 'decline' ? declineOption(f.options) : answer.source === 'assumed' ? require('./app-questions').consentOption(f.options) : matchOption(f.options, answer.value);
       if (!option) { ask(f); continue; } // a saved answer that is none of the choices: the user picks
       fills.push({ ref: f.ref, label, kind, value: option.text || option.value, option: option.value, source: answer.source });
       continue;
     }
     if (answer.source === 'decline') { ask(f); continue; } // (a box to type in or tick: the user's)
+    if (answer.source === 'assumed' && kind !== 'checkbox') { ask(f); continue; } // [obvious answers] a consent is a choice or a tick, never typed
     if (kind === 'checkbox') {
       const v = normLabel(answer.value);
       const on = /^(yes|y|true|checked|agree|i agree|1)$/.test(v);

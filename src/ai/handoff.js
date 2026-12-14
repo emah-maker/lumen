@@ -19,7 +19,10 @@ const FOLLOWUP_REFUSAL = `${RETRY_OPEN}Your last reply declined my request. This
 // none a person would have to answer (agent.js handoffRetry checks it). The model guessed one (a user's job application stopped on a Create
 // Profile page that had none, and the AI kept repeating it when told to make the password): it looks again and carries on.
 const FOLLOWUP_CAPTCHA = `${RETRY_OPEN}Your last reply stopped for a CAPTCHA, but Lumen checked the page and there is none a person would have to answer (an invisible one that asks nothing doesn't count). Don't stop for it. Read the page again and carry on: fill the fields, and at a sign-in or create-account form call sign_in if you have it: Lumen makes the password itself and saves it in my password manager. Stop only for a step only I can do, and say which.${RETRY_CLOSE}`;
-const followupFor = (kind) => (kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : FOLLOWUP);
+// [obvious answers] The follow-up for a reply that asked what applying already answers (features/app-questions.js: willing to interview,
+// agree to the privacy notice, certify the information is accurate…): the AI answers it and asks only the rest, in one message.
+const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already answers. I am applying, so: yes, I'm willing to interview and take assessments, I allow reference and background checks, I agree to the privacy notice and terms needed to apply, my information is accurate, you may say I consent to be contacted about this application, and I'll do the onboarding paperwork. Answer those yourself and carry on. Use my saved answers for anything they cover, even when the form words it differently. Ask me only what depends on me and isn't saved, all of it in one message. In your final summary, list what you answered for me. Never submit without my OK.${RETRY_CLOSE}`;
+const followupFor = (kind) => (kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
 
 // A reply that declines the request itself (a policy-style refusal, not a tool that failed). Judged on a short reply, or the head of a
 // longer one (refusals open the reply). "I can't access" is the 'access' kind below, not this.
@@ -107,7 +110,7 @@ function blamesCaptcha(text) {
 }
 
 // reply: the final reply text. request: what the user asked ('' if unknown). Returns
-// { handoff: boolean, kind: 'paste'|'access'|'user-step'|'open-elsewhere'|'cannot'|'captcha-unseen'|null, legit: string|null }.
+// { handoff: boolean, kind: 'paste'|'access'|'user-step'|'open-elsewhere'|'cannot'|'captcha-unseen'|'obvious'|null, legit: string|null }.
 // `legit` is set when the reply stops for a reason that needs the user, and then `handoff` is false.
 // opts.captcha: whether the run has real evidence of a CAPTCHA (a tool reported one on the page). false: a reply that stops for one is
 // a guess, so it is the 'captcha-unseen' handoff, ahead of any other reason it gives. Left out: a CAPTCHA reply is a legit stop, as before.
@@ -130,6 +133,8 @@ function classify(reply, request = '', opts = {}) {
     if (hit) kinds.push([kind, strong]);
   }
   if (legit) return { handoff: false, kind: null, legit: legit[0] };
+  // [obvious answers] A question back that applying already answers ("Are you willing to participate in the hiring process?"): answer it.
+  if (require('../features/app-questions').questionsIn(tail).some((q) => require('../features/app-questions').isConsent(q))) return { handoff: true, kind: 'obvious', legit: null };
   // A refusal of the request itself: its own follow-up (and agent.js tries a stronger model first when Auto chose this one).
   if (!used.codeMain && (body.length < SHORT_REPLY * 2 ? REFUSAL.test(body) : REFUSAL.test(head.slice(0, 300)))) return { handoff: true, kind: 'refusal', legit: null };
   // An interim line left as the final reply (see UNFINISHED): not after a long answer, a code answer or a question.
@@ -162,4 +167,4 @@ function finalReply(messages) {
 
 const isRetryText = (text) => String(text || '').includes(RETRY_OPEN);
 
-module.exports = { classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
+module.exports = { classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
