@@ -18,6 +18,7 @@ const MISSING = {
   cannot: 'said it could not do it',
   unfinished: 'stopped before it was done',
   contradicts: 'went against what you told it',
+  'do-it': 'asked you to click or type something on the page',
 };
 
 const oneLine = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
