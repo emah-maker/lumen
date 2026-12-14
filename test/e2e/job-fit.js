@@ -43,7 +43,7 @@ function resumeDocx() {
   const syntax = require('child_process').spawnSync(process.execPath, ['--check', path.join(root, 'src', 'main.js')]);
   if (syntax.status !== 0) { console.error(String(syntax.stderr)); process.exit(1); }
 
-  // the fake job site: /p/1 wants US citizens, /p/2 and /p/3 fit; each has a résumé file field; /thanks after Submit
+  // the fake job site: /p/1 wants US citizens, /p/2, /p/3 and /p/4 fit; each has a résumé file field; /thanks after Submit
   const posts = [];
   const server = http.createServer((req, res) => {
     req.resume();
@@ -51,7 +51,7 @@ function resumeDocx() {
       const url = req.url.split('?')[0];
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       if (req.method === 'POST') { posts.push({ url, from: req.headers.referer || '' }); res.end(html('Thanks', '<h1>Thank you for applying!</h1>')); return; }
-      const n = ['1', '2', '3'].find((x) => url === `/p/${x}`);
+      const n = ['1', '2', '3', '4'].find((x) => url === `/p/${x}`);
       if (!n) { res.end(html('Not found', '<p>Nothing here.</p>')); return; }
       const about = n === '1' ? 'Applicants must be US citizens (export control).' : 'We use SolidWorks every day on our assembly line.';
       res.end(html(`ME Co-op ${n} - Company${n} | Careers`, `<h1>ME Co-op ${n}</h1><main><p>${about}</p><p>Mechanical engineering co-op, January to June. You will design fixtures, run tests and work with the shop.</p></main>
@@ -173,6 +173,50 @@ function resumeDocx() {
     check('with both turned off: no call, and the base résumé goes in', off.automation.fit === false && off.automation.tailor === false && (await app.evaluate(() => global.__assessCalls.length)) === before && plain.Resume === 'Sam Lee resume.docx', JSON.stringify({ plain, calls: await app.evaluate(() => global.__assessCalls.length), before }));
     await rt('(r, id) => r.runAct({ op: \'stop\', runId: id })', s2.runId);
 
+    // [base résumé] the user said to use their base résumé (kept on the profile): tailoring on, yet no copy is made and the base goes in;
+    // the fit check still runs (one call, with no bullets offered)
+    const tailoredDir = path.join(projectDir, 'Tailored résumés');
+    const copiesBefore = fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir).sort() : [];
+    const asBase = await rt('(r, a) => r.saveProfile(a)', { ...prof.profile, resume: 'base' });
+    check('the profile keeps the base-résumé choice', asBase?.ok && asBase.profile?.resume === 'base', JSON.stringify(asBase?.profile?.resume));
+    const onBase = await rt('(r, a) => r.saveAutomation(a)', { name: 'Base', projectId: job.id, inputs: { kind: 'urls', urls: [U(4)], skipDone: false }, profileId: prof.profile.id });
+    const before3 = await app.evaluate(() => global.__assessCalls.length);
+    const s3 = await rt('(r, id) => r.start(id)', onBase.automation.id);
+    const run3 = await waitFor(async () => { const r = (await rt('(r) => r.state()')).runs.find((x) => x.id === s3.runId); return r && ['review', 'needs-you', 'skipped'].includes(r.items[0]?.status) ? r : null; }, 40000);
+    const four = run3?.items[0];
+    const filled4 = Object.fromEntries((four?.filled || []).map((f) => [f.label.replace(/\s*\*$/, ''), f.value]));
+    const calls3 = await app.evaluate((_e, n) => global.__assessCalls.slice(n).map((c) => c.user), before3);
+    check('with tailoring on and the base-résumé choice: the fit check runs once, offered no bullets', onBase.automation.tailor === true && calls3.length === 1 && /\(none\)\s*$/.test(calls3[0] || ''), JSON.stringify({ tailor: onBase.automation.tailor, calls: calls3.map((u) => u.slice(-200)) }));
+    check('…the base résumé goes in, and no tailored .docx is made', four?.status === 'review' && filled4.Resume === 'Sam Lee resume.docx' && !four.resume && JSON.stringify(fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir).sort() : []) === JSON.stringify(copiesBefore), JSON.stringify({ status: four?.status, filled: filled4, resume: four?.resume, copies: fs.existsSync(tailoredDir) ? fs.readdirSync(tailoredDir) : [] }));
+    const tab4 = await app.evaluate((_e, [id, url]) => { const ctx = global.__automations.rt().active().get(id); const item = ctx.run.items.find((i) => i.url === url); return ctx.tabs.get(item.id); }, [s3.runId, U(4)]);
+    const onPage4 = await app.evaluate((_e, id) => global.__agent.browser.tabById(id).webContents.executeJavaScript("document.getElementById('cv').files[0]?.name || ''"), tab4);
+    check('…and the page\'s file field holds the base', onPage4 === 'Sam Lee resume.docx', onPage4);
+    await rt('(r, id) => r.runAct({ op: \'stop\', runId: id })', s3.runId);
+    // [base résumé] in the project's chat: the user's own words are kept on the profile, and the AI's upload of a tailored résumé is refused
+    // (a Workday form got "…_Resume_PG.docx" after the user said to use the base résumés); the base goes in
+    await rt('(r, a) => r.saveProfile(a)', { ...prof.profile, resume: 'tailor' });
+    await app.evaluate((_e, [pid, profId]) => global.__chats.store().saveProject({ id: pid, name: 'Co-op 2027', profileId: profId }), [job.id, prof.profile.id]); // (the project's About you is this profile)
+    await api('newInProject', job.id);
+    const resumeOf = async () => (await rt('(r) => r.state()')).profiles.find((p) => p.id === prof.profile.id)?.resume;
+    const said = await app.evaluate((_e) => { const agent = global.__agent; const m = agent.messages; m.settings = { ...(m.settings || {}), ...global.__projectWorkspace.settingsFor(global.__chats.id()), model: 'claude-opus-5' }; agent.recordTyped(m, 'did I not tell you to use the base resumes', () => {}); return m.settings.projectApplications === true; });
+    check('"did I not tell you to use the base resumes" in the project\'s chat saves the choice', said && (await resumeOf()) === 'base', JSON.stringify({ said, resume: await resumeOf() }));
+    const formTab = await app.evaluate(async (_e, u) => { const t = global.__agent.browser.openTab(u); await new Promise((r) => { t.webContents.once('did-stop-loading', r); setTimeout(r, 5000); }); return t.id; }, U(4));
+    const outline = await app.evaluate(async (_e, id) => global.__agent.inTask(id, new AbortController().signal, () => global.__agent.execute('read_page', { mode: 'compact' }), global.__agent.messages, null, { chatId: global.__chats.id(), hosts: new Set() }), formTab);
+    const cvId = Number((/\[(\d+)\] file "Resume/.exec(outline) || [])[1]);
+    const upload = (file) => app.evaluate(async (_e, a) => {
+      const agent = global.__agent;
+      const was = [agent.browser.autoApprove, agent.browser.deviceAccess];
+      agent.browser.autoApprove = () => true;
+      agent.browser.deviceAccess = () => true; // (files on this computer, as with Settings > AI > device access on)
+      const m = agent.messages;
+      const input = { element_id: a.id, paths: [a.file] };
+      try { return { ok: true, out: await agent.inTask(a.tab, new AbortController().signal, async () => { await agent.ensureAllowed('upload_file', () => {}, null, { hosts: new Set(), who: 'Claude', input }); return agent.execute('upload_file', input); }, m, null, { chatId: global.__chats.id(), hosts: new Set() }) }; } catch (e) { return { ok: false, error: e.message }; } finally { [agent.browser.autoApprove, agent.browser.deviceAccess] = was; }
+    }, { id: cvId, file, tab: formTab });
+    const refused = await upload(copy);
+    check('…then the AI\'s upload of the tailored copy is refused, naming the base file', cvId > 0 && !refused.ok && /the user said to use their base résumé/.test(refused.error) && refused.error.includes(base), JSON.stringify({ cvId, refused }));
+    const ok = await upload(base);
+    const onPage5 = await app.evaluate((_e, id) => global.__agent.browser.tabById(id).webContents.executeJavaScript("document.getElementById('cv').files[0]?.name || ''"), formTab);
+    check('…and the base résumé goes in', ok.ok && onPage5 === 'Sam Lee resume.docx', JSON.stringify({ ok, onPage5 }));
     check('no errors in Lumen\'s window', uiErrors.length === 0, uiErrors.join(' | '));
   } catch (err) {
     failures++;
