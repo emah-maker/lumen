@@ -140,7 +140,7 @@ async function route(deps) {
 // One short tool for every engine (the API tool list and Lumen's MCP tools): prompt budget test/acceptance/chat-prompt-budget.js.
 const TOOL = {
   name: 'generate_image',
-  description: 'Chat picture, no HTML. Model sees only prompt: describe subject fully. svg: exact math. url: web pic.',
+  description: 'Pic/diagram, no ASCII/HTML. Model sees only prompt: describe subject fully. svg: math. url: web pic',
   input_schema: { type: 'object', properties: { prompt: { type: 'string' }, edit: { type: 'boolean' }, svg: { type: 'string' }, url: { type: 'string' } }, required: ['prompt'] },
 };
 // Adds the tool to agent.js's TOOLS (before the derived lists are built), like snapshot.js's.

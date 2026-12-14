@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **"Draw a diagram" draws one.** Asked to "draw I diagram" of a spring problem, Codex typed a spring and box in text characters, because nothing told it that a diagram is the picture tool's job. The picture tool now says it is for pictures and diagrams, and never text art, for every AI, however the ask is worded.
+
 ## 0.5.147 (2026-12-14)
 
 - **Lumen resets a password the site turned down, through the site's own reset email.** When a site already has an account for your email but turns down the saved password, the AI's sign-in now presses the site's **Forgot your password?**, sends your email, opens the reset email from the mailbox you connected (Gmail or Email (IMAP)), sets your saved password on the reset page and signs in, in one step. Before, the AI was told to do the clicking and you to look for an email. With no mailbox connected the AI tells you in one line how to connect one; when the reset email doesn't come, it says the site may not have sent it instead of asking you to look for it.
