@@ -234,6 +234,7 @@ const DEFAULTS = {
   skillsSuggest: false, // [skills] offer "Save how I did this as a skill?" after a long run and "Update the skill?" after corrections; never saves by itself
   aiMemory: false, // [ai] Settings → AI → Instructions and memory: the sidebar AI keeps short notes between chats and gets them in its system prompt (ai/memory.js); never in temporary chats
   aiMemoryChatSearch: true, // [ai] ...and, while Memory is on, may search the titles and text of your saved chats (the memory tool's search_chats)
+  aiSchedule: true, // [schedule] Settings → AI → Instructions and memory → Schedule: the AI keeps the classes, deadlines and reminders you tell it (ai/schedule.js), reminds you, and /assistant opens one ongoing chat for it
   aiHandsOff: false, // [ai] INVERTED in Settings (switch "Let the AI act on my pages" is on when this is false): true = hands-off mode: the AI reads the user's tabs but only clicks, types and navigates in tabs it opened itself (features/ai-manners.js)
   autoNewChat: true, // [ai] a typed message with nothing in common with the open chat moves to a new chat by itself, with "Keep in last chat" (renderer/chat-topic.js, chat-core.js askOnNewTopic); off: every message stays in the open chat
   sidebarNewChat: true, // [ai] the AI button (and Ctrl+J) opens the sidebar on a new empty chat (an empty open chat is reused); off: it reopens the chat it had (renderer/sidebar-open.js)
