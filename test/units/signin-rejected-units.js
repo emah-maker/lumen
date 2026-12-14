@@ -114,6 +114,28 @@ const REPLY = "NASCAR's Candidate Home redirects to Workday sign-in. Lumen's sav
     const r = await pw.signInFor(wc, chat());
     check('1Password login turned down: the account is made with it, kept in 1Password', r.ok && r.did === 'account-made' && r.savedIn === 'manager' && sent(wc, 'signUp') === 'Op-phantom-3!', JSON.stringify(r));
   }
+  // The user's run, as its step list showed it: sign_in five times on NASCAR (5.0 s, 1.6 s, 1.7 s, 1.2 s, ...), Gmail searched for an email
+  // never sent. Now the first call makes the account; the other four sign in with it; one sign-in attempt with the wrong password in all.
+  {
+    const { pw, open } = make('five-calls');
+    pw.vault.upsert({ site: SITE, username: 'me@example.com', password: 'Phantom-pw-8!' });
+    const runs = [];
+    const first = open(URL_, [signInPage(), wrong, signInPage(), signUpPage()]);
+    runs.push({ r: await pw.signInFor(first, chat()), ops: opsOf(first) });
+    for (let i = 0; i < 4; i++) { const wc = open(URL_, [signInPage(), { kind: 'none' }]); runs.push({ r: await pw.signInFor(wc, chat()), ops: opsOf(wc) }); }
+    check('five sign_in calls: the first makes the account, the next four sign in; never a loop on the wrong password', runs[0].r.did === 'account-made' && runs.slice(1).every((x) => x.r.ok && x.r.did === 'signed-in' && JSON.stringify(x.ops) === '["signIn"]'), JSON.stringify(runs.map((x) => ({ did: x.r.did || x.r.reason, ops: x.ops }))));
+  }
+  // An account already there (another password): a second call never tries the turned-down password again (a site may lock the account).
+  {
+    const { pw, open } = make('exists-twice');
+    pw.vault.upsert({ site: SITE, username: 'me@example.com', password: 'Old-pw-9!' });
+    const exists = () => ({ kind: 'signup', error: 'An account with this email address already exists.', exists: true });
+    const one = open(URL_, [signInPage(), wrong, signInPage(), signUpPage(), exists()]);
+    const r1 = await pw.signInFor(one, chat());
+    const two = open(URL_, [signInPage(), signUpPage(), exists()]);
+    const r2 = await pw.signInFor(two, chat());
+    check('account already there, sign_in twice: the turned-down password is tried once in all, both calls say account-exists', r1.reason === 'account-exists' && r2.reason === 'account-exists' && [...opsOf(one), ...opsOf(two)].filter((o) => o === 'signIn').length === 1 && JSON.stringify(opsOf(two)) === '["openSignUp","signUp"]', JSON.stringify({ r1: r1.reason, r2: r2.reason, one: opsOf(one), two: opsOf(two) }));
+  }
   // A login that works is still "signed in", and only one page scan more.
   {
     const { pw, open } = make('fine');

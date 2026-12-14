@@ -486,6 +486,10 @@ function createPasswords(deps) {
   // [AI sign-in] A Create account form the page sent back with its own words: the email already has an account (so the saved password is the
   // wrong one, or there is none), or something else it names. Never 'account-made'.
   const notMade = (no, site, savedIn, manager) => ({ ok: false, reason: no.exists ? 'account-exists' : 'signup-refused', site, savedIn, ...(manager ? { manager } : {}), ...(no.error ? { pageSaid: no.error } : {}) });
+  // [AI sign-in] Logins a site turned down, kept 30 minutes across calls (site + login -> what the page said): the AI called sign_in five
+  // times on NASCAR and each one tried the same wrong password again (a site may lock the account). Gone once it makes the account or signs in.
+  const turnedDownBefore = new Map();
+  const TURNED_DOWN_MS = 30 * 60000;
   async function signInFor(wc, who = {}) {
     const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
     if (!tab) return { ok: false, reason: 'closed', site: '' };
@@ -541,6 +545,11 @@ function createPasswords(deps) {
       // [AI sign-in] The only login is used without an email to match, or when its username isn't another email address: a login saved
       // for a different account than the one this sign-in is for is never used.
       const otherAccount = (l) => Boolean(email) && /@/.test(l.username) && l.username.toLowerCase() !== email.toLowerCase();
+      const memo = (l) => `${site}\n${keyOf(l)}`;
+      for (const l of logins) {
+        const before = turnedDownBefore.get(memo(l));
+        if (before && Date.now() - before.at < TURNED_DOWN_MS && !rejected.has(keyOf(l))) { rejected.add(keyOf(l)); turnedDown = turnedDown || { error: before.error, unverified: false }; } else if (before && Date.now() - before.at >= TURNED_DOWN_MS) turnedDownBefore.delete(memo(l));
+      }
       const usable = logins.filter((l) => !rejected.has(keyOf(l)));
       const mine = usable.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (usable.length === 1 && !otherAccount(usable[0]) ? usable[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
@@ -564,7 +573,8 @@ function createPasswords(deps) {
         if (scan.kind === 'signin') {
           // [AI sign-in] The sign-in page back with its own error: that login didn't work. The next one is tried, else Create account.
           const no = await after('signin');
-          if (no) { rejected.add(keyOf(mine)); turnedDown = { error: no.error || '', unverified: Boolean(no.unverified) }; continue; }
+          if (no) { rejected.add(keyOf(mine)); turnedDown = { error: no.error || '', unverified: Boolean(no.unverified) }; if (!no.unverified) turnedDownBefore.set(memo(mine), { at: Date.now(), error: no.error || '' }); continue; }
+          turnedDownBefore.delete(memo(mine));
           return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         }
         continue; // the username went: the next page asks for the password
@@ -593,6 +603,7 @@ function createPasswords(deps) {
           await settle(wc);
           const no = await after('signup');
           if (no) return notMade(no, site, same.from === 'manager' ? 'manager' : 'lumen', manager);
+          turnedDownBefore.delete(memo(same)); // (its password is the site's now)
           return { ok: true, did: 'account-made', site, reused: true, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         }
         if ((mine || usable.length === 1) && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
