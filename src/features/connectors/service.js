@@ -270,7 +270,7 @@ function create({
     if (srv) status = srv.authRefused ? 'bad-token' : srv.needsAuth ? 'needs-signin' : srv.state === 'error' ? 'error' : 'connected';
     const text = status === 'connected' ? `Connected${srv.state === 'ready' ? ` · ${plural(srv.tools.length, 'tool')}` : ''}` : status === 'error' ? `Couldn’t connect: ${srv.error}` : STATUS_TEXT[status];
     return {
-      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '', lumenOnly: def.lumenOnly === true, // [email codes] Email (IMAP): Lumen's own, no "Let the AI use it"
+      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '',
       status, statusText: text, source: def.mcp?.source || '',
       fields: def.fields.map(({ id, label, placeholder, secret, help }) => ({ id, label, placeholder, secret: Boolean(secret), help: help || '' })),
       config: {}, reads: def.reads, does: def.does, drafts: null, sending: null, actions: [],
@@ -296,7 +296,7 @@ function create({
     const sending = drafts === 'on' && google?.send ? (sendingOn() ? 'on' : 'off') : null; // the "send without the card" switch, under Allow drafts
     const sends = def.id === 'gmail' && status === 'connected' && sendOffered(); // (each send on its card; Google's permission asked for after it when missing)
     return {
-      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '',
+      id: def.id, name: def.name, category: def.category, icon: def.icon, summary: def.summary, kind: def.kind, note: def.sessionNote || '', lumenOnly: def.lumenOnly === true, // [email codes] Email (IMAP): Lumen's own, no "Let the AI use it"
       status, paused: Boolean(e?.config?.paused), statusText: upgrade ? `Reconnect to let the AI change all your files${account ? ` · ${account}` : ''}` : status === 'connected' ? `Connected${account ? ` · ${account}` : ''}${e?.config?.mode === 'session' ? ' (unread only)' : ''}${e?.config?.shared ? ' (signed in)' : ''}` : STATUS_TEXT[status],
       fields: def.fields.map(({ id, label, placeholder, secret, help }) => ({ id, label, placeholder, secret: Boolean(secret), help: help || '' })),
       config: def.id === 'canvas' ? { domain: e?.config?.domain || '' } : {},

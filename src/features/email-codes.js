@@ -61,7 +61,7 @@ function senderTerms(site) {
   const regLabel = reg.split('.')[0];
   // The site's name: its registrable label (adp), and on a platform the company's own first label (pennengineering.wd5.myworkdayjobs.com).
   const tenant = ALIASES[reg] ? labels[0].replace(/^(?:careers|jobs)-|-(?:careers|jobs)$/g, '') : '';
-  const names = [...new Set([regLabel, tenant])].filter((n) => n && n.length >= 3 && !GENERIC.has(n) && !/^wd\d+$/.test(n) && /^[a-z0-9-]+$/.test(n));
+  const names = [...new Set([regLabel, tenant])].filter((n) => n && n.length >= 3 && !GENERIC.has(n) && !/^wd\d+$/.test(n) && !/^\d+$/.test(n) && /^[a-z0-9-]+$/.test(n));
   return { domains, names };
 }
 
@@ -149,7 +149,7 @@ function linkIn(html, text, terms) {
   for (const l of linksIn(html, text)) {
     let u;
     try { u = new URL(l.href); } catch { continue; }
-    if (u.protocol !== 'https:' || u.username || u.password) continue;
+    if (!(u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.test(u.hostname))) || u.username || u.password) continue; // (plain http only for a site on this computer, as Saved passwords allows)
     const reg = getDomain(hostOf(u.hostname));
     if (!terms.domains.includes(reg)) continue;
     if (NOT_LINK.test(l.href) || NOT_LINK.test(l.label)) continue;
@@ -158,6 +158,7 @@ function linkIn(html, text, terms) {
   return '';
 }
 
+const LOOPBACK = /^(?:127\.0\.0\.1|localhost|\[::1\])$/;
 let htmlToTextFn = null;
 const htmlText = (html) => { try { return (htmlToTextFn ||= require('./connectors/util').htmlToText)(html); } catch { return String(html || '').replace(/<[^>]*>/g, ' '); } };
 
@@ -282,12 +283,10 @@ async function finish(deps, { site, since }) {
   if (!terms.domains.length) return { ok: false, reason: 'no-step' };
   const query = gmailQuery(terms, since);
   const end = now() + (deps.waitMs ?? WAIT_MS);
-  let got = null;
+  const look = async () => pick(await deps.mail({ query, terms, since }), { terms, since, used, want }); // (only what pick() takes out is kept)
+  let got;
   for (;;) {
-    let messages = [];
-    try { messages = await deps.mail({ query, terms, since }); } catch (err) { return { ok: false, reason: 'mailbox', detail: String(err?.message || err).slice(0, 200) }; }
-    got = pick(messages, { terms, since, used, want });
-    messages = null; // (nothing else of the mailbox is kept)
+    try { got = await look(); } catch (err) { return { ok: false, reason: 'mailbox', detail: String(err?.message || err).slice(0, 200) }; }
     if (got || now() >= end) break;
     await sleep(deps.pollMs ?? POLL_MS);
   }
