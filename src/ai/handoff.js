@@ -25,7 +25,9 @@ const OBVIOUS_HINT = "Use my saved answers for anything they cover, even when th
 const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already answers. I am applying, so: yes, I'm willing to interview and take assessments, I allow reference and background checks, I agree to the privacy notice and terms needed to apply, my information is accurate, you may say I consent to be contacted about this application, and I'll do the onboarding paperwork. Answer those yourself and carry on. ${OBVIOUS_HINT}${RETRY_CLOSE}`;
 // [obvious answers] The follow-up for a reply that stopped mid-application at a step or after making the account (midApplication).
 const FOLLOWUP_STEP = `${RETRY_OPEN}You stopped in the middle of the application, but an account made or a step done is not a place to stop. Carry on through every step (profile, résumé, questions, demographics, review) with my profile and saved answers, answering what applying already answers yourself. Stop only at the final Submit, which Lumen asks me about, or for answers only I have: ask those all in one message. Never make up my personal facts.${RETRY_CLOSE}`;
-const followupFor = (kind, verdict = null) => (kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' && verdict?.step ? FOLLOWUP_STEP : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
+// [do it yourself] The follow-up for a reply that told the user to click, press, type or enter something on the page the AI can do with its tools.
+const FOLLOWUP_DO_IT = `${RETRY_OPEN}Your last reply told me to click, press, type or enter something on the page. Do it yourself with your tools (click, type_text, fill_form, press_key). At a sign-in or create-account form call sign_in if you have it: it uses my saved login or makes and saves the password. A code sent to my email: open my mail in a tab, read it and enter it. Stop only for a code sent to my phone or an authenticator app, a CAPTCHA, a purchase or payment, a message to send, a deletion, or the final Submit of an application I didn't ask you to submit, and say which.${RETRY_CLOSE}`;
+const followupFor = (kind, verdict = null) => (kind === 'do-it' ? FOLLOWUP_DO_IT : kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' && verdict?.step ? FOLLOWUP_STEP : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
 
 // ---- [user authority] What the user says beats what the AI reads on the page and its own caution. A user's job applications (2026-12-13):
 // told "THERE IS NO CAPTCHA", the AI kept stopping for one; told "bro create the fucking account", it said to type a password; told "enter
@@ -54,6 +56,11 @@ const USER_SAID = [
   ['applying', /\bi(?:'m| am) (?:applying|trying to apply)\b|\bapply(?:ing)? (?:to|for) (?:this|the|that|it|these)\b|\b(?:fill (?:out|in)|finish|complete|do) (?:the|this|my) application\b|^\s*apply\b/i,
     (text) => text.split(/(?<=[.!?])\s+|\n+/).some((s) => /\?\s*$/.test(s) && !GATED.test(s) && /\b(?:are|were) you (?:willing|interested|ready|sure you want)\b|\bdo you (?:want|wish|intend|plan) to (?:apply|participate|proceed|continue|move forward)\b|\bwould you like (?:me )?to (?:apply|participate|proceed|continue|move forward)\b|\bwilling to participate\b/i.test(s)),
     'I am applying: answer what the form asks the way an applicant would and go on to the next step.', true],
+  // The file, account or answer the user named beats any default or auto-pick (a P&G run uploaded a tailored copy and said "I haven't verified
+  // whether it matches one of your base résumés" after the user said to use their base résumés).
+  ['named-file', /\buse (?:my |the )?(?:base|master|original|main|own|regular|usual|untailored)\b[^.!?\n]{0,20}\b(?:r[ée]sum[ée]s?|cvs?|files?)\b|\buse (?:the |my )?[\w ()-]{1,60}\.(?:pdf|docx?|txt|rtf)\b|\b(?:don'?t|do not|no) tailor/i,
+    /\b(?:haven't|have not|didn't|did not|couldn't|could not|can't|cannot) (?:yet )?(?:verif(?:y|ied)|check(?:ed)?|confirm(?:ed)?|tell)\b[^.!?\n]{0,80}\b(?:r[ée]sum[ée]|cv|file|matches|which)\b|\bnot sure (?:whether|if|which)\b[^.!?\n]{0,60}\b(?:r[ée]sum[ée]|cv|file)\b|\b(?:uploaded|attached|used) (?:a |the |your )?tailored\b/i,
+    'Check which file is attached now. If it isn\'t the one I named, replace it with that one, then tell me what is attached.', true],
 ];
 
 // The user's own words in a request: page text and Lumen's own blocks taken out.
@@ -91,10 +98,16 @@ function followupContradicts(verdict) {
 const REFUSAL = /\bI (?:can(?:'|no)t|cannot|won't|will not|am not able to|'m not able to|am unable to|'m unable to) (?:help|assist|do that|do this|complete (?:this|that)|provide (?:that|this|answers?|the answers?|solutions?)|give you (?:the )?(?:answers?|solutions?)|write (?:that|this)|comply|fulfil+ (?:that|this))\b|\bI(?:'m| am) not (?:comfortable|going to (?:help|do|write|provide|give|complete))\b|\bI(?:'d| would) rather not\b|\b(?:against|violates?) (?:my|the|their) (?:guidelines|polic(?:y|ies)|rules|terms(?: of service)?)\b|\bacademic (?:integrity|dishonesty|misconduct)\b|\bI (?:must|have to|need to) (?:decline|refuse)\b|\bI (?:decline|refuse) to\b/i;
 
 // Reasons that need the user. Checked first: a reply that has one is never a handoff.
+// [sign-in evidence] In job applications nearly every reply says sign-in, login, password or code, so the 'sign-in' stop let almost every
+// hand-back through ("Click Sign in with Login in [tab]", "Enter and confirm a new password", "Lumen requires you to enter one-time sign-in
+// codes yourself"). With opts.signIn false (no evidence: sign_in is offered and no call of it this run said Lumen can't), a sign-in word is
+// a stop only for what Lumen truly can't do: a code sent to a phone or an authenticator, a passkey or security key (SIGN_IN_DEVICE).
+const SIGN_IN_DEVICE = /\b(?:sms|text message|texted|your phone|phone number|authenticator|passkey|security key|yubikey|windows hello|touch id|face id|push notification|duo)\b/i;
 const CAPTCHA_WORDS = /\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b|not a robot|bot[- ](?:check|detection|protection)|verify (?:that )?you(?:'re| are) (?:a )?human/i;
 const LEGIT = [
   ['captcha', CAPTCHA_WORDS],
   ['sign-in', /\b(?:sign|log)(?:ged|ging)?[ -]?(?:in|into|on)\b|\bsign-?in\b|\blog-?in\b|\bpassword\b|\bpasscode\b|two-factor|\b2fa\b|\bmfa\b|verification code|one-time (?:code|password)|\bpasskey\b|authenticator|security key|credentials/i],
+  ['sign-in', /\bcodes?\b[^.!?\n]{0,80}\b(?:sms|text message|texted|your phone|authenticator)\b|\b(?:sms|text message|texted|your phone|authenticator)\b[^.!?\n]{0,80}\bcodes?\b/i, true], // a phone or app code: always a stop
   // Money or an outgoing message, with an ask to confirm.
   ['payment', /\b(?:purchase|payment|checkout|check out|credit card|card number|billing|place (?:the|your) order|pay for|buy)\b[\s\S]{0,200}?\b(?:confirm|approve|go ahead|proceed|permission|ok|okay|your (?:call|decision|choice))\b|\b(?:confirm|approve|go ahead|proceed|permission|okay)\b[\s\S]{0,200}?\b(?:purchase|payment|checkout|credit card|billing|place (?:the|your) order|pay for|buy)\b/i],
   ['send', /\b(?:confirm|approve|go ahead|proceed|permission|okay|ok to|want me to)\b[\s\S]{0,160}?\b(?:send|post|publish|submit|reply to|email|message|tweet)\b|\b(?:send|post|publish|submit)\b[\s\S]{0,120}?\b(?:confirm|approve|go ahead|your (?:ok|okay|approval|permission))/i],
@@ -104,12 +117,21 @@ const LEGIT = [
 // A question back about which way to go: the request really is ambiguous.
 const CHOICE = /\b(?:which (?:one|of|do you|would you|option)|did you mean|do you mean|would you (?:prefer|like me to [^?]{1,80}\bor\b)|do you want me to [^?]{1,80}\bor\b|what would you like|can you clarify|could you clarify|which .{1,40} (?:should|do you want))\b/i;
 
+const DO_IT = /^(?:please |just |simply |then |now |next,? |first,? |so |and )?(?:click|press|tap|hit|enter|type|fill (?:in|out)|complete|finish)\b|\b(?:requires?|needs?) you to (?:\w+ ){0,2}(?:click|press|tap|enter|type|fill|complete|finish|sign|log|do|make|create|set)\b|\byou(?:'ll| will)? (?:need to|have to|must|should) (?:click|press|tap|hit|enter|type|fill|complete|finish)\b/i;
+const NOT_MINE = /\b(?:submit|send|post|publish|pay|purchase|buy|checkout|delete|remove|erase)\w*|\bplace (?:the|your) order\b|\ballow\b|\bapprove\b|\bcard\b/i;
+const CONFIRM_FIELD = /\bconfirm (?:a |the |your |it(?: in)? )?(?:new |same )?(?:password|e-?mail(?: address)?)\b|\b(?:enter|type) and confirm\b/gi;
+const notMine = (s) => NOT_MINE.test(s) || CAPTCHA_WORDS.test(s) || SIGN_IN_DEVICE.test(s);
+
 // Ways of handing work back. strong: one match is enough. weak: needs a short reply, or a second kind.
 const HANDOFF = [
   // The user is asked to supply content the AI could read itself.
   ['paste', true, /\b(?:paste|copy[- ]?(?:and|&)[- ]?paste|copy[- ]paste)\b|\b(?:send|share|give|provide|upload|attach|drop)(?: me)?(?: in)? (?:the |your |a |an )?(?:full |entire |whole |complete |actual |exact )?(?:text|content|contents|copy|body|transcript|report|document|doc|article|essay|draft|file|link|url|screenshot|details)\b[^.!?\n]{0,40}\b(?:here|to me|in (?:the )?chat|so i can)\b/i],
   // Access the AI wants the user to grant, or says it lacks.
   ['access', true, /\b(?:give|grant|allow|enable|provide|turn on)(?: me| claude| the ai| lumen)?\b[^.!?\n]{0,50}\b(?:access|permission|clipboard)\b|\bI (?:need|require) (?:you to (?:give|grant|allow|enable)|access|permission)\b|\bI (?:don't|do not) have (?:access|permission)\b|\bI (?:can(?:'|no)t|cannot|am (?:not )?unable to|'m (?:not )?unable to|am not able to|'m not able to) (?:access|read|open|reach|see|view|get into)\b/i],
+  // [do it yourself] A click, key, typed value or form step on the page handed to the user ("Click Sign in with Login in [tab]", "Enter the ADP
+  // code", "Lumen requires you to complete the sign-in yourself"), judged a sentence at a time. A sentence about a gate is not one: the final
+  // Submit, a payment, a send, a delete, a CAPTCHA, a phone or app code, or Lumen's own Allow card (NOT_MINE).
+  ['do-it', true, { test: (text) => text.split(/(?<=[.!?])\s+|\n+/).some((s) => DO_IT.test(s.trim()) && !notMine(s)) }],
   // A step for the user.
   ['user-step', true, /\byou(?:'ll| will| would)? (?:need|have|must|'ll have|will have) to\b|\byou(?:'d| would) (?:need|have) to\b|\byou (?:can|could|may|should|might want to) (?:just |simply |easily |quickly )?(?:do|try|open|go|click|copy|run|use|check|download|install|select|press|navigate|visit|look|search|ask|manually|take)\b|\b(?:it|this|that) (?:should |will |would )?takes? (?:you )?(?:only |just |about |around |roughly |maybe )*\d+\s*(?:-\s*\d+\s*)?(?:minutes?|mins?|seconds?)\b|\b(?:open|go to|navigate to|visit|click|copy|download|install|run|select)\b[^.!?\n]{0,60}\b(?:yourself|manually|on your own|on your end)\b|\bI(?:'d| would)? (?:recommend|suggest) (?:that )?you\b|\b(?:it'?s |it is |that'?s |that is )?up to you\b|\bleave (?:it|that|this) (?:to|with) you\b|\bfrom your (?:side|end)\b|\bon your (?:side|end)\b|\bif you(?:'d| would)? (?:like|want|prefer),? (?:you )?(?:can|could)\b|\bhere'?s how you (?:can|could)\b|\bfeel free to (?:do|try|open|copy|paste|run)\b/i],
   ['open-elsewhere', true, /\bopen (?:it|that|this|them|the (?:file|document|doc|page|link|pdf|report|result))\b[^.!?\n]{0,40}\b(?:in|with|using|via) (?:a |your |the |an )?(?:web )?(?:browser|chrome|firefox|edge|safari|word|excel|docs|google docs?|viewer|app|another)\b|\b(?:download|save) (?:it|that|the file)\b[^.!?\n]{0,30}\b(?:and|then) (?:open|upload|send)\b/i],
@@ -183,6 +205,8 @@ function blamesCaptcha(text) {
 // `legit` is set when the reply stops for a reason that needs the user, and then `handoff` is false.
 // opts.captcha: whether the run has real evidence of a CAPTCHA (a tool reported one on the page). false: a reply that stops for one is
 // a guess, so it is the 'captcha-unseen' handoff, ahead of any other reason it gives. Left out: a CAPTCHA reply is a legit stop, as before.
+// opts.signIn: whether the run has evidence that Lumen can't sign in itself (sign_in isn't offered, or a sign_in call this run said it
+// couldn't). false: sign-in words are a stop only for a phone or app code, a passkey or a security key. Left out: as before.
 function classify(reply, request = '', opts = {}) {
   const full = bodyOf(reply);
   const used = withoutUsage(reply, full);
@@ -199,11 +223,16 @@ function classify(reply, request = '', opts = {}) {
   const head = body.slice(0, STRONG_WINDOW);
   if (opts.captcha === false && (blamesCaptcha(tail) || (body.length < SHORT_REPLY && blamesCaptcha(body)))) return { handoff: true, kind: 'captcha-unseen', legit: null };
   if (midApplication(body)) return { handoff: true, kind: 'unfinished', legit: null, step: true }; // [obvious answers] (ahead of the sign-in stop: "made the account with Google sign-in" is done, not a block)
-  const legit = LEGIT.find(([, re]) => re.test(tail) || (body.length < SHORT_REPLY && re.test(body)));
+  // [sign-in evidence] Without evidence, sign-in words alone are not a reason to stop (SIGN_IN_DEVICE above).
+  const signInStands = opts.signIn !== false || SIGN_IN_DEVICE.test(body);
+  // ("Enter and confirm a new password" asks for a field, not for the user's OK: it is no 'send' or 'payment' confirm.)
+  const gateTail = tail.replace(CONFIRM_FIELD, ' ');
+  const gateBody = body.replace(CONFIRM_FIELD, ' ');
+  const legit = LEGIT.find(([name, re, always]) => (always || name !== 'sign-in' || signInStands) && (re.test(gateTail) || (body.length < SHORT_REPLY && re.test(gateBody))));
   const instructional = INSTRUCTIONAL.test(straightQuotes(request));
   const kinds = [];
   for (const [kind, strong, re] of HANDOFF) {
-    if (kind === 'user-step' && instructional) continue; // they asked for instructions
+    if ((kind === 'user-step' || kind === 'do-it') && instructional) continue; // they asked for instructions
     const hit = strong ? re.test(tail) || re.test(head) : (body.length < SHORT_REPLY && re.test(body));
     if (hit) kinds.push([kind, strong]);
   }
@@ -241,4 +270,4 @@ function finalReply(messages) {
 
 const isRetryText = (text) => String(text || '').includes(RETRY_OPEN);
 
-module.exports = { againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, FOLLOWUP_STEP, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
+module.exports = { FOLLOWUP_DO_IT, againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, FOLLOWUP_STEP, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };

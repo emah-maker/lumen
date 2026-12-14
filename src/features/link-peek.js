@@ -10,6 +10,10 @@
 // The card opens from 96% of its size, shifted a little toward the link, to full size in 180 ms (no animation with reduced motion).
 // Closing mutes the page first, then closes it, so nothing plays on for a moment.
 //
+// [job run cards] A run's view: openRun(win, { view, run }) shows a view that already exists (a background job run's tab, kept off the strip) in
+// the same card, so the user can watch it full size or take over. Its bar names the posting and has Close only; closing hands the view back
+// as it was (hidden, its size, its window): the page is never muted, closed or moved, and the run goes on.
+//
 // Pure helpers (test/units/link-peek-units.js): canPeek, cardRect, startRect, frames.
 'use strict';
 
@@ -116,7 +120,7 @@ function createLinkPeek(deps) {
     if (channel === 'peek:show' && !f.ready) { f.queued = payload; return; }
     if (f.ready) f.view.webContents.send(channel, payload);
   };
-  const info = (s) => ({ url: s.url, host: hostOf(s.url), title: s.title || '', loading: Boolean(s.loading), canSplit: s.canSplit !== false });
+  const info = (s) => ({ url: s.url, host: hostOf(s.url), title: s.title || '', loading: Boolean(s.loading), canSplit: s.canSplit !== false, ...(s.run ? { run: s.run } : {}) });
   const withLabels = (msg) => ({ ...msg, labels: deps.labels?.() || null }); // (sent with a show only: the words change only with the language)
 
   function listen(s, emitter, event, fn) { emitter.on(event, fn); s.off.push(() => { try { emitter.removeListener(event, fn); } catch { /* gone */ } }); }
@@ -197,10 +201,40 @@ function createLinkPeek(deps) {
     return wc;
   }
 
+  // [job run cards] Shows `view` (a run's tab, which goes on running) in the card. `run`: the bar's words { name, note }. Its own listeners
+  // (keys, menus, new windows, history) stay the tab's: only the card's title and loading state are followed here. -> its webContents, or null.
+  function openRun(win, { view, run = {}, home = null } = {}) {
+    const wc = view?.webContents;
+    if (!win || win.isDestroyed() || !wc || wc.isDestroyed() || !deps.area(win)) return null;
+    if (states.has(win)) close(win, { quiet: true });
+    const f = frameOf(win);
+    let bounds = null;
+    try { bounds = view.getBounds(); } catch { /* none */ }
+    try { view.setBorderRadius?.(RADIUS); } catch { /* an older shell: square corners */ }
+    const s = { page: view, url: wc.getURL(), title: wc.getTitle?.() || '', partition: null, sourceId: null, area: null, card: null, timer: null, fullscreen: false, loading: wc.isLoading?.() || false, canSplit: false, off: [], kept: { bounds, home }, run: { name: String(run.name || '').slice(0, 160), note: String(run.note || '').slice(0, 160) } };
+    states.set(win, s);
+    win.contentView.addChildView(f.view);
+    win.contentView.addChildView(view);
+    f.view.setVisible(true);
+    view.setVisible(true);
+    listen(s, wc, 'page-title-updated', (_e, title) => { s.title = String(title || ''); sendFrame(win, 'peek:info', info(s)); });
+    listen(s, wc, 'did-start-loading', () => { s.loading = true; sendFrame(win, 'peek:info', info(s)); });
+    listen(s, wc, 'did-stop-loading', () => { s.loading = false; sendFrame(win, 'peek:info', info(s)); });
+    listen(s, wc, 'did-navigate', (_e, navUrl) => { s.url = navUrl; s.title = wc.getTitle(); sendFrame(win, 'peek:info', info(s)); });
+    listen(s, wc, 'render-process-gone', () => close(win, { quiet: true }));
+    listen(s, wc, 'destroyed', () => { if (states.get(win) === s) close(win, { quiet: true }); });
+    const onResize = () => { const now = states.get(win); if (now) place(win, now); };
+    listen(s, win, 'resize', onResize);
+    place(win, s, { animate: !deps.reducedMotion?.() });
+    deps.raise?.(win);
+    wc.focus();
+    return wc;
+  }
+
   // Takes the page view out of the peek, for a tab (main.js openTab's `view`). The caller adds it to the window again.
   function detach(win) {
     const s = states.get(win);
-    if (!s) return null;
+    if (!s || s.kept) return null;
     stopAnim(s);
     for (const off of s.off.splice(0)) off();
     states.delete(win);
@@ -228,6 +262,15 @@ function createLinkPeek(deps) {
     for (const off of s.off.splice(0)) off();
     states.delete(win);
     const wc = s.page.webContents;
+    if (s.kept) { // [job run cards] a run's view: back as it was, still running
+      try { s.page.setVisible(false); } catch { /* gone */ }
+      try { s.page.setBorderRadius?.(0); } catch { /* an older shell */ }
+      try { if (s.kept.bounds) s.page.setBounds(s.kept.bounds); } catch { /* gone */ }
+      try { deps.giveBack?.(win, s.page, s.kept); } catch { /* its window is gone */ }
+      hideFrame(win);
+      if (!quiet) deps.focusBack?.(win, s);
+      return true;
+    }
     if (!wc.isDestroyed()) {
       try { wc.setAudioMuted(true); } catch { /* gone */ }
       try { s.page.setVisible(false); } catch { /* gone */ }
@@ -249,12 +292,14 @@ function createLinkPeek(deps) {
     if (!win) return false;
     const s = states.get(win);
     if (action === 'close') return close(win);
+    if (s.kept) return false; // (a run's view has Close only)
     if (action === 'tab' || action === 'split' || action === 'ask') { deps.act?.(win, s, action); return true; }
     return false;
   }
 
   return {
-    open, close, detach, act,
+    open, openRun, close, detach, act,
+    keptView: (win) => states.get(win)?.kept ? states.get(win).page : null, // [job run cards] the run's view shown now (a tab's own view)
     isOpen: (win) => states.has(win),
     isPeek: (wc) => [...states.values()].some((s) => s.page.webContents === wc),
     // The session a link from a peeked page opens in (undefined: not a peek).

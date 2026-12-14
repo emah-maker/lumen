@@ -382,6 +382,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') }, // [tab chips] a tab the chat names, as a chip
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target), // [activity cards] the tab a Browser card shows (or its page again)
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)), // a Browser card is on screen: its thumbnail may refresh
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have), // [job run cards] a job run's posting cards (renderer/job-run-cards.js): where each stands, or { open } its tab in a view (one call: the preload bundle's budget)
   onSidebar: on('chat:sidebar'), // fold the sidebar away (the page opened) or bring it back (the page closed)
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers), // [ask options] a question card's picks -> true when the run took them

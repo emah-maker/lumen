@@ -82,7 +82,7 @@ check('its follow-up says to look again and call sign_in for the password', hand
 
 // ---- the run: handoffRetry looks at the tab before it accepts a CAPTCHA stop.
 const fakeWc = (kind) => ({ isDestroyed: () => false, getURL: () => 'https://careers.example.org/create-profile', executeJavaScriptInIsolatedWorld: async (_w, [{ code }]) => (code === scripts.captchaProbe ? kind : []) });
-const runOf = (kind) => ({ debugTarget: () => fakeWc(kind), handoffVerdict: Agent.prototype.handoffVerdict, skillRun: null });
+const runOf = (kind) => ({ debugTarget: () => fakeWc(kind), handoffVerdict: Agent.prototype.handoffVerdict, signInEvidence: Agent.prototype.signInEvidence, signInOffered: () => true, skillRun: null });
 const messagesOf = (text) => Object.assign([{ role: 'user', content: REQUEST }, { role: 'assistant', content: [{ type: 'text', text }] }], { settings: { model: 'codex:gpt-6-2-sol' } });
 (async () => {
   const none = await Agent.prototype.handoffRetry.call(runOf(''), messagesOf(REPLY), REQUEST, { limited: false });

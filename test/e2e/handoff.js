@@ -80,6 +80,14 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     // A sign-in and a question about a choice are legitimate stops too.
     const s = await ask('check my inbox', ['You need to sign in to Gmail first. I can\'t enter your password.']);
     check('sign-in: not retried', s.calls === 1, s.calls);
+    // [sign-in evidence] With sign_in offered and no call of it failing, "Click Sign in with Login" is a click the AI can make: one follow-up.
+    const signInWas = await app.evaluate(() => { const b = global.__agent.browser; const was = { on: b.signInOn, fn: b.signIn }; global.__signInWas = was; b.signInOn = () => true; b.signIn = b.signIn || (async () => ({ ok: true, site: 'x' })); return typeof was.on; });
+    const k = await ask('apply to the P&G job', ['1Password found the saved P&G login for evan@example.com. Click Sign in with Login in the tab to reopen the saved application.', 'I clicked Sign in with Login; the saved application is open at Step 2.']);
+    check('do it yourself: "Click Sign in with Login" with sign_in offered gets one follow-up, shown as "Doing it myself…"', k.calls === 2 && k.events.some((e) => e.type === 'tool' && e.label === 'Doing it myself…'), `${signInWas} ${k.calls} ${JSON.stringify(k.events.map((e) => e.label || e.type))}`);
+    check('do it yourself: the follow-up says to do it with the tools and call sign_in', /Do it yourself with your tools/.test(k.prompts[1] || '') && /sign_in/.test(k.prompts[1] || ''), k.prompts[1]);
+    const g = await ask('apply to the P&G job', ['The application is filled in. Want me to submit it? Please confirm before I submit.']);
+    check('do it yourself: the final Submit still waits for the user (no follow-up)', g.calls === 1, g.calls);
+    await app.evaluate(() => { const b = global.__agent.browser; b.signInOn = global.__signInWas.on; b.signIn = global.__signInWas.fn; });
 
     // 3. Handing back twice: asked once only, then the gap is noted (no words from the reply).
     const d = await ask('make the slides in the doc', ['You\'ll need to do this yourself: open it in a browser.', 'Please paste the text of the slides here so I can continue.']);
