@@ -218,6 +218,8 @@ The tab's console messages and uncaught errors, as one line each: `[err] 12:01:0
 
 The requests a tab made, one line each: `GET 404 api.example.com/v1/items 230ms xhr` (or `GET ERR net::ERR_... host/path kind`). The newest 500 are kept from the moment an agent first works in the tab, so the first call can only show what came after; the result says when capture began and what is in flight now. Query strings are left out by default, and headers and bodies are never recorded. Lumen cannot tell `fetch` from `XMLHttpRequest`, so `fetch` and `xhr` filter the same requests.
 
+A request that ended without an answer gets its cause in brackets, because Chromium gives several causes the same error (`net::ERR_ABORTED`): `[canceled by the page itself (…); Lumen did not block it]` (the page's own script: an abort or time-out, a closed stream, a removed frame), `[cut off when the page reloaded]` or `[cut off when the page navigated to …]` (with `(the AI's own navigate/reload)` when the agent's `navigate`, `reload`, `go_back` or `go_forward` did it; a `navigate` to the address the tab is already on reloads it), `[blocked by Lumen's ad blocker (filter …)]` (`; the page got an empty stand-in instead` when the blocker answered with a stand-in), `[blocked by Lumen: a tracking ping (…)]`, or `[failed or canceled mid-answer (…); Lumen did not block it]` for a `net::ERR_FAILED` with no navigation behind it (an abort during the answer, a CORS refusal, a dropped connection).
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `tab_id` | integer |  | A tab from `list_tabs`. Default: the active tab. |

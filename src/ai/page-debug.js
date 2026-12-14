@@ -100,10 +100,35 @@ function selectConsole(entries, { level = 'warning', since_last = false, lines =
 
 const failedEntry = (r) => Boolean(r.error) || r.status >= 400;
 
+// Why a request ended without an answer, in words, or '' when there is nothing to add. Chromium reports a fetch the page aborted, a
+// request of a frame that was removed, one cut off by a reload, and one the ad blocker swapped for a stand-in all as net::ERR_ABORTED,
+// so the log alone could not tell the AI (or the user) who stopped a request: a web app's startup call aborted four times read as
+// something in the browser canceling it. Pure: `blocked` is the ad blocker's own record of the request (adblock.js reasonFor), `navs`
+// the tab's recent main-frame navigations ({ at, reload, ai, url }).
+const NAV_GRACE_MS = 3000; // a request cut off by a navigation ends within this long of it starting
+function endCause({ error = '', type = '', startAt = NaN, endAt = NaN, blocked = null, navs = [] } = {}) {
+  if (blocked) {
+    const rule = blocked.rule ? ` (filter ${blocked.rule})` : '';
+    if (blocked.how === 'ping') return 'blocked by Lumen: a tracking ping (Settings > Privacy and security > Block tracking pings)';
+    if (blocked.how === 'stand-in') return `blocked by Lumen's ad blocker${rule}; the page got an empty stand-in instead`;
+    return `blocked by Lumen's ad blocker${rule}`;
+  }
+  if (!error) return '';
+  if (/ERR_BLOCKED_BY_CLIENT/.test(error)) return 'blocked by Lumen or an extension';
+  if (!/ERR_ABORTED|ERR_FAILED/.test(error)) return ''; // a network failure (time-out, refused, DNS): the error says it
+  const nav = [...navs].reverse().find((n) => n.at >= (Number.isFinite(startAt) ? startAt : -Infinity) - 5 && n.at <= endAt + 50 && endAt - n.at <= NAV_GRACE_MS);
+  if (nav) {
+    const what = type === 'document' && !nav.reload ? 'a newer navigation replaced it' : `cut off when the page ${nav.reload ? 'reloaded' : `navigated to ${displayUrl(nav.url, { max: 60 })}`}`;
+    return `${what}${nav.ai ? ' (the AI\'s own navigate/reload)' : ''}`;
+  }
+  if (!/ERR_ABORTED/.test(error)) return 'failed or canceled mid-answer (the page\'s own abort, a CORS refusal or a dropped connection: get_console may say); Lumen did not block it';
+  return 'canceled by the page itself (its own script stopped it: an abort or time-out of its own, a closed stream, or a removed frame); Lumen did not block it';
+}
+
 function networkLine(r, { includeQuery = false } = {}) {
   const outcome = r.error ? `ERR ${r.error}` : String(r.status || '---');
   const ms = Number.isFinite(r.ms) ? ` ${Math.round(r.ms)}ms` : '';
-  return `${r.method || 'GET'} ${outcome} ${displayUrl(r.url, { includeQuery })}${ms} ${r.type}${r.cached ? ' (cache)' : ''}`;
+  return `${r.method || 'GET'} ${outcome} ${displayUrl(r.url, { includeQuery })}${ms} ${r.type}${r.cached ? ' (cache)' : ''}${r.cause ? ` [${r.cause}]` : ''}`;
 }
 
 // opts: { failed, type, url_contains, since_last, include_query, lines }.
@@ -157,6 +182,13 @@ class TabCapture {
     this.busy = 0; // AI tool calls running on this tab (agent.js executeDebugged)
     this.lastAiAt = 0; // when the last one ended
     this.lastScope = null; // the run (agent.js taskScope) whose tool call touched this tab last: it owns a dialog held now
+    this.navs = []; // the tab's latest main-frame navigations { at, url, reload, ai } (endCause: a request a reload cut off)
+  }
+
+  // A main-frame navigation started (not one within the page): kept for endCause.
+  addNav({ url = '', reload = false, ai = false } = {}) {
+    this.navs.push({ at: this.now(), url, reload, ai });
+    if (this.navs.length > 20) this.navs.shift();
   }
 
   // The AI is working in the tab: a tool call is running there, or one ended in the last AI_DIALOG_MS (a click's dialog can
@@ -173,16 +205,19 @@ class TabCapture {
     this.tracker.start(details.id, { url: details.url, type, at });
   }
 
-  // `error`: net::ERR_... for a failed request, else the status code is read from the details.
-  requestEnd(details, error = '') {
+  // `error`: net::ERR_... for a failed request, else the status code is read from the details. `why` (optional): the ad blocker's
+  // record ({ blocked }), for endCause; read only for a request that failed.
+  requestEnd(details, error = '', why = null) {
     const at = this.now();
     const start = this.open.get(details.id);
     this.open.delete(details.id);
     this.tracker.end(details.id, at);
+    const type = start?.type || typeLabel(details.resourceType);
+    const cause = error ? endCause({ error, type, startAt: start ? start.at : NaN, endAt: at, navs: this.navs, ...(why || {}) }) : '';
     this.requests.push({
       seq: ++this.seq, t: at, method: details.method || start?.method || 'GET', url: details.url || start?.url || '',
       status: error ? 0 : details.statusCode || 0, error: error || '', ms: start ? at - start.at : NaN,
-      type: start?.type || typeLabel(details.resourceType), cached: Boolean(details.fromCache),
+      type, cached: Boolean(details.fromCache), ...(cause ? { cause } : {}),
     });
   }
 
@@ -198,6 +233,15 @@ class TabCapture {
     if (settle && d?.respond) { try { d.respond(false); } catch { /* the page is gone */ } }
   }
   note(n) { this.notes.push(n); if (this.notes.length > 5) this.notes.shift(); }
+}
+
+// The ad blocker's record of why it stopped a request (main.js sets it to adblock.reasonFor; null when it did not stop it).
+let blockReasonFor = () => null;
+function setBlockReasons(fn) { blockReasonFor = typeof fn === 'function' ? fn : () => null; }
+
+// What Lumen knows about who ended a failed request (onErrorOccurred's details): the ad blocker's record of it, if it stopped it.
+function whyEnded(d) {
+  try { return { blocked: blockReasonFor(d.id) || null }; } catch { return { blocked: null }; }
 }
 
 // ---- the manager
@@ -226,7 +270,15 @@ class PageDebug {
 
     const onConsole = (...args) => { const e = normalizeConsole(...args); if (e.text) cap.addConsole(e); };
     const onGone = (_e, details) => { cap.addConsole({ level: 'error', text: `The page crashed (${details?.reason || 'unknown reason'})`, line: 0, source: '' }); cap.open.clear(); cap.tracker.clear(); cap.release({ settle: true }); };
-    const onNav = (details) => { const d = details?.isMainFrame !== undefined ? details : { isMainFrame: true }; if (d.isMainFrame && !d.isSameDocument) cap.release({ settle: true }); }; // a dialog does not outlive its page
+    const onNav = (details) => {
+      const d = details?.isMainFrame !== undefined ? details : { isMainFrame: true };
+      if (!d.isMainFrame || d.isSameDocument) return;
+      cap.release({ settle: true }); // a dialog does not outlive its page
+      let current = '';
+      try { current = wc.getURL(); } catch { /* gone */ }
+      const url = String(d.url || '');
+      cap.addNav({ url, reload: Boolean(url) && url === current, ai: cap.aiNav > 0 });
+    };
     const onMessage = (_e, method, params, sessionId) => this.onDebuggerMessage(cap, method, params, sessionId);
     wc.on('console-message', onConsole);
     wc.on('render-process-gone', onGone);
@@ -273,7 +325,7 @@ class PageDebug {
         if (/^(https?|wss?):/.test(p.request?.url || '')) cap.requestStart({ id: p.requestId, method: p.request.method, url: p.request.url, resourceType: CDP_TYPE[p.type] || 'other' });
       } else if (method === 'Network.responseReceived') status.set(p.requestId, { statusCode: p.response?.status || 0, fromCache: Boolean(p.response?.fromDiskCache) });
       else if (method === 'Network.loadingFinished') { if (cap.open.has(p.requestId)) cap.requestEnd({ id: p.requestId, ...status.get(p.requestId) }); status.delete(p.requestId); }
-      else if (method === 'Network.loadingFailed') { if (cap.open.has(p.requestId)) cap.requestEnd({ id: p.requestId }, p.errorText || 'failed'); status.delete(p.requestId); }
+      else if (method === 'Network.loadingFailed') { if (cap.open.has(p.requestId)) cap.requestEnd({ id: p.requestId }, p.blockedReason ? 'net::ERR_BLOCKED_BY_CLIENT' : p.errorText || 'failed'); status.delete(p.requestId); }
     };
     dbg.on('message', onMessage);
     Promise.resolve(dbg.sendCommand('Network.enable', {})).catch(() => {});
@@ -289,7 +341,7 @@ class PageDebug {
       const wr = ses.webRequest;
       wr.onSendHeaders(WEB_FILTER, (d) => { tabs.get(d.webContentsId)?.requestStart(d); });
       wr.onCompleted(WEB_FILTER, (d) => { tabs.get(d.webContentsId)?.requestEnd(d); });
-      wr.onErrorOccurred(WEB_FILTER, (d) => { tabs.get(d.webContentsId)?.requestEnd(d, d.error || 'failed'); });
+      wr.onErrorOccurred(WEB_FILTER, (d) => { const cap = tabs.get(d.webContentsId); if (cap) cap.requestEnd(d, d.error || 'failed', whyEnded(d)); });
     }
     tabs.set(id, cap);
   }
@@ -439,6 +491,6 @@ function replyOnThrow(handler, fallback, onError = () => {}) {
 
 module.exports = {
   replyOnThrow,
-  PageDebug, TabCapture, Ring, normalizeConsole, sourceName, typeLabel, displayUrl, selectConsole, selectNetwork, consoleLine, networkLine,
+  PageDebug, TabCapture, Ring, normalizeConsole, sourceName, typeLabel, displayUrl, selectConsole, selectNetwork, consoleLine, networkLine, endCause, whyEnded, setBlockReasons,
   dialogPolicy, dialogHeader, dialogNote, dialogText, clock, CONSOLE_CAP, REQUEST_CAP, DEFAULT_LINES, MAX_LINES,
 };

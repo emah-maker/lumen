@@ -66,7 +66,7 @@ const editMenu = require('./browser/edit-menu'); // Cut / Copy / Paste (and Past
 const installExtension = (...args) => require('electron-chrome-web-store').installExtension(...args);
 const uninstallExtension = (...args) => require('electron-chrome-web-store').uninstallExtension(...args).then((out) => { afterUninstall(args[0]); return out; });
 const extensionSites = () => require('./browser/extension-sites'); // Settings → Extensions → Site access (loaded when an extension is loaded with sites saved, or one is changed)
-const { replyOnThrow } = require('./ai/page-debug');
+const { replyOnThrow, setBlockReasons } = require('./ai/page-debug');
 const { Agent, pageDebugShared, MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, validateInput: validateToolInput, transcriptFor } = require('./ai/agent');
 const { createChatStore, toMarkdown, cleanTitle, autoTitle } = require('./features/chat-store');
 const { describeUsage, contextView } = require('./features/chat-usage');
@@ -1718,6 +1718,7 @@ const adblock = createAdblock({
   mainFrameGate: (details, callback) => mainFrameGate(details, callback), // pages, before they load (Focus mode, then Safe Browsing)
   stepsAside: (ses) => mainStepsAside(ses), // [uBlock mode] no listener and no filtering on the main session
 });
+setBlockReasons((requestId) => adblock.reasonFor(requestId)); // the AI's network log says which requests the blocker stopped, and by which filter (ai/page-debug.js endCause)
 
 // ---------- uBlock mode (features/ublock-mode.js) ----------
 // Settings → Privacy and security → Ad blocker → uBlock Origin Lite or uBlock Origin: the user's own extension blocks on the main session. Electron applies
