@@ -5757,11 +5757,16 @@ ${prompt}` : prompt), historyImages: [] };
     }
     if (['approve', 'continue', 'skip', 'done', 'open'].includes(action)) {
       if (!runId || !itemId) throw new Error(`${action} needs run_id and item_id (from the runs listed at the start of the turn, or list).`);
+      // [job runs stay behind] open never pulls the user off their tab: the posting's live card goes in the chat, and their click opens it
+      if (action === 'open') {
+        try { scope.gate?.emit?.({ type: 'job_runs', jobRunId: runId, items: [itemId], text: '' }); } catch { /* a closed view */ }
+        return 'Its live card is in the chat: the user clicks it to watch the tab or take over. Lumen never brings a job tab to the front itself.';
+      }
       // Submitting an application is the user's call: only when their own latest words ask for it (askedToSend), never a page's or a tool's.
       if (action === 'approve' && !askedToSend((scope.chat.saidLately || []).slice(-1)[0] || '', 'Submit')) throw new Error('Not submitted: the user has not said to submit it. Ask them first.');
       const r = j.itemAct({ op: action, runId, itemId });
       if (!r.ok) throw new Error(r.error || `Could not ${action} it (it may have moved on: list shows where it stands).`);
-      return ({ approve: 'Submitting it.', continue: 'Filling it again with the saved answers.', skip: 'Skipped.', done: 'Marked as applied.', open: 'Its tab is in front now.' })[action];
+      return ({ approve: 'Submitting it.', continue: 'Filling it again with the saved answers.', skip: 'Skipped.', done: 'Marked as applied.' })[action];
     }
     throw new Error('action is apply, list, start, pause, resume, stop, approve, continue, skip, done or open.');
   }
