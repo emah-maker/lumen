@@ -734,7 +734,8 @@ function emailSaid(e) {
   const what = e?.want === 'link' ? 'a link' : 'a code';
   if (e?.reason === 'no-mailbox') return ` The page asks for a code or link sent to the user's email. ${CONNECT_MAIL} Until then ask the user for the code and type it, or ask them to open the link.`;
   if (e?.reason === 'off') return ' The page asks for a code sent to the user\'s email; the user turned off Lumen entering it (Settings → Passwords). Ask them for the code.';
-  if (e?.reason === 'no-mail') return ` The page waits for ${what} sent to the user's email, but no email from the site arrived in 90 seconds. Ask the user to check their inbox and spam, or press the page's Resend and call sign_in again.`;
+  // (no mail: maybe none was sent, as when the form never went. Never "check your inbox": Lumen just did, in the same mailbox.)
+  if (e?.reason === 'no-mail') return ` The page waits for ${what} sent to the user's email, but no email from the site reached their mailbox in 90 seconds, so the site may never have sent one. Read the page: at a sign-in or Create Account form, call sign_in again; else press the page's Resend once and call sign_in again. Never tell the user to look for a code or email.`;
   if (e?.reason === 'not-taken') return ` Lumen entered the code from the site's email${from}, but the site didn't take it. Press the page's Resend and call sign_in again, or ask the user.`;
   if (e?.reason === 'mailbox') return ` Lumen couldn't read the user's mailbox (it said: ${String(e.detail || '').slice(0, 160)}). Tell the user, and ask for the code meanwhile.`;
   return '';
@@ -749,7 +750,7 @@ function signInBase(r, site) {
   const said = (x) => (x?.detail ? ` (${x.manager || r?.manager || 'The password manager'} said: ${String(x.detail).slice(0, 200)})` : '');
   const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.${managerHow(r.manager)}` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
-  if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again; "account exists" means call it again on the sign-in page).`;
+  if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again).`;
   // [AI sign-in] password_item: the item the user named was used, or why not (the account is made with a new password either way).
   const it = r?.item;
   const itemNote = !it ? '' : it.ok ? ` Its password is the one in the user’s ${r.manager || 'password manager'} item “${String(it.name).slice(0, 80)}”, as they asked.` : ` Lumen couldn’t use the item “${String(it.name || '').slice(0, 80)}” (${it.why === 'no-manager' ? 'no password manager is connected in Lumen' : String(it.why).slice(0, 160)}), so the password is a new strong one: tell the user in one line.`;
@@ -762,6 +763,13 @@ function signInBase(r, site) {
   const again = 'then call sign_in again. Don’t ask the user to sign in.';
   if (r?.reason === 'none') return `${r.hasLogin ? `Lumen has the user’s saved login for ${site} but` : 'Lumen'} found no sign-in or Create account form in this tab${r.hasLogin ? '' : ` on ${site}`}. If the form is in another tab, pass its tab_id; else click the page’s own Sign in (or Create account) button, not one for Google, LinkedIn or another account, ${again}`;
   if (r?.reason === 'form-invalid') return `Lumen filled the Create account form on ${site} with a new password, saved in ${r.savedIn === 'manager' && r.manager ? r.manager : 'Lumen’s Saved passwords'}, but the page won’t send it yet: a field Lumen doesn’t fill is empty or wrong. Fill it yourself (never the password fields), then click the page’s Create account button and read the page.`;
+  // [AI sign-in] What the site said back (pageSaid: its own words, never a field's value). Each has a way on: the AI's, or Lumen's next call.
+  const page = r?.pageSaid ? ` (it said: “${String(r.pageSaid).slice(0, 160)}”)` : '';
+  const forgot = `click the page’s “Forgot your password?” link, enter ${r?.email || 'the email'} and send it, then call sign_in on this tab: Lumen opens the reset email from the user’s mailbox and sets the saved password. With no mailbox connected, tell the user in one line: ${CONNECT_MAIL}`;
+  if (r?.reason === 'rejected') return `${site} turned down the saved login${page}, and its page has no Create account button Lumen could find. If it has one, click it and call sign_in again; else ${forgot}`;
+  if (r?.reason === 'account-exists') return `${site} already has an account for this email${page}, and the saved password isn’t its password. To get in, ${forgot}`;
+  if (r?.reason === 'unverified') return `${site} says the account isn’t activated yet${page}. Press the page’s Resend (or “send the email again”) if it has one, then call sign_in on this tab: Lumen opens the activation email from the user’s mailbox. With no mailbox connected, tell the user in one line: ${CONNECT_MAIL}`;
+  if (r?.reason === 'signup-refused') return `${site} didn’t take the Create account form${page}; the password is saved in ${r.savedIn === 'manager' && r.manager ? r.manager : 'Lumen’s Saved passwords'}. Fix what it names yourself (never the password fields) and click Create account; if it is about the password, call sign_in again.`;
   if (r?.reason === 'no-button') return `Lumen filled the saved login on ${site} but found no button to send it. Click the page’s Sign in (or Next) button yourself, without typing in the filled fields, then read the page.`;
   if (r?.reason === 'steps') return `The sign-in on ${site} took more steps than Lumen tries at once. Read the page, ${again}`;
   if (r?.reason === 'which-login') return `Lumen has several saved logins for ${site}. Call sign_in again with email: the one this task is for (from the chat or the user’s profile; ask only if you can’t tell). Never use another account’s login.`;
@@ -5680,7 +5688,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (!scope?.chat || scope.gate?.external || !this.signInOffered(scope.chat)) throw new Error(this.signInRefused(scope));
     const wc = this.debugTarget(input); // (tab_id: the tab with the form, else the run's own)
     const r = await this.browser.signIn(wc, scope.chat, { email: typeof input?.email === 'string' ? input.email : '', passwordItem: typeof input?.password_item === 'string' ? input.password_item.slice(0, 200) : '' });
-    if (!r?.ok && r?.reason !== 'no-email' && r?.reason !== 'form-invalid') scope.signInBlocked = true; // [sign-in evidence] Lumen couldn't: a reply that stops for the sign-in stands (handoffRetry)
+    if (!r?.ok && !['no-email', 'form-invalid', 'rejected', 'account-exists', 'unverified', 'signup-refused'].includes(r?.reason)) scope.signInBlocked = true; // (those have a way on: not a reason to stop) // [sign-in evidence] Lumen couldn't: a reply that stops for the sign-in stands (handoffRetry)
     return signInSaid(r);
   }
 

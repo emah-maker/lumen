@@ -135,7 +135,7 @@ function codeIn(subject, text) {
 }
 
 // ---- a link in an email
-const LINK_WORD = /\b(?:verify|verification|confirm|activate|validate|magic|sign[- ]?in|log[- ]?in|login|continue|access|authenticate|complete)\b/i;
+const LINK_WORD = /\b(?:verify|verification|confirm|activate|validate|magic|sign[- ]?in|log[- ]?in|login|continue|access|authenticate|complete|reset|recover|(?:new|set)[- ]?password)\b/i; // ([AI sign-in] a password reset the AI asked for, too)
 const NOT_LINK = /(?:unsubscribe|privacy|terms|help|support|preferences|optout|opt-out|policy|legal|facebook|twitter|linkedin|instagram|youtube|mailto:)/i;
 const decode = (s) => String(s).replace(/&amp;/gi, '&').replace(/&#38;/g, '&').replace(/&quot;/gi, '"').replace(/&#x2f;/gi, '/').replace(/&#47;/g, '/');
 function linksIn(html, text) {

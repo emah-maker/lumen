@@ -14529,7 +14529,7 @@ async function aiSignIn(wc, messages, input = {}) {
   if (r?.site && (r.ok || r.acted) && !(prev?.site === r.site && startedAt - prev.at < 15 * 60000)) signInStarts.set(wc.id, { site: r.site, at: startedAt });
   const step = await aiEmailStep(wc, r).catch(() => null);
   const reason = require('./features/automations').SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none';
-  if (step && r?.ok !== true && reason === 'none') return { ok: step.ok === true, did: step.ok ? 'verified' : 'email-step', site: r?.site || '', email: step, manager }; // (a page at its email step: that is the news)
+  if (step && r?.ok !== true && (reason === 'none' || (reason === 'unverified' && step.ok))) return { ok: step.ok === true, did: step.ok ? 'verified' : 'email-step', site: r?.site || '', email: step, manager }; // (a page at its email step: that is the news)
   return { ...r, ...(step ? { email: step } : {}), manager: r?.manager || manager, said: r?.ok ? '' : t(`automations.signIn.reason.${reason}`, { site: r?.site || '', name: r?.manager || manager }) };
 }
 // [email codes] After a chat's sign_in (or on a page already at that step): a site waiting on a code or link it emailed. With a mailbox connected
@@ -14537,7 +14537,7 @@ async function aiSignIn(wc, messages, input = {}) {
 // (features/email-codes.js finish); the answer never holds the code or the link. -> null (no email step) | finish's answer | { ok: false, reason }.
 const signInStarts = new Map(); // webContents id -> { site, at }: when Lumen's own sign-in began on the tab
 async function aiEmailStep(wc, r) {
-  if (!wc || wc.isDestroyed() || (r?.ok === false && r.reason !== 'none')) return null; // (a failure of its own: that is said instead)
+  if (!wc || wc.isDestroyed() || (r?.ok === false && r.reason !== 'none' && r.reason !== 'unverified')) return null; // (a failure of its own: that is said instead)
   const step = passwords().emailStep(wc);
   if (!step.site) return null;
   let page;
