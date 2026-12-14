@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const auto = require('./automations');
 
+const JOB_ANSWERS_LINE = '- Answer what applying already answers yourself (willing to interview, reference and background checks, the privacy notice, that the information is accurate). Demographic, salary and legal questions: the saved answers (About you), else the form\'s "decline to answer" for demographic ones; ask the user the rest all at once.';
 const JOB_INSTRUCTIONS = [
   'This project is for applying to jobs and co-ops.',
   '',
@@ -29,8 +30,12 @@ const JOB_INSTRUCTIONS = [
   '',
   'Long answers',
   '- Draft long questions ("Why this company?", "Describe a project") from the posting and the user\'s own material, show the draft, and once the user approves it, save it to memory so it can be reused and adapted next time.',
-  '- Leave questions about gender, race, veteran or disability status, salary, and anything legal to the user.',
+  JOB_ANSWERS_LINE,
 ].join('\n');
+// [obvious answers] What the job rules said before 0.5.146, in projects made then: read as the line above (upToDate), so an older project's
+// chats answer "willing to interview?" themselves too, and switching it back to a standard project still takes the rules out.
+const JOB_LEGACY_LINES = [['- Leave questions about gender, race, veteran or disability status, salary, and anything legal to the user.', JOB_ANSWERS_LINE]];
+const upToDate = (text) => JOB_LEGACY_LINES.reduce((s, [old, now]) => s.split(old).join(now), String(text ?? ''));
 
 const TEMPLATES = [
   {
@@ -119,14 +124,14 @@ const types = () => [{ id: '', name: 'Standard', description: 'A project of your
 const SEP = '\n\n';
 // The template's instructions added to what the project has: in place of empty ones, else after them. Already there: unchanged.
 function withInstructions(existing, t) {
-  const have = String(existing ?? '').replace(/\s+$/, '');
+  const have = upToDate(existing).replace(/\s+$/, '');
   if (!t?.instructions) return have;
   if (!have.trim()) return t.instructions;
   return have.includes(t.instructions) ? have : `${have}${SEP}${t.instructions}`;
 }
 // And taken out again (switching back): only when they are there as they were added. Edited by the user since, they stay.
 function withoutInstructions(existing, t) {
-  const have = String(existing ?? '');
+  const have = upToDate(existing);
   if (!t?.instructions) return have;
   if (have.trim() === t.instructions) return '';
   if (have.endsWith(`${SEP}${t.instructions}`)) return have.slice(0, -(SEP.length + t.instructions.length));
@@ -346,4 +351,4 @@ function takeSubmit(saved, logged) {
   return setStage(saved, 'applied', when);
 }
 
-module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, shownAs, withInstructions, withoutInstructions, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor, trackedKeys, takeSubmit };
+module.exports = { TEMPLATES, STAGES, DAY, list, byId, fieldsFor, types, typeChange, shownAs, withInstructions, withoutInstructions, upToDate, entryKey, stageOf, setStage, projectEntries, appliedBefore, manualEntry, resumeName, updateEntry, describe, stageCounts, stats, followUps, timeline, resumeFor, trackedKeys, takeSubmit };

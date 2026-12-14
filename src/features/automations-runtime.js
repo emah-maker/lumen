@@ -475,7 +475,8 @@ function create(deps) {
       lines.push(`Run "${run.name}" (id ${run.id}, ${run.state}): ${c.done} applied, ${c.queued + c.running} to go, ${c.review} ready to submit, ${c['needs-you']} need the user, ${c.failed + c.skipped} failed or skipped.`);
       for (const i of run.items.filter((x) => x.status === 'review' || x.status === 'needs-you').slice(0, 8)) {
         const qs = (i.questions || []).slice(0, 4).map((q) => String(q?.label ?? q ?? '').slice(0, 60)).filter(Boolean);
-        lines.push(`- item ${i.id} ${name(i)}: ${i.status === 'review' ? 'filled, waiting for approve' : `needs the user (${i.need || 'check'})${qs.length ? `: ${qs.join('; ')}` : ''}`}`);
+        const said = (i.filled || []).filter((r) => r.source === 'assumed' || r.source === 'decline').slice(0, 4).map((r) => `${String(r.label).slice(0, 50)}: ${String(r.value).slice(0, 20)}`); // [obvious answers] answered for the user, so the chat can say so
+        lines.push(`- item ${i.id} ${name(i)}: ${i.status === 'review' ? 'filled, waiting for approve' : `needs the user (${i.need || 'check'})${qs.length ? `: ${qs.join('; ')}` : ''}`}${said.length ? ` (answered for the user: ${said.join('; ')})` : ''}`);
       }
     }
     const ended = store.runs().filter((r) => r.endedAt && r.endedAt > since && !active.has(r.id) && store.automation(r.automationId)?.projectId === pid).slice(-3);

@@ -8,6 +8,7 @@
 //   D: [AI sign-in] a Workday-style site, through a chat's sign_in (main.js aiSignIn): no <form>, fields named only by their <label> and
 //      data-automation-id, a header "Sign In" button before the fields, a "Create Account" button; the account is made with the email the AI
 //      passed, its password saved first, the terms box ticked, and the header button never pressed.
+//   F: [AI sign-in] a Workday chooser ("Sign in with Login" next to "Sign in with Google"): sign_in presses its own one, then signs in.
 // Each item must reach Ready to submit with its form filled. Checks that the passwords the sites got are the vault's, that no password
 // is in the run's state or the automations page's data, that each tab counts as filled (the AI's run_script refused there), and that
 // "Ask me to sign in" still leaves a sign-in page to the user. Hidden windows only (LUMEN_TEST_BACKGROUND), a throwaway profile.
@@ -95,6 +96,17 @@ function workday(log) {
     req.on('end', () => {
       if (req.method === 'POST') log.push({ kind: 'workday', url, data: JSON.parse(body || '{}') });
       if (url === '/wrong') { log.push({ kind: 'workday', url: '/wrong', data: {} }); return send(html('Sign In', '<p>header sign in</p>')); }
+      if (url === '/google') { log.push({ kind: 'workday', url: '/google', data: {} }); return send(html('Google', '<p>another account</p>')); }
+      // F: [AI sign-in] a Workday chooser (P&G): "Sign in with Google", "Sign in with Login" (shows the email and password fields, no
+      // <form>, no page load), "Create Account", and the header's "Sign In" before them all.
+      if (url === '/chooser') {
+        return send(html('Sign In', `${WD_HEAD}<main><h2>Sign In</h2>
+<button data-automation-id="SignInWithGoogleButton" onclick="location.href='/google'">Sign in with Google</button>
+<button data-automation-id="SignInWithEmailButton" onclick="document.getElementById('wdform').hidden=false;this.hidden=true">Sign in with Login</button>
+<button data-automation-id="createAccountLink" onclick="location.href='/register'">Create Account</button>
+<div id="wdform" hidden>${wdField('input-7', 'email', 'Email Address')}${wdField('input-8', 'password', 'Password', 'password')}
+<button data-automation-id="signInSubmitButton" onclick="fetch('/login',{method:'POST',body:JSON.stringify({from:'chooser',email:document.getElementById('input-7').value,password:document.getElementById('input-8').value})}).then(()=>location.href='/thanks')">Sign In</button></div></main>`));
+      }
       if (url === '/apply' && cookieOf(req, 'wd') === 'ok') return send(APPLY('workday'));
       if (url === '/apply') {
         return send(html('Sign In', `${WD_HEAD}<main><h2>Sign In</h2>${wdField('input-1', 'email', 'Email Address')}${wdField('input-2', 'password', 'Password', 'password')}
@@ -218,6 +230,18 @@ function workday(log) {
     check('D: the password and its verify box match, the terms box is ticked, and the password is the one saved', dReg && dReg.data.password && dReg.data.password === dReg.data.verify && dReg.data.terms === true && dVault.length === 1 && dVault[0].password === dReg.data.password && dVault[0].username === 'sam.wd@x.edu', JSON.stringify({ terms: dReg?.data.terms, saved: dVault.length }));
     check('D: the header\'s "Sign In" button was never pressed', !posts.some((p) => p.kind === 'workday' && p.url === '/wrong'), JSON.stringify(posts.filter((p) => p.kind === 'workday').map((p) => p.url)));
     check('D: the answer carries no password', dReg && !JSON.stringify(dAnswer).includes(dReg.data.password), '');
+
+    // F: [AI sign-in] the Workday chooser (P&G: "Lumen requires you to complete the Workday sign-in yourself, even with a saved login"):
+    // sign_in presses "Sign in with Login" itself, then fills the login D saved and sends it. Never Google, Create Account or the header.
+    const fAnswer = await app.evaluate(async (_e, u) => {
+      const t = global.__agent.browser.openTab(u);
+      await new Promise((r) => { t.webContents.once('did-stop-loading', r); setTimeout(r, 8000); });
+      return global.__agent.browser.signIn(t.webContents, { settings: {} }, { email: 'sam.wd@x.edu' });
+    }, `http://${host('D')}/chooser`);
+    const fLogin = posts.find((p) => p.kind === 'workday' && p.url === '/login' && p.data.from === 'chooser');
+    check('F (Workday chooser): sign_in presses "Sign in with Login" and signs in with the saved login', fAnswer?.ok === true && fAnswer.did === 'signed-in' && fLogin?.data.email === 'sam.wd@x.edu' && dVault.length === 1 && fLogin.data.password === dVault[0].password, JSON.stringify({ fAnswer, login: fLogin && { ...fLogin.data, password: fLogin.data.password ? '…' : '' } }));
+    check('F: never "Sign in with Google", the header\'s "Sign In" or a second Create Account', !posts.some((p) => p.kind === 'workday' && (p.url === '/google' || p.url === '/wrong')) && posts.filter((p) => p.kind === 'workday' && p.url === '/register').length === 1, JSON.stringify(posts.filter((p) => p.kind === 'workday').map((p) => p.url)));
+    check('F: the answer carries no password', fLogin && !JSON.stringify(fAnswer).includes(fLogin.data.password), '');
 
     // E: [AI sign-in] the AI never types a password (a user's AI made one up, typed it and put it on the clipboard instead of using
     // sign_in): type_text, fill_form, typing into the focused field, a key and a paste into a password field are refused and say sign_in.

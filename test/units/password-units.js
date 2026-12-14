@@ -483,7 +483,7 @@ module.exports = async function passwordUnits(check) {
   {
     const A = require('../../src/ai/agent');
     const def = A.SIGN_IN_TOOL_DEF;
-    check('AI sign-in: the tool takes only the email to sign up with, and its description is short', def && def.name === 'sign_in' && Object.keys(def.input_schema?.properties || {}).join() === 'email' && !(def.input_schema.required || []).length && def.description.length <= 330, JSON.stringify(def));
+    check('AI sign-in: the tool takes only the email to sign up with and the tab with the form (tab_id), and its description is short', def && def.name === 'sign_in' && Object.keys(def.input_schema?.properties || {}).join() === 'email,tab_id' && def.input_schema.properties.tab_id.type === 'integer' && !(def.input_schema.required || []).length && def.description.length <= 330, JSON.stringify(def));
     check('AI sign-in: never offered to an outside MCP client (not in the shared tool list)', !A.EXTERNAL_TOOLS.some((x) => x.name === 'sign_in'));
     const said = [
       A.signInSaid({ ok: true, did: 'signed-in', site: 'arup.example.com', from: 'manager', manager: '1Password' }),
@@ -496,7 +496,7 @@ module.exports = async function passwordUnits(check) {
     ];
     check('AI sign-in: the AI is told what Lumen did, where the login came from, and to go on', /signed in to arup\.example\.com with the user’s 1Password login\. Read the page/.test(said[0]) && /saved password/.test(said[1]), said.join(' | '));
     check('AI sign-in: no login: the AI asks the user, and says to add the site to the 1Password login', /no saved login for arup\.example\.com in its passwords or 1Password and found no Create account form\. Ask the user to sign in/.test(said[2]) && /add arup\.example\.com to the login's website in 1Password/.test(said[2]), said[2]);
-    check('AI sign-in: a reason that is not the manager is passed on, then the user is asked to sign in', /found no button to send it\. Ask the user to sign in on the page themselves\.$/.test(said[6]) && !/command-line/.test(said[6]), said[6]);
+    check('AI sign-in: a filled login with no button found: the AI presses the page\'s own Sign in button, never asks the user to sign in', /filled the saved login on arup\.example\.com but found no button to send it\. Click the page’s Sign in \(or Next\) button yourself/.test(said[6]) && !/ask the user/i.test(said[6]) && !/command-line/.test(said[6]), said[6]);
     const how = /reaches 1Password through its command-line tool \(op\) with a service account token set in Settings → Saved passwords → Password manager, not through the 1Password app: unlocking the app changes nothing\. The fix: a new service account token/;
     check('AI sign-in: a 1Password failure tells the AI how Lumen reaches it (op and a service account token in Settings, not the app) and never to ask for the token in chat', [3, 4].every((i) => how.test(said[i]) && /Never ask for a token or password in the chat\. Ask the user to fix that, or to sign in on the page themselves\.$/.test(said[i])) && /refused the token.*\(1Password said: You are not currently signed in\.\)/.test(said[4]), said.slice(3, 5).join(' | '));
     check('AI sign-in: the account made past a failing 1Password says what it said and how to fix it', /made an account on wd\.example\.com and saved its password in Lumen’s Saved passwords\. 1Password didn’t answer \(1Password said: You are not currently signed in\.\), so Lumen used its own saved passwords: tell the user once\./.test(said[5]) && how.test(said[5]), said[5]);

@@ -679,7 +679,8 @@ function findTarget(text, mode) {
       const own = entry.label ?? accessibleName(entry.el);
       const group = ${JSON.stringify(mode)} === 'field' ? groupOf(entry.el) : '';
       if (group) groups.set(index, group);
-      const names = [own, entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el), group && own ? group + ' ' + own : null] // never match on a password; "Shipping address Street"
+      const whole = own && own.length >= 80 ? accessibleName(entry.el) : null; // [obvious answers] the registry keeps 80 characters: a long question ("Are you willing to participate in our hiring process, including…") by its whole wording
+      const names = [own, whole, entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el), group && own ? group + ' ' + own : null] // never match on a password; "Shipping address Street"
         .filter(Boolean).map((n) => clean(String(n)).toLowerCase());
       let score = 0;
       for (const n of names) {
