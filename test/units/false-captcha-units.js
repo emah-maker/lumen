@@ -89,6 +89,11 @@ const messagesOf = (text) => Object.assign([{ role: 'user', content: REQUEST }, 
   check('run: a CAPTCHA reply on a page that shows none gets the follow-up', none?.kind === 'captcha-unseen', JSON.stringify(none));
   const real = await Agent.prototype.handoffRetry.call(runOf('hCaptcha'), messagesOf(REPLY), REQUEST, { limited: false });
   check('run: a CAPTCHA reply on a page that shows one stands', real === null, JSON.stringify(real));
+  // [user authority] The user said there is none: their word beats the page. The probe isn't run, and the follow-up quotes them.
+  let probed = false;
+  const told = { ...runOf('hCaptcha'), debugTarget: () => { probed = true; return fakeWc('hCaptcha'); } };
+  const user = await Agent.prototype.handoffRetry.call(told, messagesOf(REPLY), 'THERE IS NO CAPTCHA', { limited: false });
+  check('run: the user said "THERE IS NO CAPTCHA": no probe, and the reply goes back with their words', !probed && user?.kind === 'contradicts' && user.said === 'THERE IS NO CAPTCHA' && /I said: "THERE IS NO CAPTCHA"/.test(handoff.followupFor(user.kind, user)), JSON.stringify({ probed, user }));
 
   // afterAct notes a real CAPTCHA on the run, and no longer tells the AI to stop before the other steps.
   const scope = {};
