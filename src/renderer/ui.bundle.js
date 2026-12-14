@@ -4373,6 +4373,24 @@ const script = (src) => new Promise((resolve) => { head.append(Object.assign(doc
 askCardLoad = (window.askUser ? Promise.resolve() : script('../ai/ask-user.js')).then(() => script('ask-card.js'));
 return askCardLoad;
 }
+
+let jobCardsLoad = null;
+function loadJobCards() {
+if (window.jobRunCards) return Promise.resolve();
+if (jobCardsLoad) return jobCardsLoad;
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+jobCardsLoad = new Promise((resolve) => { document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: resolve, onerror: resolve })); });
+return jobCardsLoad;
+}
+
+function jobCardsBox(run, head, place) {
+const box = place(Object.assign(document.createElement('div'), { className: 'msg assistant job-cards' }));
+loadJobCards().then(() => {
+if (!window.jobRunCards || !window.assistant?.jobCards) { if (head) box.replaceWith(Object.assign(document.createElement('div'), { className: 'notice', textContent: head })); else box.remove(); return; }
+window.jobRunCards.mount(box, { req: { runs: [{ runId: run.runId, items: run.items || [] }] }, head });
+});
+return box;
+}
 function askDone(event) {
 const box = askCards.get(event.askId);
 if (!box) return;
@@ -6183,6 +6201,10 @@ note.append(' ', button);
 }
 break;
 }
+case 'job_runs': {
+if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn);
+break;
+}
 case 'notice': {
 if (event.stopped) turn.stopped = true;
 
@@ -7441,6 +7463,7 @@ summary.firstChild.textContent = t(item.steps === 1 ? 'chat.usedActions.one' : '
 append(summary);
 }
 if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } }
+if (Array.isArray(item.jobRuns)) for (const r of item.jobRuns) if (r && typeof r.runId === 'string') jobCardsBox(r, '', (box) => { box.classList.add('restored'); append(box); return box; });
 
 if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
 bubble.className = 'msg assistant';

@@ -786,6 +786,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') },
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target),
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)),
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have),
   onSidebar: on('chat:sidebar'),
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers),

@@ -278,7 +278,22 @@
         return el('div', { className: 'jb-panel jb-runs' }, head, items.length ? el('ul', { className: 'jb-list' }, ...items.map((i) => runRow(run, i))) : null, rest ? el('p', { className: 'jb-caption jb-more', textContent: rest }) : null);
       }));
     }
+    // [job run cards] The same live cards as the Job assistant's chat: one per posting of the project's live runs, a small picture of its tab
+    // refreshed while this page shows, the step it is on, and a click that opens its tab in a view over the page (renderer/job-run-cards.js).
+    const cardsBox = el('div', { className: 'jb-live-cards' });
+    let liveCards = null;
+    let cardsLoad = null;
+    function drawLiveCards(runs) {
+      if (!(runs || []).some((r) => r.state === 'running' || r.state === 'paused') || !window.assistant?.jobCards) return;
+      if (liveCards) { if (liveCards.ended()) liveCards.refresh(); return; }
+      cardsLoad ||= window.jobRunCards ? Promise.resolve() : new Promise((done) => {
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+        document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: done, onerror: done }));
+      });
+      cardsLoad.then(() => { if (!liveCards && !disposed && window.jobRunCards) liveCards = window.jobRunCards.mount(cardsBox, { req: { projectId: id }, head: tr('jobCards.pageHead', 'Live: click a posting to watch it or take over. The run keeps going when you close it.') }); });
+    }
     function drawRuns(runs) {
+      drawLiveCards(runs);
       runsBox.replaceChildren(...[runsPanel(runs)].filter(Boolean));
       clearTimeout(runsTimer);
       runsTimer = null;
@@ -632,6 +647,7 @@
         actionBar(),
         keepForm,
         say,
+        cardsBox, // [job run cards] one live card per posting (drawLiveCards)
         runsBox, // [job runs] Applying now (drawRuns)
         section('view', viewTitle, '', content), // (right under the switcher: picking a view changes what is next to it, not something a screen below)
         attention.length ? el('div', { className: 'jb-pair' }, section('attention', tr('jobs.sec.attention', 'Needs attention'), '', ...attention), outcomes()) : outcomes(), // (side by side on a wide page)
@@ -778,6 +794,7 @@
       if (disposed) return;
       disposed = true;
       clearTimeout(runsTimer); // [job runs]
+      liveCards?.dispose(); // [job run cards]
       closePalette({ restore: false });
       document.removeEventListener('cp:shortcut', onShortcut);
       document.removeEventListener('keydown', onKey);

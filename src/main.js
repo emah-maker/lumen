@@ -359,7 +359,7 @@ const UI_ONLY_IPC = new Set([
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
-  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
+  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', 'jobcards', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
   'chat:sidebar-state', 'sidebar:set', 'chat:resync', 'chat:sidebar-target', // the sidebar asking which chat its window's front tab shows
   'assistant:open', 'assistant:claim', // [schedule] /assistant
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // [ai preferences] the chat's Changed row and the project page's list // [memory] the chat's "Remembered" row and /memory (ai/memory.js)
@@ -2462,6 +2462,7 @@ const peekRt = lazy(() => require('./features/link-peek').createLinkPeek({
   contextMenu: (wc, params) => withWindow(recOfWin(peekRt.winOf(wc)), () => showContextMenu(wc, params)),
   visit: (s, url, title) => { if (!isolatedPartition(s.partition) && isWebUrl(url)) recordVisit(url, title, accountOfPartition(s.partition)); }, // (research pages stay out of History, as in a research tab)
   act: (w, _s, action) => withWindow(recOfWin(w), () => promotePeek(w, action)),
+  giveBack: (w, view, kept) => { const home = kept?.home; if (home && home !== recOfWin(w) && rcAlive(home) && !view.webContents.isDestroyed()) { home.win.contentView.addChildView(view); view.setVisible(false); } }, // [job run cards] a run's tab shown from another window goes home
   focusBack: (w) => withWindow(recOfWin(w), () => {
     if (w !== win || !win.isFocused()) return;
     const front = tabs.find((t) => t.id === activeId);
@@ -3016,7 +3017,8 @@ function raiseOverlays() {
   const here = (v) => !v || win.contentView.children.includes(v);
   const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, ...(peekRt[LOADED] ? peekRt.views(win) : []), suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
   // Only when one is under a tab (or they are out of order): then all are re-added in order, so two never swap.
-  for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view).map((t) => t.view), order)) win.contentView.addChildView(v);
+  const kept = peekRt[LOADED] ? peekRt.keptView(win) : null; // [job run cards] a run's tab shown in the peek's card is an overlay there, not a tab under it
+  for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view && t.view !== kept).map((t) => t.view), order)) win.contentView.addChildView(v);
   dialogs.raise();
   if (printSheetOpen) printPreview.raise(); // (a tab added while the print preview is up)
 }
@@ -3709,6 +3711,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     wc.on(event, () => sendTabsSoon(event === 'did-start-loading' || event === 'did-stop-loading' || (event === 'page-title-updated' && tab.id !== activeId)));
   }
   wc.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && runViewKey(tab, input)) { event.preventDefault(); return; } // [job run cards] Esc or Ctrl/Cmd+W in a job run's view closes the view (the run's tab goes on), never the tab in front
     if (input.type === 'keyDown' && !manners.isAgentInput(wc)) { manners.userInput.key(wc); if (!(input.control || input.meta || input.alt)) userTookOver(tab); } // (a shortcut such as Ctrl+Tab, Ctrl+W or Ctrl+L is not typing in the page) // [ai manners] the user typed here: the tab is theirs, and the AI waits for them
     // The AI's own key (press_key) is for the page, never for the browser: Ctrl+F, Ctrl+H and Ctrl+Alt+1-6 are Google Docs' Find, Find and replace
     // and heading styles, and here they would open Lumen's find bar, History, or switch to tab 3.
@@ -10758,7 +10761,7 @@ const agent = new Agent({
       return {
         digest: (since) => rt.projectDigest(p.id, since),
         automations: () => rt.projectAutomations(p.id),
-        apply: (input) => rt.assistantApply(p.id, { ...input, profileId: p.profileId }),
+        apply: async (input) => { const r = await rt.assistantApply(p.id, { ...input, profileId: p.profileId }); return r?.ok && r.runId ? { ...r, items: rt.itemIdsFor(r.runId, r.added) } : r; }, // ([job run cards] the postings' ids: one card each)
         start: (automationId) => rt.projectStart(p.id, automationId),
         runAct: (input) => rt.projectRunAct(p.id, input),
         itemAct: (input) => rt.projectItemAct(p.id, input), // (approve, continue, skip, done, open: the dashboard's own buttons)
@@ -11490,7 +11493,11 @@ const automations = () => automationsRt || (automationsRt = require('./features/
     const tab = openTab(url, { background: true, runTab: true });
     return { id: tab.id, webContents: tab.webContents };
   },
-  closeTab: (id) => { if (tabs.some((x) => x.id === id)) closeTab(id); },
+  closeTab: (id) => {
+    if (!jobCardsRt) { if (tabs.some((x) => x.id === id)) closeTab(id); return; }
+    // [job run cards] the posting's card keeps the page it ended on: one last small picture, then the tab closes (at most 0.8 s later)
+    jobCardsRt.finalFrame(id).catch(() => {}).finally(() => { const hit = tabAnywhere(id); if (hit && !hit.t.closing) withWindow(hit.rec, () => closeTab(id)); });
+  },
   switchTab: (id) => { const tab = tabs.find((x) => x.id === id); if (tab?.runTab) tab.runShown = true; switchTab(id); }, // (the user opened it: it stays on the strip)
   tabById: (id) => macroTab(tabs.find((x) => x.id === id)),
   tabLoaded: (tab) => new Promise((resolve) => {
@@ -12737,6 +12744,7 @@ function trackRunDetails(run, msg) {
   if (msg.type === 'tool') { try { for (const id of tabMarker.stepTabs(msg.name, msg.input)) touch(id); } catch { /* none */ } } else if (msg.type === 'thumb' || msg.type === 'tool_done') touch(msg.tabId);
   if (msg.type === 'skill' && typeof msg.name === 'string') { const list = (d.skills ||= []); if (!list.some((x) => x.name === msg.name) && list.length < 4) list.push({ name: msg.name, title: String(msg.title || msg.name) }); return; } // [skills] which skill the reply used, kept with it
   if (msg.type === 'ask' || (msg.type === 'ask_done' && msg.answers)) { d.asks = require('./ai/ask-user').merge(d.asks, msg); return; } // [ask options] the reply's question cards and what was picked (a reopened chat draws them answered)
+  if (msg.type === 'job_runs' && typeof msg.jobRunId === 'string' && msg.jobRunId) { const list = (d.jobRuns ||= []); if (list.length < 6) list.push({ runId: msg.jobRunId, items: (Array.isArray(msg.items) ? msg.items : []).map(String).slice(0, 20) }); return; } // [job run cards] the postings this reply handed out (a reopened chat draws their cards again)
   if (msg.type === 'review') { d.review = reviewTrackLib.merge(d.review, msg); return; } // [review loop] the score track, kept with the reply (renderer/review-track.js: what the card shows)
   if (msg.type === 'agent' && typeof msg.id === 'string') { // [agents card] each subagent's latest state, kept with the reply (a reopened chat shows the card as it ended)
     const list = (d.agents ||= []);
@@ -12982,6 +12990,61 @@ ipcMain.handle('agent:open-preview', (event, target) => {
   const tab = rec ? withWindow(rec, () => openTab(url)) : openTab(url);
   return { ok: Boolean(tab), tabId: tab?.id ?? null, reopened: true };
 });
+// [job run cards] The live cards of a background job run, one per posting: in the Job assistant's chat under the message that handed them out,
+// and on the project's Applications page (renderer/job-run-cards.js). Their small pictures come from the Browser card's capture path
+// (tab-capture.js captureThumb, small) and are taken only while a card is asked for (features/job-run-cards.js). Loaded with the first card.
+let jobCardsRt = null;
+const jobCards = () => jobCardsRt ||= require('./features/job-run-cards').create({
+  run: (id) => automations().runCards(id),
+  projectRunIds: (pid) => automations().projectRunIds(pid),
+  tab: (id) => { const hit = tabAnywhere(id); return hit && alive(hit.t) && !hit.t.closing ? hit.t.view.webContents : null; },
+  capture: (wc) => require('./features/tab-capture').captureThumb(wc, { lowRes: true }),
+  probeStep: (wc) => wc.executeJavaScript(require('./features/job-run-cards').STEP_PROBE, false),
+  light: () => graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false,
+});
+if (TEST) global.__jobCards = { rt: () => jobCardsRt, get: () => jobCards() };
+const cleanCardsReq = (req) => {
+  const id = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : '');
+  if (req && typeof req.projectId === 'string') return { projectId: id(req.projectId) };
+  return { runs: (Array.isArray(req?.runs) ? req.runs : []).slice(0, 8).map((r) => ({ runId: id(r?.runId), items: (Array.isArray(r?.items) ? r.items : []).map(id).filter(Boolean).slice(0, 20) })).filter((r) => r.runId) };
+};
+// One channel (the preload bundle's budget): { open: { runId, itemId } } opens a posting's tab (jobCardsOpen), anything else asks for cards.
+ipcMain.handle('jobcards', (event, req, have) => {
+  if (req && typeof req.open === 'object' && req.open) return jobCardsOpen(event, req.open);
+  if (!jobsOn()) return { runs: [], off: true };
+  const seen = {};
+  if (have && typeof have === 'object') for (const [k, v] of Object.entries(have).slice(0, 200)) if (Number.isFinite(v)) seen[String(k).slice(0, 140)] = v;
+  return jobCards().state(cleanCardsReq(req), seen);
+});
+// A card clicked: the posting's tab in a card over the page area of this window (link-peek.js openRun), where the user watches it or takes
+// over; Close or Esc puts it back and the run goes on. A posting whose tab is closed (it ended): its page, in a plain peek.
+function jobCardsOpen(event, target) {
+  if (!jobsOn()) return { ok: false };
+  const card = automations().runCards(String(target?.runId ?? ''));
+  const item = card?.items.find((i) => i.id === String(target?.itemId ?? ''));
+  if (!item) return { ok: false, reason: 'gone' };
+  const rec = recOfSender(event.sender) || curRec;
+  const hit = Number.isInteger(item.tabId) ? tabAnywhere(item.tabId) : null;
+  return withWindow(rec, () => {
+    if (!win || win.isDestroyed() || curRec?.agent) return { ok: false };
+    if (!hit || !alive(hit.t) || hit.t.closing) {
+      if (!isWebUrl(item.url)) return { ok: false, reason: 'gone' };
+      return { ok: Boolean(peekRt.open(win, { url: item.url, partition: null, canSplit: false })), ended: true };
+    }
+    const name = [item.company, item.role || item.title].filter(Boolean).join(' · ') || hostOf(item.url);
+    const wc = peekRt.openRun(win, { view: hit.t.view, run: { name, note: t('jobCards.view.note') }, home: hit.rec });
+    return { ok: Boolean(wc), tabId: item.tabId };
+  });
+}
+// Esc or Ctrl/Cmd+W while a job run's tab is shown in the card: the card closes (the tab's own key handling would close the tab in front).
+function runViewKey(tab, input) {
+  if (!peekRt[LOADED] || !tab.runTab) return false;
+  const w = [...winRecs].map((r) => (r === curRec ? win : r.win)).find((x) => x && !x.isDestroyed() && peekRt.keptView(x) === tab.view);
+  if (!w) return false;
+  const mod = shortcutMod(input);
+  if ((input.key === 'Escape' && !mod && !input.alt && !input.shift) || (mod && !input.alt && !input.shift && shortcutKey(input) === 'w')) { if (!input.isAutoRepeat) peekRt.close(w); return true; }
+  return false;
+}
 // [tab chips] A tab the chat names, as a chip: its title and icon live, "closed" once it is gone (features/tab-chips.js).
 function tabChips() {
   return tabChipsRt ||= require('./features/tab-chips').create({
@@ -13047,7 +13110,7 @@ function stampRun(run, done = null) {
       if (run.tabSnaps) info.tabs = run.tabSnaps;
     } catch { /* none */ }
     if (done) info.interim = !run.error && !run.stopped && runGoesOnAfter(run); // [quiet run] its words were the card's line, not the answer
-    if (done) Object.assign(info, { thinking: d.thinking, thinkingMs: d.thinkingMs, tools: d.tools.map(({ id, ...t }) => t), cards: true, task: stepLabelsLib.defaults.taskName(run.text) || undefined, thumb: savedThumb(d.thumb), touched: d.touched.length ? d.touched : undefined, written: d.written.length ? d.written : undefined, agents: d.agents?.length ? d.agents : undefined, skills: d.skills?.length ? d.skills : undefined, review: (d.review && reviewTrackLib.saved(d.review)) || undefined, asks: d.asks?.length ? d.asks : undefined, auto: done.auto || d.auto });
+    if (done) Object.assign(info, { thinking: d.thinking, thinkingMs: d.thinkingMs, tools: d.tools.map(({ id, ...t }) => t), cards: true, task: stepLabelsLib.defaults.taskName(run.text) || undefined, thumb: savedThumb(d.thumb), touched: d.touched.length ? d.touched : undefined, written: d.written.length ? d.written : undefined, agents: d.agents?.length ? d.agents : undefined, skills: d.skills?.length ? d.skills : undefined, review: (d.review && reviewTrackLib.saved(d.review)) || undefined, asks: d.asks?.length ? d.asks : undefined, jobRuns: d.jobRuns?.length ? d.jobRuns : undefined, auto: done.auto || d.auto });
     agent.stampMessages(run.messages, run.startLen, info);
   } catch (err) { console.error('Could not stamp chat messages:', err.message); }
 }

@@ -194,6 +194,7 @@ function create(deps) {
 
   async function processItem(ctx, item, signal) {
     auto.moveItem(ctx.run, item.id, 'running', { note: '' }, now());
+    item.phase = 'open'; // [job run cards] the step the posting's card shows (features/job-run-cards.js PHASES)
     changed();
     const tab = deps.openTab(item.url);
     ctx.tabs.set(item.id, tab.id);
@@ -207,6 +208,7 @@ function create(deps) {
       return;
     }
     if (ctx.automation.steps.length) {
+      item.phase = 'form'; // [job run cards]
       const r = await deps.runSteps(tab, ctx.automation.steps, signal);
       if (signal.aborted) return;
       if (!r?.ok) { wait(ctx, item, 'needs-you', { need: 'step', note: String(r?.text || '').slice(0, 300) }); return; }
@@ -227,6 +229,7 @@ function create(deps) {
     item.role = item.role || job.role;
     item.company = item.company || job.company;
     item.note = t('automations.fit.checking');
+    item.phase = 'fit'; // [job run cards]
     changed();
     try {
       const r = await require('./job-fit').assess(
@@ -250,6 +253,7 @@ function create(deps) {
 
   // Reads the form, fills what has an answer, and moves the item to Review, Needs you, or (submitting alone) on to Submit.
   async function examine(ctx, item, tab, signal, { again = false } = {}) {
+    item.phase = 'fill'; // [job run cards]
     await sleep(SETTLE_MS);
     if (signal?.aborted) return;
     let scan = await inPage(tab, page.scanSource());
@@ -331,6 +335,7 @@ function create(deps) {
     const work = ctx.work.get(item.id);
     if (!work) return;
     auto.moveItem(ctx.run, item.id, 'running', {}, now());
+    item.phase = 'submit'; // [job run cards]
     changed();
     const before = await inPage(tab, page.checkSource()).catch(() => null);
     const wc = wcOf(tab);
@@ -365,6 +370,25 @@ function create(deps) {
       items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', questions: (i.questions || []).slice(0, 6).map((q) => String(q?.label ?? q ?? '').slice(0, 120)), hasTab: tabs.has(i.id) })),
     }));
   }
+  // [job run cards] One run as its posting cards show it (features/job-run-cards.js): live or ended (from the store), each posting with its
+  // tab while the run has one open. Read only.
+  function runCards(runId) {
+    const ctx = active.get(String(runId ?? ''));
+    const run = ctx?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return null;
+    return {
+      id: run.id, name: run.name, state: run.state, live: Boolean(ctx), projectId: (ctx?.automation || store.automation(run.automationId))?.projectId || '',
+      items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', phase: i.phase || '', questions: (i.questions || []).slice(0, 8), tabId: ctx?.tabs.get(i.id) ?? null })),
+    };
+  }
+  // The ids of a run's postings at these addresses (the ones the Job assistant just handed out), in that order.
+  function itemIdsFor(runId, urls) {
+    const run = active.get(String(runId ?? ''))?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return [];
+    const keys = (Array.isArray(urls) ? urls : []).map((u) => auto.urlKey(u));
+    return keys.map((k) => run.items.find((i) => auto.urlKey(i.url) === k)?.id).filter(Boolean);
+  }
+  const projectRunIds = (projectId) => [...active.values()].filter((x) => projectId && x.automation.projectId === String(projectId)).map((x) => x.run.id);
   // The dashboard's buttons act on a run of the project's own automations only.
   function projectItemAct(projectId, input = {}) {
     const ctx = active.get(String(input.runId ?? ''));
@@ -716,6 +740,7 @@ function create(deps) {
     init, shutdown, state, start, itemAct, runAct, describe, recordStart, recordStop, saveAutomation, removeAutomation, saveProfile, removeProfile, exportCsv, clearLog,
     applications, logApplication, updateApplication, moveApplication, applySheetPlan, applyEmail, exportProjectCsv, // [project templates]
     projectRuns, projectItemAct, // [job runs] the job dashboard's Applying now
+    runCards, itemIdsFor, projectRunIds, // [job run cards] the live cards of each posting (features/job-run-cards.js)
     assistantApply, projectAutomations, projectStart, projectRunAct, projectDigest, // [job assistant] the project's Job assistant chat (job_runs)
     profile: (id) => store.profile(String(id ?? '')),
     pickFile: (kind) => deps.pickFile(kind), runDue, armSchedule,

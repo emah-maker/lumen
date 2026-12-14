@@ -493,6 +493,24 @@ function loadAskCard() {
   askCardLoad = (window.askUser ? Promise.resolve() : script('../ai/ask-user.js')).then(() => script('ask-card.js'));
   return askCardLoad;
 }
+// [job run cards] A background job run's posting cards (renderer/job-run-cards.js and .css): loaded with the first one, not with the window.
+let jobCardsLoad = null;
+function loadJobCards() {
+  if (window.jobRunCards) return Promise.resolve();
+  if (jobCardsLoad) return jobCardsLoad;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+  jobCardsLoad = new Promise((resolve) => { document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: resolve, onerror: resolve })); });
+  return jobCardsLoad;
+}
+// One run's cards, in a box placed now (so they stay where the message put them), filled once the code is in. head: the line above them.
+function jobCardsBox(run, head, place) {
+  const box = place(Object.assign(document.createElement('div'), { className: 'msg assistant job-cards' }));
+  loadJobCards().then(() => {
+    if (!window.jobRunCards || !window.assistant?.jobCards) { if (head) box.replaceWith(Object.assign(document.createElement('div'), { className: 'notice', textContent: head })); else box.remove(); return; }
+    window.jobRunCards.mount(box, { req: { runs: [{ runId: run.runId, items: run.items || [] }] }, head });
+  });
+  return box;
+}
 function askDone(event) {
   const box = askCards.get(event.askId);
   if (!box) return;
@@ -2303,6 +2321,10 @@ function onAgentEvent(event) {
       }
       break;
     }
+    case 'job_runs': { // [job run cards] the postings the Job assistant just handed out: one live card each
+      if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn); // (runId is the chat run's, as on every event)
+      break;
+    }
     case 'notice': {
       if (event.stopped) turn.stopped = true;
       // A chain of "couldn't reach X, switched to Y" lines in a row says one thing: keep the newest only.
@@ -3561,6 +3583,7 @@ function drawItems(items, userEntries, replyEntries) {
         append(summary);
       }
       if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
+      if (Array.isArray(item.jobRuns)) for (const r of item.jobRuns) if (r && typeof r.runId === 'string') jobCardsBox(r, '', (box) => { box.classList.add('restored'); append(box); return box; }); // [job run cards] the postings it handed out, as they stand now
       // [quiet run] A turn that ended while its run went on: what it said was the card's line then, so no bubble now (unless it asked something).
       if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
       bubble.className = 'msg assistant';
