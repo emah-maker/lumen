@@ -2944,7 +2944,9 @@ async function buildPasswords(card, asked) {
   const toggleRow = withKeywords(row(tr('settings.row.savePasswords', 'Save passwords'), tr('settings.row.offersToSaveA', 'Offers to save a password when you sign in, and fills it in from the key in the address bar. Never in private windows. Encrypted with your system’s keychain; the AI and outside agents can’t read them.'), input), 'autofill auto fill sign-in login logins credentials keychain');
   toggleRow.querySelector('.label').addEventListener('click', () => input.click());
   toggleRow.querySelector('.text').append(note); // how many are saved, or why it can't turn on
-  card.group('Passwords').append(toggleRow);
+  // [email codes] features/email-codes.js: after the AI's sign_in, the code or link a site emails, from the mailbox in Apps and connections
+  const codesRow = withKeywords(toggle('signInEmailCodes', tr('settings.row.signInEmailCodes', 'Enter email codes for me'), tr('settings.row.signInEmailCodesDesc', 'When the AI signs in for you and the site emails a code or a link, Lumen reads that one email and enters the code itself. It needs your mailbox connected in Apps and connections (Gmail, or Email (IMAP) for any other address). Only mail from that site, from the last few minutes; the AI never sees it.'), null, { fallback: true }), 'email code verification verify one-time otp passcode magic link inbox gmail imap');
+  card.group('Passwords').append(toggleRow, codesRow);
   renderNote();
 
   const page = card.subpage('passwords', 'Saved passwords', 'See, edit and delete saved passwords, or import them.', 'passwords logins keychain import csv username');

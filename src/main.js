@@ -10337,6 +10337,8 @@ const connectorsSvc = () => (connectorsLive ||= require('./features/connectors/s
     return [...hosts].filter(Boolean);
   },
   google: connectorsGoogle,
+  // [email codes] Email (IMAP) (features/imap-mail.js): a test stands in for the mail server (global.__imapConnect: a plain socket to its fake) and DNS.
+  imap: TEST ? { get connect() { return global.__imapConnect; }, get resolveMx() { return global.__imapMx; } } : {},
   // Google Drive and Sheets: one Google sign-in in the user's own browser (features/connectors/google-auth.js). Lumen's built-in Google
   // client, unless the user typed their own for the Gmail widget (that one wins, as it does there). Tests point it at 127.0.0.1.
   workspace: {
@@ -10392,6 +10394,8 @@ const connectorsFacade = {
   sendingOn: () => (anyConnected() ? connectorsSvc().sendingOn() : false), // [gmail] Settings' "send without the card" switch (typed permission)
   describeWrite: (input, opts) => connectorsSvc().describeWrite(input, opts),
   call: (input, opts) => connectorsSvc().call(input, opts),
+  codeMailboxes: () => (anyConnected() ? connectorsSvc().codeMailboxes() : []), // [email codes] Gmail or Email (IMAP), for main.js aiEmailStep
+  codeMail: (q) => connectorsSvc().codeMail(q),
   pageTarget: (input) => connectorsSvc().pageTarget(input), // [canvas pages] Canvas is read from its pages in a tab (agent.js runCanvasPages): where, that the sign-in is good, or that it ended
   pageOk: (id) => connectorsSvc().pageOk(id),
   pageSignedOut: (id) => connectorsSvc().pageSignedOut(id),
@@ -14447,9 +14451,33 @@ async function aiSignIn(wc, messages, input = {}) {
   // manager first, else in Lumen), and a manager that doesn't answer doesn't stop it (withoutManager). The email: the AI's (the one the
   // user gave it), else the Job profile's.
   const email = String(input?.email || '').trim().slice(0, 254) || fields.email || '';
+  const startedAt = Date.now();
   try { r = await passwords().signInFor(wc, { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true }); } catch { r = { ok: false, reason: 'none', site: '' }; }
+  // [email codes] Lumen's own sign-in on the tab starts the time window for its email (an earlier one on the same site, within 15 minutes, stays).
+  const prev = signInStarts.get(wc.id);
+  if (r?.site && (r.ok || r.acted) && !(prev?.site === r.site && startedAt - prev.at < 15 * 60000)) signInStarts.set(wc.id, { site: r.site, at: startedAt });
+  const step = await aiEmailStep(wc, r).catch(() => null);
   const reason = require('./features/automations').SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none';
-  return { ...r, manager: r?.manager || manager, said: r?.ok ? '' : t(`automations.signIn.reason.${reason}`, { site: r?.site || '', name: r?.manager || manager }) };
+  if (step && r?.ok !== true && reason === 'none') return { ok: step.ok === true, did: step.ok ? 'verified' : 'email-step', site: r?.site || '', email: step, manager }; // (a page at its email step: that is the news)
+  return { ...r, ...(step ? { email: step } : {}), manager: r?.manager || manager, said: r?.ok ? '' : t(`automations.signIn.reason.${reason}`, { site: r?.site || '', name: r?.manager || manager }) };
+}
+// [email codes] After a chat's sign_in (or on a page already at that step): a site waiting on a code or link it emailed. With a mailbox connected
+// (Gmail or Email (IMAP)) and Settings → Passwords → "Enter email codes for me" on, Lumen reads that one email and finishes the step itself
+// (features/email-codes.js finish); the answer never holds the code or the link. -> null (no email step) | finish's answer | { ok: false, reason }.
+const signInStarts = new Map(); // webContents id -> { site, at }: when Lumen's own sign-in began on the tab
+async function aiEmailStep(wc, r) {
+  if (!wc || wc.isDestroyed() || (r?.ok === false && r.reason !== 'none')) return null; // (a failure of its own: that is said instead)
+  const step = passwords().emailStep(wc);
+  if (!step.site) return null;
+  let page;
+  try { page = await step.scan(); } catch { page = null; }
+  if (!page || (!page.code && page.step !== 'email')) return null;
+  const want = page.code ? 'code' : 'link';
+  if (readSettings().signInEmailCodes === false) return { ok: false, reason: 'off', want };
+  if (!connectorsFacade.codeMailboxes().length) return { ok: false, reason: 'no-mailbox', want };
+  const EC = require('./features/email-codes');
+  const since = EC.windowStart(signInStarts.get(wc.id), step.site, Date.now());
+  return EC.finish({ scan: step.scan, enter: step.enter, clear: step.clear, settle: step.settle, open: (u) => wc.loadURL(u), mail: (q) => connectorsFacade.codeMail(q), ...(TEST && global.__emailCodeWait ? global.__emailCodeWait : {}) }, { site: step.site, since });
 }
 
 // [about you] The project's profile (features/project-about.js): one store with Automations' profile, so the project page, Edit profile and the
