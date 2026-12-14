@@ -743,7 +743,9 @@ function emailSaid(e) {
 function signInSaid(r) {
   const site = String(r?.site || 'the site').slice(0, 200);
   if (r?.did === 'verified' || r?.did === 'email-step') return `${emailSaid(r.email).trim()} Read the page on ${site} to go on.`;
-  const base = signInBase(r, site);
+  // [AI sign-in] The site's own password reset, done by Lumen (main.js aiSignIn): said first, then how the sign-in after it went.
+  const reset = r?.reset?.ok ? `Lumen reset the password on ${site} with its “Forgot your password?” and the email it sent${r.reset.from ? ` (from ${String(r.reset.from).slice(0, 80)})` : ''}, set to the saved one. ` : '';
+  const base = reset + signInBase(r, site);
   return r?.email ? `${base}${emailSaid(r.email)}` : base;
 }
 function signInBase(r, site) {
@@ -755,6 +757,7 @@ function signInBase(r, site) {
   const it = r?.item;
   const itemNote = !it ? '' : it.ok ? ` Its password is the one in the user’s ${r.manager || 'password manager'} item “${String(it.name).slice(0, 80)}”, as they asked.` : ` Lumen couldn’t use the item “${String(it.name || '').slice(0, 80)}” (${it.why === 'no-manager' ? 'no password manager is connected in Lumen' : String(it.why).slice(0, 160)}), so the password is a new strong one: tell the user in one line.`;
   if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${itemNote}${managerNote} Read the page to go on (at a "check your email" page, call sign_in again).`;
+  if (r?.ok && r.did === 'password-reset') return `Lumen set the saved password on ${site}’s reset page. Read the page to go on (at the sign-in page, call sign_in again).`;
   if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
   if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
   if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''} and found no Create account form. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
@@ -765,7 +768,11 @@ function signInBase(r, site) {
   if (r?.reason === 'form-invalid') return `Lumen filled the Create account form on ${site} with a new password, saved in ${r.savedIn === 'manager' && r.manager ? r.manager : 'Lumen’s Saved passwords'}, but the page won’t send it yet: a field Lumen doesn’t fill is empty or wrong. Fill it yourself (never the password fields), then click the page’s Create account button and read the page.`;
   // [AI sign-in] What the site said back (pageSaid: its own words, never a field's value). Each has a way on: the AI's, or Lumen's next call.
   const page = r?.pageSaid ? ` (it said: “${String(r.pageSaid).slice(0, 160)}”)` : '';
-  const forgot = `click the page’s “Forgot your password?” link, enter ${r?.email || 'the email'} and send it, then call sign_in on this tab: Lumen opens the reset email from the user’s mailbox and sets the saved password. With no mailbox connected, tell the user in one line: ${CONNECT_MAIL}`;
+  const rs = r?.reset;
+  // (r.reset: Lumen already pressed Forgot your password? itself, main.js aiSignIn: where that stopped)
+  const forgot = rs?.step === 'mail' ? `Lumen pressed the page’s “Forgot your password?” and asked for the reset email, but ${rs.email?.reason === 'no-mail' ? 'no email from the site reached the user’s mailbox in 90 seconds (the site may not have sent one)' : 'couldn’t read it from the user’s mailbox'}. Call sign_in on this tab again in a minute: Lumen looks for it again. Never tell the user to look for it.`
+    : rs?.step === 'set' ? `Lumen opened the reset email, but the page didn’t take the new password${rs.pageSaid ? ` (it said: “${String(rs.pageSaid).slice(0, 160)}”)` : ''}. Read the page and call sign_in again.`
+    : `${rs?.step === 'request' ? 'Lumen found no “Forgot your password?” it could use: ' : ''}click the page’s “Forgot your password?” link, enter ${r?.email || 'the email'} and send it, then call sign_in on this tab: Lumen opens the reset email from the user’s mailbox and sets the saved password. With no mailbox connected, tell the user in one line: ${CONNECT_MAIL}`;
   if (r?.reason === 'rejected') return `${site} turned down the saved login${page}, and its page has no Create account button Lumen could find. If it has one, click it and call sign_in again; else ${forgot}`;
   if (r?.reason === 'account-exists') return `${site} already has an account for this email${page}, and the saved password isn’t its password. To get in, ${forgot}`;
   if (r?.reason === 'unverified') return `${site} says the account isn’t activated yet${page}. Press the page’s Resend (or “send the email again”) if it has one, then call sign_in on this tab: Lumen opens the activation email from the user’s mailbox. With no mailbox connected, tell the user in one line: ${CONNECT_MAIL}`;
