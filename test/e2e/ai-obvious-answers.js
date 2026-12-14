@@ -100,7 +100,7 @@ const HIRING = 'Are you willing to participate in our hiring process, including 
           content = [{ type: 'text', text: `Saved and entered No for relatives at Acme Fasteners. ${hiring}` }];
         } else if (fake.step === 2) { // Lumen's follow-up: answer it, carry on
           fake.step = 3;
-          fake.followup = /<lumen_retry>/.test(lastText) && /applying already answers/.test(lastText) ? lastText : '';
+          fake.followup = /<lumen_retry>/.test(lastText) && /applying already answers|I am applying/.test(lastText) ? lastText : ''; // ("Fill out this application": the user-authority follow-up, with the consent lines)
           content = fake.followup
             ? [{ type: 'tool_use', id: 'toolu_f2', name: 'fill_form', input: { fields: [{ label: hiring, value: 'Yes' }, { label: 'I have read and agree to the Candidate Privacy Notice', value: 'true' }] } }]
             : [{ type: 'text', text: 'Waiting for your answer.' }];
@@ -134,7 +134,7 @@ const HIRING = 'Are you willing to participate in our hiring process, including 
     check('…a saved answer counts when the form words it differently', /words it differently/.test(about) && /a saved No holds for others/.test(about), about.slice(0, 1500));
     check('…demographics: the saved answer, else decline', /else the form’s "Decline to self-identify"/.test(about), about.slice(0, 1500));
     check('…what was answered goes in the final message', /final message lists what you answered for them unasked/.test(about), about.slice(0, 2500));
-    check('the hiring-process question was sent back to the model (no stop for the user)', Boolean(r1.fake.followup) && r1.events.some((e) => e.type === 'tool' && e.name === 'retry' && /Answering that myself/.test(e.label || '')), JSON.stringify(r1.events.filter((e) => e.type === 'tool' || e.type === 'retry')));
+    check('the hiring-process question was sent back to the model (no stop for the user)', Boolean(r1.fake.followup) && r1.events.some((e) => e.type === 'tool' && e.name === 'retry' && /Answering that myself|Doing what you said/.test(e.label || '')), JSON.stringify(r1.events.filter((e) => e.type === 'tool' || e.type === 'retry')));
     check('…the follow-up asks for one message and a summary', /all of it in one message/.test(r1.fake.followup) && /final summary/.test(r1.fake.followup), r1.fake.followup);
     const s = await formState();
     check('relatives: the saved No from another employer\'s wording', s.rel === 'n', JSON.stringify(s));

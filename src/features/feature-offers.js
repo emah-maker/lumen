@@ -29,6 +29,8 @@ const OFFERS = [
   // ---- 0.5.146
   // [schedule] ai/schedule.js: the AI keeps the classes, deadlines and routines the user tells it, reminds them, and /assistant opens one ongoing chat for it (on by default: the card says it is there)
   { id: 'aiSchedule', key: 'aiSchedule', since: '0.5.146', kind: 'toggle', section: 'memory' },
+  // [email codes] features/email-codes.js: after the AI's sign_in, Lumen enters the code a site emails, from the mailbox in Apps and connections (on by default: the card says it is there)
+  { id: 'signInEmailCodes', key: 'signInEmailCodes', since: '0.5.146', kind: 'toggle', section: 'privacy-passwords' },
   // ---- 0.5.136
   // [cookie pop-ups] features/autoconsent.js: Lumen refuses a site's cookie pop-up for the person (on by default: the card says it is there)
   { id: 'cookieConsent', key: 'cookieConsent', since: '0.5.136', kind: 'toggle', section: 'privacy-adblock' },

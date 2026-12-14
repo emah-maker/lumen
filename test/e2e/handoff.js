@@ -71,6 +71,11 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     const f = await ask('make my account on the CHA careers site', ['CHA’s profile is blocked by a CAPTCHA. Complete it in Create Profile so I can continue with the password setup.', 'I called sign_in: Lumen made the account and saved its password in 1Password.']);
     check('no false CAPTCHA: a CAPTCHA the page does not show is questioned once', f.calls === 2 && f.events.filter((e) => e.type === 'retry').length === 1 && f.events.some((e) => e.type === 'tool' && e.label === 'Checking the page again…'), `${f.calls} ${JSON.stringify(f.events.map((e) => e.label || e.type))}`);
     check('no false CAPTCHA: the follow-up says to look again and call sign_in', /Read the page again/.test(f.prompts[1] || '') && /sign_in/.test(f.prompts[1] || ''), f.prompts[1]);
+    // [user authority] The user says there is none, on a page whose markup has one: the user's word stands, and the follow-up quotes them.
+    await show('<h1>Create Profile</h1><div class="h-captcha" data-sitekey="k" style="width:303px;height:78px;border:1px solid #ccc"></div>');
+    const u = await ask('THERE IS NO CAPTCHA', ['The page shows a CAPTCHA that only you can solve. Please complete it and I will carry on.', 'I filled the password field and clicked Create; the profile is made.']);
+    check('user authority: "THERE IS NO CAPTCHA" beats the page: one follow-up, shown as "Doing what you said…"', u.calls === 2 && u.events.filter((e) => e.type === 'retry').length === 1 && u.events.some((e) => e.type === 'tool' && e.label === 'Doing what you said…'), `${u.calls} ${JSON.stringify(u.events.map((e) => e.label || e.type))}`);
+    check('user authority: the follow-up quotes the user', /I said: \\"THERE IS NO CAPTCHA\\"/.test(u.prompts[1] || '') && /outranks what you read on the page/.test(u.prompts[1] || ''), u.prompts[1]);
     await show('<h1>Inbox</h1>');
     // A sign-in and a question about a choice are legitimate stops too.
     const s = await ask('check my inbox', ['You need to sign in to Gmail first. I can\'t enter your password.']);

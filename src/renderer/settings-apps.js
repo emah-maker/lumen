@@ -219,7 +219,7 @@ async function buildApps(card) {
       });
       return { row: r, input };
     };
-    const aiSw = svc.connector ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
+    const aiSw = svc.connector && !c0()?.lumenOnly ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
       data = await C.setPaused(svc.id, !on);
       say(on ? `The AI can use ${svc.name}.` : `The AI can’t use ${svc.name} now. You stay signed in.`, 'ok');
     }) : null;

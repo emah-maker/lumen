@@ -121,8 +121,11 @@ check('run: demographics "ask me" still asks', auto.planFill([fields[4]], ask).u
 check('preview keeps the source, so the review says what was answered for the user', auto.preview(plan).some((r) => r.source === 'assumed'));
 
 // ---- 6. The give-up detector sends such a question back to the AI.
-const asked = handoff.classify('Saved and entered No for relatives at PennEngineering. Are you willing to participate in their hiring process, including interviews, reference checks, and a possible assessment?', 'fill out this application');
+const ADP_REPLY = 'Saved and entered No for relatives at PennEngineering. Are you willing to participate in their hiring process, including interviews, reference checks, and a possible assessment?';
+const asked = handoff.classify(ADP_REPLY, 'yes');
 check('handoff: the ADP question from 2026-12-14 is sent back', asked.handoff && asked.kind === 'obvious', J(asked));
+const told = handoff.classify(ADP_REPLY, 'fill out this application');
+check('handoff: after "fill out this application" it is the user-authority follow-up, with the saved-answers / one-ask / summary lines', told.handoff && told.kind === 'contradicts' && /all of it in one message/.test(handoff.followupFor(told.kind, told)) && /final summary/.test(handoff.followupFor(told.kind, told)), J(told));
 check('handoff: its follow-up says to answer it and list it at the end', /answer (?:them|those|it)[^.]*yourself/i.test(handoff.followupFor('obvious')) && /summary/i.test(handoff.followupFor('obvious')));
 const mixed = handoff.classify('I filled everything else. Two things left:\n1. Are you legally authorized to work in the US?\n2. Do you agree to the candidate privacy notice?', 'apply to this job');
 check('handoff: a consent asked with a real question is sent back too', mixed.handoff && mixed.kind === 'obvious', J(mixed));

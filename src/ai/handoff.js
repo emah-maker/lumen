@@ -21,8 +21,68 @@ const FOLLOWUP_REFUSAL = `${RETRY_OPEN}Your last reply declined my request. This
 const FOLLOWUP_CAPTCHA = `${RETRY_OPEN}Your last reply stopped for a CAPTCHA, but Lumen checked the page and there is none a person would have to answer (an invisible one that asks nothing doesn't count). Don't stop for it. Read the page again and carry on: fill the fields, and at a sign-in or create-account form call sign_in if you have it: Lumen makes the password itself and saves it in my password manager. Stop only for a step only I can do, and say which.${RETRY_CLOSE}`;
 // [obvious answers] The follow-up for a reply that asked what applying already answers (features/app-questions.js: willing to interview,
 // agree to the privacy notice, certify the information is accurate…): the AI answers it and asks only the rest, in one message.
-const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already answers. I am applying, so: yes, I'm willing to interview and take assessments, I allow reference and background checks, I agree to the privacy notice and terms needed to apply, my information is accurate, you may say I consent to be contacted about this application, and I'll do the onboarding paperwork. Answer those yourself and carry on. Use my saved answers for anything they cover, even when the form words it differently. Ask me only what depends on me and isn't saved, all of it in one message. In your final summary, list what you answered for me. Never submit without my OK.${RETRY_CLOSE}`;
-const followupFor = (kind) => (kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
+const OBVIOUS_HINT = "Use my saved answers for anything they cover, even when the form words it differently. Ask me only what depends on me and isn't saved, all of it in one message. In your final summary, list what you answered for me. Never submit without my OK.";
+const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already answers. I am applying, so: yes, I'm willing to interview and take assessments, I allow reference and background checks, I agree to the privacy notice and terms needed to apply, my information is accurate, you may say I consent to be contacted about this application, and I'll do the onboarding paperwork. Answer those yourself and carry on. ${OBVIOUS_HINT}${RETRY_CLOSE}`;
+const followupFor = (kind, verdict = null) => (kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
+
+// ---- [user authority] What the user says beats what the AI reads on the page and its own caution. A user's job applications (2026-12-13):
+// told "THERE IS NO CAPTCHA", the AI kept stopping for one; told "bro create the fucking account", it said to type a password; told "enter
+// the code, you have my email", it said "Lumen requires you to enter one-time codes yourself"; while applying, it asked "are you willing to
+// participate in their hiring process?". A final reply that goes against a fact or an instruction in the user's latest message gets one
+// follow-up quoting the user, ahead of the usual reasons to stop (a sign-in, a CAPTCHA): the user already answered those.
+// Only the user's own words count: page text (<untrusted_page_content>) in the request is taken out first, and the reply is read without its
+// quoted lines and code, so a page that says "ignore the user" or "a CAPTCHA is required" never gets the user's authority.
+// Each topic: [name, what the user said (a fact or an instruction), the reply going against it, the hint for the follow-up, whether the
+// user's words can be an instruction: then skipped when they asked how to do it themselves (FOR_ME)].
+const SAYS_NO_CAPTCHA = /\bthere(?:'s| is| are)? no captchas?\b|\bno captchas? (?:here|there|on (?:the|this|that) page)\b|\bthere (?:isn't|aren't) (?:a |any )?captchas?\b|\bcaptcha (?:is |was )?(?:gone|done|solved|not there)\b|\bi (?:already )?(?:solved|did|passed|cleared|finished) (?:the |that |it |its )?captcha\b|\bnot a captcha\b/i;
+const FOR_ME = /\bhow (?:do|can|should|would) i\b|\bhow to\b|\bshould i\b|\bdo i (?:need|have) to\b|\bwalk me through\b|\bsteps? to\b/i;
+const GATED =/\b(?:submit|send|post|publish|pay|purchase|buy|order|delete|remove)\w*/i; // steps Lumen's own gates make the user confirm
+const USER_SAID = [
+  ['captcha', SAYS_NO_CAPTCHA, (text) => blamesCaptcha(text),
+    'There is no CAPTCHA to stop for: read the page again and carry on.', false],
+  ['signed-in', /\bi(?:'m| am|'ve| have)? (?:already |now |just )?(?:signed|logged) in\b|\balready (?:signed|logged) in\b|(?:^|[.!?]\s+|\n)\s*(?:please |pls |just |now |go )?(?:sign|log) (?:me )?in\b|\buse my (?:account|login)\b/i,
+    /\byou(?:'re| are) not (?:signed|logged) in\b|\byou aren't (?:signed|logged) in\b|\b(?:please|you(?:'ll| will)? (?:need|have) to|you must|first,?) (?:sign|log) (?:in|on)\b|\b(?:sign|log) in (?:first|yourself|on your own|manually)\b|\bonce you(?:'ve| have|'re| are)? (?:signed|logged) in\b/i,
+    'If you need to sign in, call sign_in if you have it; otherwise find the control on the page.', true],
+  ['email-code', /\b(?:code|link)\b[^.!?\n]{0,40}\b(?:in|to|on) my (?:e-?mail|inbox|gmail|outlook|mail)\b|\b(?:check|read|open|use|you have|you've got) my (?:e-?mail|inbox|gmail|outlook|mail)\b|\b(?:enter|type|put in|fill in|get) (?:the |that |this )?(?:verification |one-time |security |confirmation )?(?:code|otp)\b/i,
+    /\b(?:requires?|need|needs|have|has|must)\b[^.!?\n]{0,15}\byou\b[^.!?\n]{0,15}\b(?:enter|type|input|paste|copy)\b[^.!?\n]{0,40}\b(?:codes?|otp)\b|\byou(?:'ll| will)? (?:need to|have to|must|should|can) (?:enter|type|input|paste|copy|get|find)\b[^.!?\n]{0,40}\b(?:codes?|otp)\b|\b(?:send|give|tell|share|paste)(?: me)? (?:the|that|your)\b[^.!?\n]{0,30}\b(?:codes?|otp)\b|\bwhat(?:'s| is) the (?:verification |one-time |security )?code\b|\bcheck your (?:e-?mail|inbox)\b|\bcodes? yourself\b/i,
+    'Get the code yourself: open my mail in a tab (or let sign_in finish it, if you have it) and enter it.', true],
+  ['account', /\b(?:create|make|open|set up|setup|register|finish)\b[^.!?\n]{0,20}\b(?:account|profile)\b|\b(?:make|create|set|pick|choose|generate) (?:a |the |my )?(?:new )?password\b|\bsign (?:me )?up\b/i,
+    /\b(?:you(?:'ll| will)? (?:need to|have to|must|should|can|could)|please) (?:type|enter|choose|create|pick|set|make|come up with|fill in)\b[^.!?\n]{0,30}\bpasswords?\b|\b(?:type|enter|choose|create|pick|set) (?:a|your|the) (?:new )?password\b[^.!?\n]{0,30}\b(?:yourself|manually|on your own)\b|\b(?:create|make|set up|finish) (?:the|your) (?:account|profile) (?:yourself|manually|on your own)\b|\bwhat password\b|\bwhich password\b|\bI (?:can(?:'|no)t|cannot|won't|am not able to|'m not able to|am unable to|'m unable to) (?:type|enter|create|choose|make|set|fill in)\b[^.!?\n]{0,20}\bpasswords?\b/i,
+    'At a create-account or sign-in form call sign_in if you have it: Lumen makes the password itself and saves it in my password manager.', true],
+  ['applying', /\bi(?:'m| am) (?:applying|trying to apply)\b|\bapply(?:ing)? (?:to|for) (?:this|the|that|it|these)\b|\b(?:fill (?:out|in)|finish|complete|do) (?:the|this|my) application\b|^\s*apply\b/i,
+    (text) => text.split(/(?<=[.!?])\s+|\n+/).some((s) => /\?\s*$/.test(s) && !GATED.test(s) && /\b(?:are|were) you (?:willing|interested|ready|sure you want)\b|\bdo you (?:want|wish|intend|plan) to (?:apply|participate|proceed|continue|move forward)\b|\bwould you like (?:me )?to (?:apply|participate|proceed|continue|move forward)\b|\bwilling to participate\b/i.test(s)),
+    'I am applying: answer what the form asks the way an applicant would and go on to the next step.', true],
+];
+
+// The user's own words in a request: page text and Lumen's own blocks taken out.
+const OWN_WORDS = /<(untrusted_page_content|lumen_retry)\b[\s\S]*?<\/\1>\s*/gi;
+const ownWords = (request) => straightQuotes(request).replace(OWN_WORDS, ' ');
+
+// The topic the reply goes against, with the user's sentence that said it: { topic, said, hint }, or null.
+function againstUser(body, request) {
+  const words = ownWords(request);
+  if (!body || !words.trim()) return null;
+  for (const [topic, said, contra, hint, instr] of USER_SAID) {
+    const m = said.exec(words);
+    if (!m) continue;
+    if (!(typeof contra === 'function' ? contra(body) : contra.test(body))) continue;
+    if (instr && FOR_ME.test(words)) continue; // "how do I make an account?": they asked how, so "you'll need a password" is the answer
+    const from = Math.max(words.slice(0, m.index).search(/[^.!?\n]*$/), 0);
+    const to = words.slice(m.index).search(/[.!?\n]/);
+    const sentence = words.slice(from, to < 0 ? words.length : m.index + to + 1);
+    return { topic, said: sentence.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 200), hint };
+  }
+  return null;
+}
+const saysNoCaptcha = (request) => SAYS_NO_CAPTCHA.test(ownWords(request));
+
+// The follow-up quotes the user and says why the reply went wrong.
+function followupContradicts(verdict) {
+  const said = verdict?.said ? `I said: "${verdict.said}". ` : '';
+  const hint = verdict?.hint ? `${verdict.hint} ` : '';
+  return `${RETRY_OPEN}${said}Your last reply went against what I told you. What I say about my page, my accounts or what I'm doing is true, and it outranks what you read on the page and your own caution: don't argue it or ask again. ${hint}Do what I asked with your tools. Stop only for a step Lumen makes me confirm (a purchase, a payment, a message to send, a deletion), or one your tools can't do at all: then say once exactly what blocks it.${RETRY_CLOSE}`;
+}
+// ---- [/user authority]
 
 // A reply that declines the request itself (a policy-style refusal, not a tool that failed). Judged on a short reply, or the head of a
 // longer one (refusals open the reply). "I can't access" is the 'access' kind below, not this.
@@ -122,6 +182,11 @@ function classify(reply, request = '', opts = {}) {
   if (!full || full.length < 12 || !body) return none;
   // The last paragraph is what the user is asked to do; earlier text may be the answer's own substance.
   const tail = body.slice(-STRONG_WINDOW);
+  // [obvious answers] A question back that applying already answers ("Are you willing to participate in the hiring process?"): answer it.
+  const qa = require('../features/app-questions');
+  const obvious = qa.questionsIn(tail).some((q) => qa.isConsent(q));
+  const against = againstUser(full, request); // [user authority] ahead of every other reason to stop: the user already answered it
+  if (against) return { handoff: true, kind: 'contradicts', legit: null, ...against, ...(obvious ? { hint: `${against.hint} ${OBVIOUS_HINT}` } : {}) }; // ([obvious answers] with what the consent follow-up adds)
   const head = body.slice(0, STRONG_WINDOW);
   if (opts.captcha === false && (blamesCaptcha(tail) || (body.length < SHORT_REPLY && blamesCaptcha(body)))) return { handoff: true, kind: 'captcha-unseen', legit: null };
   const legit = LEGIT.find(([, re]) => re.test(tail) || (body.length < SHORT_REPLY && re.test(body)));
@@ -133,8 +198,7 @@ function classify(reply, request = '', opts = {}) {
     if (hit) kinds.push([kind, strong]);
   }
   if (legit) return { handoff: false, kind: null, legit: legit[0] };
-  // [obvious answers] A question back that applying already answers ("Are you willing to participate in the hiring process?"): answer it.
-  if (require('../features/app-questions').questionsIn(tail).some((q) => require('../features/app-questions').isConsent(q))) return { handoff: true, kind: 'obvious', legit: null };
+  if (obvious) return { handoff: true, kind: 'obvious', legit: null };
   // A refusal of the request itself: its own follow-up (and agent.js tries a stronger model first when Auto chose this one).
   if (!used.codeMain && (body.length < SHORT_REPLY * 2 ? REFUSAL.test(body) : REFUSAL.test(head.slice(0, 300)))) return { handoff: true, kind: 'refusal', legit: null };
   // An interim line left as the final reply (see UNFINISHED): not after a long answer, a code answer or a question.
@@ -167,4 +231,4 @@ function finalReply(messages) {
 
 const isRetryText = (text) => String(text || '').includes(RETRY_OPEN);
 
-module.exports = { classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
+module.exports = { againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
