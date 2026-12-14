@@ -9,7 +9,7 @@
 // page only through JSON. The page's own text is data: nothing here follows it.
 const WORLD = 1061;
 
-function kit() {
+function kit(captchaShown = () => '') {
   const clean = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const attr = (el, n) => (el && el.getAttribute ? el.getAttribute(n) || '' : '');
   const shown = (el) => {
@@ -51,7 +51,6 @@ function kit() {
   const required = (el, label) => Boolean(el.required || attr(el, 'aria-required') === 'true' || /\*\s*$|\(required\)/i.test(label));
   const optionText = (el) => (el.labels && el.labels[0] ? textOf(el.labels[0]) : clean(attr(el, 'aria-label') || el.value));
 
-  const CAPTCHA = /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha|captcha/i;
   const EMBED = /greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|jobvite\.com|icims\.com|myworkdayjobs\.com|bamboohr\.com|recruitee\.com|breezy\.hr|jazzhr|applytojob\.com/i;
   const SUBMIT = /^(submit|apply|send|finish|complete)\b|submit application|send application|apply now|submit your application/i;
 
@@ -94,7 +93,7 @@ function kit() {
       fields.push(f);
     }
     const password = [...document.querySelectorAll('input[type="password"]')].some(shown);
-    const captcha = [...document.querySelectorAll('iframe')].some((f) => CAPTCHA.test(f.src || '') && shown(f)) || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].some(shown);
+    const captcha = Boolean(captchaShown()); // [no false CAPTCHA] only one a person sees and must answer (page-scripts.js captchaKind)
     const embeds = [...document.querySelectorAll('iframe')].filter((f) => EMBED.test(f.src || '')).map((f) => f.src).slice(0, 3);
     const buttons = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter(shown);
     const signIn = buttons.some((b) => /^(sign in|log in|login)\b/i.test(clean(b.innerText || b.value)));
@@ -180,7 +179,8 @@ function kit() {
   return { scan, fill, find, click, check, links, posting, labelOf };
 }
 
-const call = (fn, arg) => `(${kit.toString()})().${fn}(${arg === undefined ? '' : JSON.stringify(arg)})`;
+const { captchaKind } = require('./page-scripts'); // (already loaded by agent.js)
+const call = (fn, arg) => `(${kit.toString()})(${captchaKind.toString()}).${fn}(${arg === undefined ? '' : JSON.stringify(arg)})`;
 const scanSource = () => call('scan');
 const fillSource = (fills) => call('fill', (fills || []).map((f) => ({ ref: f.ref, kind: f.kind, value: f.value, option: f.option, checked: f.checked })));
 const findSource = (locator) => call('find', locator || {});

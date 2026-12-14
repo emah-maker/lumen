@@ -1,6 +1,7 @@
 // The give-up detector end to end (ai/handoff.js, agent.js runTaskOnce), in a hidden window with a fake Claude client that
 // answers from a script: a first final reply that hands the work back gets exactly one automatic follow-up turn, shown as a
-// quiet "Trying another way…" step, and the second reply is the final one. A reply that stops for a CAPTCHA does not trigger it.
+// quiet "Trying another way…" step, and the second reply is the final one. A reply that stops for a CAPTCHA the page really shows does
+// not trigger it; one that stops for a CAPTCHA the page doesn't show (an invisible reCAPTCHA only) gets the "look again" follow-up.
 // A model that hands back twice is not asked a third time, and the capability-gap note (Settings → AI) gets one entry
 // with no words from the reply. No network, no key. Run alone: node test/e2e/handoff.js
 require('../helpers/_tmp-cleanup');
@@ -49,9 +50,28 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     check('handoff: the follow-up is not shown as a user message', a.items.filter((i) => i.role === 'user').length === 1, JSON.stringify(a.items.map((i) => i.role)));
     check('handoff: a retry that worked leaves no gap note', gaps().length === 0, JSON.stringify(gaps()));
 
-    // 2. A legitimate stop (CAPTCHA): nothing is retried.
+    // 2. A legitimate stop (a CAPTCHA the page shows): nothing is retried.
+    let pageN = 0;
+    const show = async (html) => {
+      const file = path.join(profile, `page-${++pageN}.html`);
+      fs.writeFileSync(file, `<!doctype html><title>Test</title>${html}`);
+      const url = `file:///${file.replace(/\\/g, '/')}`;
+      // (a load that cuts off the new-tab page's own rejects with ERR_ABORTED: the page still opens, so wait for it)
+      await app.evaluate(async (_e, u) => {
+        const wc = global.__agent.browser.activeTab().webContents;
+        await wc.loadURL(u).catch(() => {});
+        for (let i = 0; i < 100 && (wc.getURL() !== u || wc.isLoading()); i++) await new Promise((r) => setTimeout(r, 50));
+      }, url);
+    };
+    await show('<h1>Book tickets</h1><div class="h-captcha" data-sitekey="k" style="width:303px;height:78px;border:1px solid #ccc"></div>');
     const c = await ask('open the ticket page and book it', ['The site shows a CAPTCHA that only you can solve. Please complete it and I will carry on.']);
     check('captcha: one model call, no retry step', c.calls === 1 && !c.events.some((e) => e.type === 'retry'), `${c.calls} ${JSON.stringify(c.events.map((e) => e.type))}`);
+    // [no false CAPTCHA] A CAPTCHA the page doesn't show (only an invisible reCAPTCHA on the submit button): one follow-up to look again.
+    await show('<h1>Create Profile</h1><label>Email <input type="email"></label><button class="g-recaptcha" data-sitekey="k" data-callback="go">Create</button>');
+    const f = await ask('make my account on the CHA careers site', ['CHA’s profile is blocked by a CAPTCHA. Complete it in Create Profile so I can continue with the password setup.', 'I called sign_in: Lumen made the account and saved its password in 1Password.']);
+    check('no false CAPTCHA: a CAPTCHA the page does not show is questioned once', f.calls === 2 && f.events.filter((e) => e.type === 'retry').length === 1 && f.events.some((e) => e.type === 'tool' && e.label === 'Checking the page again…'), `${f.calls} ${JSON.stringify(f.events.map((e) => e.label || e.type))}`);
+    check('no false CAPTCHA: the follow-up says to look again and call sign_in', /Read the page again/.test(f.prompts[1] || '') && /sign_in/.test(f.prompts[1] || ''), f.prompts[1]);
+    await show('<h1>Inbox</h1>');
     // A sign-in and a question about a choice are legitimate stops too.
     const s = await ask('check my inbox', ['You need to sign in to Gmail first. I can\'t enter your password.']);
     check('sign-in: not retried', s.calls === 1, s.calls);
