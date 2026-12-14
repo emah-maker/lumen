@@ -2206,6 +2206,7 @@ function itemExtras(chatMessages, m, mi) {
   if (meta.skills) out.skills = meta.skills; // [skills] the skill the reply worked by
   if (meta.review) out.review = meta.review; // [review loop] the reviewer's scores by round
   if (meta.asks) out.asks = meta.asks; // [ask options] the reply's question cards, drawn again answered
+  if (meta.jobRuns) out.jobRuns = meta.jobRuns; // [job run cards] the postings it handed out: one live card each
   if (meta.touched) out.touched = meta.touched; // [activity cards] every tab the turn used, first touched first (the card's Tabs list)
   if (meta.thumb) out.thumb = meta.thumb; // [activity cards] the last frame of the tab the AI worked in
   if (meta.auto) out.auto = meta.auto;
@@ -2590,7 +2591,7 @@ class Agent {
       if (blocks.some((b) => b.type === 'text' && b.text?.trim()) || blocks.some((b) => b.type === 'generated_image' || b.type === 'ai_file')) { last = i; break; }
     }
     if (last < 0) return;
-    const patch = branches.cleanMeta({ tabs: this.tabsOfReply(messages[last], info), thinking: info.thinking, thinkingMs: info.thinkingMs, tools: info.tools, thumb: info.thumb, touched: info.touched, written: info.written, cards: info.cards, task: info.task, auto: info.auto, agents: info.agents, skills: info.skills, review: info.review, asks: info.asks });
+    const patch = branches.cleanMeta({ tabs: this.tabsOfReply(messages[last], info), thinking: info.thinking, thinkingMs: info.thinkingMs, tools: info.tools, thumb: info.thumb, touched: info.touched, written: info.written, cards: info.cards, task: info.task, auto: info.auto, agents: info.agents, skills: info.skills, review: info.review, asks: info.asks, jobRuns: info.jobRuns });
     if (patch) branches.setMeta(messages[last], patch);
     if ('interim' in info) branches.setMeta(messages[last], { interim: info.interim === true ? true : undefined }); // [quiet run] (false clears it: the run was over after all)
   }
@@ -5702,7 +5703,8 @@ ${prompt}` : prompt), historyImages: [] };
       if (!r.ok) throw new Error(r.error || 'Could not start the run.');
       const left = (r.skipped || []).map((s) => `- ${s.url}: ${s.why}`).join('\n');
       if (!r.added.length) return `Nothing handed out.${left ? `\n${left}` : ''}`;
-      try { scope.gate?.emit?.({ type: 'notice', text: `Applying in the background: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}. Follow it on the project’s Applications page.` }); } catch { /* a closed view: the run goes on */ }
+      // [job run cards] one live card per posting under this message (renderer/job-run-cards.js), and on the Applications page
+      try { scope.gate?.emit?.({ type: 'job_runs', runId: r.runId, items: Array.isArray(r.items) ? r.items : [], text: `Applying in the background: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}.` }); } catch { /* a closed view: the run goes on */ }
       return `Handed out to run ${r.runId}: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}. Each is opened in a background tab, checked against the profile, filled, then waits at Submit for the user's go-ahead, or for answers. You'll see where they stand at the start of each turn.${left ? `\nNot added:\n${left}` : ''}`;
     }
     if (action === 'start') {
