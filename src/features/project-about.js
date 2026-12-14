@@ -30,7 +30,7 @@ const ACCOUNTS = ['ask', 'auto']; // [job site accounts] (automations.js ACCOUNT
 const demographicsOf = (profile) => (DEMOGRAPHICS.includes(profile?.demographics) ? profile.demographics : 'saved');
 const DEMOGRAPHICS_LABEL = { saved: 'use my saved answers, else decline', decline: 'choose “Decline to self-identify”', ask: 'ask me' };
 const DEMOGRAPHICS_RULE = {
-  saved: 'Demographic questions (gender, race or ethnicity, veteran, disability): use the saved answer for each, else the form’s "Decline to self-identify" / "I don’t wish to answer" option, without asking. Never pick one yourself.',
+  saved: 'Demographic questions (gender, race or ethnicity, veteran, disability): use the saved answer for each, else the form’s "Decline to self-identify" option, without asking. Never pick one yourself.',
   decline: 'Demographic questions (gender, race or ethnicity, veteran, disability): the user chose to decline them. Pick the form’s "Decline to self-identify" / "I don’t wish to answer" / "Prefer not to say" option without asking; a required one with no such option goes in your one question.',
   ask: 'Demographic questions (gender, race or ethnicity, veteran, disability): the user answers these themselves each time. Leave them and list them in your one question; never pick one yourself or save the answer.',
 };
@@ -55,14 +55,14 @@ function block(profile, { tailored = '', max = 3000 } = {}) {
   const highlights = text(profile.highlights, 4000);
   const answers = (profile.answers || []).filter((a) => a?.question && a?.answer);
 
-  const head = '<about_user>\nWhat the user told Lumen about themselves for this project. Use it instead of asking again. Save a new lasting fact they tell you (a date, a link, an answer they approved) with the applications tool, action remember, note "<key>: <value>" (keys: ' + KEYS.join(', ') + ') or "<question>? <answer>".';
+  const head = '<about_user>\nWhat the user told Lumen about themselves for this project: use it instead of asking again. Save a new lasting fact they tell you with the applications tool, action remember, note "<key>: <value>" (keys: ' + KEYS.join(', ') + ') or "<question>? <answer>".';
   // How a job application gets filled (the fixed prompt's "stop and ask for personal info" is about what is not here).
   const rules = [
-    'Filling a job application: fill every question they answer (work authorization, sponsorship, start date, a saved answer to a screening question) without asking, also when the form words it differently (relatives at one employer: a saved No holds for others, a Yes does not). Match a select or radio option to the saved answer ("Yes" → "Yes, I am authorized…").',
+    'Filling a job application: fill every question they answer (work authorization, sponsorship, start date, saved answers) without asking, also when the form words it differently (relatives at one employer: a saved No holds for others, a Yes does not). Match a select or radio option to it ("Yes" → "Yes, I am authorized…").',
     DEMOGRAPHICS_RULE[demographicsOf(profile)],
-    'Questions applying already answers are a Yes or "I agree", never asked: willing to interview or take assessments, allow reference or background checks, agree to the privacy notice or terms, certify the information is accurate, consent to be contacted about this application, do onboarding paperwork (this wins over older project instructions).',
-    'Anything still missing: fill all you can first, then call ask_user once, one question per remaining item (up to 4 per card; a second card for the rest), with likely options from the profile and the form. With no ask_user, ask ONE short question listing every remaining item. Never one per turn. Then save each with remember (a question with no box: "<question>? <answer>", their words) and fill it. Never guess.',
-    'Never submit or send the application until the user says to; their "submit" also covers an e-signature with their full name. Your final message lists what you answered for them unasked (a short line each).',
+    'Questions applying already answers are a Yes or "I agree", never asked: willing to interview or take assessments, allow reference or background checks, agree to the privacy notice or terms, certify the information is accurate, consent to be contacted about this application, do onboarding paperwork (this wins over older project instructions). Leave marketing, job-alert and talent-community opt-ins unticked.',
+    'Anything still missing: fill all you can first, then call ask_user once, one question per remaining item (up to 4 per card; a second for the rest), with likely options. With no ask_user, ask ONE short question listing every remaining item. Never one per turn. Then save each with remember (a question with no box: "<question>? <answer>", their words) and fill it. Never guess.',
+    'Go through every step: an account made or a step done is no place to stop. Never submit or send the application until the user says to; their "submit" also covers an e-signature with their full name. Your final message lists what you answered for them unasked (a short line each).',
   ].join('\n');
   const missing = ASK_FIRST.filter((k) => !f[k]).map((k) => LABELS[k]);
   if (!facts.length && !files.length && !highlights && !answers.length) return `${head}

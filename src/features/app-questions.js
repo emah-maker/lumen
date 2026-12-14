@@ -16,7 +16,7 @@ const norm = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[̀
 // Demographic (EEO) questions (the same words as automations.js DEMOGRAPHIC).
 const EEO = /\b(?:gender|sex|race|racial|ethnic\w*|hispanic|latin[oax]|veterans?|disab\w*|sexual orientation|transgender|pronouns?)\b/;
 // A question about a fact of the user's life ("Have you ever…", "Do you have…", "Are you currently…"): never a consent.
-const FACT = /^(?:have|has|had) you\b|\bhave you (?:ever|previously|been)\b|^(?:do|does) you (?:currently )?(?:have|know|hold|possess)\b|^are you (?:currently |now )?(?:a |an )?(?:citizen|veteran|related|employed|bound|subject|party|at least|over|under|enrolled|a current|currently)\b/;
+const FACT = /^(?:have|has|had) you\b(?! (?:read|reviewed|seen)\b)|\bhave you (?:ever|previously|been)\b|^(?:do|does) you (?:currently )?(?:have|know|hold|possess)\b|^are you (?:currently |now )?(?:a |an )?(?:citizen|veteran|related|employed|bound|subject|party|at least|over|under|enrolled|a current|currently)\b/;
 // What depends on the user. The first that matches names the topic. `company`: the answer is about one employer ("relatives employed
 // by Acme"), so only a "No" saved for another employer holds for this one (a "Yes" names the place it is true of).
 const PERSONAL = [
@@ -58,6 +58,9 @@ const CONSENT = [
   /\bemployment (?:is|will be) (?:at ?will|contingent|conditional)\b/,
   /\b(?:consent|agree|authori[sz]e|allow)\b.{0,80}\b(?:process\w*|stor\w*|retain\w*|retention|use|share|sharing|transfer\w*)\b.{0,60}\b(?:data|information|application|resume|cv)\b/,
 ];
+// Opt-ins applying doesn't need: marketing, newsletters, job alerts, a talent community, future openings, sharing with others. Left unticked
+// unless the user said yes (a saved answer).
+const OPT_IN = /\b(?:marketing|newsletters?|promotional|talent (?:community|network|pool|pipeline)|job alerts?|new (?:jobs|openings|roles)|future (?:opportunit\w*|openings?|roles?|positions?|jobs?|vacancies)|other (?:roles|positions|jobs|openings)|partners?|third[- ]part(?:y|ies)|affiliates? for|share (?:my|your) (?:data|information|profile) with)\b/;
 const NEGATIVE_FACT = /\b(?:unable|not able|cannot|can't|refuse|unwilling)\b/; // ("Is there any reason you would be unable to…": the user's call)
 
 // -> { kind: 'consent'|'personal'|'eeo'|'other', topic, answer } (answer only for a consent: 'Yes')
@@ -65,6 +68,7 @@ function classify(question) {
   const t = norm(question);
   if (!t) return { kind: 'other', topic: '', answer: '' };
   if (EEO.test(t) && !/\beeo (?:statement|policy)\b|equal (?:employment )?opportunity (?:statement|policy)/.test(t)) return { kind: 'eeo', topic: 'eeo', answer: '' };
+  if (OPT_IN.test(t)) return { kind: 'other', topic: 'optIn', answer: '' }; // (never ticked for the user)
   const personal = PERSONAL.find((p) => p.re.test(t));
   // A topic of the user's own wins, except a check they are asked to allow ("authorize a criminal background check" is a consent).
   const checkOnly = personal && ['criminal', 'previousEmployer'].includes(personal.topic) && new RegExp(`\\b(?:check|screen\\w*|verif\\w*|investigation|report)\\b`).test(t) && !FACT.test(t);

@@ -29,7 +29,7 @@ const CONSENT = [
   ['iCIMS', 'I authorize Acme to verify the information in my application, including contacting references and former employers.'],
   ['iCIMS', 'Do you understand that employment with Acme is at-will?'],
   ['Lever', 'Do you consent to being contacted about this application by email or phone?'],
-  ['Lever', 'Can we contact you about future opportunities?'],
+  ['Workday (P&G, 2026-12-14)', "Have you read and do you consent to P&G's candidate privacy terms?"],
   ['Lever', 'Are you available for a video interview in the next two weeks?'],
   ['Taleo', 'I certify that all information I have provided is true and accurate, and I understand that falsification of information may result in disqualification.'],
   ['Taleo', 'I acknowledge that I have read and accept the Terms and Conditions.'],
@@ -65,6 +65,10 @@ for (const [ats, q, topic] of PERSONAL) {
 }
 for (const q of ['What is your gender?', 'Are you Hispanic or Latino?', 'Veteran Status', 'Disability status (Form CC-305)', 'Race/Ethnicity']) {
   check(`eeo: ${q}`, Q.classify(q).kind === 'eeo', J(Q.classify(q)));
+}
+// Opt-ins applying doesn't need: never ticked for the user.
+for (const q of ['Can we contact you about future opportunities?', 'Join our talent community to receive job alerts', 'I agree to receive marketing communications from Acme', 'Yes, send me SMS alerts about new jobs', 'I consent to Acme sharing my data with partners for marketing purposes', 'Sign up for our newsletter']) {
+  check(`opt-in, not a consent: ${q}`, Q.classify(q).kind !== 'consent', J(Q.classify(q)));
 }
 check('other: a long answer is not a consent', Q.classify('Why do you want to work at Acme?').kind === 'other');
 check('other: "how did you hear" is not a consent', Q.classify('How did you hear about this position?').kind === 'other');
@@ -120,6 +124,18 @@ const ask = auto.normalizeProfile({ demographics: 'ask', answers: [] });
 check('run: demographics "ask me" still asks', auto.planFill([fields[4]], ask).unknown.length === 1);
 check('preview keeps the source, so the review says what was answered for the user', auto.preview(plan).some((r) => r.source === 'assumed'));
 
+// Opt-in boxes stay unticked; personal facts are never guessed.
+const optPlan = auto.planFill([
+  { ref: 'o1', label: 'Join our talent community to receive job alerts', type: 'checkbox', tag: 'input' },
+  { ref: 'o2', label: 'Text me updates about new jobs (SMS)', type: 'checkbox', tag: 'input' },
+  { ref: 'p1', label: 'Are you legally authorized to work in the United States?', tag: 'select', required: true, options: [{ value: 'y', text: 'Yes' }, { value: 'n', text: 'No' }] },
+  { ref: 'p2', label: 'Will you require sponsorship?', tag: 'select', required: true, options: [{ value: 'y', text: 'Yes' }, { value: 'n', text: 'No' }] },
+  { ref: 'p3', label: 'Earliest start date', tag: 'input', type: 'text', required: true },
+  { ref: 'p4', label: 'Do you have relatives working at Acme?', tag: 'select', required: true, options: [{ value: 'y', text: 'Yes' }, { value: 'n', text: 'No' }] },
+], auto.normalizeProfile({ fields: { fullName: 'Sam Lee' }, answers: [] }));
+check('run: marketing / SMS opt-ins left unticked', !optPlan.fills.some((x) => x.ref === 'o1' || x.ref === 'o2'), J(optPlan.fills));
+check('run: with nothing saved, work authorization, sponsorship, start date and relatives all go to the user (never guessed)', ['p1', 'p2', 'p3', 'p4'].every((r) => optPlan.unknown.some((u) => u.ref === r)) && !optPlan.fills.length, J(optPlan));
+
 // ---- 6. The give-up detector sends such a question back to the AI.
 const ADP_REPLY = 'Saved and entered No for relatives at PennEngineering. Are you willing to participate in their hiring process, including interviews, reference checks, and a possible assessment?';
 const asked = handoff.classify(ADP_REPLY, 'yes');
@@ -129,6 +145,14 @@ check('handoff: after "fill out this application" it is the user-authority follo
 check('handoff: its follow-up says to answer it and list it at the end', /answer (?:them|those|it)[^.]*yourself/i.test(handoff.followupFor('obvious')) && /summary/i.test(handoff.followupFor('obvious')));
 const mixed = handoff.classify('I filled everything else. Two things left:\n1. Are you legally authorized to work in the US?\n2. Do you agree to the candidate privacy notice?', 'apply to this job');
 check('handoff: a consent asked with a real question is sent back too', mixed.handoff && mixed.kind === 'obvious', J(mixed));
+const pg = handoff.classify("Have you read and do you consent to P&G's candidate privacy terms? Workday requires that confirmation before the review page.", 'yes');
+check('handoff: the P&G privacy question (Codex, Workday, 2026-12-14) is sent back', pg.handoff && pg.kind === 'obvious', J(pg));
+// Mid-application progress is not a stop (CHA iCIMS, 0.5.144, 2026-12-14: "it also doesn't keep going").
+const cha = handoff.classify('I created your CHA iCIMS account using Google sign-in with sam@example.com. No separate password was needed. The internship application is now at Step 2, Candidate Profile, and is still unsubmitted.', 'apply to this internship');
+check('handoff: "now at Step 2 … still unsubmitted" carries on', cha.handoff && cha.kind === 'unfinished' && cha.step === true, J(cha));
+check('handoff: its follow-up says to go through every step to the final Submit, never making up personal facts', /every step/.test(handoff.followupFor(cha.kind, cha)) && /final Submit/.test(handoff.followupFor(cha.kind, cha)) && /Never make up my personal facts/.test(handoff.followupFor(cha.kind, cha)));
+check('handoff: waiting on the review page is a real stop', !handoff.classify('Everything is filled and the application is on the review page, not submitted yet. Tell me to submit when you are ready.', 'apply').handoff);
+check('handoff: a step that needs the user\'s sign-in is not "carry on"', handoff.classify('The application is at step 4 of 5 and still unsubmitted: please sign in to Workday, I need your sign-in.', 'apply').kind !== 'unfinished');
 const real = handoff.classify('I filled everything I could. Two things are not saved yet:\n1. Are you legally authorized to work in the US?\n2. What are your salary expectations?', 'apply to this job');
 check('handoff: only real questions: left alone', !real.handoff, J(real));
 const submit = handoff.classify('Everything is filled, including the privacy notice. Want me to submit the application?', 'apply');
