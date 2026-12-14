@@ -37,6 +37,9 @@ const diagrams = () => [
   check('the hidden picture instruction has no pronoun rule and does not favour a file', !/this\/that|"this"|most recent reply|read any file|pdf/i.test(router.PICTURE_NOTE), router.PICTURE_NOTE);
   check('the hidden picture instruction: generate_image, a self-contained prompt, no file or tab, svg for exact math', /generate_image/.test(router.PICTURE_NOTE) && /self-contained prompt/.test(router.PICTURE_NOTE) && /Never write an HTML, SVG or other file/.test(router.PICTURE_NOTE) && /never open a browser or tab/.test(router.PICTURE_NOTE) && /svg option/.test(router.PICTURE_NOTE), router.PICTURE_NOTE);
   check('the tool says the image model sees only the prompt, so the subject must be spelled out', /sees only prompt/.test(router.TOOL.description) && /describe subject fully/.test(router.TOOL.description), router.TOOL.description);
+  // "draw a diagram i don't get it" was answered with a text-art spring and box in a code block (Codex, 2026-12-14): the tool itself says a
+  // diagram is its job and text art is not one, for every engine and however the ask is worded (no list of phrases to match).
+  check('the tool covers diagrams and rules out text art', /diagram/i.test(router.TOOL.description) && /no ASCII/.test(router.TOOL.description), router.TOOL.description);
   check('the #471 helpers are gone', gen.pointsAtChat === undefined && gen.chatSubject === undefined && gen.imagePromptFrom === undefined);
 }
 

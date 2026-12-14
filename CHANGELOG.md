@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **An open PDF goes with every message, however you word it.** Lumen used to send a PDF's text only when your words matched a list of ways to point at the screen, and skipped it for any short question. So "part b" or "what is the transform of b" got no page, and 0.5.147 only added more words to that list. Now the page on screen and its neighbours go with every message while the PDF or deck is open, as a web page's text already did. The word list from 0.5.147 is gone. A file on this computer still goes only once you share it.
+- **"Draw a diagram" draws one.** Asked to "draw I diagram" of a spring problem, Codex typed a spring and box in text characters, because nothing told it that a diagram is the picture tool's job. The picture tool now says it is for pictures and diagrams, and never text art, for every AI, however the ask is worded.
 
 ## 0.5.147 (2026-12-14)
 
