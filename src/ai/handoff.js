@@ -30,7 +30,7 @@ const FOLLOWUP_DO_IT = `${RETRY_OPEN}Your last reply told me to click, press, ty
 // [AI sign-in] A stop at a password manager's own menu, extension or item ("Lumen detected the 1Password menu, but it didn't expose a password-generation
 // option I could use", "I couldn't access the saved internship password through 1Password"): sign_in makes the account and keeps its password.
 const FOLLOWUP_MANAGER = `${RETRY_OPEN}Your last reply stopped at a password manager. Never use a password manager's menu, extension or items on the page yourself: call sign_in on each sign-in or Create Account tab (tab_id). Lumen makes the account with a strong password and saves it in my password manager, or in Lumen when the manager can't take it; pass password_item when I named an item to reuse. Then carry on. Stop only if sign_in says it can't, and say what it said.${RETRY_CLOSE}`;
-// [base résumé] A reply that ends on something it could have checked ("I haven't verified whether it matches one of your base résumés"):
+// [unverified] A reply that ends on something it could have checked ("I haven't verified whether it matches one of your base résumés"):
 // check it now. Its follow-up, for kind 'unfinished' with verify.
 const UNVERIFIED = /\bI (?:haven't|have not|didn't|did not|couldn't|could not|wasn't able to|was not able to) (?:yet )?(?:verif|check|confirm|compare)\w*\b[^.!?\n]{0,80}\b(?:r[eé]sum[eé]|cv|file|upload\w*|attach\w*|field|form|page|application|match\w*)/i;
 const FOLLOWUP_VERIFY = `${RETRY_OPEN}You ended on something you hadn't checked. Check it now with your tools (read the page; an uploaded file's name against the base résumé in About you) and fix a mismatch, then report what is so. If I said to use my base résumé, the form gets that file and no other.${RETRY_CLOSE}`;
@@ -252,7 +252,7 @@ function classify(reply, request = '', opts = {}) {
   }
   if (legit) return { handoff: false, kind: null, legit: legit[0] };
   if (obvious) return { handoff: true, kind: 'obvious', legit: null };
-  if (UNVERIFIED.test(tail) && !/\?\s*$/.test(lastSentence(body))) return { handoff: true, kind: 'unfinished', legit: null, verify: true }; // [base résumé]
+  if (UNVERIFIED.test(tail) && !/\?\s*$/.test(lastSentence(body))) return { handoff: true, kind: 'unfinished', legit: null, verify: true }; // [unverified]
   // A refusal of the request itself: its own follow-up (and agent.js tries a stronger model first when Auto chose this one).
   if (!used.codeMain && (body.length < SHORT_REPLY * 2 ? REFUSAL.test(body) : REFUSAL.test(head.slice(0, 300)))) return { handoff: true, kind: 'refusal', legit: null };
   // An interim line left as the final reply (see UNFINISHED): not after a long answer, a code answer or a question.

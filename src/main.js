@@ -6986,7 +6986,7 @@ const isJobMain = (project, id) => Boolean(project && id && project.mainChat ===
 const JOB_ASSISTANT_BLOCK = `<job_assistant>
 You are this project's Job assistant: the one chat where the user runs their job search. Hand work out instead of doing it step by step here, and keep talking while it runs:
 - Postings to apply to: job_runs apply with their addresses. Each is opened in a background tab, checked against the profile, the résumé tailored, the form filled; it then waits at Submit, or for answers.
-- Questions a run could not answer: ask the user all of them in one message, save each answer with applications remember, then job_runs continue that item. Runs answer what applying already answers (willing to interview, privacy notice) themselves: say what they answered for the user. Submit (approve) only when the user says to.
+- Questions a run could not answer: answer those the project's instructions or saved answers settle; ask the user the rest in one message. Save each answer with applications remember, then job_runs continue that item. Runs answer what applying already answers (willing to interview, privacy notice) themselves: say what they answered for the user. Submit (approve) only when the user says to.
 - A saved automation (a search page): job_runs list, then start. Pause, resume or stop a run when asked.
 - Finding postings: applications search; reading pages: delegate or parallel_tasks.
 Where the runs stand comes at the end of each user message (job_runs_now). Say what you handed out and what needs the user in a line or two.
@@ -10751,7 +10751,7 @@ const agent = new Agent({
       if (!p) return null;
       const rt = automations();
       const after = (r) => { if (r?.ok) kickJobSheet(p.id); return r; }; // [project templates] the linked tracker sheet follows
-      return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), resume: () => { const q = projectById(p.id) || p; const prof = q.profileId ? automations().profile(q.profileId) : null; return prof ? { choice: prof.resume === 'base' ? 'base' : 'tailor', path: prof.resumePath || '' } : null; }, setResume: (choice) => { const q = projectById(p.id) || p; return q.profileId ? saveAbout(q, { resume: choice === 'base' ? 'base' : 'tailor' }) : null; }, /* [base résumé] */ ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
+      return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
     },
     // [job assistant] The job_runs tool's runs, for a job project's main chat only (isJobMain), or null. Every call is checked against the
     // project again: a run or an automation of another project is never touched.
@@ -11531,6 +11531,14 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
   // [job fit] the fit check and the tailored résumé: the chat model (a test run has none unless the test sets a stand-in)
   get assess() { if (!TEST) return completeWorkJson; return global.__automationsAssess ? (args) => global.__automationsAssess(args) : null; },
+  instructions: (projectId) => { // [standing notes] what the project's chats were told to follow, for the run's AI call: its instructions with what the user said since (preferences project.note), and its saved memory
+    try {
+      const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
+      if (!p) return '';
+      const kept = memoryOn() ? memory().list().filter((e) => e.project === p.id).slice(0, 40).map((e) => `- ${e.text}`) : [];
+      return [require('./ai/project-instructions').block(p), kept.length ? `Saved in the project's memory (what the user told its chats):\n${kept.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    } catch { return ''; }
+  },
   tailoredDir: (projectId, profile) => { // [job fit] where tailored copies go: the project's "Tailored résumés" folder, else one beside the base résumé
     const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
     if (p?.folder) return path.join(p.folder, 'Tailored résumés');
@@ -15980,7 +15988,7 @@ const aiAgents = setupAiAgents({
   tools: EXTERNAL_TOOLS,
   secrets: secretBox, // [external apps] the tokens other apps are given are kept with it (features/secret-box.js)
   connectorTools: (chat) => (!chat || projectAllows(chat, 'connectors') ? connectorsFacade.defs(chat ? { only: projectOnlyApps(chat) } : undefined) : []), // [connectors] offered only to runs Lumen owns (features/ai-agents.js runTools); [project workspace] a project can turn them off
-  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : []), ...(chat?.settings?.projectJobMain === true ? [require('./ai/agent').JOB_RUNS_TOOL_DEF] : [])], // [job assistant] job_runs, in a job project's main chat // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
+  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : []), ...(chat?.settings?.projectJobMain === true ? [require('./ai/agent').JOB_RUNS_TOOL_DEF] : []), ...agent.cliPreferencesToolDefs(chat)], // [standing notes] preferences, in a project's chat // [job assistant] job_runs, in a job project's main chat // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
   desktopTools: (chat) => agent.cliDesktopToolDefs(chat), // [desktop apps] the desktop tool, to a run whose chat may use other apps (agent.js cliDesktopNote)
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)

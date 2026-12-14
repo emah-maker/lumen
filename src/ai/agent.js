@@ -795,12 +795,13 @@ const JOB_RUNS_TOOL = {
 };
 // [ai preferences] preferences: a short list of safe settings the AI changes itself (ai/preferences.js, loaded on first use): the browser's look
 // and, in a project's chat, the project's goal, its new-chat defaults and standing notes in its instructions. Never permissions, privacy or security.
-// Listed only when the user's latest words are about a setting or something to remember (every request pays for it), or the chat used it already.
-// Sidebar API chats only: not a temporary chat, an outside agent or a run with nobody to ask.
+// Listed in a project's chats (a standing note needs no special words: "use my base résumé" is one), and elsewhere only when the user's latest
+// words are about a setting or something to remember (every request pays for it), or the chat used it already. The sidebar's chats on every
+// engine (the CLI engines get it as an extra of the run's own MCP session, main.js projectTools): not a temporary chat, an outside agent or a run with nobody to ask.
 const PREFERENCES_INTENT = /\b(?:remember|note (?:that|this)|keep in mind|from now on|always|never|prefer|i like|i'm a|i am a)\b|\b(?:settings?|preferences?|theme|dark mode|light mode|accent|colou?r|font|text size|bigger|smaller|motion|animations?|tabs? (?:on|down|across)|side tabs|compact|fractions|default model|plan first|project(?:'s)? (?:goal|description|model))\b/i;
 const PREFERENCES_TOOL = {
   name: 'preferences',
-  description: 'Change a safe setting when the user asks or says how they like it, or keep a standing note for the chat\'s project ("remember I\'m an ME student"). list; set key value (remove: true takes a project.note out). Keys: theme, accentColor, fontSize, reduceMotion, compactTabs, tabLayout, aiPreferFractions; project.description, project.model, project.planFirst, project.note. Never permissions, privacy or security: tell the user where in Settings.',
+  description: 'Change a safe setting when the user asks or says how they like it, or keep a standing note for the chat\'s project: what the user says to do from now on, for later chats and runs ("use my base résumé", "I\'m an ME student"). list; set key value (remove: true takes a project.note out). Keys: theme, accentColor, fontSize, reduceMotion, compactTabs, tabLayout, aiPreferFractions; project.description, project.model, project.planFirst, project.note. Never permissions, privacy or security: tell the user where in Settings.',
   input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'set'] }, key: { type: 'string' }, value: { type: 'string' }, remove: { type: 'boolean' } }, required: ['action'] },
   eager_input_streaming: true,
 };
@@ -5584,6 +5585,7 @@ ${prompt}` : prompt), historyImages: [] };
   preferencesOffered(messages) {
     try {
       if (!this.browser.preferences || !messages?.settings || messages.settings.noMemory || this.browser.memory?.isTemporary?.(messages)) return false;
+      if (messages.settings.projectId) return true; // [standing notes] a project's chat, on every engine: what the user says to do from now on is kept where later chats and runs read it, whatever words they used
       for (let i = messages.length - 1, seen = 0; i >= 0 && i >= messages.length - 40; i--) {
         const m = messages[i];
         if (m?.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b?.type === 'tool_use' && b.name === 'preferences')) return true;
@@ -7806,33 +7808,10 @@ ${list.text}` }]);
   // [connectors] Gmail sending. recordTyped keeps what the user typed in this chat (never page, email or tool text: the only text a
   // "you can send emails without asking" is read from). Such a sentence turns on that chat's "sending without asking" (the chip, with
   // Stop); a new chat is a new array, so it asks again. Only while Allow sending is on. Skill and routine text isn't typed by the user.
-  // [base résumé] "Use my base résumé" (or "tailor my résumé") in the user's own words, in a job project's chat: kept on the project's profile,
-  // so this chat, its background runs and later applications follow it until the user says otherwise (features/app-questions.js resumeSaid).
-  resumeChoiceFrom(messages, text) {
-    try {
-      if (!this.applicationsOffered(messages)) return;
-      const said = require('../features/app-questions').resumeSaid(text);
-      if (!said) return;
-      const t = this.browser.projects.applications(messages);
-      if (t?.resume?.()?.choice !== said) t?.setResume?.(said);
-    } catch { /* a profile that can't be saved: the upload check still reads the user's words */ }
-  }
-  // [base résumé] An upload of a résumé that isn't the base one, when the user said to use their base résumé: refused, naming the base file
-  // (a Workday form got the tailored "…_Resume_PG.docx" after the user had said to use the base résumés). Other files pass.
-  baseResumeCheck(files) {
-    const scope = taskScope.getStore();
-    if (!scope?.chat || !this.applicationsOffered(scope.chat)) return;
-    let r;
-    try { r = this.browser.projects.applications(scope.chat)?.resume?.(); } catch { return; }
-    const key = (p) => { try { return require('fs').realpathSync(p).toLowerCase(); } catch { return String(p || '').toLowerCase(); } };
-    const other = require('../features/app-questions').notBaseResume(files, r, scope.chat.saidLately || [], (a, b) => key(a) === key(b));
-    if (other) throw new Error(`Not uploaded: the user said to use their base résumé, and ${other.name} is not it. Upload the base résumé: ${r.path}. If another résumé is already in the form, remove it first.`);
-  }
   recordTyped(messages, text, emit) {
     try {
       const t = String(text || '').slice(0, 4000);
       if (t.trim()) { (messages.saidLately ||= []).push(t); if (messages.saidLately.length > 6) messages.saidLately.shift(); } // [about you] the user's own recent words: a sensitive profile answer is saved only from these
-      this.resumeChoiceFrom(messages, t); // [base résumé]
       const sending = Boolean(this.browser.connectors?.sendingOn?.());
       if (!t.trim() || !(sending || manners.closeGranted([t]))) return; // (kept for Gmail sending, and for the close guard's "close my tabs without asking")
       (messages.typed ||= []).push(t);
@@ -8276,7 +8255,6 @@ ${out.text}${note}
       }
       const problem = known ? uploadFiles.checkFiles(field, files) : files.length > uploadFiles.MAX_UPLOAD_FILES ? 'Too many files.' : null;
       if (problem) throw new Error(problem);
-      this.baseResumeCheck(files); // [base résumé]
       // Attached files were chosen by the user, so one card per site covers them. A path on disk is chosen by the model, so each
       // new file asks for this site (a page that was allowed one screenshot can't then be sent other files).
       const keys = refs.length ? [`upload:${host}`] : files.map((f) => `upload:${host}:${f.path}`);
@@ -8631,6 +8609,7 @@ ${CLI_DESKTOP_RULE}`;
   // [ask options] ask_user, to every sidebar CLI run (Claude Code, Codex, Grok Build, Antigravity) through the run's MCP session (features/ai-agents.js
   // runTools). Its call waits on the card as an approval card's does (callBegin pauses the engine's watchdog), for at most askUser().WAIT_MS.
   cliAskToolDefs() { return [{ ...otherAsk(), annotations: { readOnlyHint: true } }]; } // ([plan mode] read-only: Claude Code's plan mode lets it through, CLI_PLAN)
+  cliPreferencesToolDefs(chat) { return chat?.settings?.projectId && this.preferencesOffered(chat) ? [OTHER_PREFERENCES] : []; } // [standing notes] (main.js projectTools)
   cliSignInToolDefs(chat) { return chat && this.signInOffered(chat) ? [OTHER_SIGN_IN] : []; } // [AI sign-in] (main.js askTools)
   cliPlanToolDefs(chat) { return chat?.planMode === true ? [CLI_PLAN] : []; } // [plan mode] [engine parity] propose_plan, to a CLI run of a message sent in plan mode (main.js askTools)
   cliSkillToolDefs(chat) { return skillsBlockOf(chat?.settings) && this.browser.skills ? [OTHER_SKILL, OTHER_REVIEW] : []; } // ([review loop] review_round with it)

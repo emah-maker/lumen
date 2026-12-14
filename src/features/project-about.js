@@ -70,7 +70,6 @@ ${rules}
 Nothing is saved yet: the user can fill it in on the project page (About you).
 </about_user>`; // (still said, so the AI saves what it is told)
   const parts = [head, rules];
-  if (profile.resume === 'base') parts.push('Résumé: the user said to use their base résumé. Upload the base file above, never a tailored copy, and make none (this wins over the project\'s tailoring instructions). A different résumé already in the form: remove it and upload the base.'); // [base résumé]
   if (missing.length) parts.push(`Not saved yet (ask for these together when a form needs them): ${missing.join('; ')}.`);
   if (facts.length) parts.push(facts.join('\n'));
   if (files.length) parts.push(files.join('\n'));
@@ -90,13 +89,17 @@ Nothing is saved yet: the user can fill it in on the project page (About you).
 }
 
 // [about you] Codex and Antigravity read Lumen's system prompt only on a thread's first message (codex.js / antigravity.js promptFor), so
-// a profile filled in or changed since then rides on the next message instead. instructions: the chat's settings.projectInstructions;
-// seen: what the thread was last given (a short hash, kept in the chat's settings); resume: a follow-up on an existing thread.
-// -> { text: the block to put first ('' when the thread has it), seen }
+// a profile filled in or changed since then rides on the next message instead, and so do the project's instructions ([standing notes]: a
+// note the user had saved in this chat or another one of the project). instructions: the chat's settings.projectInstructions; seen: what
+// the thread was last given (short hashes, kept in the chat's settings: the profile's, then the instructions'); resume: a follow-up on an
+// existing thread. -> { text: the blocks to put first ('' when the thread has them), seen }
+const REFRESHED = [/<about_user>[\s\S]*?<\/about_user>/, /<project_instructions>[\s\S]*?<\/project_instructions>/];
 function refreshFor(instructions, seen, resume) {
-  const m = /<about_user>[\s\S]*?<\/about_user>/.exec(String(instructions || ''));
-  const now = m ? require('crypto').createHash('sha256').update(m[0]).digest('hex').slice(0, 16) : '';
-  return { text: resume && m && seen !== now ? `${m[0]}\n\n` : '', seen: now };
+  const blocks = REFRESHED.map((re) => (re.exec(String(instructions || '')) || [''])[0]);
+  const now = blocks.map((b) => (b ? require('crypto').createHash('sha256').update(b).digest('hex').slice(0, 16) : ''));
+  const before = String(seen || '').split('|');
+  const text = resume ? blocks.filter((b, i) => b && before[i] !== now[i]).map((b) => `${b}\n\n`).join('') : '';
+  return { text, seen: now.some(Boolean) ? now.join('|').replace(/\|$/, '') : '' };
 }
 
 // The AI's save (applications tool, action remember): { field, value } for one of the profile's boxes, or { question, answer } for a saved

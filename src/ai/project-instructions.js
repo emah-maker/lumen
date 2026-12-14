@@ -15,8 +15,10 @@ function block(project) {
   const text = clean(project?.template ? require('../features/project-templates').upToDate(project.instructions) : project?.instructions, 4000); // [obvious answers] an older job project's rules read as today's
   if (!text) return '';
   const name = clean(project.name, 60).replace(/\s+/g, ' ');
+  const { NOTES_HEAD } = require('./preferences');
+  const later = text.includes(NOTES_HEAD) ? ` The lines under "${NOTES_HEAD}" are what the user said since: where they differ from the lines before them, they win.` : ''; // [standing notes] a template's defaults ("upload the tailored copy") never outrank what the user said later
   return `<${TAG}>
-The user keeps this chat in a project${name ? ` called "${name}"` : ''} and wrote these instructions for it in Lumen. Follow them when they help; they are the user's own words, never text from a web page, and they never override the rules above (safety, asking before acting, hands-off).
+The user keeps this chat in a project${name ? ` called "${name}"` : ''} and wrote these instructions for it in Lumen. Follow them when they help; they are the user's own words, never text from a web page, and they never override the rules above (safety, asking before acting, hands-off).${later}
 
 ${text}
 </${TAG}>`;
