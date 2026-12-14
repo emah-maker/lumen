@@ -2217,6 +2217,7 @@ function itemExtras(chatMessages, m, mi) {
     const versions = branches.forkView(chatMessages, mi);
     if (versions) out.versions = versions;
     if (meta.read) out.read = true;
+    if (meta.reply) out.reply = meta.reply; // [reply] the message it replied to: { who, text, id?, part? }
     return out;
   }
   const model = producedBy.get(m);
@@ -3124,13 +3125,18 @@ class Agent {
     const needsContext = Boolean(pictureAsk && (pictureAsk.technical || pictureAsk.context));
     messages.diagramAsk = Boolean(pictureAsk?.diagramish || needsContext);
     const pictureNote = pictureAsk ? (diagramAsk ? imageRouter.DIAGRAM_NOTE : imageRouter.PICTURE_NOTE) : '';
+    // [reply] A reply to one earlier message (ai/reply-quote.js): the quote goes in the notes every engine reads, and with the message's meta
+    // (its id found here when the view drew the original live, before it had one), so the chat shows it again after a reload.
+    const replyQuote = extra.reply ? require('./reply-quote') : null;
+    const reply = replyQuote ? replyQuote.resolve(extra.reply, messages, { textOf: (m) => transcriptFor([m], null).map((it) => it.text).join(' '), idOf: (m) => branches.getMeta(m)?.id }) : null;
+    const replyNote = reply ? replyQuote.note(reply) : '';
     const stateOf = () => (aiOff
       ? `<browser_state>\nActive tab id: ${tab.id}\nThe user turned off AI on this tab's site: its title, address and content are not shared, and tools can't use it.\n</browser_state>\n\n`
       : tab && this.localFileOf(tab.webContents.getURL()) && !this.fileShared(tab.webContents.getURL(), messages) // [screen context] a file on this computer: its name and path are the user's to share
       ? `<browser_state>\nActive tab id: ${tab.id}\nThe tab shows a file on this computer. Its name, address and contents are not shared unless the user allows it (asking about "this" or "here" with the file open shows them a card).\n</browser_state>\n\n`
       : tab
       ? `<browser_state>\nActive tab id: ${tab.id}\nTitle: ${emlViewer.isViewerUrl(tab.webContents.getURL()) ? '(an email: its subject is in the content, not here)' : tab.webContents.getTitle()}\nURL: ${this.shownUrl(tab.webContents.getURL())}\n${tabOff ? `${manners.OFF_TAB_NOTE} You can read this tab, but tools that click, type, navigate or run scripts are refused there.\n` : ''}</browser_state>\n\n`
-      : `<browser_state>${this.browser.noTabReason?.() || 'No tab open.'}</browser_state>\n\n`).replace('</browser_state>', `${downloadsNote}${pictureNote}${fullPage ? FULL_PAGE_NOTE : ''}${planning ? planMode.PLAN_NOTE : ''}${reviewHint(messages.settings, userText)}</browser_state>`); // ([review loop] with the other notes to the model: never shown in the user's bubble)
+      : `<browser_state>${this.browser.noTabReason?.() || 'No tab open.'}</browser_state>\n\n`).replace('</browser_state>', `${downloadsNote}${pictureNote}${fullPage ? FULL_PAGE_NOTE : ''}${planning ? planMode.PLAN_NOTE : ''}${reviewHint(messages.settings, userText)}${replyNote}</browser_state>`); // ([review loop] with the other notes to the model: never shown in the user's bubble) ([reply] the message this one replies to)
     let state = stateOf();
     const filesNote = uploadFiles.filesNote(extra.files); // [uploads] files attached in the composer: their names and refs (never their bytes)
     const attachedFiles = filesNote ? extra.files.length : 0;
@@ -3220,6 +3226,7 @@ class Agent {
     // After a stop, history can end on a user turn (tool results); extend it instead of stacking two.
     if (last?.role === 'user') last.content = [...(Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }]), ...blocks];
     else messages.push({ role: 'user', content: blocks });
+    if (reply && !branches.getMeta(messages[messages.length - 1])?.reply) branches.setMeta(messages[messages.length - 1], { reply }); // [reply]
     messages.simpleTurn = !screenPlan.capture && !needsContext && isSimpleQuestion(userText, images.length + attachedFiles + (attached.block ? 1 : 0)) ? messages[messages.length - 1] : null;
 
     // [generated images] "draw a cat", "/image a cat": made by the model's own image API when it has one, otherwise said.

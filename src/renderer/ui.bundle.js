@@ -5216,7 +5216,7 @@ prompt.focus();
 
 
 function queueUp(entry) {
-const bubble = userBubble(entry.text, entry.images, entry.tabs);
+const bubble = userBubble(entry.text, entry.images, entry.tabs, entry.opts?.reply || null);
 bubble.className = 'queued-bubble queued';
 entry.label = Object.assign(document.createElement('span'), { className: 'queue-label' });
 entry.meta = Object.assign(document.createElement('div'), { className: 'queue-meta' });
@@ -5407,13 +5407,15 @@ append(Object.assign(document.createElement('div'), { className: 'notice', textC
 return;
 }
 if (tabs?.gone?.length) append(Object.assign(document.createElement('div'), { className: 'notice', textContent: t('tabs.gone', { names: tabs.gone.join(', ') }) }));
-lastAsk = { text, images, tabs, screen };
-startTurn(text, images, tabs);
+const reply = opts?.reply || null;
+lastAsk = { text, images, tabs, screen, ...(reply ? { reply } : {}) };
+startTurn(text, images, tabs, reply);
 
 runId = Math.max(runId + 1, Date.now());
 runOwner = shownChatId;
 shownChatId = null;
-const planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined;
+let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined;
+if (reply) planOpts = { ...planOpts, reply };
 window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -5489,7 +5491,7 @@ return false;
 const users = messages.querySelectorAll('.msg.user');
 const from = users[users.length - 1];
 if (from) { while (from.nextSibling) from.nextSibling.remove(); from.remove(); }
-ask(again.text, again.images, again.tabs, again.screen);
+ask(again.text, again.images, again.tabs, again.screen, again.reply ? { reply: again.reply } : null);
 return true;
 }
 
@@ -5551,7 +5553,7 @@ return;
 }
 while (bubble.nextSibling) bubble.nextSibling.remove();
 bubble.remove();
-ask(text, again.images || [], again.tabs);
+ask(text, again.images || [], again.tabs, undefined, again.reply ? { reply: again.reply } : null);
 prompt.focus();
 };
 box.addEventListener('keydown', (e) => {
@@ -5600,9 +5602,10 @@ mark.setAttribute('role', 'img');
 mark.setAttribute('aria-label', label);
 }
 
-function userBubble(text, images, tabs = null) {
+function userBubble(text, images, tabs = null, reply = null) {
 const bubble = document.createElement('div');
 bubble.className = 'msg user';
+if (reply) withReply((lib) => lib.quote(bubble, reply));
 const pictures = imageItems(images);
 if (pictures.length) {
 const row = document.createElement('div');
@@ -5620,12 +5623,12 @@ const files = images.filter(isFileItem);
 if (files.length) bubble.append(fileChips(files));
 if (text) bubble.append(document.createTextNode(text));
 if (tabs?.ids?.length) window.tabsAsk?.describeSent(bubble, tabs.names || []);
-bubbleAsks.set(bubble, { text, images, tabs });
+bubbleAsks.set(bubble, { text, images, tabs, ...(reply ? { reply } : {}) });
 return bubble;
 }
-function startTurn(text, images, tabs = null) {
+function startTurn(text, images, tabs = null, reply = null) {
 loadStepUI();
-const bubble = userBubble(text, images, tabs);
+const bubble = userBubble(text, images, tabs, reply);
 dropReplyActions();
 for (const b of messages.querySelectorAll('.notice-continue')) b.remove();
 for (const b of messages.querySelectorAll('.msg.user.editing')) b.cancelEdit?.();
@@ -6641,6 +6644,55 @@ setTimeout(() => { liveNote.textContent = text; }, 50);
 
 
 
+
+
+let replyLoad = null;
+function withReply(fn) {
+if (window.chatReply) return Promise.resolve(fn(window.chatReply));
+replyLoad ||= new Promise((done) => {
+const mark = (node) => { node.dataset.later = ''; return node; };
+const css = new Promise((ok) => document.head.append(mark(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'chat-reply.css', onload: ok, onerror: ok }))));
+const js = new Promise((ok) => document.body.append(mark(Object.assign(document.createElement('script'), { src: 'chat-reply.js', onload: () => ok(true), onerror: () => ok(false) }))));
+Promise.all([js, css]).then(([ok]) => { if (!ok) replyLoad = null; done(ok); });
+});
+return replyLoad.then((ok) => (ok && window.chatReply ? fn(window.chatReply) : null));
+}
+
+function replySelection(bubble) {
+const sel = window.getSelection?.();
+if (!sel || sel.isCollapsed || !sel.rangeCount || !bubble.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
+return sel.toString().trim();
+}
+function startReply(bubble, selection = '') {
+if (!bubble?.isConnected) return;
+withReply((lib) => lib.start(bubble, { selection }));
+}
+
+function replyTarget(node) {
+const row = node?.closest?.('.msg-user-actions');
+const bubble = row ? row.previousElementSibling : node?.closest?.('.msg.user, .msg.assistant');
+if (!bubble || !messages.contains(bubble) || !bubble.matches('.msg.user, .msg.assistant') || bubble.matches('.queued, .editing, .streaming, .reply-actions-only, .gen-pics, .ai-files')) return null;
+return bubble;
+}
+messages.addEventListener('contextmenu', (e) => {
+if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.closest?.('a[href], .gen-img')) return;
+const bubble = replyTarget(e.target);
+if (!bubble) return;
+e.preventDefault();
+const selection = replySelection(bubble);
+const point = e.button === -1 || (!e.clientX && !e.clientY) ? (() => { const r = bubble.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 12 }; })() : { x: e.clientX, y: e.clientY };
+withReply((lib) => lib.menu(bubble, { selection, ...point }));
+});
+messages.addEventListener('keydown', (e) => {
+if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+const bubble = replyTarget(e.target);
+if (!bubble) return;
+e.preventDefault();
+startReply(bubble, replySelection(bubble));
+});
+
+
+
 const COPY_ICON = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>';
 const REGEN_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>';
@@ -6708,6 +6760,7 @@ button.title = t('chat.copyFailed');
 bubble.append(button);
 window.chatActions?.noteButton(bubble, source);
 window.chatActions?.humanizeButton?.(bubble, source);
+window.chatActions?.replyAction?.(bubble);
 }
 
 
@@ -7421,6 +7474,7 @@ continue;
 }
 if (narration.has(item)) continue;
 const bubble = document.createElement('div');
+if (typeof item.id === 'string') bubble.dataset.mid = item.id;
 if (item.role === 'user') {
 bubble.className = 'msg user';
 const images = (item.images || []).filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
@@ -7433,8 +7487,9 @@ bubble.append(row);
 const files = restoredFiles(item.files);
 if (files.length) bubble.append(fileChips(files));
 if (item.text) bubble.append(document.createTextNode(item.text));
+if (item.reply) withReply((lib) => lib.quote(bubble, item.reply));
 if (item.screen) screenChip(bubble, { id: item.screen.id, kind: item.screen.kind, title: item.screen.title, thumb: typeof item.screen.image === 'string' && item.screen.image.startsWith('data:image/') ? item.screen.image : '' });
-bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null });
+bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null, ...(item.reply ? { reply: item.reply } : {}) });
 if (item.read) setMark(bubble, 'read');
 if (item.steered) { bubble.classList.add('steered'); bubble.append(Object.assign(document.createElement('div'), { className: 'queue-meta', textContent: t('chat.queued.steered') })); bubble.classList.add('restored'); append(bubble); continue; }
 userEntries.push({ bubble, item });
@@ -7508,7 +7563,7 @@ const imgs = (lastUser.images || []).filter((src) => typeof src === 'string' && 
 const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/);
 return { media_type, data, url: src };
 });
-lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null };
+lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null, ...(lastUser.reply ? { reply: lastUser.reply } : {}) };
 if (items[lastIndex].acted) { const step = document.createElement('div'); step.className = 'step done restored'; step.dataset.acts = '1'; step.hidden = true; lastReply.before(step); }
 lastReply.querySelector('.reply-copy')?.remove();
 { const last = items[items.length - 1]; finishReply(lastReply, last.cards && last.tools?.length && window.runQuiet ? window.runQuiet.finalReply(last.text) : last.text, { latest: true }); }
@@ -7724,6 +7779,10 @@ reconcile().then((settled) => { if (running) sendComposer({ now }); else if (!se
 return;
 }
 $('composer').requestSubmit();
+} else if (e.key === 'Escape' && window.chatReply?.pending()) {
+e.preventDefault();
+e.stopPropagation();
+window.chatReply.cancel();
 } else if (e.key === 'Escape' && running && !prompt.value) {
 e.preventDefault();
 e.stopPropagation();
@@ -7770,8 +7829,10 @@ showAttachNote([]);
 autosize();
 const tabs = window.tabsAsk ? await window.tabsAsk.take() : null;
 const screen = takeScreenMode();
-if (running) { const entry = ask(text, images, tabs, screen); if (now && entry) sendNow(entry); }
-else if (hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen);
+const reply = window.chatReply?.take() || null;
+const replyOpts = reply ? { reply } : null;
+if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); }
+else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
 updateSend();
 }
 
@@ -7819,6 +7880,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
 const staying = line.drain((q) => keepBox || Boolean(incomingChatId && q.chatId === incomingChatId) || (ownRun && q.chatId == null));
 
 if (!keepBox) queuedToDraft();
+if (!keepBox) window.chatReply?.cancel();
 if (!keepBox) {
 if (!lazyItems && !messages.querySelector('.msg') && prompt.value.trim()) emptyOwner = shownChatId;
 saveDraft();
@@ -7890,6 +7952,7 @@ check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/>
 up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></svg>',
 note: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6.5L13 5v8.5H4zM10.5 2.5V5H13M6 8h5M6 10.5h3"/></svg>',
 humanize: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5 3 11l7.6-7.6a1.4 1.4 0 0 1 2 2L5 13zM9.5 4.5l2 2"/></svg>',
+reply: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 4 2.5 8l4 4M2.5 8h6.5a4.5 4.5 0 0 1 4.5 4.5v.5"/></svg>',
 down: '<svg viewBox="0 0 16 16" aria-hidden="true"><g transform="rotate(180 8 8)"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></g></svg>',
 };
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -7986,6 +8049,7 @@ const time = info.at ? timeLabel(info.at) : null;
 if (time) hover.append(time);
 const ask = askOf(bubble);
 if (ask?.text) hover.append(button('msg-copy', t('chat.copyMessage'), ICONS.copy, (e) => copyText(ask.text, e.currentTarget)));
+if (ask && !bubble.dataset.skill) hover.append(replyButton('msg-copy msg-reply', bubble));
 if (ask && !bubble.dataset.skill) {
 const edit = el('button', { type: 'button', className: 'msg-edit', textContent: t('chat.editMessage'), title: t('chat.editMessage.title') });
 edit.onclick = () => editBubble(bubble);
@@ -7994,6 +8058,24 @@ hover.append(edit);
 tools.append(hover);
 row.append(tools);
 bubble.after(row);
+}
+
+
+
+function replyButton(className, bubble) {
+const b = button(className, t('chat.reply.title'), ICONS.reply, () => startReply(bubble, b._sel));
+b.onpointerdown = () => { b._sel = replySelection(bubble); };
+b.onkeydown = () => { b._sel = replySelection(bubble); };
+return b;
+}
+
+function replyAction(bubble) {
+if (!bubble || bubble.querySelector(':scope > .reply-meta .reply-reply')) return;
+let strip = bubble.querySelector(':scope > .reply-meta');
+if (!strip) { strip = el('div', { className: 'reply-meta' }); bubble.append(strip); }
+const b = replyButton('reply-thumb reply-reply', bubble);
+const after = strip.querySelector('.reply-humanize, .reply-note');
+if (after) after.before(b); else strip.append(b);
 }
 
 
@@ -8125,7 +8207,7 @@ e.preventDefault();
 copy.click();
 });
 
-window.chatActions = { noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
+window.chatActions = { replyAction, noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
 })();
 ;
 // ---- tabs-ask-core.js
