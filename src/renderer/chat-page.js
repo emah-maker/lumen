@@ -43,7 +43,7 @@
     usageLine.hidden = !text;
     usageLine.title = text ? t('chats.usage.title') : '';
   }
-  window.chatList = { refreshUsage, open: () => $('cp-items').querySelector('.chat-open')?.focus(), close() {} };
+  window.chatList = { refreshUsage, open: () => $('cp-items').querySelector('.chat-open')?.focus(), close() {}, openChat: (id) => (id ? openChat(id) : false) }; // (openChat: /assistant)
   api.onUsage(refreshUsage);
 
   // ---- the rail (the sidebar of chats and projects): always there on a wide window, hidden with its button, Ctrl+B / ⌘B or

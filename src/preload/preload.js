@@ -289,6 +289,11 @@ contextBridge.exposeInMainWorld('assistant', {
     undo: (token) => ipcRenderer.invoke('memory:undo', token),
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
   },
+  // [schedule] /assistant: the Assistant chat's id (or null: start one and claim it)
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
+  },
   // [ai preferences] Settings the AI changed (ai/preferences.js): the chat's "Changed" row (Undo) and the project page's list.
   preferences: {
     list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),

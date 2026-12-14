@@ -65,6 +65,10 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
       undo: (token) => ipcRenderer.invoke('memory:undo', token),
       forget: (id) => ipcRenderer.invoke('memory:forget', id),
     },
+    personal: { // [schedule] /assistant: the Assistant chat's id (or null: start one and claim it)
+      open: () => ipcRenderer.invoke('assistant:open'),
+      claim: () => ipcRenderer.invoke('assistant:claim'),
+    },
     preferences: { // [ai preferences] the chat's Changed row (Undo) and the project page's list (ai/preferences.js)
       list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),
       undo: (token) => ipcRenderer.invoke('ai-changes:undo', token),

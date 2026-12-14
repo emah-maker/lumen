@@ -36,6 +36,7 @@ const PAGES = {
   profiles: { title: 'Profiles', file: 'docs/profiles.md' },
   notes: { title: 'Notes', file: 'docs/notes.md' },
   memory: { title: 'Memory', file: 'docs/memory.md' },
+  schedule: { title: 'Schedule and the Assistant', file: 'docs/schedule.md' },
   skills: { title: 'Skills', file: 'docs/skills.md' },
   'ai-document-tool': { title: 'The AI and Google Docs', file: 'docs/ai-document-tool.md' },
   'ai-content-guard': { title: 'The AI and your content', file: 'docs/ai-content-guard.md' },

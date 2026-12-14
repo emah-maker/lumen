@@ -26,6 +26,9 @@
 // on the card first), setup ("Set up…": opens `section`; nothing is changed here), tip (a new thing to know about, with
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
+  // ---- 0.5.146
+  // [schedule] ai/schedule.js: the AI keeps the classes, deadlines and routines the user tells it, reminds them, and /assistant opens one ongoing chat for it (on by default: the card says it is there)
+  { id: 'aiSchedule', key: 'aiSchedule', since: '0.5.146', kind: 'toggle', section: 'memory' },
   // ---- 0.5.136
   // [cookie pop-ups] features/autoconsent.js: Lumen refuses a site's cookie pop-up for the person (on by default: the card says it is there)
   { id: 'cookieConsent', key: 'cookieConsent', since: '0.5.136', kind: 'toggle', section: 'privacy-adblock' },
