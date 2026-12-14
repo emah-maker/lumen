@@ -333,10 +333,15 @@ function createPasswords(deps) {
   const enabled = () => deps.readSettings().savePasswords === true && !unavailable();
   const never = () => cleanNever(deps.readSettings().passwordsNever);
   const safeCount = (site) => { try { return vault.count(site); } catch { return 0; } };
-  const verdictFor = (tab) => {
+  // [AI sign-in] A chat's sign_in also works with Save passwords off while a password manager is connected (it sits on the same Saved
+  // passwords page, and connecting one is the user's yes to Lumen signing in with it): Codex was never offered sign_in there and drove the
+  // 1Password extension's own menu instead. Lumen's own vault then only keeps a password the manager couldn't take.
+  const managerOn = () => { try { return deps.passwordManager?.()?.connected() === true; } catch { return false; } };
+  const signInEnabled = () => enabled() || (managerOn() && !unavailable());
+  const verdictFor = (tab, on = enabled()) => {
     const wc = live(tab);
     if (!wc) return { ok: false, site: '', reason: 'closed' };
-    return verdict({ url: wc.getURL(), enabled: enabled(), ...deps.facts(tab) });
+    return verdict({ url: wc.getURL(), enabled: on, ...deps.facts(tab) });
   };
 
   const run = (tab, code) => {
@@ -481,14 +486,15 @@ function createPasswords(deps) {
   async function signInFor(wc, who = {}) {
     const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
     if (!tab) return { ok: false, reason: 'closed', site: '' };
-    if (!enabled()) return { ok: false, reason: unavailable() || 'off', site: '' };
+    const on = who.withoutManager === true ? signInEnabled() : enabled(); // [AI sign-in] a chat's: Save passwords on, or a manager connected
+    if (!on) return { ok: false, reason: unavailable() || 'off', site: '' };
     if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
     const email = cleanUsername(String(who.email || '')) || '';
     let opened = false;
     let revealed = false; // [AI sign-in] a chooser's sign-in button pressed (once a call)
     let acted = false; // [email codes] something was sent (a username step): a page after it may be the site's emailed-code step
     for (let step = 0; step < 4; step++) {
-      const v = verdictFor(tab);
+      const v = verdictFor(tab, on);
       if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
       const site = v.site;
       if (never().includes(site)) return { ok: false, reason: 'never', site };
@@ -541,15 +547,18 @@ function createPasswords(deps) {
         // a login under another email doesn't stop it, the account is made for this one. Before, both ended at 'has-login' with the
         // password fields left blank, and the AI went looking for the password manager's own menu or its command-line tool.
         const chat = who.withoutManager === true && who.makeAccounts !== false;
-        const same = chat && email ? logins.find((l) => l.username.toLowerCase() === email.toLowerCase()) : null;
+        let same = chat && email ? logins.find((l) => l.username.toLowerCase() === email.toLowerCase()) : null;
+        let entry = null;
+        // [AI sign-in] A manager that can't hand over that login doesn't stop a chat's account: it is made below with a new password, saved in
+        // Lumen ("I couldn't access the saved internship password through 1Password. The Boston Dynamics account is still pending").
+        if (same?.from === 'manager') { try { const got = await op.get(same.id); entry = { password: got.password }; } catch (err) { trouble = trouble || err; same = null; } } else if (same) { try { entry = vault.get(same.id); } catch {} }
         if (same) {
-          let entry = null;
-          if (same.from === 'manager') { try { const got = await op.get(same.id); entry = { password: got.password }; } catch (err) { return failed(err); } } else { try { entry = vault.get(same.id); } catch {} }
           if (!entry?.password) return { ok: false, reason: 'locked', site };
           stateFor(tab).filled.add(site);
           stateFor(tab).kept.set(site, entry.password);
           let r;
           try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, entry.password)); } catch { r = 'none'; }
+          if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}) };
           if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
           await settle(wc);
           return { ok: true, did: 'account-made', site, reused: true, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
@@ -557,7 +566,15 @@ function createPasswords(deps) {
         if ((mine || logins.length === 1) && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
         if (who.makeAccounts === false) return { ok: false, reason: 'no-login', site }; // [AI sign-in] a chat's sign_in only signs in
         if (!email) return { ok: false, reason: 'no-email', site };
-        const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
+        // [AI sign-in] A password-manager item the user named for new accounts ("use my internship password"): its password, read by Lumen and
+        // never shown to the AI, is the new account's (then saved for this site like any other). It not being there doesn't stop the account.
+        let password = '';
+        let item = null;
+        if (chat && who.passwordItem) {
+          if (!manager) item = { ok: false, why: 'no-manager' };
+          else { try { password = String((await op.byName(who.passwordItem))?.password || ''); item = { ok: Boolean(password), name: who.passwordItem, why: password ? '' : 'empty' }; } catch (err) { item = { ok: false, name: who.passwordItem, why: String(err?.message || 'failed').slice(0, 160) }; } }
+        }
+        if (!password) password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
         if (!password) return { ok: false, reason: 'no-password', site };
         // Saved before the form goes: in the connected password manager, else (or when it can't take it) here.
         let savedIn = 'lumen';
@@ -568,9 +585,11 @@ function createPasswords(deps) {
         stateFor(tab).kept.set(site, password);
         let r;
         try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, password)); } catch { r = 'none'; }
+        // [AI sign-in] A form the page won't send (a field Lumen doesn't fill, still empty): no account yet, said so, never 'account-made'.
+        if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn, ...(manager ? { manager } : {}) };
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
-        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}) };
+        return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}), ...(item ? { item } : {}) };
       }
       // [AI sign-in] No sign-in fields yet: a chooser page ("Sign in with Login" on Workday, "Continue with email") or a page whose Sign in /
       // Create account button shows the form. Lumen presses the site's own one, once (never another account's: password-page.js
@@ -592,10 +611,10 @@ function createPasswords(deps) {
     const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
     if (!tab) return { reason: 'closed' };
     if (deps.outsideDriver?.()) return { reason: 'driven' };
-    const v = verdictFor(tab);
+    const v = verdictFor(tab, signInEnabled());
     if (!v.ok) return { reason: v.reason };
     const EC = require('./email-codes');
-    const same = () => verdictFor(tab).site === v.site; // (the tab may have moved to another site meanwhile)
+    const same = () => verdictFor(tab, signInEnabled()).site === v.site; // (the tab may have moved to another site meanwhile)
     return {
       site: v.site,
       scan: () => (same() ? run(tab, EC.scanScript()) : null),
@@ -839,7 +858,7 @@ function createPasswords(deps) {
   }
   const register = (ipcMain) => { for (const channel of Object.keys(handlers)) ipcMain.handle(channel, (event, ...args) => invoke(channel, event, ...args)); };
 
-  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, emailStep, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
+  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, signInEnabled, emailStep, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
 }
 
 module.exports = {

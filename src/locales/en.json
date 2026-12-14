@@ -5843,6 +5843,7 @@
   "automations.signIn.reason.no-email": "Lumen can’t make an account: your profile has no email.",
   "automations.signIn.reason.no-password": "Lumen couldn’t make a password that fits {site}’s rules.",
   "automations.signIn.reason.no-button": "Lumen filled the sign-in but found no button to send it.",
+  "automations.signIn.reason.form-invalid": "Lumen filled the sign-up form, but the page wouldn’t send it: a field it doesn’t fill is empty.",
   "automations.signIn.reason.locked": "Lumen couldn’t read your saved passwords right now.",
   "automations.signIn.reason.save": "Lumen couldn’t save the new password, so it didn’t make the account.",
   "automations.signIn.reason.not-secure": "Lumen only signs in on secure (https) pages.",

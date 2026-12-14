@@ -10708,7 +10708,7 @@ const agent = new Agent({
   codexFullAccess: () => readSettings().codexFullAccess === true, // [full access] ai/codex.js FULL_ON
   // [AI sign-in] The sign_in tool (agent.js signInTool): Lumen signs in on the chat's tab itself (features/passwords.js signInFor), with the user's
   // saved login or their password manager's. Offered while Save passwords works; the AI gets what happened, never a password or username.
-  signInOn: () => { try { return passwords().enabled() === true; } catch { return false; } },
+  signInOn: () => { try { return passwords().signInEnabled() === true; } catch { return false; } }, // (Save passwords on, or a password manager connected)
   signIn: (wc, messages, input) => aiSignIn(wc, messages, input),
   autoFallback: fallbackOn, fallbackOptions: () => modelOptions(), onFallback: () => modelsChanged(), // [model fallback] the picker shows the stand-in
   autoRoute, autoEscalate, autoDeny: (id) => autoDenied.add(id), onAuto: () => modelsChanged(), // [auto model] ai/auto-model.js
@@ -14522,7 +14522,7 @@ async function aiSignIn(wc, messages, input = {}) {
   // user gave it), else the Job profile's.
   const email = String(input?.email || '').trim().slice(0, 254) || fields.email || '';
   const startedAt = Date.now();
-  try { r = await passwords().signInFor(wc, { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true }); } catch { r = { ok: false, reason: 'none', site: '' }; }
+  try { r = await passwords().signInFor(wc, { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true, passwordItem: String(input?.passwordItem || '').slice(0, 200) }); } catch { r = { ok: false, reason: 'none', site: '' }; }
   // [email codes] Lumen's own sign-in on the tab starts the time window for its email (an earlier one on the same site, within 15 minutes, stays).
   const prev = signInStarts.get(wc.id);
   if (r?.site && (r.ok || r.acted) && !(prev?.site === r.site && startedAt - prev.at < 15 * 60000)) signInStarts.set(wc.id, { site: r.site, at: startedAt });
