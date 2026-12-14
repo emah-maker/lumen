@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.145 (2026-12-14)
+
 - **Plan first works with every AI.** Turning on **Plan** (or typing `/plan <task>`) with Claude Code, Codex, Grok Build or Antigravity used to stop with "Plan mode works with API models ... turn off Plan first or pick another model". Now those chats plan the way API chats do: the AI only reads, then shows the same plan card to run, edit or send back, and nothing acts until you press **Run plan**. Lumen refuses every acting tool while the message plans, as before, and the CLI's own tools are held back too for that message, even with full access: Claude Code runs in its own plan mode, Codex in its read-only sandbox with its shell off, and Grok Build and Antigravity with their shell and file tools denied. The approved plan then runs with the chat's usual access.
 
 ## 0.5.144 (2026-12-13)
