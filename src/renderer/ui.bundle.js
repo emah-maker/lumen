@@ -15223,6 +15223,7 @@ if (box && phrase) box.addEventListener('input', () => { if (!window.lumenRoutin
 
 
 
+
 (() => {
 const slash = window.slashCommands;
 const newChat = document.getElementById('new-chat');
@@ -15511,6 +15512,26 @@ const open = Object.assign(document.createElement('button'), { type: 'button', c
 open.onclick = () => window.lumenPrefs?.openSettingsPage('memory');
 box.append(' ', open);
 note(box);
+return { ok: true };
+},
+});
+
+
+slash.register({
+name: 'assistant',
+label: tr('slash.assistant', 'Assistant'),
+description: tr('slash.assistant.description', 'Your Assistant: one ongoing chat that keeps your schedule and reminds you.'),
+takesInput: false,
+async run() {
+const api = window.assistant?.personal;
+if (!api) return { ok: false, message: tr('slash.assistant.none', 'The Assistant is in the sidebar chat.') };
+const r = await api.open().catch(() => null);
+if (!r || r.off) return { ok: false, message: tr('slash.assistant.off', 'The Assistant is off: turn on Schedule in Settings → AI → Instructions and memory.') };
+if (r.shown) { notice(tr('slash.assistant.here', 'This is your Assistant.')); return { ok: true }; }
+if (r.id && await window.chatList?.openChat?.(r.id)) return { ok: true };
+newChat.click();
+await api.claim().catch(() => null);
+notice(tr('slash.assistant.new', 'This is your Assistant. Tell it your classes, deadlines and routines: it keeps them in your schedule, answers “what’s on today?”, and reminds you when you ask it to.'));
 return { ok: true };
 },
 });

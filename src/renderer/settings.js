@@ -641,6 +641,8 @@ async function buildAi(card) {
   );
   // [memory] Saved memory across chats (ai/memory.js; docs/memory.md): the switch, past-chat search, and the entries with Edit / Delete.
   if (S.memory) buildMemory(memoryPage.group(tr('settings.ai.groupMemory', 'Memory')));
+  // [schedule] The schedule the AI keeps (ai/schedule.js; docs/schedule.md): the switch, and the items with Edit / Delete.
+  if (S.schedule) buildSchedule(memoryPage.group(tr('settings.ai.groupSchedule', 'Schedule')));
   // [projects] Where new projects' folders are made (a project's chats are saved there as Markdown: features/project-folders.js).
   const projectsWhere = h('span', { class: 'mono desc', id: 'projects-dir' });
   const showProjectsDir = () => { projectsWhere.textContent = st.prefs.projectsDir || tr('settings.ai.projectsDirDefault', 'Documents/Lumen Projects'); };
@@ -3205,6 +3207,50 @@ function buildMemory(group) {
   details.addEventListener('toggle', () => load(details.open)); // (read again when opened: the AI may have saved something since)
   group.append(details);
   M.list().then((v) => { view = v; render(); }).catch(() => render());
+}
+
+// [schedule] Settings → AI → Instructions and memory → Schedule. The items live in schedule.json in the profile (encrypted); this page lists them,
+// edits their name, day, time and reminder, and deletes them. The AI adds them in chats, from what you tell it.
+function buildSchedule(group) {
+  const C = S.schedule;
+  const list = h('div', { class: 'list', id: 'schedule-list' });
+  const result = status('schedule-result');
+  const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  let view = { items: [] };
+  const KIND = { class: tr('settings.ai.scheduleKindClass', 'Class'), deadline: tr('settings.ai.scheduleKindDeadline', 'Deadline'), event: tr('settings.ai.scheduleKindEvent', 'Event'), routine: tr('settings.ai.scheduleKindRoutine', 'Routine'), reminder: tr('settings.ai.scheduleKindReminder', 'Reminder') };
+  const REMIND = [[-1, tr('settings.ai.scheduleRemindNone', 'No reminder')], [0, tr('settings.ai.scheduleRemindAt', 'At the time')], [10, tr('settings.ai.scheduleRemind10', '10 minutes before')], [30, tr('settings.ai.scheduleRemind30', '30 minutes before')], [60, tr('settings.ai.scheduleRemind60', '1 hour before')], [1440, tr('settings.ai.scheduleRemind1440', '1 day before')]];
+  const row = (i) => {
+    const el = h('div', { class: 'item', 'data-id': i.id },
+      h('span', { class: 'grow' }, i.title, h('span', { class: 'note', text: ` · ${KIND[i.kind] || KIND.event} · ${i.when}${i.where ? ` · ${i.where}` : ''}` })),
+      h('button', { text: tr('settings.ai.memoryEdit', 'Edit'), 'aria-label': tr('settings.ai.scheduleEditOne', 'Edit this item'), onclick: () => el.replaceWith(editor(i)) }),
+      h('button', { class: 'danger', text: tr('settings.ai.memoryDelete', 'Delete'), 'aria-label': tr('settings.ai.scheduleDeleteOne', 'Delete this item'), onclick: async () => { try { view = await C.remove(i.id); render(); } catch (err) { flash(result, errText(err), 'err'); } } }));
+    return el;
+  };
+  const editor = (i) => {
+    const title = h('input', { type: 'text', class: 'grow', value: i.title, maxlength: 120, 'aria-label': tr('settings.ai.scheduleTitle', 'What it is') });
+    const date = h('input', { type: 'date', value: i.date, 'aria-label': i.repeat === 'none' ? tr('settings.ai.scheduleDate', 'Day') : tr('settings.ai.scheduleFirstDate', 'First day') });
+    const time = h('input', { type: 'time', value: i.time, 'aria-label': tr('settings.ai.scheduleTime', 'Time (empty: all day)') });
+    const choices = REMIND.some(([m]) => m === (i.remind ?? -1)) ? REMIND : [...REMIND, [i.remind, i.when.replace(/^.*, reminder /, '')]];
+    const remind = h('select', { 'aria-label': tr('settings.ai.scheduleRemind', 'Reminder') }, choices.map(([m, text]) => h('option', { value: String(m), text, selected: m === (i.remind ?? -1) })));
+    const err = status();
+    return h('div', { class: 'item', 'data-id': i.id }, title, date, time, remind,
+      h('button', { class: 'primary', text: tr('settings.ai.memorySave', 'Save'), onclick: async () => { try { view = await C.update(i.id, { title: title.value, date: date.value, time: time.value, remind: Number(remind.value) }); render(); } catch (x) { flash(err, errText(x), 'err'); } } }),
+      h('button', { text: tr('settings.ai.memoryCancel', 'Cancel'), onclick: () => render() }), err);
+  };
+  const deleteAll = armedButton(tr('settings.ai.scheduleDeleteAll', 'Delete the whole schedule'), tr('settings.ai.memoryDeleteAllSure', 'Delete all? Click again'), async () => { try { view = await C.removeAll(); render(); } catch (err) { flash(result, errText(err), 'err'); } }, 'danger', 'schedule-delete-all');
+  function render() {
+    const items = view.items || [];
+    deleteAll.button.disabled = items.length === 0;
+    list.replaceChildren(...(items.length ? items.map(row) : [h('span', { class: 'note', text: tr('settings.ai.scheduleEmpty', 'Nothing saved yet. Tell the AI your classes, deadlines or routines, or type /assistant in the chat.') })]));
+    if (view.readOnly) flash(result, tr('settings.ai.scheduleReadOnly', 'Your schedule can’t be read on this computer (the system keychain, or a damaged file), so it can’t be changed.'), 'err');
+    else if (result.classList.contains('err')) flash(result, '', '');
+  }
+  const load = async (open) => { if (!open) return; view = await C.list().catch(() => ({ items: [] })); render(); };
+  group.append(toggle('aiSchedule', tr('settings.ai.schedule', 'Keep my schedule'), tr('settings.ai.scheduleDesc', 'When you tell the AI about a class, a deadline, an appointment or a routine, it saves it here with its day and time, answers “what’s on today?”, and shows a notification when you ask to be reminded. Type /assistant for one ongoing chat that keeps it. Upcoming items go to the AI at the start of every chat. Kept on this computer only, encrypted. Never in temporary chats or private windows.')));
+  const details = collapsible(tr('settings.ai.scheduleEntries', 'Saved schedule'), [stackRow(tr('settings.ai.scheduleEntries', 'Saved schedule'), tr('settings.ai.scheduleEntriesDesc', 'Up to 300 items. Times are this computer’s local time.'), list, h('div', { class: 'controls' }, result, deleteAll))], tr('settings.ai.scheduleEntriesSummary', 'See, edit or delete what the AI keeps in your schedule.'));
+  details.addEventListener('toggle', () => load(details.open)); // (read again when opened: the AI may have saved something since)
+  group.append(details);
+  C.list().then((v) => { view = v; render(); }).catch(() => render());
 }
 
 // Settings → AI → Let agents use Lumen: the Antigravity CLI (Google's coding agent, which replaces Gemini CLI). Installed? The official install

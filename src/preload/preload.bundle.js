@@ -694,6 +694,11 @@ contextBridge.exposeInMainWorld('assistant', {
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
   },
 
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
+  },
+
   preferences: {
     list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),
     undo: (token) => ipcRenderer.invoke('ai-changes:undo', token),

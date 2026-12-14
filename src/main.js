@@ -66,7 +66,7 @@ const editMenu = require('./browser/edit-menu'); // Cut / Copy / Paste (and Past
 const installExtension = (...args) => require('electron-chrome-web-store').installExtension(...args);
 const uninstallExtension = (...args) => require('electron-chrome-web-store').uninstallExtension(...args).then((out) => { afterUninstall(args[0]); return out; });
 const extensionSites = () => require('./browser/extension-sites'); // Settings → Extensions → Site access (loaded when an extension is loaded with sites saved, or one is changed)
-const { replyOnThrow } = require('./ai/page-debug');
+const { replyOnThrow, setBlockReasons } = require('./ai/page-debug');
 const { Agent, pageDebugShared, MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, validateInput: validateToolInput, transcriptFor } = require('./ai/agent');
 const { createChatStore, toMarkdown, cleanTitle, autoTitle } = require('./features/chat-store');
 const { describeUsage, contextView } = require('./features/chat-usage');
@@ -361,6 +361,7 @@ const UI_ONLY_IPC = new Set([
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
   'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
   'chat:sidebar-state', 'sidebar:set', 'chat:resync', 'chat:sidebar-target', // the sidebar asking which chat its window's front tab shows
+  'assistant:open', 'assistant:claim', // [schedule] /assistant
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // [ai preferences] the chat's Changed row and the project page's list // [memory] the chat's "Remembered" row and /memory (ai/memory.js)
   'chats:list', 'chats:open', 'chats:share', 'chats:show-tab', 'chats:stop', 'chats:rename', 'chats:delete', 'chats:undo-delete', 'chats:pin', 'chats:archive', 'chats:search', 'chats:export', 'chats:markdown', 'chats:temporary', 'chats:project-save', 'chats:project-permissions', 'chats:project-delete', 'chats:project-set', 'chats:project-move', 'chats:project-restore', 'chats:new-in-project', 'chats:job-assistant', 'chats:project-pick-folder', 'chats:project-folder', 'chats:work-folder', 'chats:run-now', 'chats:close-tabs', 'chats:project-get', 'chats:project-files-add', 'chats:project-file-remove', 'chats:project-search', 'chats:project-link', 'chats:project-add-tab', 'chats:project-import', 'chats:project-tabs', 'chats:project-file-rename', 'chats:project-memory-forget', 'chats:project-memory', 'chats:project-places', 'chats:project-defaults', 'chats:project-flag', 'chats:project-drive', 'chats:drive-list', 'chats:drive-import', 'chats:project-temp-new', 'chats:projects-overview', 'chats:project-undo', 'chats:current-project', 'chats:project-templates', 'chats:project-applications', 'chats:project-tools', 'chats:project-connect', 'chats:project-about', 'chats:project-folders',
   'images:data', 'images:save', 'images:copy', 'images:remote', 'images:open-tab', // pictures the AI made (features/gen-images.js)
@@ -1718,6 +1719,7 @@ const adblock = createAdblock({
   mainFrameGate: (details, callback) => mainFrameGate(details, callback), // pages, before they load (Focus mode, then Safe Browsing)
   stepsAside: (ses) => mainStepsAside(ses), // [uBlock mode] no listener and no filtering on the main session
 });
+setBlockReasons((requestId) => adblock.reasonFor(requestId)); // the AI's network log says which requests the blocker stopped, and by which filter (ai/page-debug.js endCause)
 
 // ---------- uBlock mode (features/ublock-mode.js) ----------
 // Settings → Privacy and security → Ad blocker → uBlock Origin Lite or uBlock Origin: the user's own extension blocks on the main session. Electron applies
@@ -6996,6 +6998,7 @@ You are this project's Assistant: the one ongoing chat the user comes back to fr
 // project_files tool is offered (the project has files or pinned pages), and the folder the chat works in.
 function projectSettingsFor(id) {
   const out = {};
+  try { if (id && id === assistantChatId() && scheduleOn()) out.personalAssistant = true; } catch { /* not set up yet */ } // [schedule] the Assistant chat
   try {
     const project = shownProject(projectForChat(id)); // ([job add-on] off: no applications tool)
     const block = projectBlockFor(id);
@@ -7009,7 +7012,7 @@ function projectSettingsFor(id) {
   } catch { /* no project settings: the chat goes on as any other */ }
   return out;
 }
-const PROJECT_SETTING_KEYS = ['projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectJobMain', 'projectSkills'];
+const PROJECT_SETTING_KEYS = ['personalAssistant', 'projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectJobMain', 'projectSkills'];
 // The open chat's settings follow its project (a chat opened, moved into a project, or its project edited).
 function syncProjectInstructions() {
   const follow = (messages, id) => {
@@ -7024,6 +7027,7 @@ function syncProjectInstructions() {
   try { for (const run of chatRuns.values()) if (run.messages !== agent.messages && !run.deleted) follow(run.messages, run.chatId); } catch { /* not set up yet */ }
 }
 function keepPendingProject(id) {
+  keepAssistant(id); // [schedule] the Assistant chat, named once it is saved
   const pid = pendingProject.get(id);
   if (pid && chats().has(id)) {
     chats().setProject(id, pid);
@@ -10711,6 +10715,7 @@ const agent = new Agent({
   preferences: { forChat: (messages) => aiPrefsFor(projectForChat(chatIdOfMessages(messages))) }, // [ai preferences] the preferences tool (ai/preferences.js)
   projectPlaces: (project, call) => recordPlaces(project, call), // [project places] a tool call in a project's chat touched these
   notes: { store: () => notesStore(), changed: () => pushNotes() }, // [notes] the notes tool (ai/notes.js)
+  schedule: { on: () => scheduleOn(), store: () => scheduleStore(), agenda: (days) => scheduleAgenda(days), isTemporary: (messages) => temporaryChats.has(chatIdOfMessages(messages)), changed: () => scheduleChanged() }, // [schedule] the schedule tool (ai/schedule.js)
   projects: { // [project workspace] the project_files tool's data for a chat, and which tools its project allows
     files: async (messages) => {
       const project = projectForChat(chatIdOfMessages(messages));
@@ -15163,6 +15168,112 @@ ipcMain.handle('settings:memory-update', (_e, id, text) => { memory().update(Str
 ipcMain.handle('settings:memory-delete', (_e, id) => { memory().forget(String(id ?? '').slice(0, 20)); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-delete-all', () => { memory().clear(); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-start-over', () => { memory().reset({ discard: true }); memoryEdited(); return memoryView(); }); // the file can't be read: set aside as memory.json.bad, start empty
+// ---- [schedule] The user's schedule (ai/schedule.js; docs/schedule.md): classes, deadlines, events, routines and reminders the user tells the
+// AI. On by default (aiSchedule); never in temporary chats or background tasks (agent.js scheduleOn). One encrypted file in the profile,
+// schedule.json, loaded on first use: nothing of it at startup (test/e2e/perf-budget.js counts modules), and the reminders' first look waits
+// 20 s after launch, and only when the file is there. The Assistant: one ongoing chat (settings.assistantChat, a chat id) whose prompt says it
+// keeps the schedule (agent.js PERSONAL_ASSISTANT_BLOCK), with the schedule tool always and what's on at each message. /assistant opens it.
+let scheduleObj = null;
+const scheduleFile = () => path.join(app.getPath('userData'), 'schedule.json');
+function scheduleStore() {
+  return (scheduleObj ||= require('./ai/schedule').createScheduleStore({
+    file: scheduleFile(),
+    encrypt: (text) => secretBox.encrypt(text),
+    decrypt: (b64) => secretBox.decrypt(b64),
+    available: () => secretBox.available(),
+  }));
+}
+const scheduleOn = () => readSettings().aiSchedule !== false;
+const scheduleThere = () => Boolean(scheduleObj) || fs.existsSync(scheduleFile());
+function scheduleAgenda(days = 7) {
+  const lib = require('./ai/schedule');
+  const now = Date.now();
+  return `${lib.nowLine(now)}\n${scheduleThere() ? scheduleStore().agenda({ days }) : 'Nothing saved in the schedule yet.'}`;
+}
+function scheduleChanged() { require('./ai/agent').scheduleEdited(); armReminders(); }
+require('./ai/agent').setScheduleSource({ on: scheduleOn, text: () => (scheduleThere() ? scheduleStore().block() : '') });
+const scheduleView = () => ({ on: scheduleOn(), readOnly: scheduleThere() ? scheduleStore().readOnly : false, items: scheduleThere() ? scheduleStore().list().map((i) => ({ ...i, when: require('./ai/schedule').whenLabel(i) })) : [] });
+ipcMain.handle('settings:schedule-list', () => scheduleView());
+ipcMain.handle('settings:schedule-update', (_e, id, fields) => { const f = fields && typeof fields === 'object' ? fields : {}; scheduleStore().update(String(id ?? '').slice(0, 20), { title: f.title, date: f.date, time: f.time, end: f.time === '' ? '' : f.end, where: f.where, remind: f.remind === '' || f.remind === undefined ? undefined : Number(f.remind) }); scheduleChanged(); return scheduleView(); });
+ipcMain.handle('settings:schedule-delete', (_e, id) => { scheduleStore().remove(String(id ?? '').slice(0, 20)); scheduleChanged(); return scheduleView(); });
+ipcMain.handle('settings:schedule-delete-all', () => { if (scheduleThere()) scheduleStore().clear(); scheduleChanged(); return scheduleView(); });
+// Reminders: a timer set for the next one (at most an hour away, so a changed clock is noticed); at each look the reminders due since the last
+// look are shown as notifications (one missed while Lumen was closed only if it was due in the last half hour). A click opens the Assistant.
+let reminderTimer = null;
+const reminderNotes = []; // (Electron drops a Notification's click handler once it is garbage collected: the last few are kept)
+function armReminders(wait) {
+  clearTimeout(reminderTimer);
+  reminderTimer = null;
+  if (!scheduleOn() || !scheduleThere()) return;
+  if (wait === undefined) {
+    let next = null;
+    try { next = scheduleStore().nextReminderAt(Date.now()); } catch { next = null; }
+    wait = next === null ? 3600000 : Math.min(Math.max(next - Date.now(), 1000), 3600000);
+  }
+  reminderTimer = setTimeout(remindNow, wait);
+  reminderTimer.unref?.();
+}
+function remindNow(until = Date.now()) { // (until: a test looks at a later time)
+  reminderTimer = null;
+  try { if (scheduleOn() && scheduleThere()) for (const due of scheduleStore().takeDue(until).slice(-3)) showReminder(due); } catch { /* the keychain is away: the next look tries again */ }
+  armReminders();
+}
+function showReminder({ item, occurrence }) {
+  const today = new Date().toDateString() === new Date(occurrence.start).toDateString();
+  const time = `${item.time}${item.end ? `–${item.end}` : ''}`;
+  const when = today ? (occurrence.allDay ? t('schedule.notify.todayAllDay') : t('schedule.notify.today', { time })) : (occurrence.allDay ? t('schedule.notify.onAllDay', { date: occurrence.day }) : t('schedule.notify.on', { date: occurrence.day, time }));
+  const title = item.kind === 'deadline' ? t('schedule.notify.due', { title: item.title }) : item.title;
+  const body = [when, item.where].filter(Boolean).join(' · ');
+  if (TEST) { (global.__scheduleReminders ||= []).push({ id: item.id, title, body }); return; }
+  try {
+    const n = new Notification({ title, body, silent: false });
+    n.on('click', () => openAssistantChat({ fallback: item.source }));
+    reminderNotes.push(n);
+    while (reminderNotes.length > 10) reminderNotes.shift();
+    n.show();
+  } catch { /* no notifications here */ }
+}
+app.whenReady().then(() => { const first = setTimeout(() => armReminders(0), TEST ? 1000 : 20000); first.unref?.(); }).catch(() => {});
+// The Assistant chat's id ('' when there is none yet, or it was deleted).
+function assistantChatId() {
+  const id = readSettings().assistantChat;
+  return typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? id : '';
+}
+// A reminder's click: the window raised, its sidebar on the Assistant (else on the chat the item was saved in).
+function openAssistantChat({ fallback = null } = {}) {
+  const id = assistantChatId();
+  const target = id && chats().has(id) ? id : fallback && chats().has(fallback) ? fallback : null;
+  const rec = focusedRec() || curRec;
+  const w = rec === curRec ? win : rec?.win;
+  if (!w || w.isDestroyed()) return;
+  raiseWindow(w);
+  if (target) w.webContents.send('agent:open-chat', { id: target });
+}
+// /assistant: { id } of the Assistant (saved, or the open chat that is about to be), { id: null } when there is none (the view starts a new chat
+// and claims it), { off: true } while the schedule is off.
+ipcMain.handle('assistant:open', (event) => {
+  if (!scheduleOn()) return { off: true };
+  const id = assistantChatId();
+  const shown = (event.sender && shownChat.get(event.sender)) || chatId;
+  return { id: id && (chats().has(id) || id === shown) ? id : null, shown: id && id === shown };
+});
+ipcMain.handle('assistant:claim', (event) => {
+  if (!scheduleOn()) return null;
+  const id = (event.sender && shownChat.get(event.sender)) || chatId;
+  if (!id || temporaryChats.has(id) || chats().has(id)) return null; // (only a new, empty chat becomes the Assistant)
+  writeSettings({ ...readSettings(), assistantChat: id, assistantNamed: '' });
+  syncProjectInstructions();
+  return id;
+});
+// Named and pinned once, when it is first saved (the user can rename or unpin it).
+function keepAssistant(id) {
+  if (!id || id !== assistantChatId() || readSettings().assistantNamed === id || !chats().has(id)) return;
+  chats().rename(id, t('assistant.chatName'));
+  chats().setPinned(id, true);
+  writeSettings({ ...readSettings(), assistantNamed: id });
+  pushAttention();
+}
+if (TEST) global.__schedule = { store: () => scheduleStore(), remindNow: (until) => remindNow(until), reminders: () => global.__scheduleReminders || [], assistant: () => assistantChatId(), agenda: (days) => scheduleAgenda(days), loaded: () => Object.keys(require.cache).some((k) => /[\\/]ai[\\/]schedule\.js$/.test(k)) };
 // ---- [sync] Sync through a folder (features/sync-folder.js; docs/sync.md). Settings → General → Sync. Off by default; the module is loaded
 // only when the setting is on (after the window is up) or when the person turns it on. The passphrase is kept on this computer only,
 // encrypted with the keychain; the folder gets only files encrypted with a key made from it.
