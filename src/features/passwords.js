@@ -483,6 +483,13 @@ function createPasswords(deps) {
     const timer = setTimeout(after, 15000);
     wc.once('did-stop-loading', () => { clearTimeout(timer); after(); });
   });
+  // [AI sign-in] A Create account form the page sent back with its own words: the email already has an account (so the saved password is the
+  // wrong one, or there is none), or something else it names. Never 'account-made'.
+  const notMade = (no, site, savedIn, manager) => ({ ok: false, reason: no.exists ? 'account-exists' : 'signup-refused', site, savedIn, ...(manager ? { manager } : {}), ...(no.error ? { pageSaid: no.error } : {}) });
+  // [AI sign-in] Logins a site turned down, kept 30 minutes across calls (site + login -> what the page said): the AI called sign_in five
+  // times on NASCAR and each one tried the same wrong password again (a site may lock the account). Gone once it makes the account or signs in.
+  const turnedDownBefore = new Map();
+  const TURNED_DOWN_MS = 30 * 60000;
   async function signInFor(wc, who = {}) {
     const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
     if (!tab) return { ok: false, reason: 'closed', site: '' };
@@ -493,7 +500,24 @@ function createPasswords(deps) {
     let opened = false;
     let revealed = false; // [AI sign-in] a chooser's sign-in button pressed (once a call)
     let acted = false; // [email codes] something was sent (a username step): a page after it may be the site's emailed-code step
-    for (let step = 0; step < 4; step++) {
+    // [AI sign-in] Logins the site turned down in this call (the sign-in page came back with its own error): never tried again, and with
+    // none left the page's Create account is next. NASCAR's Workday kept a password saved for an account that was never made, so every
+    // sign_in "signed in" with it, the page said no, and the run ended at "Sign in on the page" / "blocked at sign-in".
+    const rejected = new Set();
+    let turnedDown = null; // { error, unverified } from the last one
+    const keyOf = (l) => `${l.from}:${l.id}`;
+    // After a form went: the page read again (a few times, for a page that answers late) until it is past the form or says what's wrong.
+    const after = async (kind) => {
+      let last = null;
+      for (let i = 0; i < 4; i++) {
+        try { last = await run(tab, page.accountScan()); } catch { return null; }
+        if (!last || last.kind !== kind) return null; // moved on
+        if (last.invalid || last.error) return last;
+        await new Promise((r) => setTimeout(r, deps.settleMs ?? 800));
+      }
+      return null;
+    };
+    for (let step = 0; step < 6; step++) {
       const v = verdictFor(tab, on);
       if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
       const site = v.site;
@@ -521,12 +545,20 @@ function createPasswords(deps) {
       // [AI sign-in] The only login is used without an email to match, or when its username isn't another email address: a login saved
       // for a different account than the one this sign-in is for is never used.
       const otherAccount = (l) => Boolean(email) && /@/.test(l.username) && l.username.toLowerCase() !== email.toLowerCase();
-      const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 && !otherAccount(logins[0]) ? logins[0] : null);
+      const memo = (l) => `${site}\n${keyOf(l)}`;
+      for (const l of logins) {
+        const before = turnedDownBefore.get(memo(l));
+        if (before && Date.now() - before.at < TURNED_DOWN_MS && !rejected.has(keyOf(l))) { rejected.add(keyOf(l)); turnedDown = turnedDown || { error: before.error, unverified: false }; } else if (before && Date.now() - before.at >= TURNED_DOWN_MS) turnedDownBefore.delete(memo(l));
+      }
+      const usable = logins.filter((l) => !rejected.has(keyOf(l)));
+      const mine = usable.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (usable.length === 1 && !otherAccount(usable[0]) ? usable[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
         if (!mine) {
-          if (scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          // (a login turned down for an account not yet activated: making another account won't help; the activation mail will)
+          if (scan.signUpLink && !opened && who.makeAccounts !== false && !turnedDown?.unverified) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+          if (turnedDown) return { ok: false, reason: turnedDown.unverified ? 'unverified' : 'rejected', site, ...(turnedDown.error ? { pageSaid: turnedDown.error } : {}), ...(email ? { email } : {}) };
           if (trouble) return failed(trouble); // (the login may well be in the manager)
-          return { ok: false, reason: logins.length > 1 ? 'which-login' : 'no-login', site };
+          return { ok: false, reason: usable.length > 1 ? 'which-login' : 'no-login', site };
         }
         let entry = null;
         if (mine.from === 'manager') { try { const got = await op.get(mine.id); entry = { username: got.username || mine.username, password: got.password }; } catch (err) { return failed(err); } } else { try { entry = vault.get(mine.id); } catch {} }
@@ -538,7 +570,13 @@ function createPasswords(deps) {
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         acted = true;
         await settle(wc);
-        if (scan.kind === 'signin') return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
+        if (scan.kind === 'signin') {
+          // [AI sign-in] The sign-in page back with its own error: that login didn't work. The next one is tried, else Create account.
+          const no = await after('signin');
+          if (no) { rejected.add(keyOf(mine)); turnedDown = { error: no.error || '', unverified: Boolean(no.unverified) }; if (!no.unverified) turnedDownBefore.set(memo(mine), { at: Date.now(), error: no.error || '' }); continue; }
+          turnedDownBefore.delete(memo(mine));
+          return { ok: true, did: 'signed-in', site, from: mine.from, ...(mine.from === 'manager' ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
+        }
         continue; // the username went: the next page asks for the password
       }
       if (scan.kind === 'signup') {
@@ -546,7 +584,9 @@ function createPasswords(deps) {
         // the one an earlier try saved before its form went, since a sign-up's password is saved first) is the password the form gets;
         // a login under another email doesn't stop it, the account is made for this one. Before, both ended at 'has-login' with the
         // password fields left blank, and the AI went looking for the password manager's own menu or its command-line tool.
-        const chat = who.withoutManager === true && who.makeAccounts !== false;
+        // A login the site just turned down on its sign-in page (an automation's too): most often saved for an account never made, so its
+        // password makes it now, and what is saved is what the site has.
+        const chat = (who.withoutManager === true || rejected.size > 0) && who.makeAccounts !== false;
         let same = chat && email ? logins.find((l) => l.username.toLowerCase() === email.toLowerCase()) : null;
         let entry = null;
         // [AI sign-in] A manager that can't hand over that login doesn't stop a chat's account: it is made below with a new password, saved in
@@ -561,9 +601,12 @@ function createPasswords(deps) {
           if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}) };
           if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
           await settle(wc);
+          const no = await after('signup');
+          if (no) return notMade(no, site, same.from === 'manager' ? 'manager' : 'lumen', manager);
+          turnedDownBefore.delete(memo(same)); // (its password is the site's now)
           return { ok: true, did: 'account-made', site, reused: true, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         }
-        if ((mine || logins.length === 1) && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        if ((mine || usable.length === 1) && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
         if (who.makeAccounts === false) return { ok: false, reason: 'no-login', site }; // [AI sign-in] a chat's sign_in only signs in
         if (!email) return { ok: false, reason: 'no-email', site };
         // [AI sign-in] A password-manager item the user named for new accounts ("use my internship password"): its password, read by Lumen and
@@ -589,6 +632,8 @@ function createPasswords(deps) {
         if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn, ...(manager ? { manager } : {}) };
         if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
         await settle(wc);
+        const no = await after('signup');
+        if (no) return notMade(no, site, savedIn, manager);
         return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}), ...(item ? { item } : {}) };
       }
       // [AI sign-in] No sign-in fields yet: a chooser page ("Sign in with Login" on Workday, "Continue with email") or a page whose Sign in /
@@ -598,6 +643,7 @@ function createPasswords(deps) {
         if (!mine && scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; revealed = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
         if (scan.signInLink) { revealed = true; const clicked = await run(tab, page.openSignIn()).catch(() => false); if (clicked) { await settle(wc); continue; } }
       }
+      if (turnedDown) return { ok: false, reason: turnedDown.unverified ? 'unverified' : 'rejected', site, ...(turnedDown.error ? { pageSaid: turnedDown.error } : {}), ...(email ? { email } : {}) }; // (the page moved off its form after saying no)
       return { ok: false, reason: 'none', site, ...(mine ? { hasLogin: true } : {}), ...(acted ? { acted } : {}) };
     }
     return { ok: false, reason: 'steps', site: '' };

@@ -136,6 +136,9 @@ const OTHER_ACCOUNT_TEXT = /google|apple|microsoft|outlook|linkedin|facebook|met
 const isSignInText = (text) => { const s = String(text || '').replace(/\s+/g, ' ').trim().replace(/[.!→›>]+$/, '').trim(); return s.length <= 60 && SIGN_IN_TEXT.test(s) && !OTHER_ACCOUNT_TEXT.test(s); };
 // A checkbox a sign-up form needs ticked: the site's terms or privacy policy.
 const TERMS_TEXT = /\b(agree|accept|terms|privacy|consent)\b/i;
+// [AI sign-in] What a page says after Lumen sent a form: the account is already there (a sign-up), or not yet activated (a sign-in).
+const EXISTS_TEXT = /\balready (?:exists|registered|in use|taken|(?:have|has) an account|associated|been used)|\baccount (?:with|for|using) (?:this|that|the|your) e-?mail(?: address)? (?:already|exists)/i;
+const UNVERIFIED_TEXT = /\b(?:verify|activate|confirm) your (?:e-?mail|account)\b|\b(?:not|isn.t|hasn.t)(?: been)? (?:yet )?(?:been )?(?:verified|activated|confirmed)\b/i;
 
 // Shared by both scripts: the rules above, and collect(), which lists the page's input fields (open
 // shadow roots included) with their descriptions. A field that was a password field when the user typed
@@ -382,6 +385,8 @@ const ACCOUNT_HELPERS = `
   ${accountForm.toString()}
   const SIGN_UP_TEXT = ${SIGN_UP_TEXT.toString()};
   const TERMS_TEXT = ${TERMS_TEXT.toString()};
+  const EXISTS_TEXT = ${EXISTS_TEXT.toString()};
+  const UNVERIFIED_TEXT = ${UNVERIFIED_TEXT.toString()};
   const textOf = (el) => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
   const shownEl = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const signUpLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].find((el) => shownEl(el) && SIGN_UP_TEXT.test(textOf(el))) || null;
@@ -429,7 +434,13 @@ function accountScan() {
     const got = accountForm(collect().map((d) => d.info));
     // ([email codes] a page waiting on a code or an emailed link is never left for a header's "Sign in": main.js aiEmailStep finishes it)
     const atCode = () => collect().some((d) => d.info.visible && notALogin(d.info)) || /check your (?:e-?mail|inbox)|we (?:just )?(?:sent|emailed)|verification (?:code|link|e-?mail)|verify your (?:e-?mail|account)|enter (?:the|your) (?:code|passcode)/i.test(String((document.body && document.body.innerText) || '').slice(0, 4000));
-    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
+    // [AI sign-in] The page's own complaint after a form went (a turned-down password, a taken email): a field marked invalid, and the
+    // shortest alert or error text shown (page words, never a field's value), so a sign-in that didn't go through is never 'signed-in'.
+    const invalid = collect().some((d) => d.info.visible && d.el.getAttribute('aria-invalid') === 'true');
+    const alerts = [...document.querySelectorAll('[role="alert"], [aria-live="assertive"], [data-automation-id*="rror" i], [class*="error" i], [id*="error" i]')].filter((el) => !/^(?:input|select|textarea)$/i.test(el.tagName) && shownEl(el)).map(textOf).filter((t) => t.length > 2 && t.length < 300).sort((a, b) => a.length - b.length);
+    const said = alerts.find((t) => EXISTS_TEXT.test(t) || UNVERIFIED_TEXT.test(t)) || alerts[0] || '';
+    const told = said ? { error: said.slice(0, 200), ...(EXISTS_TEXT.test(said) ? { exists: true } : {}), ...(UNVERIFIED_TEXT.test(said) ? { unverified: true } : {}) } : {};
+    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(invalid ? { invalid } : {}), ...told, ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
   })()`;
 }
 
@@ -521,4 +532,4 @@ function signUp(who, password) {
   })()`;
 }
 
-module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };
+module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, EXISTS_TEXT, UNVERIFIED_TEXT, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };
