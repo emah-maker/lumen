@@ -1071,6 +1071,7 @@ function toMarkdown({ title, created, model, usageLine }, items, { pictureFile =
   for (const item of items) {
     lines.push(item.role === 'user' ? '## You' : '## Assistant', '');
     if (item.role === 'assistant' && item.steps) lines.push(`_Used ${item.steps} browser action${item.steps === 1 ? '' : 's'}_`, '');
+    if (item.role === 'user' && item.reply) { const quote = require('../ai/reply-quote').markdown(item.reply); if (quote) lines.push(quote, ''); } // [reply] the message it replied to
     if (item.images?.length) lines.push(`_${item.images.length} image${item.images.length === 1 ? '' : 's'} attached (not included)_`, '');
     if (item.text) lines.push(item.role === 'assistant' ? plainScripts(liftRawSvg(tabMarker.toMarkdown(item.text, item.tabs))) : item.text, ''); // (a [[tab:ID]] chip is "Title (address)")
     for (const picture of item.generated || []) {

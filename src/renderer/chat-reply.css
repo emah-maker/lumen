@@ -1,0 +1,41 @@
+/* [reply] Replying to one message (chat-reply.js): the quote above the box, the quote on a message that replied, the flash on the original,
+   the message's right-click menu. Theme tokens and the accent only. Loaded with chat-reply.js (data-later). */
+
+/* ---- above the box: who and the first line, × to let go */
+.reply-chip { flex-basis: 100%; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-1); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-left: 2px solid var(--accent); border-radius: var(--r-sm); background: var(--field); color: var(--text); font-size: 12px; animation: reply-in var(--t-fast, 140ms) ease-out; }
+.reply-chip > svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.reply-chip-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.reply-chip-who { color: var(--accent); font-weight: 600; font-size: 11.5px; }
+.reply-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.reply-chip-close { width: 22px; height: 22px; flex: none; display: grid; place-items: center; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.reply-chip-close svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.reply-chip-close:hover { background: var(--hover); color: var(--text); }
+.reply-chip-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@keyframes reply-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* ---- on a message that replied: a small quoted block at its top, linked to the original */
+.reply-quote { display: flex; flex-direction: column; gap: 1px; width: 100%; max-width: 100%; margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-3); border: none; border-left: 2px solid var(--accent); border-radius: var(--r-sm); background: var(--hover, rgba(127, 127, 127, 0.12)); color: var(--muted); font: inherit; font-size: 12px; line-height: 1.35; text-align: left; white-space: normal; cursor: pointer; }
+.reply-quote-who { color: var(--accent); font-weight: 600; font-size: 11.5px; }
+.reply-quote-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.reply-quote:hover .reply-quote-text { color: var(--text); }
+.reply-quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reply-quote.gone { border-left-color: var(--border); cursor: default; }
+.reply-quote.gone .reply-quote-who { color: var(--muted); }
+.reply-quote-gone { font-size: 11px; font-style: italic; }
+
+/* ---- the original, found: a short flash */
+/* (a soft rounded halo of the accent: a reply's text has no padding of its own, so the tint reaches 6px past it) */
+.msg.assistant.reply-flash { border-radius: var(--r-md, 8px); animation: reply-flash 1.5s ease-out; }
+.msg.user.reply-flash { animation: reply-flash-ring 1.5s ease-out; } /* (a bubble of yours keeps its own background: a ring round it) */
+@keyframes reply-flash-ring { 0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@keyframes reply-flash { 0%, 35% { background-color: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent); } 100% { background-color: transparent; box-shadow: 0 0 0 6px transparent; } }
+
+/* ---- right-click on a message */
+.reply-menu { position: absolute; z-index: calc(var(--z-menu, 50) + 6); min-width: 150px; padding: var(--sp-2); border-radius: var(--r-lg); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--hairline), 0 12px 32px -12px rgb(0 0 0 / calc(0.8 * var(--shadow-k, 1))); }
+.reply-menu-item { display: block; width: 100%; padding: var(--sp-3) var(--sp-5); border: none; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.reply-menu-item:hover, .reply-menu-item:focus-visible { background: var(--hover); outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-chip { animation: none; }
+  .reply-flash { animation: none; outline: 2px solid var(--accent); outline-offset: 4px; }
+}
