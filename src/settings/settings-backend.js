@@ -117,6 +117,7 @@ const DEFAULTS = {
   warmConnections: true, // [warm connections] a link's site (hovered ~65 ms) and the address bar's top suggestion are connected to before the click: DNS, TCP, TLS only (features/warm-connections.js)
   adblockCname: true, // [cname] the built-in blocker also checks the real host behind a first-party subdomain that is a CNAME for a tracker (features/cname-uncloak.js)
   linkPeek: true, // [link peek] Shift+click, "Peek" in the link menu, links in AI replies and the reading list open in a card over the tab (features/link-peek.js); off: tabs, as before
+  signInEmailCodes: true, // [email codes] after the AI's sign_in, Lumen enters the code (or opens the link) a site emails, from the mailbox connected in Apps and connections (Gmail or Email (IMAP)); nothing happens with none (features/email-codes.js)
   cookieConsent: true, // [cookie pop-ups] refuse optional cookies on a site's consent pop-up for the person (features/autoconsent.js); a site in adblockAllow is left alone
   adBlocker: 'lumen',// [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
   permissionDefaults: {}, // permission -> 'ask' | 'block'
