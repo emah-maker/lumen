@@ -124,6 +124,12 @@ function accountForm(fields) {
 // A link or button that opens a site's sign-up form ("Create account", "Sign up", "Register"), by its words.
 const SIGN_UP_TEXT = /^(create (an |your |a new )?account|create (a |your |a new )?(candidate )?profile|sign ?up|register|new (user|candidate)|join( now)?|get started)\b/i; // ("Create Profile": job sites' word for a new account)
 const isSignUpText = (text) => SIGN_UP_TEXT.test(String(text || '').replace(/\s+/g, ' ').trim());
+// [AI sign-in] A button or link that shows a site's own sign-in form on a page that has none yet: a chooser ("Sign in with Login" /
+// "Sign in with email" on Workday, "Continue with email", "Use password") or a plain "Sign in" / "Log in". Never one for another account
+// (Google, LinkedIn, SSO...) nor a code by text or a passkey: Lumen signs in only with the login saved for this site.
+const SIGN_IN_TEXT = /^(?:(?:sign ?in|log ?in)(?: (?:with|using) (?:your |my |an? )?(?:e-?mail(?: address)?|login|password|username|user ?name|account|candidate (?:account|login)))?|continue with (?:e-?mail|password)|use (?:your |my )?(?:e-?mail|password)(?: instead)?|(?:i )?already have an account(?:\??,? (?:sign ?in|log ?in))?|existing (?:users?|candidates?)(?:,? (?:sign ?in|log ?in))?)$/i;
+const OTHER_ACCOUNT_TEXT = /google|apple|microsoft|outlook|linkedin|facebook|meta\b|github|indeed|amazon|okta|azure|twitter|yahoo|\bx\b|\bsso\b|single sign|saml|passkey|face id|touch id|phone|sms|text me|magic link|\bcode\b/i;
+const isSignInText = (text) => { const s = String(text || '').replace(/\s+/g, ' ').trim().replace(/[.!→›>]+$/, '').trim(); return s.length <= 60 && SIGN_IN_TEXT.test(s) && !OTHER_ACCOUNT_TEXT.test(s); };
 // A checkbox a sign-up form needs ticked: the site's terms or privacy policy.
 const TERMS_TEXT = /\b(agree|accept|terms|privacy|consent)\b/i;
 
@@ -375,6 +381,19 @@ const ACCOUNT_HELPERS = `
   const textOf = (el) => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
   const shownEl = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const signUpLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].find((el) => shownEl(el) && SIGN_UP_TEXT.test(textOf(el))) || null;
+  // [AI sign-in] The page's own sign-in reveal (isSignInText), by its words, else Workday's by its data-automation-id; a dialog's first.
+  const SIGN_IN_TEXT = ${SIGN_IN_TEXT.toString()};
+  const OTHER_ACCOUNT_TEXT = ${OTHER_ACCOUNT_TEXT.toString()};
+  const isSignInText = ${isSignInText.toString()};
+  const signInLink = () => {
+    const all = [...document.querySelectorAll('a, button, input[type="button"], input[type="submit"], [role="button"], [role="link"], [data-automation-id]')].filter((el) => shownEl(el) && !el.disabled);
+    const byText = all.filter((el) => isSignInText(textOf(el)));
+    const byId = all.filter((el) => /^(?:signInWithEmailButton|signInLink|utilityButtonSignIn|signInButton)$/i.test(el.getAttribute('data-automation-id') || '') && !OTHER_ACCOUNT_TEXT.test(textOf(el)));
+    const list = byText.length ? byText : byId;
+    // A dialog's first, then a chooser's own words ("Sign in with Login") before a bare "Sign in" (a page header's); else page order.
+    const score = (el) => (el.closest('[role="dialog"], dialog, [aria-modal="true"]') ? 2 : 0) + (/\\b(?:with|using|use|continue|already|existing)\\b/i.test(textOf(el)) ? 1 : 0);
+    return list.reduce((best, el) => (!best || score(el) > score(best) ? el : best), null);
+  };
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   const put = (el, value) => {
     el.focus();
@@ -404,7 +423,20 @@ function accountScan() {
   return `(() => {
     ${ACCOUNT_HELPERS}
     const got = accountForm(collect().map((d) => d.info));
-    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()) };
+    // ([email codes] a page waiting on a code or an emailed link is never left for a header's "Sign in": main.js aiEmailStep finishes it)
+    const atCode = () => collect().some((d) => d.info.visible && notALogin(d.info)) || /check your (?:e-?mail|inbox)|we (?:just )?(?:sent|emailed)|verification (?:code|link|e-?mail)|verify your (?:e-?mail|account)|enter (?:the|your) (?:code|passcode)/i.test(String((document.body && document.body.innerText) || '').slice(0, 4000));
+    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
+  })()`;
+}
+
+// [AI sign-in] Clicks the page's own sign-in reveal (signInLink above) on a page with no sign-in fields yet. -> true when there was one.
+function openSignIn() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const el = signInLink();
+    if (!el) return false;
+    el.click();
+    return true;
   })()`;
 }
 
@@ -483,4 +515,4 @@ function signUp(who, password) {
   })()`;
 }
 
-module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, notALogin, watch, offer, fill, accountScan, openSignUp, signIn, signUp, FLUSH, STOP };
+module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };

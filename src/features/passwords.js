@@ -485,6 +485,7 @@ function createPasswords(deps) {
     if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
     const email = cleanUsername(String(who.email || '')) || '';
     let opened = false;
+    let revealed = false; // [AI sign-in] a chooser's sign-in button pressed (once a call)
     let acted = false; // [email codes] something was sent (a username step): a page after it may be the site's emailed-code step
     for (let step = 0; step < 4; step++) {
       const v = verdictFor(tab);
@@ -511,7 +512,10 @@ function createPasswords(deps) {
         const names = new Set(theirs.map((l) => l.username.toLowerCase()));
         logins = [...theirs.map((l) => ({ ...l, from: 'manager' })), ...logins.filter((l) => !names.has(l.username.toLowerCase()))];
       }
-      const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 ? logins[0] : null);
+      // [AI sign-in] The only login is used without an email to match, or when its username isn't another email address: a login saved
+      // for a different account than the one this sign-in is for is never used.
+      const otherAccount = (l) => Boolean(email) && /@/.test(l.username) && l.username.toLowerCase() !== email.toLowerCase();
+      const mine = logins.find((l) => email && l.username.toLowerCase() === email.toLowerCase()) || (logins.length === 1 && !otherAccount(logins[0]) ? logins[0] : null);
       if (scan.kind === 'signin' || scan.kind === 'username') {
         if (!mine) {
           if (scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
@@ -550,7 +554,7 @@ function createPasswords(deps) {
           await settle(wc);
           return { ok: true, did: 'account-made', site, reused: true, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
         }
-        if (mine && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        if ((mine || logins.length === 1) && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
         if (who.makeAccounts === false) return { ok: false, reason: 'no-login', site }; // [AI sign-in] a chat's sign_in only signs in
         if (!email) return { ok: false, reason: 'no-email', site };
         const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
@@ -568,7 +572,14 @@ function createPasswords(deps) {
         await settle(wc);
         return { ok: true, did: 'account-made', site, savedIn, ...(manager ? { manager } : {}), ...(savedIn === 'lumen' && manager ? { fellBack: true } : {}), ...(saveTrouble ? { trouble: failed(saveTrouble) } : {}) };
       }
-      return { ok: false, reason: 'none', site, ...(acted ? { acted } : {}) };
+      // [AI sign-in] No sign-in fields yet: a chooser page ("Sign in with Login" on Workday, "Continue with email") or a page whose Sign in /
+      // Create account button shows the form. Lumen presses the site's own one, once (never another account's: password-page.js
+      // isSignInText), and reads the page again. With no saved login and a Create account button, that one (as on a sign-in page above).
+      if (scan.kind === 'none' && !revealed && !scan.atCode) { // (never off a page waiting on an emailed code or link: main.js aiEmailStep)
+        if (!mine && scan.signUpLink && !opened && who.makeAccounts !== false) { opened = true; revealed = true; await run(tab, page.openSignUp()).catch(() => false); await settle(wc); continue; }
+        if (scan.signInLink) { revealed = true; const clicked = await run(tab, page.openSignIn()).catch(() => false); if (clicked) { await settle(wc); continue; } }
+      }
+      return { ok: false, reason: 'none', site, ...(mine ? { hasLogin: true } : {}), ...(acted ? { acted } : {}) };
     }
     return { ok: false, reason: 'steps', site: '' };
   }
