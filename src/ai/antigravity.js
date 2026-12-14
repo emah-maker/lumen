@@ -564,10 +564,17 @@ class AntigravityEngine {
   // sessionId: the chat's saved conversation id, null on its first message.
   async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, fullAccess = false, effort = '', workDir = '' }) {
     fullAccess = fullAccess === true; // [full access] (no background engine here: Antigravity is for sidebar chats only)
+    // [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs agy locked down whatever the access: --sandbox,
+    // settings.json denying its commands, file writes and URL tools, and the hook denying its shell and file tools (mcp-http.js agyDecision),
+    // in Lumen's empty folder and never on a kept process (that one has the chat's own access). Lumen's own gate (agent.js planCheck)
+    // refuses its acting browser tools; propose_plan shows the plan. (agy's --mode plan is not used: it does nothing with
+    // --disable-slash-commands, which Lumen needs, and without it MCP tools still ran: checked with agy 1.5, 2026-12-13.)
+    const plan = scope?.planMode === true;
+    if (plan) { fullAccess = false; workDir = ''; }
     // [keep connected] The chat's kept process takes the message when it can (features/agy-warm.js); null: nothing was sent, so
     // it goes through a one-message process below. Its idle process ends first: two agy processes never share a chat's home.
     if (this.keepWarm && scope?.chatId != null) {
-      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, signal, emit, runAgent, scope, fullAccess, effort, workDir });
+      const warm = plan ? null : await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, signal, emit, runAgent, scope, fullAccess, effort, workDir });
       if (warm) return warm;
       await this.keepWarm.dropChat(scope.chatId);
       if (signal.aborted) return { text: '', sessionId, stopped: true };

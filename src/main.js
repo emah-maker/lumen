@@ -15759,7 +15759,7 @@ const aiAgents = setupAiAgents({
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
   skillTools: (chat) => agent.cliSkillToolDefs(chat), // [engine parity] use_skill, to a run whose chat lists the user's skills
-  askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works
+  askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat), ...agent.cliPlanToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works; [plan mode] propose_plan to a message sent in plan mode
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them
   validateToolInput,
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event), // Antigravity's install button answers only the settings page

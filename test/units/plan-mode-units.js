@@ -169,7 +169,7 @@ const src = (f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
     check('main.js: an approved plan never runs in plan mode', /else if \(planOpts\.plan === true\) askExtra\.plan = true/.test(main));
     const agentSrc = src('src/ai/agent.js');
     check('agent.js: planCheck runs before any card or outside tool in ensureAllowed', agentSrc.indexOf('this.planCheck(name, input, run);') > 0 && agentSrc.indexOf('this.planCheck(name, input, run);') < agentSrc.indexOf('if (this.isExternalTool(name)) return this.allowExternal(name, input, gate);'));
-    check('agent.js: CLI engines answer a plan-mode message with a note, never run it', /if \(planning && \(viaClaudeCode \|\| viaGrokBuild \|\| viaAntigravity \|\| viaCodex\)\)/.test(agentSrc));
+    check('agent.js: CLI engines plan too (plan-mode-cli-units.js): no note in place of the run', !/if \(planning && \(viaClaudeCode \|\| viaGrokBuild \|\| viaAntigravity \|\| viaCodex\)\)/.test(agentSrc) && agentSrc.includes('cliPlanToolDefs(chat)'));
     check('agent.js: the propose_plan call runs proposePlan', agentSrc.includes("case 'propose_plan': return this.proposePlan(input);"));
     check('agent.js: propose_plan is offered only while planning', /plan \? \[planMode\.PLAN_TOOL\] : \[\]/.test(agentSrc) && /this\.planning\(\) \? \[OTHER_PLAN\] : \[\]/.test(agentSrc));
     check('skills: "plan" is reserved for the command', /'btw', 'plan'(?:, 'memory')?\]/.test(src('src/features/skills.js')));
