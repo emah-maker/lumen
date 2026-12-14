@@ -530,7 +530,25 @@ function createPasswords(deps) {
         continue; // the username went: the next page asks for the password
       }
       if (scan.kind === 'signup') {
-        if (mine) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
+        // [AI sign-in] A chat's sign_in (who.withoutManager), asked to make the account: a login saved under the same email (most often
+        // the one an earlier try saved before its form went, since a sign-up's password is saved first) is the password the form gets;
+        // a login under another email doesn't stop it, the account is made for this one. Before, both ended at 'has-login' with the
+        // password fields left blank, and the AI went looking for the password manager's own menu or its command-line tool.
+        const chat = who.withoutManager === true && who.makeAccounts !== false;
+        const same = chat && email ? logins.find((l) => l.username.toLowerCase() === email.toLowerCase()) : null;
+        if (same) {
+          let entry = null;
+          if (same.from === 'manager') { try { const got = await op.get(same.id); entry = { password: got.password }; } catch (err) { return failed(err); } } else { try { entry = vault.get(same.id); } catch {} }
+          if (!entry?.password) return { ok: false, reason: 'locked', site };
+          stateFor(tab).filled.add(site);
+          stateFor(tab).kept.set(site, entry.password);
+          let r;
+          try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, entry.password)); } catch { r = 'none'; }
+          if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
+          await settle(wc);
+          return { ok: true, did: 'account-made', site, reused: true, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}), ...(trouble ? { trouble: failed(trouble) } : {}) };
+        }
+        if (mine && !chat) return { ok: false, reason: 'has-login', site }; // a sign-up page for a site Lumen already has a login for: the user looks
         if (who.makeAccounts === false) return { ok: false, reason: 'no-login', site }; // [AI sign-in] a chat's sign_in only signs in
         if (!email) return { ok: false, reason: 'no-email', site };
         const password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));

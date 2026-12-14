@@ -731,6 +731,7 @@ function signInSaid(r) {
   const said = (x) => (x?.detail ? ` (${x.manager || r?.manager || 'The password manager'} said: ${String(x.detail).slice(0, 200)})` : '');
   const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.${managerHow(r.manager)}` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
+  if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (a "check your email" page needs the user; "account exists" means call sign_in again on the sign-in page).`;
   if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (a "check your email" page needs the user).`;
   if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
   if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
@@ -1286,6 +1287,7 @@ TOOL_SCHEMAS.project_files = PROJECT_TOOL.input_schema; // [project workspace]
 TOOL_SCHEMAS.notes = NOTES_TOOL.input_schema; // [notes]
 TOOL_SCHEMAS.applications = APPLICATIONS_TOOL.input_schema; // [project templates]
 TOOL_SCHEMAS.job_runs = JOB_RUNS_TOOL.input_schema; // [job assistant]
+TOOL_SCHEMAS.sign_in = SIGN_IN_TOOL.input_schema; // [AI sign-in] (missing, every call was refused "Unknown tool: sign_in" before it ran, in every engine)
 TOOL_SCHEMAS.preferences = PREFERENCES_TOOL.input_schema; // [ai preferences]
 
 const KEY_CODES = {
