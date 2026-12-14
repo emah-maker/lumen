@@ -137,6 +137,22 @@ function createAdblock(deps) {
     readSettings: deps.peekSettings || deps.readSettings,
   }));
 
+  // Why each recent request was blocked, by request id, for the AI's network log (ai/page-debug.js): a stand-in redirect ends the original
+  // request as net::ERR_ABORTED, which reads like the page canceling it. Only blocked requests, and the newest few hundred.
+  const reasons = new Map(); // request id -> { how: 'cancel' | 'stand-in' | 'ping', filter } (the filter's text is made only when asked for)
+  const remember = (details, how, filter) => {
+    if (details?.id === undefined) return;
+    reasons.set(details.id, { how, filter });
+    if (reasons.size > 500) reasons.delete(reasons.keys().next().value);
+  };
+  const reasonFor = (requestId) => {
+    const r = reasons.get(requestId);
+    if (!r) return null;
+    let rule = '';
+    try { rule = r.filter ? String(r.filter.toString()).slice(0, 160) : ''; } catch { /* a filter without its text */ }
+    return { how: r.how, rule };
+  };
+
   // Stand-in bodies by key: a few dozen at most (one per resource used).
   const stubs = new Map();
   function stubUrl(resource) {
@@ -281,7 +297,7 @@ function createAdblock(deps) {
       }
       if (details.resourceType === 'mainFrame' && deps.mainFrameGate) return deps.mainFrameGate(details, callback); // Safe Browsing
       // [tracking] <a ping> and sendBeacon reports (type 'ping'), on every site, the allowed ones too.
-      if (details.resourceType === 'ping' && prefs.blockTrackingPings !== false) return callback({ cancel: true });
+      if (details.resourceType === 'ping' && prefs.blockTrackingPings !== false) { remember(details, 'ping'); return callback({ cancel: true }); }
       const page = details.webContents?.getURL() || details.referrer || '';
       // Google's own sign-in pages (accounts.google.com…) load everything they ask for: their risk check reads the
       // logging and script traffic a blocked list entry (play.google.com/log) would have removed.
@@ -320,14 +336,15 @@ function createAdblock(deps) {
     };
     // What a request that matched is answered with: through (a captcha or sign-in frame's own loads: its worker, its proof script, its POSTs),
     // or blocked and counted: the list's stand-in, or a cancel.
-    const verdict = (details, page, { redirect, match }) => {
+    const verdict = (details, page, { redirect, match, filter }) => {
       if (!redirect && !match) return {};
       if (fromProviderFrame(details, page)) return {};
       const id = details.webContents?.id;
       if (id !== undefined) blockedCount.set(id, (blockedCount.get(id) || 0) + 1);
-      if (redirect) return { redirectURL: stubUrl(redirect) };
+      if (redirect) { remember(details, 'stand-in', filter); return { redirectURL: stubUrl(redirect) }; }
       const library = details.resourceType === 'script' && LIBRARIES.find(([re]) => re.test(details.url));
       const name = library ? library[1] : STAND_IN[details.resourceType];
+      remember(details, name ? 'stand-in' : 'cancel', filter);
       return name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true };
     };
     // [cname] The lists asked about the real host behind a first-party name, as uBlock Origin does with its defaults: the canonical name alone
@@ -502,6 +519,7 @@ function createAdblock(deps) {
     forgetCname: () => (cnameLookup ? cnameLookup.forget() : fs.promises.rm(path.join(deps.app.getPath('userData'), 'adblock-cname.json'), { force: true }).catch(() => {})),
     probe: (details) => new Promise((resolve) => blocker.onBeforeRequest(details, resolve)), // (tests: what the request hook says about a request: {}, { cancel } or { redirectURL })
     blocked: (id) => blockedCount.get(id) || 0,
+    reasonFor, // why the blocker stopped that request (ai/page-debug.js), or null when it did not
     resetCount: (id) => blockedCount.set(id, 0), // a new page starts at zero
     forget: (id) => blockedCount.delete(id), // the tab closed: its count leaves the total
     total: () => [...blockedCount.values()].reduce((sum, n) => sum + n, 0), // on open tabs
