@@ -10751,7 +10751,7 @@ const agent = new Agent({
       if (!p) return null;
       const rt = automations();
       const after = (r) => { if (r?.ok) kickJobSheet(p.id); return r; }; // [project templates] the linked tracker sheet follows
-      return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
+      return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), resume: () => { const q = projectById(p.id) || p; const prof = q.profileId ? automations().profile(q.profileId) : null; return prof ? { choice: prof.resume === 'base' ? 'base' : 'tailor', path: prof.resumePath || '' } : null; }, setResume: (choice) => { const q = projectById(p.id) || p; return q.profileId ? saveAbout(q, { resume: choice === 'base' ? 'base' : 'tailor' }) : null; }, /* [base résumé] */ ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
     },
     // [job assistant] The job_runs tool's runs, for a job project's main chat only (isJobMain), or null. Every call is checked against the
     // project again: a run or an automation of another project is never touched.
