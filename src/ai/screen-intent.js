@@ -99,17 +99,7 @@ const ITEM_RULES = [
 // AI guessed from earlier in the chat (2026-12-13: it answered from the wrong slide). Not "here is" / "here's" (the AI's own phrasing).
 const HERE_QUESTION = /\b(?:how|why|what|where|which|who|when)\b[^.!?]{0,60}\bhere\b(?!'s|’s| (?:is|are)\b)/i;
 
-// A part of an exam or worksheet item named on its own: "part b", "12 b", "3(c)", "q5 part a", "what about part c?", or a short question
-// that ends on a part letter ("what is the transform of b"). With an exam PDF open these name the page; without this rule they sent no
-// page and the AI answered "if b is a constant..." (2026-12-14). Letters a-h only, and only with a page open (hasPage).
-const PART = String.raw`(?:part|pt\.?)\s*\(?[a-h]\)?`;
-const PART_RULES = [
-  new RegExp(String.raw`^(?:(?:and|now|ok|okay|so)\s+)?(?:(?:what|how)\s+about\s+)?(?:(?:number|no\.?|question|problem|exercise|prob|ques|q|#)\s*)?\d{1,3}\s*[.)]?\s*(?:\(?[a-h]\)?|${PART})\s*[?.!]?$`, 'i'), // "12 b", "12b", "3(c)", "q5 part a"
-  new RegExp(String.raw`\b${PART}\b`, 'i'), // "part b", "how do I do part c"
-  /^(?:what|how|why|which|where|can you|could you|solve|find|do|explain)\b[^.!?]{0,50}\b(?:o\w?f|for|in|on|to|about)\s+\(?[a-h]\)?\s*[?.!]?$/i, // "what is the transform of b"
-];
-
-const clean = (s) =>String(s ?? '').replace(/\s+/g, ' ').trim();
+const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function lastAssistant(lastTurns) {
   if (!Array.isArray(lastTurns)) return '';
@@ -122,7 +112,6 @@ function wantsScreen(text, { hasSelection = false, lastTurns = [], hasPage = fal
   if (t.length < 3 || t.length > 600) return { screen: false, reason: t ? 'too long to be a pointer' : 'empty', score: 0 }; // an essay is about its own words
   if (t.startsWith('/')) return { screen: false, reason: 'a command', score: 0 }; // /compact, /image ...
   let score = 0;
-  let partOf = false; // names a part of an item on the open page: the answer's reactions don't move it off the page
   const why = [];
   for (const [re, weight, label] of POSITIVE) {
     if (re.test(t)) { score += weight; why.push(label); }
@@ -132,7 +121,6 @@ function wantsScreen(text, { hasSelection = false, lastTurns = [], hasPage = fal
       if (re.test(t)) { score += weight; why.push(label); break; } // (the best one: they overlap)
     }
     if (!score && HERE_QUESTION.test(t)) { score += THRESHOLD; why.push('a question about here'); }
-    if (PART_RULES.some((re) => re.test(t))) { partOf = true; score = Math.max(score, THRESHOLD); why.push('a part of an item on the page'); }
   }
   // "this chart", "that error": a deictic with something visible after it (count the best, then a little for each more).
   let nouns = 0;
@@ -152,7 +140,7 @@ function wantsScreen(text, { hasSelection = false, lastTurns = [], hasPage = fal
   const answer = lastAssistant(lastTurns);
   // The AI's own last answer is the likelier referent when the words only react to it.
   const reacts = ABOUT_AI.filter(([re]) => re.test(t));
-  if (reacts.length && !partOf) {
+  if (reacts.length) {
     const visibleWord = visual || nouns > 0 && !/^(?:code|result|results|output)$/i.test(why.join(' '));
     const penalty = visibleWord ? 2 : answer ? 7 : 4;
     score -= penalty;
