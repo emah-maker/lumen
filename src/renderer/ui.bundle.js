@@ -3295,17 +3295,7 @@ const ITEM_RULES = [
 
 const HERE_QUESTION = /\b(?:how|why|what|where|which|who|when)\b[^.!?]{0,60}\bhere\b(?!'s|’s| (?:is|are)\b)/i;
 
-
-
-
-const PART = String.raw`(?:part|pt\.?)\s*\(?[a-h]\)?`;
-const PART_RULES = [
-new RegExp(String.raw`^(?:(?:and|now|ok|okay|so)\s+)?(?:(?:what|how)\s+about\s+)?(?:(?:number|no\.?|question|problem|exercise|prob|ques|q|#)\s*)?\d{1,3}\s*[.)]?\s*(?:\(?[a-h]\)?|${PART})\s*[?.!]?$`, 'i'),
-new RegExp(String.raw`\b${PART}\b`, 'i'),
-/^(?:what|how|why|which|where|can you|could you|solve|find|do|explain)\b[^.!?]{0,50}\b(?:o\w?f|for|in|on|to|about)\s+\(?[a-h]\)?\s*[?.!]?$/i,
-];
-
-const clean = (s) =>String(s ?? '').replace(/\s+/g, ' ').trim();
+const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function lastAssistant(lastTurns) {
 if (!Array.isArray(lastTurns)) return '';
@@ -3318,7 +3308,6 @@ const t = clean(text);
 if (t.length < 3 || t.length > 600) return { screen: false, reason: t ? 'too long to be a pointer' : 'empty', score: 0 };
 if (t.startsWith('/')) return { screen: false, reason: 'a command', score: 0 };
 let score = 0;
-let partOf = false;
 const why = [];
 for (const [re, weight, label] of POSITIVE) {
 if (re.test(t)) { score += weight; why.push(label); }
@@ -3328,7 +3317,6 @@ for (const [re, weight, label] of ITEM_RULES) {
 if (re.test(t)) { score += weight; why.push(label); break; }
 }
 if (!score && HERE_QUESTION.test(t)) { score += THRESHOLD; why.push('a question about here'); }
-if (PART_RULES.some((re) => re.test(t))) { partOf = true; score = Math.max(score, THRESHOLD); why.push('a part of an item on the page'); }
 }
 
 let nouns = 0;
@@ -3348,7 +3336,7 @@ if (/\bhere\b/i.test(t) && score > 0) score += 1;
 const answer = lastAssistant(lastTurns);
 
 const reacts = ABOUT_AI.filter(([re]) => re.test(t));
-if (reacts.length && !partOf) {
+if (reacts.length) {
 const visibleWord = visual || nouns > 0 && !/^(?:code|result|results|output)$/i.test(why.join(' '));
 const penalty = visibleWord ? 2 : answer ? 7 : 4;
 score -= penalty;

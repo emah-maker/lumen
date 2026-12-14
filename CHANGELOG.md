@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **An open PDF goes with every message, however you word it.** Lumen used to send a PDF's text only when your words matched a list of ways to point at the screen, and skipped it for any short question. So "part b" or "what is the transform of b" got no page, and 0.5.147 only added more words to that list. Now the page on screen and its neighbours go with every message while the PDF or deck is open, as a web page's text already did. The word list from 0.5.147 is gone. A file on this computer still goes only once you share it.
+
 ## 0.5.147 (2026-12-14)
 
 - **Lumen resets a password the site turned down, through the site's own reset email.** When a site already has an account for your email but turns down the saved password, the AI's sign-in now presses the site's **Forgot your password?**, sends your email, opens the reset email from the mailbox you connected (Gmail or Email (IMAP)), sets your saved password on the reset page and signs in, in one step. Before, the AI was told to do the clicking and you to look for an email. With no mailbox connected the AI tells you in one line how to connect one; when the reset email doesn't come, it says the site may not have sent it instead of asking you to look for it.

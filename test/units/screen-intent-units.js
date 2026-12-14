@@ -69,21 +69,6 @@ for (const p of NEGATIVE) { const r = wantsScreen(p); check(`quiet (fresh chat):
     check(`with a page open, still quiet: ${p}`, r.screen === false, `${r.score} ${r.reason}`);
   }
 }
-// A part of an exam item named on its own points at the open exam PDF ("what is the transform of b" was answered as "if b is a constant").
-{
-  const after = { hasPage: true, lastTurns: [{ role: 'user', text: 'solve 11' }, { role: 'assistant', text: 'For 11(A), the convolution is t^5.' }] };
-  for (const p of ['what is the transform oif b', 'what is the transform of b', 'part b', 'Part B?', '12 b', '12b', '3(c)', 'q5 part a', 'what about part c?', 'how do I do part d', 'no, part b', 'and 12 c', 'solve for c']) {
-    const r = wantsScreen(p, after);
-    check(`with a page open, a part label fires: ${p}`, r.screen === true, `${r.score} ${r.reason}`);
-  }
-  for (const p of ['part b', '12 b', 'what is the transform of b']) {
-    check(`with nothing open, a part label stays quiet: ${p}`, !wantsScreen(p, { lastTurns: after.lastTurns }).screen);
-  }
-  for (const p of ['thanks', 'what is 12 times 4', 'is it a', 'part of the reason is cost', 'what is a derivative', 'I like plan b better', '12', 'try again']) {
-    const r = wantsScreen(p, after);
-    check(`with a page open, not a part label: ${p}`, r.screen === false, `${r.score} ${r.reason}`);
-  }
-}
 // Speed: it runs on every keystroke.
 {
   const started = process.hrtime.bigint();
