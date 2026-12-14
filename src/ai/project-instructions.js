@@ -12,7 +12,7 @@ const clean = (text, max) => String(text ?? '')
 
 // project: { name, instructions } or null. '' when there is nothing to say.
 function block(project) {
-  const text = clean(project?.instructions, 4000);
+  const text = clean(project?.template ? require('../features/project-templates').upToDate(project.instructions) : project?.instructions, 4000); // [obvious answers] an older job project's rules read as today's
   if (!text) return '';
   const name = clean(project.name, 60).replace(/\s+/g, ' ');
   return `<${TAG}>

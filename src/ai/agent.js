@@ -3325,7 +3325,7 @@ class Agent {
       emit({ type: 'retry' }); // the handoff text goes from the screen; it stays in the history, for the model
       // A refusal from a model Auto chose: the second try goes to a stronger one (it declines less), when there is one.
       if (again.kind === 'refusal') this.escalateFor(messages, null, emit, { tried: fb.tried, allowEngines: true, failure: { kind: 'refused' } });
-      emit({ type: 'tool', name: 'retry', label: again.kind === 'unfinished' ? 'Carrying on…' : again.kind === 'contradicts' ? 'Doing what you said…' : again.kind === 'do-it' ? 'Doing it myself…' : again.kind === 'refusal' ? 'Asking again…' : again.kind === 'captcha-unseen' ? 'Checking the page again…' : 'Trying another way…' });
+      emit({ type: 'tool', name: 'retry', label: again.kind === 'unfinished' ? 'Carrying on…' : again.kind === 'contradicts' ? 'Doing what you said…' : again.kind === 'do-it' ? 'Doing it myself…' : again.kind === 'refusal' ? 'Asking again…' : again.kind === 'captcha-unseen' ? 'Checking the page again…' : again.kind === 'obvious' ? 'Answering that myself…' : 'Trying another way…' });
       const followup = handoff.followupFor(again.kind, again); // (a reply that stopped on "I'm checking ..." is told to carry on; [user authority] one that went against the user is quoted their words)
       messages.push({ role: 'user', content: [{ type: 'text', text: followup }] });
       messages.unanswered = [];

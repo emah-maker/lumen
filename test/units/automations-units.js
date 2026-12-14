@@ -46,7 +46,8 @@ check('a saved answer fills a question worded a little differently', by.k?.value
 check('a demographic question is answered only from an answer saved for it', by.l?.option === 'd' && !by.m, j(by.l));
 check('an autocomplete token counts (section-a given-name is the first name)', by.s?.value === 'Sam');
 const unknown = plan.unknown.map((u) => u.ref).sort().join('');
-check('required questions with no answer go to the user: race, the certification checkbox (never ticked by a guess)', unknown === 'mr', j(plan.unknown));
+check('required questions with no answer go to the user: race typed in a box (never a guess)', unknown === 'm', j(plan.unknown));
+check('[obvious answers] the certification checkbox is ticked: applying already says the information is accurate', by.r?.checked === true && by.r?.source === 'assumed', j(by.r));
 const left = Object.fromEntries(plan.left.map((l) => [l.ref, l.reason]));
 check('optional questions with no answer, a field the page already filled and a password are left alone', left.n === 'no-answer' && left.q === 'no-answer' && left.p === 'filled' && left.o === 'secret' && !by.o && !by.p, j(plan.left));
 check('the blocker for this form is its questions', A.blockerOf({ fields }, plan) === 'questions');
@@ -55,7 +56,7 @@ check('a saved answer that is none of the choices is the user’s pick', A.planF
 check('a file field with no matching file is a file question', A.blockerOf({ fields: [F('c', 'Cover letter', { type: 'file', required: true })] }, A.planFill([F('c', 'Cover letter', { type: 'file', required: true })], profile, { fileFields: 2 })) === 'file');
 check('a checkbox answered yes is ticked', A.planFill([{ ref: 'c', tag: 'input', type: 'checkbox', label: 'I certify this is accurate' }], A.normalizeProfile({ answers: [{ question: 'I certify this is accurate', answer: 'Yes' }] })).fills[0]?.checked === true);
 check('matchOption: exact, starts with, yes/no and none', A.matchOption([{ value: 'a', text: 'Massachusetts' }, { value: 'b', text: 'Maine' }], 'maine')?.value === 'b' && A.matchOption([{ value: 'x', text: 'No, I do not' }], 'n')?.value === 'x' && A.matchOption([{ value: 'x', text: 'Other' }], 'Yes') === null);
-check('the review preview shows a file by its name', A.preview(plan).find((r) => r.kind === 'file')?.value === 'resume.pdf' && A.preview(plan).filter((r) => r.kind === 'missing').length === 2);
+check('the review preview shows a file by its name', A.preview(plan).find((r) => r.kind === 'file')?.value === 'resume.pdf' && A.preview(plan).filter((r) => r.kind === 'missing').length === 1);
 
 // ---- after Submit
 check('outcome: a thank-you page is done, fields marked wrong are refused, nothing changed is for the user to check',

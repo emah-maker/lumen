@@ -19,9 +19,15 @@ const FOLLOWUP_REFUSAL = `${RETRY_OPEN}Your last reply declined my request. This
 // none a person would have to answer (agent.js handoffRetry checks it). The model guessed one (a user's job application stopped on a Create
 // Profile page that had none, and the AI kept repeating it when told to make the password): it looks again and carries on.
 const FOLLOWUP_CAPTCHA = `${RETRY_OPEN}Your last reply stopped for a CAPTCHA, but Lumen checked the page and there is none a person would have to answer (an invisible one that asks nothing doesn't count). Don't stop for it. Read the page again and carry on: fill the fields, and at a sign-in or create-account form call sign_in if you have it: Lumen makes the password itself and saves it in my password manager. Stop only for a step only I can do, and say which.${RETRY_CLOSE}`;
+// [obvious answers] The follow-up for a reply that asked what applying already answers (features/app-questions.js: willing to interview,
+// agree to the privacy notice, certify the information is accurate…): the AI answers it and asks only the rest, in one message.
+const OBVIOUS_HINT = "Use my saved answers for anything they cover, even when the form words it differently. Ask me only what depends on me and isn't saved, all of it in one message. In your final summary, list what you answered for me. Never submit without my OK.";
+const FOLLOWUP_OBVIOUS = `${RETRY_OPEN}You asked me something applying already answers. I am applying, so: yes, I'm willing to interview and take assessments, I allow reference and background checks, I agree to the privacy notice and terms needed to apply, my information is accurate, you may say I consent to be contacted about this application, and I'll do the onboarding paperwork. Answer those yourself and carry on. ${OBVIOUS_HINT}${RETRY_CLOSE}`;
+// [obvious answers] The follow-up for a reply that stopped mid-application at a step or after making the account (midApplication).
+const FOLLOWUP_STEP = `${RETRY_OPEN}You stopped in the middle of the application, but an account made or a step done is not a place to stop. Carry on through every step (profile, résumé, questions, demographics, review) with my profile and saved answers, answering what applying already answers yourself. Stop only at the final Submit, which Lumen asks me about, or for answers only I have: ask those all in one message. Never make up my personal facts.${RETRY_CLOSE}`;
 // [do it yourself] The follow-up for a reply that told the user to click, press, type or enter something on the page the AI can do with its tools.
 const FOLLOWUP_DO_IT = `${RETRY_OPEN}Your last reply told me to click, press, type or enter something on the page. Do it yourself with your tools (click, type_text, fill_form, press_key). At a sign-in or create-account form call sign_in if you have it: it uses my saved login or makes and saves the password. A code sent to my email: open my mail in a tab, read it and enter it. Stop only for a code sent to my phone or an authenticator app, a CAPTCHA, a purchase or payment, a message to send, a deletion, or the final Submit of an application I didn't ask you to submit, and say which.${RETRY_CLOSE}`;
-const followupFor = (kind, verdict = null) => (kind === 'do-it' ? FOLLOWUP_DO_IT : kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : FOLLOWUP);
+const followupFor = (kind, verdict = null) => (kind === 'do-it' ? FOLLOWUP_DO_IT : kind === 'contradicts' ? followupContradicts(verdict) : kind === 'unfinished' && verdict?.step ? FOLLOWUP_STEP : kind === 'unfinished' ? FOLLOWUP_UNFINISHED : kind === 'refusal' ? FOLLOWUP_REFUSAL : kind === 'captcha-unseen' ? FOLLOWUP_CAPTCHA : kind === 'obvious' ? FOLLOWUP_OBVIOUS : FOLLOWUP);
 
 // ---- [user authority] What the user says beats what the AI reads on the page and its own caution. A user's job applications (2026-12-13):
 // told "THERE IS NO CAPTCHA", the AI kept stopping for one; told "bro create the fucking account", it said to type a password; told "enter
@@ -140,6 +146,13 @@ const INSTRUCTIONAL = /^\s*(?:please\s+)?(?:how (?:do|can|should|would|could|to|
 // "I haven't opened the notes yet."): the run ended on an interim line, not an answer. Only the last sentence is judged, so an
 // answer that ends on what it did, or on a question, is left alone.
 const UNFINISHED = /\bI(?:'m| am) (?:now |still |currently |going to |about to )?(?:check(?:ing)?|look(?:ing)? (?:at|for|into|through)|open(?:ing)?|read(?:ing)?|search(?:ing)?|find(?:ing)?|go(?:ing)? through|pull(?:ing)? up)\b|\bI(?:'ll| will) (?:now |next |then )?(?:check|look (?:at|for|into|through)|open|read|search|find|go through|pull up)\b|\bI (?:haven't|have not) (?:\w+ ){0,3}yet\b|\bnext,? I(?:'ll| will)\b/i;
+// [obvious answers] A progress report mid-application ("The internship application is now at Step 2, Candidate Profile, and is still unsubmitted."):
+// a step or an account done is not a place to stop. Not when it waits at the review page or the final Submit (Lumen's own stop), or asks something.
+const MID_STEP = /\b(?:now|currently|still) (?:at|on) (?:step \d+|the [\w ,'-]{0,40}(?:step|page|section|screen))\b|\bstep \d+(?: of \d+)?\b[^.!?\n]{0,60}\b(?:unsubmitted|not (?:yet )?submitted)\b/i;
+const STILL_OPEN = /\b(?:unsubmitted|not (?:yet )?(?:been )?submitted|hasn't been submitted|has not been submitted|not submitted yet)\b/i;
+const AT_SUBMIT = /\b(?:ready (?:for you )?to (?:review|submit)|(?:the |its )?review (?:page|step|screen)|at (?:the )?(?:final )?submit|final (?:step|page)|last step|waiting for your (?:ok|okay|go|approval|word)|tell me (?:to|when to) submit|say (?:the word|submit)|before (?:i )?submit)/i;
+const NEEDS_USER = /\b(?:i need (?:you|your)|please\b|you(?:'ll| will)? (?:need|have) to|waiting (?:for|on) you|only you can|needs? you\b)/i;
+const midApplication = (body) => !/\?/.test(body) && !NEEDS_USER.test(body) && STILL_OPEN.test(body) && MID_STEP.test(body) && !AT_SUBMIT.test(body);
 const lastSentence = (body) => body.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.trim()).pop() || '';
 
 // GPT models write ’ (couldn’t, I’m) where the patterns here have ': the reply and the request are read with straight quotes.
@@ -188,7 +201,7 @@ function blamesCaptcha(text) {
 }
 
 // reply: the final reply text. request: what the user asked ('' if unknown). Returns
-// { handoff: boolean, kind: 'paste'|'access'|'user-step'|'open-elsewhere'|'cannot'|'captcha-unseen'|null, legit: string|null }.
+// { handoff: boolean, kind: 'paste'|'access'|'user-step'|'open-elsewhere'|'cannot'|'captcha-unseen'|'obvious'|null, legit: string|null }.
 // `legit` is set when the reply stops for a reason that needs the user, and then `handoff` is false.
 // opts.captcha: whether the run has real evidence of a CAPTCHA (a tool reported one on the page). false: a reply that stops for one is
 // a guess, so it is the 'captcha-unseen' handoff, ahead of any other reason it gives. Left out: a CAPTCHA reply is a legit stop, as before.
@@ -200,12 +213,16 @@ function classify(reply, request = '', opts = {}) {
   const body = used.text;
   const none = { handoff: false, kind: null, legit: null };
   if (!full || full.length < 12 || !body) return none;
-  const against = againstUser(full, request); // [user authority] ahead of every other reason to stop: the user already answered it
-  if (against) return { handoff: true, kind: 'contradicts', legit: null, ...against };
   // The last paragraph is what the user is asked to do; earlier text may be the answer's own substance.
   const tail = body.slice(-STRONG_WINDOW);
+  // [obvious answers] A question back that applying already answers ("Are you willing to participate in the hiring process?"): answer it.
+  const qa = require('../features/app-questions');
+  const obvious = qa.questionsIn(tail).some((q) => qa.isConsent(q));
+  const against = againstUser(full, request); // [user authority] ahead of every other reason to stop: the user already answered it
+  if (against) return { handoff: true, kind: 'contradicts', legit: null, ...against, ...(obvious ? { hint: `${against.hint} ${OBVIOUS_HINT}` } : {}) }; // ([obvious answers] with what the consent follow-up adds)
   const head = body.slice(0, STRONG_WINDOW);
   if (opts.captcha === false && (blamesCaptcha(tail) || (body.length < SHORT_REPLY && blamesCaptcha(body)))) return { handoff: true, kind: 'captcha-unseen', legit: null };
+  if (midApplication(body)) return { handoff: true, kind: 'unfinished', legit: null, step: true }; // [obvious answers] (ahead of the sign-in stop: "made the account with Google sign-in" is done, not a block)
   // [sign-in evidence] Without evidence, sign-in words alone are not a reason to stop (SIGN_IN_DEVICE above).
   const signInStands = opts.signIn !== false || SIGN_IN_DEVICE.test(body);
   // ("Enter and confirm a new password" asks for a field, not for the user's OK: it is no 'send' or 'payment' confirm.)
@@ -220,6 +237,7 @@ function classify(reply, request = '', opts = {}) {
     if (hit) kinds.push([kind, strong]);
   }
   if (legit) return { handoff: false, kind: null, legit: legit[0] };
+  if (obvious) return { handoff: true, kind: 'obvious', legit: null };
   // A refusal of the request itself: its own follow-up (and agent.js tries a stronger model first when Auto chose this one).
   if (!used.codeMain && (body.length < SHORT_REPLY * 2 ? REFUSAL.test(body) : REFUSAL.test(head.slice(0, 300)))) return { handoff: true, kind: 'refusal', legit: null };
   // An interim line left as the final reply (see UNFINISHED): not after a long answer, a code answer or a question.
@@ -252,4 +270,4 @@ function finalReply(messages) {
 
 const isRetryText = (text) => String(text || '').includes(RETRY_OPEN);
 
-module.exports = { FOLLOWUP_DO_IT, againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
+module.exports = { FOLLOWUP_DO_IT, againstUser, saysNoCaptcha, followupContradicts, classify, finalReply, bodyOf, isRetryText, blamesCaptcha, FOLLOWUP, FOLLOWUP_UNFINISHED, FOLLOWUP_REFUSAL, FOLLOWUP_CAPTCHA, FOLLOWUP_OBVIOUS, FOLLOWUP_STEP, followupFor, straightQuotes, RETRY_OPEN, RETRY_CLOSE, RETRY_BLOCK };
