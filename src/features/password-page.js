@@ -27,6 +27,10 @@ const PASSWORD_WORLD = 1077; // agent.js uses 1001 (CLAUDE_WORLD); main.js has i
 function notALogin(f) {
   const ac = String(f.autocomplete || '').toLowerCase();
   if (/one-time-code|(^|\s)cc-/.test(ac)) return true;
+  // [AI sign-in] A field marked as a password, or named one ("verifyPassword", a confirm box named "verify" with autocomplete=new-password),
+  // is a password: "verif" alone left the confirm box empty, the sign-up form never went, and sign_in still said the account was made.
+  if (/(^|\s)(new|current)-password/.test(ac)) return false;
+  if (/pass(word|wd)/i.test(`${f.name || ''} ${f.id || ''}`) && !/otp|one.?time|2fa|mfa|captcha|card|cvv|cvc|\bpin\b/i.test(`${f.name || ''} ${f.id || ''}`)) return false;
   return /otp|totp|one.?time|2fa|mfa|verif|captcha|security.?code|cvv|cvc|card.?num|\bpin\b/i.test(`${f.name || ''} ${f.id || ''}`);
 }
 
@@ -511,6 +515,8 @@ function signUp(who, password) {
       const label = String((box.labels && box.labels[0] && box.labels[0].innerText) || box.getAttribute('aria-label') || (box.closest('label') && box.closest('label').innerText) || '');
       if (TERMS_TEXT.test(label)) box.click();
     }
+    // [AI sign-in] A form the browser won't send (a required field still empty): said, not "submitted" (the account was never made).
+    if (form && typeof form.checkValidity === 'function' && !form.checkValidity()) return 'invalid';
     return submitFrom(first.el, /^(create|sign ?up|register|join|get started)\\b/i);
   })()`;
 }
