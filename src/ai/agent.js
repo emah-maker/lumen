@@ -845,6 +845,9 @@ const withAppsNote = (tool, kind, mode) => (FILES_IN_APPS_NOTE[kind][mode] ? { .
 const OTHER_SKILL = slimTool(SKILL_TOOL); // [skills]
 const OTHER_REVIEW = slimTool(REVIEW_TOOL); // [review loop]
 const OTHER_PLAN = slimTool(planMode.PLAN_TOOL); // [plan mode]
+// [plan mode] [engine parity] A CLI's propose_plan carries readOnlyHint (automation/mcp.js serves a tool's own annotations): Claude Code's
+// plan mode refuses any MCP tool without it. It only shows a card; nothing on a page changes.
+const CLI_PLAN = { ...OTHER_PLAN, annotations: { readOnlyHint: true } };
 let otherAskTool = null;
 const otherAsk = () => (otherAskTool ||= slimTool(askUser().ASK_TOOL)); // [ask options]
 const OTHER_PARALLEL = slimTool(PARALLEL_TASKS_TOOL); // [acting helpers]
@@ -1315,7 +1318,6 @@ const READING_TOOLS = new Set(['read_page', 'find', 'screenshot', 'read_urls', '
 // as ACTING_TOOLS).
 const DESTINATION_TOOLS = new Set(['navigate', 'open_tab', 'read_urls', 'web_search', 'find_sources']); // find_sources: the query goes to the public scholarly APIs (one card for all of them)
 const SEARCH_HOST = 'html.duckduckgo.com';
-const PLAN_CLI_NOTICE = 'Plan mode works with API models (Claude, OpenAI, Gemini, Grok, OpenRouter). Claude Code, Codex, Grok Build and Antigravity have their own tools, so turn off Plan first or pick another model.'; // [plan mode]
 const SCHOLAR_HOST = 'api.openalex.org'; // stands for find_sources' databases on the approval card
 const CLI_NAMES = { claudecode: 'Claude Code', grokbuild: 'Grok Build', antigravity: 'Antigravity', codex: 'Codex' };
 // The card for a search that leaves the browser (web_search, find_sources): the words that will be sent. undefined for other tools.
@@ -3046,6 +3048,7 @@ class Agent {
     const fullPage = extra.fullPage === true;
     const planning = extra.plan === true; // [plan mode] read only, then propose_plan (planCheck)
     if (taskScope.getStore()) taskScope.getStore().planMode = planning;
+    messages.planMode = planning; // [plan mode] [engine parity] a CLI run of this message is offered propose_plan (cliPlanToolDefs) and runs read-only (each engine's run reads scope.planMode)
     // [image routing] A request for a picture that the model must read something for ("look at the pdf and generate an image"): told to
     // use generate_image, in the browser_state block (never shown in the chat). pictureAsk also keeps open_tab from previewing a file.
     const pictureAsk = !aiOff && this.imageSetting() !== 'off' ? genImages.pictureIntent(userText) : null;
@@ -3075,12 +3078,6 @@ class Agent {
     const viaGrokBuild = String(messages.settings.model).startsWith('grokbuild:') && Boolean(this.engines?.grokbuild);
     const viaAntigravity = String(messages.settings.model).startsWith('antigravity:') && Boolean(this.engines?.antigravity);
     const viaCodex = String(messages.settings.model).startsWith('codex:') && Boolean(this.engines?.codex);
-    // [plan mode] The command-line engines bring tools of their own that Lumen can't hold back, so plan mode is for the API models
-    // (the composer's chip is off on them). A message that still arrives in plan mode on one is answered with a note, never run.
-    if (planning && (viaClaudeCode || viaGrokBuild || viaAntigravity || viaCodex)) {
-      emit({ type: 'notice', text: PLAN_CLI_NOTICE });
-      return;
-    }
     // A Codex thread stays on the model it was started with (cxModel), like Grok Build's.
     if (viaCodex && messages.settings.cxSession && (messages.settings.cxModel || 'codex:default') !== messages.settings.model) {
       delete messages.settings.cxSession;
@@ -3802,7 +3799,7 @@ class Agent {
     // guesses it before the message exists, and a kept CLI is switched to the real one in place (claude-code.js switchModel),
     // which would leave a stale name in a prompt that is fixed at spawn. A model the user picked is still named.
     const autoChosen = routed.auto || Boolean(settings.autoFrom);
-    return { routed, resume, spawn: { sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, longMemory: settings.longMemory === true, effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
+    return { routed, resume, spawn: { ...(taskScope.getStore()?.planMode ? { plan: true } : {}), sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, longMemory: settings.longMemory === true, effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
   }
 
   // The user focused or started typing in the composer (renderer/chat-core.js, IPC agent:prewarm): the
@@ -6777,7 +6774,7 @@ ${prompt}` : prompt), historyImages: [] };
 
   // ---- [plan mode] (ai/plan-mode.js) A message sent in plan mode (the composer's "Plan first" chip or "/plan <task>": runTaskOnce
   // sets scope.planMode) may only read; every other tool is refused here, in ensureAllowed, for the sidebar's API models and their
-  // batch steps and helpers alike. It ends with propose_plan, which shows the plan as a card in the chat (the 'plan' event).
+  // batch steps and helpers alike, and ([engine parity]) for a CLI engine's MCP calls, which carry the message's scope. It ends with propose_plan, which shows the plan as a card in the chat (the 'plan' event).
   planning() { return Boolean(taskScope.getStore()?.planMode); }
 
   planCheck(name, input = {}, run = taskScope.getStore()) {
@@ -8435,8 +8432,9 @@ ${CLI_DESKTOP_RULE}`;
   // project allows them. Their calls take the same approval path as an API chat's (allowExternal: a card per call unless always allowed).
   // [ask options] ask_user, to every sidebar CLI run (Claude Code, Codex, Grok Build, Antigravity) through the run's MCP session (features/ai-agents.js
   // runTools). Its call waits on the card as an approval card's does (callBegin pauses the engine's watchdog), for at most askUser().WAIT_MS.
-  cliAskToolDefs() { return [otherAsk()]; }
+  cliAskToolDefs() { return [{ ...otherAsk(), annotations: { readOnlyHint: true } }]; } // ([plan mode] read-only: Claude Code's plan mode lets it through, CLI_PLAN)
   cliSignInToolDefs(chat) { return chat && this.signInOffered(chat) ? [OTHER_SIGN_IN] : []; } // [AI sign-in] (main.js askTools)
+  cliPlanToolDefs(chat) { return chat?.planMode === true ? [CLI_PLAN] : []; } // [plan mode] [engine parity] propose_plan, to a CLI run of a message sent in plan mode (main.js askTools)
   cliSkillToolDefs(chat) { return skillsBlockOf(chat?.settings) && this.browser.skills ? [OTHER_SKILL, OTHER_REVIEW] : []; } // ([review loop] review_round with it)
   cliExternalToolDefs(chat) {
     try {

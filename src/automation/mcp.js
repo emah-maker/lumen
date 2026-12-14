@@ -158,7 +158,7 @@ function createSession({ tools, callTool, enabled, onEvent, send, engine = null,
         case 'tools/list':
           if (!session.listed) { session.listed = true; try { onListed?.(session); } catch {} } // the agent now has Lumen's tools (grok-build.js waits for this)
           {
-            const served = listFor().map((t) => ({ name: t.name, description: t.description, inputSchema: withTabArg(t), ...(annotationsFor(t.name) ? { annotations: annotationsFor(t.name) } : {}) }));
+            const served = listFor().map((t) => ({ name: t.name, description: t.description, inputSchema: withTabArg(t), ...(annotationsFor(t.name) || t.annotations ? { annotations: annotationsFor(t.name) || t.annotations } : {}) })); // ([plan mode] an engine run's extra tool may bring its own: agent.js CLI_PLAN)
             if (!session.engine) try { cacheTools?.(served); } catch {} // (an engine run's list carries its extra tools: not the list an outside agent gets)
             session.served = new Set(served.map((t) => t.name)); // (what the client was given: features/ai-agents.js toolsMissing)
             return reply(id, { tools: served });

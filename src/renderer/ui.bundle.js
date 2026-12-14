@@ -16056,9 +16056,6 @@ const tr = (key, fallback, vars) => {
 const text = window.t ? window.t(key, vars) : key;
 return text && text !== key ? text : (vars ? fallback.replace(/\{(\w+)\}/g, (w, n) => (n in vars ? String(vars[n]) : w)) : fallback);
 };
-const CLI = /^(claudecode|grokbuild|antigravity|codex):/;
-const modelSelect = document.getElementById('model');
-const onCli = () => CLI.test(String(modelSelect?.value || ''));
 
 let on = false;
 const byChat = new Map();
@@ -16076,17 +16073,14 @@ const tag = document.getElementById('plan-tag');
 if (tag) tag.querySelector('.plan-tag-text').textContent = tr('plan.chip', 'Plan');
 
 function render() {
-const cli = onCli();
-chip.disabled = cli;
-chip.setAttribute('aria-pressed', String(on && !cli));
-chip.setAttribute('aria-checked', String(on && !cli));
-chip.title = cli ? tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.')
-: on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
+chip.setAttribute('aria-pressed', String(on));
+chip.setAttribute('aria-checked', String(on));
+chip.title = on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
 : tr('plan.chip.off', 'Plan first: the AI only reads, then shows you a plan before it acts.');
 chip.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
-composer.classList.toggle('planning', on && !cli);
+composer.classList.toggle('planning', on);
 if (tag) {
-tag.hidden = !(on && !cli);
+tag.hidden = !on;
 tag.title = chip.title;
 tag.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
 }
@@ -16094,8 +16088,6 @@ tag.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.t
 function setOn(value) { on = Boolean(value); remember(); render(); }
 chip.addEventListener('click', () => { setOn(!on); promptEl.focus(); });
 tag?.addEventListener('click', () => { setOn(false); promptEl.focus(); });
-modelSelect?.addEventListener('change', render);
-promptEl.addEventListener('focus', render);
 
 
 function chatShown(view, sameChat) {
@@ -16207,7 +16199,6 @@ description: tr('slash.plan.description', 'The AI only reads, then shows a plan 
 hint: tr('slash.plan.hint', 'The task to plan, then press Enter'),
 takesInput: true,
 run({ input }) {
-if (onCli()) return { ok: false, message: tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.') };
 if (!input) { setOn(true); return { ok: true }; }
 window.ask(input, [], null, undefined, { plan: true });
 return { ok: true };
@@ -16215,7 +16206,7 @@ return { ok: true };
 });
 
 window.planModeUI = {
-forSend: () => on && !onCli(),
+forSend: () => on,
 card,
 chatShown,
 setOn,
