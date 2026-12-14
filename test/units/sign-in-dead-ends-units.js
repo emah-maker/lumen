@@ -118,7 +118,7 @@ const ASK_USER = /ask the user to sign in|sign in on the page themselves|require
     const wc = open('https://pg.wd5.myworkdayjobs.com/en-US/1000/login', [{ kind: 'none', signInLink: true, signUpLink: true }, { kind: 'signin' }]);
     const r = await pw.signInFor(wc, chat);
     const sent = wc.calls.find((c) => c.op === 'signIn');
-    check('chooser: "Sign in with Login" is pressed, then the saved login is filled and sent (never the Create Account button)', r.ok && r.did === 'signed-in' && ops(wc) === 'scan,openSignIn,scan,signIn' && sent.code.includes('Saved-PG-pw!'), JSON.stringify({ r, ops: ops(wc) }));
+    check('chooser: "Sign in with Login" is pressed, then the saved login is filled and sent (never the Create Account button), and the page read once more to see it went', r.ok && r.did === 'signed-in' && ops(wc) === 'scan,openSignIn,scan,signIn,scan' && sent.code.includes('Saved-PG-pw!'), JSON.stringify({ r, ops: ops(wc) }));
   }
   // 2. Email first, then the password on the next page.
   {
@@ -135,7 +135,7 @@ const ASK_USER = /ask the user to sign in|sign in on the page themselves|require
     pw.vault.upsert({ site: 'jobs.example.com', username: 'me@example.com', password: 'Chooser-Two-pw!' });
     const wc = open('https://jobs.example.com/', [{ kind: 'none', signInLink: true }, { kind: 'username' }, { kind: 'signin' }]);
     const r = await pw.signInFor(wc, chat);
-    check('chooser, then email, then password: all in one call', r.ok && ops(wc) === 'scan,openSignIn,scan,signIn,scan,signIn', JSON.stringify({ r, ops: ops(wc) }));
+    check('chooser, then email, then password: all in one call', r.ok && ops(wc) === 'scan,openSignIn,scan,signIn,scan,signIn,scan', JSON.stringify({ r, ops: ops(wc) }));
   }
   // 4. No saved login, a chooser with Sign in and Create Account: the account is made (NASCAR, Boston Dynamics), each in its own tab.
   {
@@ -145,7 +145,7 @@ const ASK_USER = /ask the user to sign in|sign in on the page themselves|require
       const wc = open(`https://${site}/en-US/careers/job/1/apply`, [{ kind: 'none', signInLink: true, signUpLink: true }, { kind: 'signup', minLength: 8, maxLength: 64, pattern: '' }]);
       results.push({ r: await pw.signInFor(wc, chat), ops: ops(wc), saved: pw.vault.forSite(site) });
     }
-    check('two Create Account tabs: each gets an account and its own saved password', results.every((x) => x.r.ok && x.r.did === 'account-made' && x.ops === 'scan,openSignUp,scan,signUp' && x.saved.length === 1 && x.saved[0].username === 'me@example.com'), JSON.stringify(results.map((x) => ({ r: x.r, ops: x.ops }))));
+    check('two Create Account tabs: each gets an account and its own saved password', results.every((x) => x.r.ok && x.r.did === 'account-made' && x.ops === 'scan,openSignUp,scan,signUp,scan' && x.saved.length === 1 && x.saved[0].username === 'me@example.com'), JSON.stringify(results.map((x) => ({ r: x.r, ops: x.ops }))));
   }
   // 5. Still stops: a chooser with only another account's buttons (Google, SSO) and no form: nothing pressed, and the AI is told what to do.
   {
