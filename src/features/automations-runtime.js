@@ -222,7 +222,8 @@ function create(deps) {
   // the base résumé goes in and the run goes on.
   async function assess(ctx, item, tab, signal) {
     const a = ctx.automation;
-    if (!deps.assess || item.assessed || (a.fit === false && a.tailor === false)) return;
+    const tailor = a.tailor !== false && ctx.profile?.resume !== 'base'; // [base résumé] the user said to use their base résumé: never a tailored copy
+    if (!deps.assess || item.assessed || (a.fit === false && !tailor)) return;
     const posting = await inPage(tab, page.postingSource()).catch(() => null);
     if (signal?.aborted || !posting?.text) return;
     const job = auto.jobOf({ ...posting.page, url: posting.url || item.url });
@@ -233,7 +234,7 @@ function create(deps) {
     changed();
     try {
       const r = await require('./job-fit').assess(
-        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role },
+        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor, company: item.company, role: item.role },
         { assess: deps.assess, tailoredDir: (profile) => deps.tailoredDir?.(a.projectId, profile) || '' },
       );
       if (signal?.aborted) return;

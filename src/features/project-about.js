@@ -70,6 +70,7 @@ ${rules}
 Nothing is saved yet: the user can fill it in on the project page (About you).
 </about_user>`; // (still said, so the AI saves what it is told)
   const parts = [head, rules];
+  if (profile.resume === 'base') parts.push('Résumé: the user said to use their base résumé. Upload the base file above, never a tailored copy, and make none (this wins over the project\'s tailoring instructions). A different résumé already in the form: remove it and upload the base.'); // [base résumé]
   if (missing.length) parts.push(`Not saved yet (ask for these together when a form needs them): ${missing.join('; ')}.`);
   if (facts.length) parts.push(facts.join('\n'));
   if (files.length) parts.push(files.join('\n'));
