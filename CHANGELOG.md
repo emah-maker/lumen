@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI's sign in step works.** Since it arrived, every call to the sidebar AI's **sign in** step was refused before it ran ("Unknown tool: sign_in"), in every engine. So at a Create Profile page the AI made no account: it tried 1Password's own fill menu, which only offered an old login, or ran 1Password's command-line tool itself, which Lumen keeps from it, and left the password fields blank. Now the step runs: Lumen makes a strong password, saves it in your connected password manager (1Password through a service account token), else in Lumen's Saved passwords, fills both password fields and sends the form. On a sign-up page where a login for that email is already saved, often by an earlier try, since the password is saved before the form goes, Lumen fills the form with that password instead of stopping with "Lumen already has a login". A login under another email no longer stops it either. Automations still leave that case to you. New test: `test/units/sign-in-tool-units.js`.
+
 ## 0.5.143 (2026-12-13)
 
 - **Antigravity makes pictures again.** Newer Antigravity versions (agy 1.5.30 here) draw through a built-in image-generator helper instead of a generate_image tool, so a picture request failed with "I do not have a generate_image tool". Lumen now asks for the picture in a way both old and new versions follow.
