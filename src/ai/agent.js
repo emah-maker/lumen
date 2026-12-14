@@ -5704,7 +5704,7 @@ ${prompt}` : prompt), historyImages: [] };
       const left = (r.skipped || []).map((s) => `- ${s.url}: ${s.why}`).join('\n');
       if (!r.added.length) return `Nothing handed out.${left ? `\n${left}` : ''}`;
       // [job run cards] one live card per posting under this message (renderer/job-run-cards.js), and on the Applications page
-      try { scope.gate?.emit?.({ type: 'job_runs', runId: r.runId, items: Array.isArray(r.items) ? r.items : [], text: `Applying in the background: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}.` }); } catch { /* a closed view: the run goes on */ }
+      try { scope.gate?.emit?.({ type: 'job_runs', jobRunId: r.runId, items: Array.isArray(r.items) ? r.items : [], text: `Applying in the background: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}.` }); } catch { /* a closed view: the run goes on */ }
       return `Handed out to run ${r.runId}: ${r.added.length} posting${r.added.length === 1 ? '' : 's'}. Each is opened in a background tab, checked against the profile, filled, then waits at Submit for the user's go-ahead, or for answers. You'll see where they stand at the start of each turn.${left ? `\nNot added:\n${left}` : ''}`;
     }
     if (action === 'start') {

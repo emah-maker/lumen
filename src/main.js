@@ -358,8 +358,8 @@ const UI_ONLY_IPC = new Set([
   'app-menu', 'prepare-settings', 'page-info:open', 'actions:overflow', 'ext:pins-sync', 'ext:pins-order', 'suggest:query', 'suggest:show', 'suggest:hide', 'suggest:remove', 'address:touched', 'page:take-keyboard',
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
-  'agent:thumbs-visible', 'agent:open-preview', 'jobcards:state', 'jobcards:open', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
-  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
+  'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
+  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', 'jobcards', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
   'chat:sidebar-state', 'sidebar:set', 'chat:resync', 'chat:sidebar-target', // the sidebar asking which chat its window's front tab shows
   'assistant:open', 'assistant:claim', // [schedule] /assistant
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // [ai preferences] the chat's Changed row and the project page's list // [memory] the chat's "Remembered" row and /memory (ai/memory.js)
@@ -12740,7 +12740,7 @@ function trackRunDetails(run, msg) {
   if (msg.type === 'tool') { try { for (const id of tabMarker.stepTabs(msg.name, msg.input)) touch(id); } catch { /* none */ } } else if (msg.type === 'thumb' || msg.type === 'tool_done') touch(msg.tabId);
   if (msg.type === 'skill' && typeof msg.name === 'string') { const list = (d.skills ||= []); if (!list.some((x) => x.name === msg.name) && list.length < 4) list.push({ name: msg.name, title: String(msg.title || msg.name) }); return; } // [skills] which skill the reply used, kept with it
   if (msg.type === 'ask' || (msg.type === 'ask_done' && msg.answers)) { d.asks = require('./ai/ask-user').merge(d.asks, msg); return; } // [ask options] the reply's question cards and what was picked (a reopened chat draws them answered)
-  if (msg.type === 'job_runs' && typeof msg.runId === 'string' && msg.runId) { const list = (d.jobRuns ||= []); if (list.length < 6) list.push({ runId: msg.runId, items: (Array.isArray(msg.items) ? msg.items : []).map(String).slice(0, 20) }); return; } // [job run cards] the postings this reply handed out (a reopened chat draws their cards again)
+  if (msg.type === 'job_runs' && typeof msg.jobRunId === 'string' && msg.jobRunId) { const list = (d.jobRuns ||= []); if (list.length < 6) list.push({ runId: msg.jobRunId, items: (Array.isArray(msg.items) ? msg.items : []).map(String).slice(0, 20) }); return; } // [job run cards] the postings this reply handed out (a reopened chat draws their cards again)
   if (msg.type === 'review') { d.review = reviewTrackLib.merge(d.review, msg); return; } // [review loop] the score track, kept with the reply (renderer/review-track.js: what the card shows)
   if (msg.type === 'agent' && typeof msg.id === 'string') { // [agents card] each subagent's latest state, kept with the reply (a reopened chat shows the card as it ended)
     const list = (d.agents ||= []);
@@ -13004,7 +13004,9 @@ const cleanCardsReq = (req) => {
   if (req && typeof req.projectId === 'string') return { projectId: id(req.projectId) };
   return { runs: (Array.isArray(req?.runs) ? req.runs : []).slice(0, 8).map((r) => ({ runId: id(r?.runId), items: (Array.isArray(r?.items) ? r.items : []).map(id).filter(Boolean).slice(0, 20) })).filter((r) => r.runId) };
 };
-ipcMain.handle('jobcards:state', (_e, req, have) => {
+// One channel (the preload bundle's budget): { open: { runId, itemId } } opens a posting's tab (jobCardsOpen), anything else asks for cards.
+ipcMain.handle('jobcards', (event, req, have) => {
+  if (req && typeof req.open === 'object' && req.open) return jobCardsOpen(event, req.open);
   if (!jobsOn()) return { runs: [], off: true };
   const seen = {};
   if (have && typeof have === 'object') for (const [k, v] of Object.entries(have).slice(0, 200)) if (Number.isFinite(v)) seen[String(k).slice(0, 140)] = v;
@@ -13012,7 +13014,7 @@ ipcMain.handle('jobcards:state', (_e, req, have) => {
 });
 // A card clicked: the posting's tab in a card over the page area of this window (link-peek.js openRun), where the user watches it or takes
 // over; Close or Esc puts it back and the run goes on. A posting whose tab is closed (it ended): its page, in a plain peek.
-ipcMain.handle('jobcards:open', (event, target) => {
+function jobCardsOpen(event, target) {
   if (!jobsOn()) return { ok: false };
   const card = automations().runCards(String(target?.runId ?? ''));
   const item = card?.items.find((i) => i.id === String(target?.itemId ?? ''));
@@ -13029,7 +13031,7 @@ ipcMain.handle('jobcards:open', (event, target) => {
     const wc = peekRt.openRun(win, { view: hit.t.view, run: { name, note: t('jobCards.view.note') }, home: hit.rec });
     return { ok: Boolean(wc), tabId: item.tabId };
   });
-});
+}
 // Esc or Ctrl/Cmd+W while a job run's tab is shown in the card: the card closes (the tab's own key handling would close the tab in front).
 function runViewKey(tab, input) {
   if (!peekRt[LOADED] || !tab.runTab) return false;

@@ -7,7 +7,7 @@
 //   window.jobRunCards.mount(box, { req, head, api }) -> { refresh(), dispose(), el }
 //     req: { runs: [{ runId, items }] } (a chat message's postings) or { projectId } (the Applications page: the project's live runs)
 //     head: a line above the cards (the chat's "Applying in the background: 2 postings."), or ''
-//     api: window.assistant.jobCards ({ state(req, have), open(target) })
+//     api: window.assistant.jobCards (main.js 'jobcards': (req, have) -> where they stand; ({ open: { runId, itemId } }) -> the tab in a view)
 // The cards ask main for where they stand about once a second while they are on screen (in view, the page not hidden): main takes the
 // pictures only then (features/job-run-cards.js). A run that ended is asked once more, then its cards stay as they ended, picture frozen.
 (() => {
@@ -140,7 +140,7 @@
       if (!seen()) { arm(); return; }
       busy = true;
       let state = null;
-      try { state = await api?.state(req, have); } catch { /* main is busy: the next look */ }
+      try { state = await api?.(req, have); } catch { /* main is busy: the next look */ }
       busy = false;
       if (disposed) return;
       if (state) {
@@ -152,7 +152,7 @@
     const arm = () => { if (!disposed && !ended && !timer) timer = setTimeout(poll, POLL_MS); };
     async function open(runId, itemId, node) {
       node.disabled = true;
-      try { await api?.open({ runId, itemId }); } finally { node.disabled = false; }
+      try { await api?.({ open: { runId, itemId } }); } finally { node.disabled = false; }
     }
     const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((list) => { inView = list.some((e) => e.isIntersecting); if (inView && !ended && !timer) poll(); }) : null;
     io?.observe(root);

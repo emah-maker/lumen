@@ -3,10 +3,10 @@
 .jrc { display: flex; flex-direction: column; gap: var(--sp-4); margin: var(--sp-4) 0; }
 .jrc[hidden] { display: none; }
 .jrc-head { font-size: var(--fs-sm); color: var(--muted); }
-.jrc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-5); }
+.jrc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-5); }
 .jrc-card {
   --jrc-s: var(--muted);
-  display: flex; gap: var(--sp-6); align-items: flex-start; min-width: 0; padding: var(--sp-10); text-align: start;
+  display: flex; flex-direction: column; gap: var(--sp-6); align-items: stretch; min-width: 0; padding: var(--sp-10); text-align: start;
   font: inherit; color: var(--text); background: var(--surface); border: 0; border-radius: var(--r-xl);
   box-shadow: inset 0 0 0 1px var(--hairline); cursor: pointer; transition: box-shadow var(--t-fast) ease-out, background var(--t-fast) ease-out;
 }
@@ -19,12 +19,13 @@
 /* a real gate: the user is needed (an answer, a sign-in, the final Submit) */
 .jrc-card.gate { --jrc-s: var(--accent-text, var(--accent)); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 0 0 0 2px var(--accent); }
 .jrc-card.gate:focus-visible { box-shadow: inset 0 0 0 2px var(--accent), var(--focus-ring); }
-.jrc-shot { position: relative; flex: none; width: 128px; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-md); background: var(--bg); box-shadow: inset 0 0 0 1px var(--hairline); }
+/* the live window: the posting's tab, as wide as the card */
+.jrc-shot { position: relative; flex: none; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-md); background: var(--bg); box-shadow: inset 0 0 0 1px var(--hairline); }
 .jrc-img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 .jrc-img[hidden], .jrc-ph[hidden] { display: none; }
 .jrc-ph { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 6%, transparent), transparent) var(--bg); background-size: 200% 100%; animation: jrc-wait 1.6s linear infinite; }
 @keyframes jrc-wait { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-.jrc-live { display: none; position: absolute; top: 6px; left: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+.jrc-live { display: none; position: absolute; top: 8px; left: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
 .jrc-card.s-working .jrc-live { display: block; animation: jrc-pulse 1.6s ease-in-out infinite; }
 @keyframes jrc-pulse { 50% { opacity: 0.35; } }
 .jrc-body { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; flex: 1 1 auto; }
@@ -42,7 +43,4 @@
 .jrc-card.gate .jrc-need { color: var(--text); font-weight: 500; }
 .jrc-step[hidden], .jrc-need[hidden] { display: none; }
 .jrc.ended .jrc-card:not(.gate) { opacity: 0.92; }
-/* the chat sidebar is narrow: the picture above the words */
-.msg .jrc-grid, .jrc.narrow .jrc-grid { grid-template-columns: 1fr; }
-@media (max-width: 420px) { .jrc-card { flex-direction: column; } .jrc-shot { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .jrc-ph, .jrc-card.s-working .jrc-live { animation: none; } }

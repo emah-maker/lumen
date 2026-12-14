@@ -6202,7 +6202,7 @@ note.append(' ', button);
 break;
 }
 case 'job_runs': {
-if (typeof event.runId === 'string' && event.runId) jobCardsBox(event, event.text || '', appendToTurn);
+if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn);
 break;
 }
 case 'notice': {

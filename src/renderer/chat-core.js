@@ -2322,7 +2322,7 @@ function onAgentEvent(event) {
       break;
     }
     case 'job_runs': { // [job run cards] the postings the Job assistant just handed out: one live card each
-      if (typeof event.runId === 'string' && event.runId) jobCardsBox(event, event.text || '', appendToTurn);
+      if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn); // (runId is the chat run's, as on every event)
       break;
     }
     case 'notice': {

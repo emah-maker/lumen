@@ -77,7 +77,7 @@ iCloud Keychain can't be connected: Apple gives other apps no way to read or sav
 
 ### Its tabs
 
-A run's tabs stay off the tab strip, so a run of 20 postings doesn't bury your own tabs. They are still open: the run's page lists every posting, and a Job applications project's dashboard lists its runs under **Applying now**. **Open tab** brings one to the front, and from then on it stays on the strip like any tab until its posting is done. A run's tab that plays sound shows too. Ctrl+Tab and Ctrl+1 to 9 skip the ones that are off the strip.
+A run's tabs stay off the tab strip, so a run of 20 postings doesn't bury your own tabs. They are still open: the run's page lists every posting, and a Job applications project's dashboard lists its runs under **Applying now**, with a live card per posting (also in the Job assistant's chat): clicking one shows its tab in a view over the page without putting it on the strip, and Close or Esc puts it back while the run goes on. **Open tab** brings one to the front, and from then on it stays on the strip like any tab until its posting is done. A run's tab that plays sound shows too. Ctrl+Tab and Ctrl+1 to 9 skip the ones that are off the strip.
 
 ### What a project's run reads from its tracker
 
