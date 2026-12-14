@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI no longer stops a job application for a CAPTCHA that isn't there.** On a Create Profile page with no CAPTCHA, a Codex run said "a CAPTCHA and password setup are still pending", and when told to make the password itself it repeated the CAPTCHA instead. Two fixes. Lumen now flags only a CAPTCHA a person would see and have to answer: the invisible reCAPTCHA, hCaptcha and Turnstile many sign-up pages load (the corner badge, a submit button tied to one, a challenge frame parked off screen) no longer count, for the AI's page notes, page reads and job runs alike. And a reply that stops for a CAPTCHA now needs evidence: when no tool reported one and the page shows none, the AI is sent back once to look at the page again and carry on, calling **sign in** so Lumen makes the password and saves it in your password manager (1Password through op), else in Lumen's Saved passwords. A real CAPTCHA is now the last step: the AI fills the rest first, then tells you. A sign-in page's **Create Profile** link is followed to make the account, like Create account. New test: `test/units/false-captcha-units.js`; `test/e2e/handoff.js` now checks both a real CAPTCHA and an invisible one.
+
 ## 0.5.143 (2026-12-13)
 
 - **Antigravity makes pictures again.** Newer Antigravity versions (agy 1.5.30 here) draw through a built-in image-generator helper instead of a generate_image tool, so a picture request failed with "I do not have a generate_image tool". Lumen now asks for the picture in a way both old and new versions follow.
