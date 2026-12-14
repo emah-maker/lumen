@@ -712,7 +712,7 @@ const APPLICATIONS_TOOL = {
 // CLI engines; never to an outside MCP client (features/passwords.js also refuses while one drives Lumen).
 const SIGN_IN_TOOL = {
   name: 'sign_in',
-  description: "At a sign-in or create-account page in the tab: Lumen signs in itself with the user's saved login (Lumen or their password manager, such as 1Password), or makes the account with a strong password it saves there. You never see or type the password. Use it before asking the user. email: the one to sign up with.",
+  description: "At a sign-in, create-account or emailed-code page in the tab: Lumen signs in itself with the user's saved login (Lumen or their password manager, such as 1Password), or makes the account with a strong password it saves there. You never see or type the password. Use it before asking the user. email: the one to sign up with.",
   input_schema: { type: 'object', properties: { email: { type: 'string' } } },
 };
 // What the AI reads after sign_in (r: main.js aiSignIn): what Lumen did, or why it didn't and what to do then. Never a password or username.
@@ -726,13 +726,31 @@ const MANAGER_HOW = {
   KeePassXC: 'Lumen reaches KeePassXC through keepassxc-cli with the database file and its password set in Settings → Saved passwords → Password manager.',
 };
 const managerHow = (name) => (MANAGER_HOW[name] ? ` ${MANAGER_HOW[name]} Never ask for a token or password in the chat.` : '');
+// [email codes] r.email: the email step after it (features/email-codes.js finish, main.js aiSignIn): never the code or the link itself.
+const CONNECT_MAIL = 'Lumen enters email codes itself once the user connects their mailbox in Settings → Apps and connections (Gmail, or Email (IMAP) for any other address).';
+function emailSaid(e) {
+  const from = e?.from ? ` (from ${String(e.from).slice(0, 80)})` : '';
+  if (e?.ok) return e.did === 'link' ? ` Lumen then opened the verification link the site emailed${from}.` : ` Lumen then entered the code the site emailed${from}: verified.`;
+  const what = e?.want === 'link' ? 'a link' : 'a code';
+  if (e?.reason === 'no-mailbox') return ` The page asks for a code or link sent to the user's email. ${CONNECT_MAIL} Until then ask the user for the code and type it, or ask them to open the link.`;
+  if (e?.reason === 'off') return ' The page asks for a code sent to the user\'s email; the user turned off Lumen entering it (Settings → Passwords). Ask them for the code.';
+  if (e?.reason === 'no-mail') return ` The page waits for ${what} sent to the user's email, but no email from the site arrived in 90 seconds. Ask the user to check their inbox and spam, or press the page's Resend and call sign_in again.`;
+  if (e?.reason === 'not-taken') return ` Lumen entered the code from the site's email${from}, but the site didn't take it. Press the page's Resend and call sign_in again, or ask the user.`;
+  if (e?.reason === 'mailbox') return ` Lumen couldn't read the user's mailbox (it said: ${String(e.detail || '').slice(0, 160)}). Tell the user, and ask for the code meanwhile.`;
+  return '';
+}
 function signInSaid(r) {
   const site = String(r?.site || 'the site').slice(0, 200);
+  if (r?.did === 'verified' || r?.did === 'email-step') return `${emailSaid(r.email).trim()} Read the page on ${site} to go on.`;
+  const base = signInBase(r, site);
+  return r?.email ? `${base}${emailSaid(r.email)}` : base;
+}
+function signInBase(r, site) {
   const said = (x) => (x?.detail ? ` (${x.manager || r?.manager || 'The password manager'} said: ${String(x.detail).slice(0, 200)})` : '');
   const managerNote = r?.trouble ? ` ${r.manager || 'The password manager'} didn’t answer${said(r.trouble)}, so Lumen used its own saved passwords: tell the user once.${managerHow(r.manager)}` : '';
   const where = r?.from === 'manager' && r?.manager ? `the user’s ${r.manager} login` : 'the user’s saved password';
-  if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (a "check your email" page needs the user; "account exists" means call sign_in again on the sign-in page).`;
-  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (a "check your email" page needs the user).`;
+  if (r?.ok && r.did === 'account-made' && r.reused) return `Lumen filled the sign-up form on ${site} with the password already saved for this email${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'} and sent it.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again; "account exists" means call it again on the sign-in page).`;
+  if (r?.ok && r.did === 'account-made') return `Lumen made an account on ${site} and saved its password${r.savedIn === 'manager' && r.manager ? ` in ${r.manager}` : ' in Lumen’s Saved passwords'}.${managerNote} Read the page to go on (at a "check your email" page, call sign_in again).`;
   if (r?.ok) return `Lumen signed in to ${site} with ${where}.${managerNote} Read the page to go on.`;
   if (r?.reason === 'no-email') return `Lumen can make the account on ${site} but needs the email to sign up with: call sign_in again with email (the user's, from the chat or their profile; ask them if you don't know it).`;
   if (r?.reason === 'no-login') return `Lumen has no saved login for ${site}${r.manager ? ` in its passwords or ${r.manager}` : ''} and found no Create account form. Ask the user to sign in on the page themselves${r.manager ? `, or to add ${site} to the login's website in ${r.manager}` : ''}.`;
