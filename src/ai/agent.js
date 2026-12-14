@@ -1706,7 +1706,10 @@ const STALL_RESUME_PROMPT = 'Lumen restarted you because you produced no output 
 // for at most TARGET_WAIT_MS, and not at all once the page has been still for TARGET_QUIET_MS. A covered or disabled target gets
 // COVER_WAIT_MS for the cover to go (a "Saving…" veil, a toast) or the control to turn on (a check still running).
 const disabledText = (label, mode = 'click') => `${quote(label)} is on the page but disabled, so it can't be ${mode === 'field' ? 'filled' : 'clicked'} yet. Do what enables it first (a checkbox, a required field, a choice), then try again; don't work around it.`;
-const captchaText = (kind) => `NOTE: this page shows a CAPTCHA (${kind}). Don't try to solve or get around it: stop and tell the user (they can solve it in the tab), or use another source.`;
+// [no false CAPTCHA] Said only for a widget a person sees and must answer (page-scripts.js captchaKind), and noted on the run (sawCaptcha): a
+// final reply that stops for a CAPTCHA nothing reported gets one more try (handoffRetry). It is the last step, not a reason to skip the others.
+const sawCaptcha = () => { const scope = taskScope.getStore(); if (scope) scope.captchaSeen = true; };
+const captchaText = (kind) => { sawCaptcha(); return `NOTE: this page shows a CAPTCHA (${kind}). Don't try to solve or get around it. Do the other steps first (fields; sign_in for a password), then tell the user it is left (they can solve it in the tab), or use another source.`; };
 // fill_form: a label that names several fields equally well (billing and shipping "Street"): which one was filled, and how to pick another.
 const twinNote = (found, label) => (!found?.twins ? '' : ` (${found.twins + 1} fields are named ${quote(label)}; this one${found.group ? ` is in ${quote(found.group)}` : ' is the first'}. To pick another, name its group${found.otherGroup ? `, e.g. "${found.otherGroup} ${label}"` : ''}.)`);
 // What one run is, across its calls: a sidebar or engine run's chat, an outside agent's session (each of its calls has a scope of its own).
@@ -1861,9 +1864,9 @@ function abortable(promise, signal) {
 
 // Google answers automated-looking searches with a CAPTCHA page; point the model elsewhere.
 function captchaNote(url) {
-  return /^https?:\/\/(www\.)?google\.[a-z.]+\/sorry\//i.test(url)
-    ? ' NOTE: Google is showing a CAPTCHA ("unusual traffic"). Do not try to solve it. Search with web_search if you have it, otherwise navigate to https://duckduckgo.com/?q=<query>.'
-    : '';
+  if (!/^https?:\/\/(www\.)?google\.[a-z.]+\/sorry\//i.test(url)) return '';
+  sawCaptcha(); // [no false CAPTCHA]
+  return ' NOTE: Google is showing a CAPTCHA ("unusual traffic"). Do not try to solve it. Search with web_search if you have it, otherwise navigate to https://duckduckgo.com/?q=<query>.';
 }
 
 const hostOf = (url) => {
@@ -3199,7 +3202,7 @@ class Agent {
       if (event.type === 'text' && event.text) watch.text += event.text;
       if (event.type === 'reply_complete') {
         let verdict = null;
-        try { verdict = handoff.classify(watch.text, userText); } catch { /* unknown: hold it */ }
+        try { verdict = handoff.classify(watch.text, userText, { captcha: taskScope.getStore()?.captchaSeen === true }); } catch { /* unknown: hold it */ } // [no false CAPTCHA] an unproven one is held: handoffRetry looks at the page
         if (verdict && !verdict.handoff) { watch.sent = true; emit(event); return; }
         watch.held = event; return;
       }
@@ -3256,12 +3259,12 @@ class Agent {
     // ---- [/claude code engine]
     const outcome = await dispatch(watchEmit);
     // [no handoff] A final reply that hands the work back gets one more turn (handoffRetry); every other end is as it was.
-    const again = outcome === 'ok' && !controller.signal.aborted && !watch.sent ? this.handoffRetry(messages, userText, watch) : null;
+    const again = outcome === 'ok' && !controller.signal.aborted && !watch.sent ? await this.handoffRetry(messages, userText, watch) : null;
     if (again) {
       emit({ type: 'retry' }); // the handoff text goes from the screen; it stays in the history, for the model
       // A refusal from a model Auto chose: the second try goes to a stronger one (it declines less), when there is one.
       if (again.kind === 'refusal') this.escalateFor(messages, null, emit, { tried: fb.tried, allowEngines: true, failure: { kind: 'refused' } });
-      emit({ type: 'tool', name: 'retry', label: again.kind === 'unfinished' ? 'Carrying on…' : again.kind === 'refusal' ? 'Asking again…' : 'Trying another way…' });
+      emit({ type: 'tool', name: 'retry', label: again.kind === 'unfinished' ? 'Carrying on…' : again.kind === 'refusal' ? 'Asking again…' : again.kind === 'captcha-unseen' ? 'Checking the page again…' : 'Trying another way…' });
       const followup = handoff.followupFor(again.kind); // (a reply that stopped on "I'm checking ..." is told to carry on)
       messages.push({ role: 'user', content: [{ type: 'text', text: followup }] });
       messages.unanswered = [];
@@ -3277,7 +3280,19 @@ class Agent {
   // ---- [no handoff] (ai/handoff.js) The run ended on a reply that gives the work back to the user without a reason that needs
   // them (sign-in, payment, CAPTCHA, their choice, a destructive confirm): the classification, else null. Never after a step
   // limit or stall wrap-up (the user's own limit stands), a stop, a chat with no tools, or a skill that answers without them.
-  handoffRetry(messages, userText, watch) {
+  // [no false CAPTCHA] A reply that stops for a CAPTCHA is a real stop only with evidence: a tool reported one in this run (captchaSeen), or
+  // the tab shows one a person must answer now (captchaProbe). Otherwise it was a guess: the 'captcha-unseen' follow-up has the AI look again.
+  async handoffRetry(messages, userText, watch) {
+    try {
+      const reply = handoff.finalReply(messages);
+      let captcha = taskScope.getStore()?.captchaSeen === true;
+      if (!captcha && handoff.blamesCaptcha(handoff.bodyOf(reply))) {
+        try { captcha = Boolean(await runScript(this.debugTarget({}), scripts.captchaProbe, 2000)); } catch { captcha = true; } // (no tab to look at: the reply stands)
+      }
+      return this.handoffVerdict(messages, userText, watch, captcha);
+    } catch { return null; }
+  }
+  handoffVerdict(messages, userText, watch, captcha) {
     try {
       const scope = taskScope.getStore();
       if (watch.limited || scope?.wrapped || scope?.planMode || this.skillRun?.mode === 'no-tools') return null; // [plan mode] a plan handed to the user is the answer
@@ -3286,7 +3301,7 @@ class Agent {
         const pick = providers.splitModel(model);
         if (!providers.canUseTools(pick.provider, pick.model)) return null;
       }
-      const verdict = handoff.classify(handoff.finalReply(messages), userText);
+      const verdict = handoff.classify(handoff.finalReply(messages), userText, { captcha });
       return verdict.handoff ? verdict : null;
     } catch { return null; }
   }

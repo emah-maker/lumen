@@ -122,7 +122,7 @@ function accountForm(fields) {
 }
 
 // A link or button that opens a site's sign-up form ("Create account", "Sign up", "Register"), by its words.
-const SIGN_UP_TEXT = /^(create (an |your |a new )?account|sign ?up|register|new (user|candidate)|join( now)?|get started)\b/i;
+const SIGN_UP_TEXT = /^(create (an |your |a new )?account|create (a |your |a new )?(candidate )?profile|sign ?up|register|new (user|candidate)|join( now)?|get started)\b/i; // ("Create Profile": job sites' word for a new account)
 const isSignUpText = (text) => SIGN_UP_TEXT.test(String(text || '').replace(/\s+/g, ' ').trim());
 // A checkbox a sign-up form needs ticked: the site's terms or privacy policy.
 const TERMS_TEXT = /\b(agree|accept|terms|privacy|consent)\b/i;
