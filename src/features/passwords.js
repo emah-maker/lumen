@@ -508,7 +508,7 @@ function createPasswords(deps) {
     const keyOf = (l) => `${l.from}:${l.id}`;
     // After a form went: the page read again (a few times, for a page that answers late) until it is past the form or says what's wrong.
     const after = async (kind) => {
-      let last = null;
+      let last;
       for (let i = 0; i < 4; i++) {
         try { last = await run(tab, page.accountScan()); } catch { return null; }
         if (!last || last.kind !== kind) return null; // moved on
@@ -598,6 +598,17 @@ function createPasswords(deps) {
           stateFor(tab).kept.set(site, entry.password);
           let r;
           try { r = await run(tab, page.signUp({ email, firstName: who.firstName, lastName: who.lastName }, entry.password)); } catch { r = 'none'; }
+          // [AI sign-in] No email box: the page a reset email opened (new password and confirm only). The saved password goes there.
+          if (r === 'none') {
+            try { r = await run(tab, page.newPassword(entry.password)); } catch { r = 'none'; }
+            if (r === 'submitted') {
+              await settle(wc);
+              const no = await after('signup');
+              if (no) return { ok: false, reason: 'signup-refused', site, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(no.error ? { pageSaid: no.error } : {}) };
+              turnedDownBefore.delete(memo(same));
+              return { ok: true, did: 'password-reset', site, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}) };
+            }
+          }
           if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn: same.from === 'manager' ? 'manager' : 'lumen', ...(manager ? { manager } : {}) };
           if (r !== 'submitted') return { ok: false, reason: 'no-button', site };
           await settle(wc);
@@ -645,6 +656,74 @@ function createPasswords(deps) {
       }
       if (turnedDown) return { ok: false, reason: turnedDown.unverified ? 'unverified' : 'rejected', site, ...(turnedDown.error ? { pageSaid: turnedDown.error } : {}), ...(email ? { email } : {}) }; // (the page moved off its form after saying no)
       return { ok: false, reason: 'none', site, ...(mine ? { hasLogin: true } : {}), ...(acted ? { acted } : {}) };
+    }
+    return { ok: false, reason: 'steps', site: '' };
+  }
+
+  // [AI sign-in] A site that already has an account for the email but turned down the saved password (signInFor 'account-exists' or
+  // 'rejected'): its own "Forgot your password?", in two calls from main.js aiSignIn around the reset email (features/email-codes.js finish).
+  //   stage 'request': from a Create Account or sign-in page, its Sign In (if needed), then Forgot your password?, then the email and its button.
+  //   stage 'set': on the page the reset email opened, the saved login's password (the one the site turned down, so never the site's own)
+  //     into the new-password boxes; with none saved, a new strong one, saved first. Then signing in with it works again.
+  // Never for another email than the one asked for; no password or field value leaves this function.
+  // -> { ok: true, did: 'reset-sent' | 'password-reset', site, savedIn? } | { ok: false, reason, site, pageSaid? }
+  async function resetFor(wc, who = {}) {
+    const tab = wc && !wc.isDestroyed() ? deps.tabOf(wc) : null;
+    if (!tab) return { ok: false, reason: 'closed', site: '' };
+    const on = signInEnabled();
+    if (!on) return { ok: false, reason: unavailable() || 'off', site: '' };
+    if (deps.outsideDriver?.()) return { ok: false, reason: 'driven', site: '' };
+    const email = cleanUsername(String(who.email || '')) || '';
+    if (!email) return { ok: false, reason: 'no-email', site: '' };
+    let forgot = false;
+    let revealed = false;
+    for (let step = 0; step < 4; step++) {
+      const v = verdictFor(tab, on);
+      if (!v.ok) return { ok: false, reason: v.reason, site: v.site };
+      const site = v.site;
+      if (never().includes(site)) return { ok: false, reason: 'never', site };
+      let scan;
+      try { scan = await run(tab, page.accountScan()); } catch { scan = null; }
+      if (!scan) return { ok: false, reason: 'none', site };
+      if (who.stage === 'set') {
+        const op = deps.passwordManager?.();
+        const manager = op?.connected() ? op.name() : '';
+        let logins;
+        try { logins = vault.forSite(site).map((l) => ({ ...l, from: 'lumen' })); } catch { return { ok: false, reason: 'locked', site }; }
+        if (manager) { try { logins = [...(await op.forSite(site)).map((l) => ({ ...l, from: 'manager' })), ...logins]; } catch { /* Lumen's own, below */ } }
+        const same = logins.find((l) => l.username.toLowerCase() === email.toLowerCase());
+        let password = '';
+        let savedIn = same?.from || 'lumen';
+        if (same?.from === 'manager') { try { password = String((await op.get(same.id))?.password || ''); } catch { password = ''; } } else if (same) { try { password = String(vault.get(same.id)?.password || ''); } catch { password = ''; } }
+        if (!password) {
+          password = generator.generatePassword({ length: 20, symbols: true, minLength: scan.minLength, maxLength: scan.maxLength, pattern: scan.pattern }, (n) => crypto.randomBytes(n));
+          savedIn = 'lumen';
+          if (manager) { try { await op.save({ site, url: wc.getURL(), username: email, password }); savedIn = 'manager'; } catch { savedIn = 'lumen'; } }
+          if (savedIn === 'lumen') { try { vault.upsert({ site, username: email, password }); } catch { return { ok: false, reason: 'save', site }; } }
+        }
+        stateFor(tab).filled.add(site);
+        stateFor(tab).kept.set(site, password);
+        let r;
+        try { r = await run(tab, page.newPassword(password)); } catch { r = 'none'; }
+        if (r === 'invalid') return { ok: false, reason: 'form-invalid', site, savedIn };
+        if (r !== 'submitted') return { ok: false, reason: 'no-reset-form', site };
+        await settle(wc);
+        let after;
+        try { after = await run(tab, page.accountScan()); } catch { after = null; }
+        if (after?.kind === 'signup' && (after.invalid || after.error)) return { ok: false, reason: 'reset-refused', site, ...(after.error ? { pageSaid: after.error } : {}) };
+        for (const l of logins) turnedDownBefore.delete(`${site}\n${l.from}:${l.id}`); // (its password is the site's now)
+        return { ok: true, did: 'password-reset', site, savedIn, ...(manager ? { manager } : {}) };
+      }
+      if (forgot && scan.kind === 'username') {
+        let r;
+        try { r = await run(tab, page.requestReset(email)); } catch { r = 'none'; }
+        if (r !== 'submitted') return { ok: false, reason: 'no-reset', site };
+        await settle(wc);
+        return { ok: true, did: 'reset-sent', site };
+      }
+      if (!forgot && scan.forgotLink) { forgot = true; await run(tab, page.openForgot()).catch(() => false); await settle(wc); continue; }
+      if (!forgot && !revealed && scan.signInLink !== false && scan.kind !== 'signin') { revealed = true; const clicked = await run(tab, page.openSignIn()).catch(() => false); if (clicked) { await settle(wc); continue; } }
+      return { ok: false, reason: 'no-reset', site };
     }
     return { ok: false, reason: 'steps', site: '' };
   }
@@ -904,7 +983,7 @@ function createPasswords(deps) {
   }
   const register = (ipcMain) => { for (const channel of Object.keys(handlers)) ipcMain.handle(channel, (event, ...args) => invoke(channel, event, ...args)); };
 
-  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, signInEnabled, emailStep, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
+  return { attach, stateOf, act, filledIn, contextMenuItems, fillLogin, signInFor, resetFor, signInEnabled, emailStep, register, invoke, channels: () => Object.keys(handlers), setEnabled, settingsState, unavailable, enabled, importFile, vault };
 }
 
 module.exports = {

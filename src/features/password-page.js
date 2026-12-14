@@ -138,6 +138,8 @@ const isSignInText = (text) => { const s = String(text || '').replace(/\s+/g, ' 
 const TERMS_TEXT = /\b(agree|accept|terms|privacy|consent)\b/i;
 // [AI sign-in] What a page says after Lumen sent a form: the account is already there (a sign-up), or not yet activated (a sign-in).
 const EXISTS_TEXT = /\balready (?:exists|registered|in use|taken|(?:have|has) an account|associated|been used)|\baccount (?:with|for|using) (?:this|that|the|your) e-?mail(?: address)? (?:already|exists)/i;
+// [AI sign-in] A sign-in page's own password reset link ("Forgot your password?"), by its words.
+const FORGOT_TEXT = /^(?:forgot(?:ten)?(?: your| my)? password|reset(?: your| my)? password|forgot(?: your)? login|trouble signing in|can.?t sign in|need help signing in)\??$/i;
 const UNVERIFIED_TEXT = /\b(?:verify|activate|confirm) your (?:e-?mail|account)\b|\b(?:not|isn.t|hasn.t)(?: been)? (?:yet )?(?:been )?(?:verified|activated|confirmed)\b/i;
 
 // Shared by both scripts: the rules above, and collect(), which lists the page's input fields (open
@@ -389,6 +391,8 @@ const ACCOUNT_HELPERS = `
   const UNVERIFIED_TEXT = ${UNVERIFIED_TEXT.toString()};
   const textOf = (el) => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
   const shownEl = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const FORGOT_TEXT = ${FORGOT_TEXT.toString()};
+  const forgotLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"], [data-automation-id]')].find((el) => shownEl(el) && (FORGOT_TEXT.test(textOf(el)) || /^forgotPassword(?:Link|Button)?$/i.test(el.getAttribute('data-automation-id') || ''))) || null;
   const signUpLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].find((el) => shownEl(el) && SIGN_UP_TEXT.test(textOf(el))) || null;
   // [AI sign-in] The page's own sign-in reveal (isSignInText), by its words, else Workday's by its data-automation-id; a dialog's first.
   const SIGN_IN_TEXT = ${SIGN_IN_TEXT.toString()};
@@ -411,7 +415,7 @@ const ACCOUNT_HELPERS = `
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
   // The form's own submit button (else the one a sign-in or sign-up page shows), clicked; a form with none is submitted. -> 'submitted' | 'none'
-  const SUBMIT_TEXT = /^(sign ?in|log ?in|next|continue|submit|create( an| my)? account|sign ?up|register|verify|get started)\\b/i;
+  const SUBMIT_TEXT = /^(sign ?in|log ?in|next|continue|submit|create( an| my)? account|sign ?up|register|verify|get started|reset( my| your)? password|send|save|change( my| your)? password|set( a| new)? password|update( my| your)? password)\\b/i;
   // A page with no <form> (Workday): a button after the field, the one for this page's kind first (want), so a header's "Sign In" is
   // never pressed for a Create Account form.
   const submitFrom = (el, want = null) => {
@@ -440,7 +444,7 @@ function accountScan() {
     const alerts = [...document.querySelectorAll('[role="alert"], [aria-live="assertive"], [data-automation-id*="rror" i], [class*="error" i], [id*="error" i]')].filter((el) => !/^(?:input|select|textarea)$/i.test(el.tagName) && shownEl(el)).map(textOf).filter((t) => t.length > 2 && t.length < 300).sort((a, b) => a.length - b.length);
     const said = alerts.find((t) => EXISTS_TEXT.test(t) || UNVERIFIED_TEXT.test(t)) || alerts[0] || '';
     const told = said ? { error: said.slice(0, 200), ...(EXISTS_TEXT.test(said) ? { exists: true } : {}), ...(UNVERIFIED_TEXT.test(said) ? { unverified: true } : {}) } : {};
-    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(invalid ? { invalid } : {}), ...told, ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
+    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(forgotLink() ? { forgotLink: true } : {}), ...(invalid ? { invalid } : {}), ...told, ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
   })()`;
 }
 
@@ -463,6 +467,50 @@ function openSignUp() {
     if (!el) return false;
     el.click();
     return true;
+  })()`;
+}
+
+// [AI sign-in] Clicks the page's "Forgot your password?" link. -> true when there was one.
+function openForgot() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const el = forgotLink();
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`;
+}
+
+// [AI sign-in] A password reset page asking for the email (Forgot your password?): the email, then its button. -> 'submitted' | 'none'
+function requestReset(email) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const got = accountForm(list.map((d) => d.info));
+    if (got.kind !== 'username') return 'none';
+    const user = list.find((d) => d.info.form === got.form && accountForm([d.info]).kind === 'username');
+    if (!user) return 'none';
+    put(user.el, ${JSON.stringify(String(email))});
+    return submitFrom(user.el, /^(reset|send|submit|continue|next)\\b/i);
+  })()`;
+}
+
+// [AI sign-in] The page a reset email opens: the password into its new-password box and its confirm box, then its button.
+// -> 'submitted' | 'invalid' (the page won't send it) | 'none'
+function newPassword(password) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const infos = list.map((d) => d.info);
+    const first = list.find((d) => d.info.type === 'password' && d.info.visible && !notALogin(d.info));
+    const gen = first ? generatorTargets(infos, first.info.order) : null;
+    if (!gen) return 'none';
+    const password = ${JSON.stringify(String(password))};
+    for (const i of gen.fields) { put(list[i].el, password); state.seen.add(list[i].el); }
+    state.generated = password;
+    const form = first.el.form;
+    if (form && typeof form.checkValidity === 'function' && !form.checkValidity()) return 'invalid';
+    return submitFrom(list[gen.fields[gen.fields.length - 1]].el, /^(reset|save|change|update|set|submit|continue)\\b/i);
   })()`;
 }
 
@@ -532,4 +580,4 @@ function signUp(who, password) {
   })()`;
 }
 
-module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, EXISTS_TEXT, UNVERIFIED_TEXT, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };
+module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, EXISTS_TEXT, UNVERIFIED_TEXT, FORGOT_TEXT, openForgot, requestReset, newPassword, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };
