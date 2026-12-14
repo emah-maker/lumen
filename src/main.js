@@ -14527,6 +14527,27 @@ async function aiSignIn(wc, messages, input = {}) {
   // [email codes] Lumen's own sign-in on the tab starts the time window for its email (an earlier one on the same site, within 15 minutes, stays).
   const prev = signInStarts.get(wc.id);
   if (r?.site && (r.ok || r.acted) && !(prev?.site === r.site && startedAt - prev.at < 15 * 60000)) signInStarts.set(wc.id, { site: r.site, at: startedAt });
+  // [AI sign-in] The site has an account for this email but turned the saved password down: with a mailbox Lumen reads, its own "Forgot your
+  // password?" (passwords.js resetFor), the reset email opened (aiEmailStep), the saved password set there, and the sign-in again. Without
+  // one, or when no email comes, the answer says so (r.reset) and the AI is told the one way on.
+  if ((r?.reason === 'account-exists' || r?.reason === 'rejected') && email && readSettings().signInEmailCodes !== false && connectorsFacade.codeMailboxes().length) {
+    const who = { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true };
+    const askedAt = Date.now();
+    const sent = await passwords().resetFor(wc, { email, stage: 'request' }).catch(() => null);
+    if (sent?.ok) {
+      signInStarts.set(wc.id, { site: sent.site, at: askedAt }); // (the reset email is the one sent after this)
+      const mail = await aiEmailStep(wc, { ok: true }).catch(() => null);
+      if (mail?.ok && mail.did === 'link') {
+        const set = await passwords().resetFor(wc, { email, stage: 'set' }).catch(() => null);
+        if (set?.ok) {
+          let again;
+          try { again = await passwords().signInFor(wc, who); } catch { again = null; }
+          return { ...(again || { ok: false, reason: 'none', site: set.site }), reset: { ok: true, from: mail.from || '' }, manager: again?.manager || manager, said: '' };
+        }
+        r = { ...r, reset: { ok: false, step: 'set', why: set?.reason || 'none', ...(set?.pageSaid ? { pageSaid: set.pageSaid } : {}) } };
+      } else r = { ...r, reset: { ok: false, step: 'mail', email: mail || null } };
+    } else r = { ...r, reset: { ok: false, step: 'request', why: sent?.reason || 'none' } };
+  }
   const step = await aiEmailStep(wc, r).catch(() => null);
   const reason = require('./features/automations').SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none';
   if (step && r?.ok !== true && (reason === 'none' || (reason === 'unverified' && step.ok))) return { ok: step.ok === true, did: step.ok ? 'verified' : 'email-step', site: r?.site || '', email: step, manager }; // (a page at its email step: that is the news)
