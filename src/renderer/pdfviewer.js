@@ -227,6 +227,7 @@ async function open({ fresh = false } = {}) {
     url: `/data?${new URLSearchParams(fresh ? { u: base, fresh: '1' } : { u: base })}`, // (fresh: not the copy main kept of an earlier try)
     cMapUrl: '/vendor/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/standard_fonts/', wasmUrl: '/vendor/wasm/', iccUrl: '/vendor/iccs/',
     isEvalSupported: false, enableXfa: false,
+    useSystemFonts: true, // (a font a PDF does not carry, such as Symbol, Cambria Math or MT Extra from slides and homework, uses the one installed instead of a box)
   });
   task.onPassword = (update, reason) => {
     say('');

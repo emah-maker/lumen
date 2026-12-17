@@ -53,7 +53,7 @@ async function pdfjsPages(buf) {
     const out = [];
     for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
       const page = await doc.getPage(n);
-      out.push(textOf((await page.getTextContent()).items));
+      out.push(require('./pdf-text').symbolize(textOf((await page.getTextContent()).items)));
       page.cleanup();
     }
     return out;
@@ -66,7 +66,7 @@ async function pdfjsPages(buf) {
 // How much real text pages hold: letters and digits (a page of "•" bullets is none).
 const wordsIn = (pages) => (pages || []).reduce((n, p) => n + (String(p).match(/[\p{L}\p{N}]/gu) || []).length, 0);
 // The small reader's pages look like a failed read: under 40 letters a page on average (a scan, or fonts it can't decode).
-const sparse = (pages) => !pages?.length || wordsIn(pages) < 40 * pages.length;
+const sparse = (pages) => !pages?.length || wordsIn(pages) < 40 * pages.length || require('./pdf-text').garbled(pages) >= 3; // (or symbols nobody mapped: private-use and replacement characters)
 
 // The better of the two readers. `first`: the small reader's pages (or null when it threw: `firstError`). pdf.js is asked only when they
 // look like a failed read, and wins when it finds more text; a pdf.js failure leaves the first answer as it was (or its error).

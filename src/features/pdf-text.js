@@ -216,6 +216,23 @@ function decodeBytes(bytes, font) {
   return out;
 }
 
+// [pdf symbols] Slides and homework made in Word / PowerPoint / MathType write Greek letters and math signs in the Symbol font, whose codes
+// come out of a PDF as private-use characters (U+F061 for α) or, from a reader that ignores the font, as the plain Latin letter. This maps
+// the private-use ones (U+F020 to U+F0FF = Adobe Symbol code 0x20 to 0xFF) to the real characters; the rest of a page is untouched.
+const SYMBOL_SET = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
+const SYMBOL_LOW = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
+const SYMBOL_HIGH = { 0x22: '∀', 0x24: '∃', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0xa2: '′', 0xa3: '≤', 0xa5: '∞', 0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xc4: '⊗', 0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√', 0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe5: '∑', 0xf2: '∫' };
+function symbolChar(code) {
+  if (code >= 0x41 && code <= 0x5a) return SYMBOL_SET[code - 0x41];
+  if (code >= 0x61 && code <= 0x7a) return SYMBOL_LOW[code - 0x61];
+  return SYMBOL_HIGH[code];
+}
+function symbolize(text) {
+  return String(text).replace(/[\uf020-\uf0ff]/g, (c) => { const code = c.charCodeAt(0) - 0xf000; return symbolChar(code) ?? (code < 0x7f ? String.fromCharCode(code) : ''); });
+}
+// How much of a page is private-use or replacement characters (symbols nobody mapped): a reader that returns these has not read the page.
+const garbled = (pages) => (pages || []).reduce((n, p) => n + (String(p).match(/[\ue000-\uf8ff\ufffd]/g) || []).length, 0);
+
 function pageText(content, fonts) {
   const s = content.toString('latin1');
   let out = '';
@@ -318,7 +335,7 @@ function extractPages(buf) {
   const cache = new Map();
   return list.map((page) => {
     const contents = refsIn(valueOf(page.dict, 'Contents')).map((num) => objects.get(num)?.data).filter(Boolean);
-    return contents.length ? pageText(Buffer.concat(contents.flatMap((c) => [c, Buffer.from('\n')])), fontsOf(objects, page.resources, cache)) : '';
+    return contents.length ? symbolize(pageText(Buffer.concat(contents.flatMap((c) => [c, Buffer.from('\n')])), fontsOf(objects, page.resources, cache))) : '';
   });
 }
 
@@ -457,7 +474,7 @@ async function readPages(buf) {
   let first = null;
   let error = null;
   try { first = extractPages(buf); } catch (err) { error = err; }
-  if (first && first.some((p) => (String(p).match(/[\p{L}\p{N}]/gu) || []).length >= 40)) return first; // (the quick test: no module to load)
+  if (first && first.some((p) => (String(p).match(/[\p{L}\p{N}]/gu) || []).length >= 40) && garbled(first) < 3) return first; // (the quick test: no module to load)
   return require('./pdfjs-text').betterPages(buf, first, error);
 }
 
@@ -545,4 +562,4 @@ async function loadPdfBytes(session, url) {
   return Buffer.concat(chunks);
 }
 
-module.exports = { pagesArg, continuation, READ_PDF_DESCRIPTION, READ_PDF_PROPERTIES, extractPdfText, extractPages, readPages, formatPages, windowAround, pageFromAddress, wantsWholeDocument, WINDOW_CHARS, findInPage, loadPdfPages, pageBlock, PAGE_CACHE, loadPdfBytes, parsePageRange, pdfName, pdfKey, requirePdfPermission, PdfError, MAX_BYTES, MAX_CHARS };
+module.exports = { symbolize, garbled, pagesArg, continuation, READ_PDF_DESCRIPTION, READ_PDF_PROPERTIES, extractPdfText, extractPages, readPages, formatPages, windowAround, pageFromAddress, wantsWholeDocument, WINDOW_CHARS, findInPage, loadPdfPages, pageBlock, PAGE_CACHE, loadPdfBytes, parsePageRange, pdfName, pdfKey, requirePdfPermission, PdfError, MAX_BYTES, MAX_CHARS };
