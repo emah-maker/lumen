@@ -307,4 +307,6 @@ window.lumenPdf = {
   find: openFind, zoomIn, zoomOut, zoomReset, firstPageText,
   state: () => ({ page: viewer.currentPageNumber, pages: viewer.pagesCount, scale: viewer.currentScale, scrollTop: Math.round(container.scrollTop), scrollMax: Math.max(0, container.scrollHeight - container.clientHeight), height: container.clientHeight }),
 };
+// A font pdf.js cannot draw (a math accent from an equation editor, an odd symbol font) shows as a box: Chrome's viewer draws the same file with its own font engine.
+if (window.lumenPdfHost?.openInChrome) { const b = $('chromeView'); b.hidden = false; b.addEventListener('click', () => handOff('opened by the user', '')); }
 open();
