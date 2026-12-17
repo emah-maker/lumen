@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI can close a tab that is only playing a video.** Asked to close six YouTube tabs, it closed one and left five open as "has unsaved text": a playing video and the page's busy marker, which every YouTube watch page has, counted as unsaved work. Closing a tab now keeps it only for typed text, a chosen upload, a reply still arriving, or a page that can't be read. Tests: `test/units/tab-sleep-units.js`.
+
 ## 0.5.148 (2026-12-14)
 
 - **An open PDF goes with every message, however you word it.** Lumen used to send a PDF's text only when your words matched a list of ways to point at the screen, and skipped it for any short question. So "part b" or "what is the transform of b" got no page, and 0.5.147 only added more words to that list. Now the page on screen and its neighbours go with every message while the PDF or deck is open, as a web page's text already did. The word list from 0.5.147 is gone. A file on this computer still goes only once you share it.

@@ -4025,8 +4025,11 @@ async function pageHold(wc, sampleMs = 1200) {
     return 'unknown';
   }
 }
-async function unsavedInputState(wc, sampleMs = 1200) {
+// `closing`: asked before the page is CLOSED (not slept). A playing video or an aria-busy region (YouTube has both, on every watch page) loses
+// nothing when the tab goes, so they are not "unsaved" there; typed text, a chosen upload and a reply still arriving are.
+async function unsavedInputState(wc, sampleMs = 1200, { closing = false } = {}) {
   const hold = await pageHold(wc, sampleMs);
+  if (closing && !tabSleep.holdKeepsOnClose(hold)) return 'no';
   return hold === 'unknown' ? 'unknown' : hold ? 'yes' : 'no';
 }
 // Does the page listen for "beforeunload" (it asks "Leave site?")? Read from the page's own event listeners over the debugger (the session
@@ -7893,7 +7896,7 @@ async function aiPopupsClose({ runId = null, chatId = null } = {}) {
     if ((runId != null && mark.runId !== runId) || (chatId != null && mark.chatId !== chatId) || mark.touched) continue;
     const wc = child.webContents;
     if (downloads.list.some((d) => d.state === 'progressing' && d.contents === wc)) continue;
-    if ((await unsavedInputState(wc)) === 'yes') continue;
+    if ((await unsavedInputState(wc, 1200, { closing: true })) === 'yes') continue;
     if (child.isDestroyed() || mark.touched) continue;
     aiPopups.delete(child);
     try { child.close(); } catch { /* gone */ }
@@ -7905,7 +7908,7 @@ async function aiTabsClose(selector = {}, { auto = false } = {}) {
   const busyBefore = aiTabSelect({ ...selector, auto, busy: true }).length; // [ai manners] tabs a run is still working in: kept, and the toast says "Kept 1 tab the AI is still using"
   const results = await Promise.all(picked.map(async ({ rec, tab }) => {
     if (alive(tab) && downloads.list.some((d) => d.state === 'progressing' && d.contents === tab.view.webContents)) return keepTab(rec, tab); // (a download in progress is the user's: closing the tab could cancel it)
-    if (alive(tab) && (await unsavedInputState(tab.view.webContents)) === 'yes') return keepTab(rec, tab); // (no answer from a hung or crashed page is not "holds text": it closes by the normal path, which force-closes a frozen page)
+    if (alive(tab) && (await unsavedInputState(tab.view.webContents, 1200, { closing: true })) === 'yes') return keepTab(rec, tab); // (no answer from a hung or crashed page is not "holds text": it closes by the normal path, which force-closes a frozen page)
     // The page answered after a round trip: the user may have taken the tab, a run may have moved in, a chat may have bound it.
     if (!manners.isAiTab(tab) || tab.closing || !tabAnywhere(tab.id) || !aiTabSelect({ ...selector, auto, rec }).some((x) => x.tab === tab)) return { kept: false, skipped: true };
     const item = { url: tabUrl(tab), partition: tabPartition(tab), rec, groupId: tab.groupId || null };
@@ -10255,7 +10258,7 @@ const agentSaveState = async (id) => {
 // Stop button or busy mark, which are seen at once) for AI_CLOSE_SAMPLE_MS, not the 1.2 s a tab going to sleep gets: a stream adds text
 // every few tens of ms, and the AI's close waited 1.2 s on every tab.
 const AI_CLOSE_SAMPLE_MS = 400;
-const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents, AI_CLOSE_SAMPLE_MS) : Promise.resolve('no'); };
+const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents, AI_CLOSE_SAMPLE_MS, { closing: true }) : Promise.resolve('no'); };
 const agentHasUnsavedInput = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? hasUnsavedInput(t.view.webContents) : false; };
 // How Claude is reached, so an expired sign-in isn't reported as a bad API key.
 const anthropicAuth = () => (anthropicKeyOn() ? (storedApiKey() ? 'key' : 'env') : cliAuth.profileState().signedIn ? 'cli' : null);
