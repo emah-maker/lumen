@@ -4,6 +4,11 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Smooth video, slides and full screen on Windows, on an integrated GPU too.** Lumen had turned DirectComposition off for everyone to stop a gray video-overlay box on some two-GPU laptops; that made YouTube stutter, loaded the GPU and made slides glitch in full screen. It is on again by default. If a video ever draws as a gray rectangle, set `disableDirectComposition: true` in `settings.json` (or start with `--lumen-no-dcomp`). Tests: `test/units/chromium-switches-units.js`.
+- **Slide presentation no longer flashes entering full screen.** The viewer redrew the slide on every resize event Chromium fires while the window changes size; it now redraws once per frame, and not at all when the size has not changed.
+- **PDFs from a Mac's PowerPoint read cleanly in `read_pdf`.** On a Callister slide deck, bullets came out as `¥`, `ºC` as `¼C`, every number was followed by a stray `!`, and the tall parentheses around a fraction were private-use boxes. Fonts that name MacRomanEncoding are now decoded as MacRoman, a ToUnicode map with white space inside a hex string is read, and the Symbol extension pieces map to real parentheses. Tests: `test/units/pdf-symbols-units.js`.
+- **Greek letters and math signs in PDFs read as themselves.** Symbol-font characters (σ, ε, ≤, →, ∑ …) that came out as private-use boxes in `read_pdf` are mapped back, and a page full of such characters now goes to the second reader (pdf.js). The PDF viewer uses installed fonts for fonts a file does not carry. Tests: `test/units/pdf-symbols-units.js`. A **Chrome viewer** button in the PDF toolbar shows the same file in Chrome's viewer when a symbol still draws as a box (a math accent from an equation editor, say).
+
 ## 0.5.149 (2026-12-17)
 
 - **The AI can close a tab that is only playing a video.** Asked to close six YouTube tabs, it closed one and left five open as "has unsaved text": a playing video and the page's busy marker, which every YouTube watch page has, counted as unsaved work. Closing a tab now keeps it only for typed text, a chosen upload, a reply still arriving, or a page that can't be read. Tests: `test/units/tab-sleep-units.js`.

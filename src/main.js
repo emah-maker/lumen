@@ -245,12 +245,7 @@ app.userAgentFallback = require('./browser/chrome-identity').userAgent(process.p
 // HardwareMediaKeyHandling: the media keys are Lumen's own while a tab plays, for the last-played tab (features/media-hub.js); Chromium's
 // handling of them as well would act on each press twice.
 app.commandLine.appendSwitch('disable-features', 'FedCm,HardwareMediaKeyHandling');
-// Windows hands a playing video to a hardware overlay plane, which sits above everything else and ignores the page's clipping.
-// With Lumen's stacked page views (and a laptop's two GPUs) it came out as a gray rectangle over the page, in the wrong
-// place and bigger than the video (Muse's animated avatar). Videos are drawn by the compositor instead, as with any other content.
-// Chromium has no switch for the video overlays alone any more (--disable-direct-composition-video-overlays is gone: it did nothing,
-// overlays stayed on), so DirectComposition, which the overlays need, is off. (test/units/chromium-switches-units.js)
-if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-composition');
+// (Windows: DirectComposition stays on by default. The switch that turns it off is set after settings load, next to perfMode.applyLaunchSwitches: see disableDirectComposition.)
 // Test runs are silent: no sound from pages (a YouTube test, a video on a test page) while someone works nearby.
 if (TEST && !process.env.LUMEN_TEST_ALLOW_AUDIO) app.commandLine.appendSwitch('mute-audio'); // (LUMEN_TEST_ALLOW_AUDIO=1: a test that needs Chromium to report a tab as playing sound, e.g. NTUI_AUDIO=1 test/e2e/tabui.js)
 
@@ -574,6 +569,11 @@ const perfMode = require('./features/performance').create({
   app, readSettings, powerMonitor: () => (TEST ? (global.__fakePower ||= new (require('events'))()) : require('electron').powerMonitor), // (a test emits speed-limit and thermal events on a fake: a real laptop sends its own)
   onChange: () => { try { settingsBackend.pushUiPrefs(); } catch { /* the UI isn't up yet */ } },
 });
+// Windows: DirectComposition is Chromium's flip-model present path, the one that keeps video, scrolling and full screen smooth, above all on an integrated GPU.
+// It was turned off for everyone (0.5.88) to stop a hardware video overlay from drawing a gray rectangle over the page on some hybrid-GPU laptops (Muse's avatar);
+// that cost every other machine smooth video (YouTube), clean slides in full screen and a light GPU load. So it is on by default, and the old behaviour is a choice:
+// settings.json `disableDirectComposition: true` (docs/settings.md), or --lumen-no-dcomp. (test/units/chromium-switches-units.js)
+if (process.platform === 'win32' && (readSettings().disableDirectComposition === true || process.argv.includes('--lumen-no-dcomp'))) app.commandLine.appendSwitch('disable-direct-composition');
 perfMode.applyLaunchSwitches();
 // [gpu health] Chromium blocks WebGL for a site after a few GPU resets; with this off, maps and canvases keep working after one.
 app.disableDomainBlockingFor3DAPIs();

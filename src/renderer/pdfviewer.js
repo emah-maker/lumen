@@ -227,6 +227,7 @@ async function open({ fresh = false } = {}) {
     url: `/data?${new URLSearchParams(fresh ? { u: base, fresh: '1' } : { u: base })}`, // (fresh: not the copy main kept of an earlier try)
     cMapUrl: '/vendor/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/standard_fonts/', wasmUrl: '/vendor/wasm/', iccUrl: '/vendor/iccs/',
     isEvalSupported: false, enableXfa: false,
+    useSystemFonts: true, // (a font a PDF does not carry, such as Symbol, Cambria Math or MT Extra from slides and homework, uses the one installed instead of a box)
   });
   task.onPassword = (update, reason) => {
     say('');
@@ -306,4 +307,6 @@ window.lumenPdf = {
   find: openFind, zoomIn, zoomOut, zoomReset, firstPageText,
   state: () => ({ page: viewer.currentPageNumber, pages: viewer.pagesCount, scale: viewer.currentScale, scrollTop: Math.round(container.scrollTop), scrollMax: Math.max(0, container.scrollHeight - container.clientHeight), height: container.clientHeight }),
 };
+// A font pdf.js cannot draw (a math accent from an equation editor, an odd symbol font) shows as a box: Chrome's viewer draws the same file with its own font engine.
+if (window.lumenPdfHost?.openInChrome) { const b = $('chromeView'); b.hidden = false; b.addEventListener('click', () => handOff('opened by the user', '')); }
 open();
