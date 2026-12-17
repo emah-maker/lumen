@@ -227,6 +227,7 @@ async function open({ fresh = false } = {}) {
     url: `/data?${new URLSearchParams(fresh ? { u: base, fresh: '1' } : { u: base })}`, // (fresh: not the copy main kept of an earlier try)
     cMapUrl: '/vendor/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/standard_fonts/', wasmUrl: '/vendor/wasm/', iccUrl: '/vendor/iccs/',
     isEvalSupported: false, enableXfa: false,
+    fontExtraProperties: true, // (keeps each font's name, which hidePlaceholderFont reads)
     useSystemFonts: true, // (a font a PDF does not carry, such as Symbol, Cambria Math or MT Extra from slides and homework, uses the one installed instead of a box)
   });
   task.onPassword = (update, reason) => {
@@ -256,6 +257,7 @@ async function open({ fresh = false } = {}) {
   setTimeout(() => $('viewer').classList.add('sized'), 4000); // (never hidden for good, whatever happens to the first size)
   docOpened(doc);
   viewer.setDocument(doc);
+  doc.getPage(1).then((page) => watchFonts(page.commonObjs)).catch(() => {});
   linkService.setDocument(doc, null);
   $('pageCount').textContent = `/ ${doc.numPages}`;
   pageBox.value = '1';
@@ -303,6 +305,10 @@ window.addEventListener('focus', refresh);
 eventBus.on('pagesloaded', () => { requestAnimationFrame(refresh); setTimeout(refresh, 300); });
 
 // What main.js's keyboard handling and the AI's tools call (the page has no IPC of its own).
+// Apple's LastResort is the placeholder a Mac export embeds where the source font had no glyph (a dot accent on an equation's ε): its glyphs are boxes with a "?".
+// The character is not in the file, so the box only adds noise. pdf.js hands each loaded font to commonObjs: give that font an empty outline.
+const hidePlaceholderFont = (font) => { if (font && /LastResort/i.test(font.name || '') && typeof font.getPathGenerator === 'function') { font.getPathGenerator = () => new Path2D(); font.disableFontFace = true; } };
+const watchFonts = (commons) => { const resolve = commons.resolve; commons.resolve = function (id, data) { hidePlaceholderFont(data); return resolve.call(this, id, data); }; };
 window.lumenPdf = {
   find: openFind, zoomIn, zoomOut, zoomReset, firstPageText,
   state: () => ({ page: viewer.currentPageNumber, pages: viewer.pagesCount, scale: viewer.currentScale, scrollTop: Math.round(container.scrollTop), scrollMax: Math.max(0, container.scrollHeight - container.clientHeight), height: container.clientHeight }),
