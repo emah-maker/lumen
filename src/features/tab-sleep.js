@@ -277,6 +277,10 @@ function pageBusyScript(sampleMs = 1200) {
   })()`;
 }
 
+// The same answer, asked before a tab is CLOSED: a playing video or an aria-busy region (every YouTube watch page has both) loses nothing
+// when the tab goes. Typed text, a chosen upload, a reply still arriving and any doubt ('unknown') keep it.
+const holdKeepsOnClose = (hold) => hold !== '' && hold !== 'media' && hold !== 'busy';
+
 // The page's answer (a throw or timeout arrives as undefined) -> keep it awake? Any doubt does.
 const pageBusy = (answer) => typeof answer !== 'string' || answer !== '';
 
@@ -321,4 +325,4 @@ function wakeBounds(contentBounds, { fullscreen = false, full = null } = {}) {
   return { x: Math.round(Number(b?.x) || 0), y: Math.round(Number(b?.y) || 0), width: width > 1 ? width : 800, height: height > 1 ? height : 600 };
 }
 
-module.exports = { migrate, PRESSURE_LEVELS, PRESSURES, ON_RETURN, SOON_MINUTE_CHOICES, MAX_AWAKE_LIMIT, KEYS, cleanAfter, cleanMaxAwake, cleanPattern, tally, MODES, HOWS, MINUTE_CHOICES, FREE_PERCENT_CHOICES, LUMEN_GB_CHOICES, MAX_AWAKE_CHOICES, KEEP_RECENT_CHOICES, MAX_MINUTES, MEMORY_IDLE_MS, NEW_TAB_IDLE_MS, recentTabs, memoryCritical, DEFAULTS, normalize, cleanMinutes, cleanHost, cleanHosts, hostListed, memoryLow, decideSleep, keepReason, pageBusyScript, pageBusy, wakePlan, wakeBounds, sameAddress };
+module.exports = { migrate, PRESSURE_LEVELS, PRESSURES, ON_RETURN, SOON_MINUTE_CHOICES, MAX_AWAKE_LIMIT, KEYS, cleanAfter, cleanMaxAwake, cleanPattern, tally, MODES, HOWS, MINUTE_CHOICES, FREE_PERCENT_CHOICES, LUMEN_GB_CHOICES, MAX_AWAKE_CHOICES, KEEP_RECENT_CHOICES, MAX_MINUTES, MEMORY_IDLE_MS, NEW_TAB_IDLE_MS, recentTabs, memoryCritical, DEFAULTS, normalize, cleanMinutes, cleanHost, cleanHosts, hostListed, memoryLow, decideSleep, keepReason, pageBusyScript, pageBusy, holdKeepsOnClose, wakePlan, wakeBounds, sameAddress };

@@ -255,7 +255,7 @@ const refused = async (fn) => { try { await fn(); return null; } catch (e) { ret
     {
       const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
       const close = /async function aiTabsClose[\s\S]*?\n\}\n/.exec(main)?.[0] || '';
-      check('close: the unsaved-text guard runs on every path, not only the automatic one', /unsavedInputState\(tab\.view\.webContents\)/.test(close) && !/auto && alive\(tab\) && \(await unsavedInputState/.test(close));
+      check('close: the unsaved-text guard runs on every path, not only the automatic one', /unsavedInputState\(tab\.view\.webContents, 1200, \{ closing: true \}\)/.test(close) && !/auto && alive\(tab\) && \(await unsavedInputState/.test(close));
       check('close: busy / bound / user-owned is checked again after that wait', /aiTabSelect\(\{ \.\.\.selector, auto, rec \}\)\.some\(\(x\) => x\.tab === tab\)/.test(close));
       check('close: Undo is recorded only for tabs that really closed', /results\.filter\(\(r\) => r\.item\)/.test(close) && /await closeAiTab\(rec, tab\)\) \? \{ item \}/.test(close));
       const unload = /wc\.on\('will-prevent-unload'[\s\S]*?tab\.unloadAsked = true/.exec(main)?.[0] || '';
@@ -493,7 +493,7 @@ const refused = async (fn) => { try { await fn(); return null; } catch (e) { ret
   // ---- closing: no answer is not "holds text"; the toast goes to the right window; the AI's close_tab never fronts a tab
   {
     const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
-    check('close: a page that gave no answer (hung / crashed / threw) is told apart from one holding text', /return 'unknown'/.test(main) && /\(await unsavedInputState\(tab\.view\.webContents\)\) === 'yes'\) return keepTab/.test(main));
+    check('close: a page that gave no answer (hung / crashed / threw) is told apart from one holding text', /return 'unknown'/.test(main) && /\(await unsavedInputState\(tab\.view\.webContents, 1200, \{ closing: true \}\)\) === 'yes'\) return keepTab/.test(main));
     check('close: the toast of a chat-row close goes to the window holding the tabs', /aiCloseNote\(r\.rec \|\| curRec, r\)/.test(main) && /Object\.defineProperty\(result, 'rec'/.test(main));
     check('close_tab: the AI path closes without the Leave-site question and leaves it open and says the page asked to keep it', /requestCloseTab: inRun\(agentRequestCloseTab\)/.test(main) && /function agentRequestCloseTab/.test(main) && /the page asked to keep it/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'ai-manners.js'), 'utf8')));
   }
