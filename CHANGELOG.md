@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.149 (2026-12-17)
+
 - **The AI can close a tab that is only playing a video.** Asked to close six YouTube tabs, it closed one and left five open as "has unsaved text": a playing video and the page's busy marker, which every YouTube watch page has, counted as unsaved work. Closing a tab now keeps it only for typed text, a chosen upload, a reply still arriving, or a page that can't be read. Tests: `test/units/tab-sleep-units.js`.
 
 ## 0.5.148 (2026-12-14)
