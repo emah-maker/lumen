@@ -648,6 +648,7 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
       const model = cleanText(d.model, 120);
       if (model) out.model = model;
       if (d.plan === true) out.plan = true;
+      if (d.assistant === false) out.assistant = false; // [project assistant] the page box starts a new chat each time
       if (d.connectors === false) out.connectors = false;
       if (d.mcp === false) out.mcp = false;
       // [project tools] which connected apps, MCP servers and skills its chats get (features/project-tools.js; unset: every one, [] none)
@@ -720,6 +721,17 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
     if (idx.degraded || !project) return false;
     const js = cleanJobSync(value);
     if (js) project.jobSync = js; else delete project.jobSync;
+    writeIndex();
+    return true;
+  }
+  // [job assistant] A job project's main chat: the one its page's box talks to, which hands work out to the project's runs. Kept, like jobSync,
+  // without making the project "changed". chatId '' clears it. False for an unknown project, a degraded index or an id that is not a chat id.
+  function setMainChat(id, chatId) {
+    const idx = readIndex();
+    const project = projectById(id);
+    const c = String(chatId ?? '');
+    if (idx.degraded || !project || (c && !ID_RE.test(c))) return false;
+    if (c) project.mainChat = c; else delete project.mainChat;
     writeIndex();
     return true;
   }
@@ -1044,7 +1056,7 @@ function createChatStore({ dir, encrypt, decrypt, decryptAsync = async (v) => de
   const isForeign = (id) => foreign.has(id);
   // True when the chat list and projects can be trusted to decide what to delete: the index was read, and not rebuilt this run.
   function trusted() { return !readIndex().degraded && !rebuilt; }
-  return { trusted, isForeign, list, has, load, loadAsync, save, saveAsync, drain, projects, saveProject, setProjectFlag, setJobSync, removeProject, projectSnapshot, restoreProject, adoptProject, setProjectPermissions, setProject, moveToProject, restoreProjects, projectOf, lastWords, rename, remove, trash, restore, trashed, touch, setPinned, setArchived, search, current, setCurrent, flush, migrate, upgradeLegacy, newId, clearAll, adopt, usable };
+  return { trusted, isForeign, list, has, load, loadAsync, save, saveAsync, drain, projects, saveProject, setProjectFlag, setJobSync, setMainChat, removeProject, projectSnapshot, restoreProject, adoptProject, setProjectPermissions, setProject, moveToProject, restoreProjects, projectOf, lastWords, rename, remove, trash, restore, trashed, touch, setPinned, setArchived, search, current, setCurrent, flush, migrate, upgradeLegacy, newId, clearAll, adopt, usable };
 }
 
 // A chat as Markdown, for Export chat. `items` is transcriptFor()'s output.
@@ -1059,6 +1071,7 @@ function toMarkdown({ title, created, model, usageLine }, items, { pictureFile =
   for (const item of items) {
     lines.push(item.role === 'user' ? '## You' : '## Assistant', '');
     if (item.role === 'assistant' && item.steps) lines.push(`_Used ${item.steps} browser action${item.steps === 1 ? '' : 's'}_`, '');
+    if (item.role === 'user' && item.reply) { const quote = require('../ai/reply-quote').markdown(item.reply); if (quote) lines.push(quote, ''); } // [reply] the message it replied to
     if (item.images?.length) lines.push(`_${item.images.length} image${item.images.length === 1 ? '' : 's'} attached (not included)_`, '');
     if (item.text) lines.push(item.role === 'assistant' ? plainScripts(liftRawSvg(tabMarker.toMarkdown(item.text, item.tabs))) : item.text, ''); // (a [[tab:ID]] chip is "Title (address)")
     for (const picture of item.generated || []) {

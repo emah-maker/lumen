@@ -24,7 +24,7 @@ const fallback = require('../../src/ai/fallback');
 // ---------- argv ----------
 {
   const base = cx.buildArgs({});
-  check('argv: exec --json, no git check, read-only sandbox, the prompt from stdin', J(base) === J(['exec', '--json', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'read-only', '-']), J(base));
+  check('argv: exec --json, no git check, read-only sandbox, the 100k compact limit, the prompt from stdin', J(base) === J(['exec', '--json', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'read-only', '-c', 'model_auto_compact_token_limit=100000', '-']), J(base));
   const m = cx.buildArgs({ model: 'gpt-6-luna' });
   check('argv: -m <model> for a picked model, none for the default', m.join(' ').includes('-m gpt-6-luna') && !base.includes('-m'), J(m));
   const bad = cx.buildArgs({ model: '--dangerously-bypass-approvals-and-sandbox' });

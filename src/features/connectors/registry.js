@@ -162,6 +162,21 @@ const CONNECTORS = [
     },
   },
   {
+    // [email codes] Any mailbox, for the codes and links a site emails after Lumen signs in for a chat (features/email-codes.js). Lumen alone
+    // reads it (connectors/service.js codeMail, features/imap-mail.js): it is never offered to the AI (lumenOnly: not in the connector tool).
+    id: 'imap', name: 'Email (IMAP)', category: 'mail', kind: 'token', lumenOnly: true, icon: { text: '@', color: '#5f6368' },
+    summary: 'Lets Lumen enter the code or open the link a site emails you when it signs in for you. Any email provider with IMAP.',
+    sessionNote: 'Lumen reads only mail from the site it is signing in to, sent in the last few minutes, and takes only the code or link out of it. Nothing is marked read or kept, and the AI never sees your mail.',
+    fields: [
+      { id: 'address', label: 'Email address', placeholder: 'you@example.com', secret: false },
+      { id: 'secret', label: 'App password', placeholder: 'An app password from your email provider', secret: true, help: 'Make one in your email account’s security settings (Google: myaccount.google.com/apppasswords; iCloud, Yahoo, Fastmail and Zoho have the same). Your usual password often won’t work.' },
+      { id: 'server', label: 'IMAP server (optional)', placeholder: 'Found from your address, e.g. imap.gmail.com', secret: false, optional: true },
+    ],
+    reads: ['Only mail from a site Lumen is signing in to, sent in the last few minutes: the code or link in it'],
+    does: [],
+    actions: {},
+  },
+  {
     // Drive and Sheets share one Google sign-in in the user's own browser (connectors/google-auth.js), each asking for its own scopes.
     // The full drive scope (a restricted Google scope, like gmail.readonly) lets the AI search and read ANY file of the user's and, on a card,
     // change any of them: replace a file's content with a local file, rename, move, copy, trash (never delete for good). A local file goes up

@@ -56,6 +56,19 @@ for (const p of NEGATIVE) { const r = wantsScreen(p); check(`quiet (fresh chat):
   check('selected text does not hide a visual noun', wantsScreen('what is this chart', { hasSelection: true }).screen);
   check('selected text does not hide "my screen"', wantsScreen('what is on my screen', { hasSelection: true }).screen);
 }
+// "here" in a question points at the open page or PDF (a follow-up on a slide sent no page and the AI answered from the wrong one).
+{
+  const after = { hasPage: true, lastTurns: [{ role: 'user', text: 'explain example 2' }, { role: 'assistant', text: 'For Example 2, v2 = (1, -1) comes from the eigenvalue -1.' }] };
+  for (const p of ['how did you do finding v2 here', 'how did you find v2 here', 'why is b = -a here', 'what happens here?', 'where does the 3 come from here', 'which eigenvalue is used here']) {
+    const r = wantsScreen(p, after);
+    check(`with a page open, a question about "here" fires: ${p}`, r.screen === true, `${r.score} ${r.reason}`);
+  }
+  check('with nothing open, "how did you find v2 here" stays quiet', !wantsScreen('how did you find v2 here', { lastTurns: after.lastTurns }).screen);
+  for (const p of ['here is my question: what is 2+2', "what's here's point", 'thanks, here is the next one', 'this is wrong here, try again']) {
+    const r = wantsScreen(p, after);
+    check(`with a page open, still quiet: ${p}`, r.screen === false, `${r.score} ${r.reason}`);
+  }
+}
 // Speed: it runs on every keystroke.
 {
   const started = process.hrtime.bigint();

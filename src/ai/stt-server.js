@@ -16,6 +16,11 @@ const path = require('path');
 
 const HEALTH_POLL_MS = 80;
 const START_TIMEOUT_MS = 40000; // the model loads in about a second; the rest is a slow disk or a busy machine
+// The first start of a newly downloaded program is far slower on a Mac: the speech engine's first set-up there took about two minutes on a busy
+// 8 GB Apple-silicon Mac (two seconds on every later start, GPU or not). Stopping it part way means the next try starts from nothing again, so
+// voice input would never work: the first start may take this long, and WARM_FILE next to the program records that it got through once.
+const FIRST_START_TIMEOUT_MS = 240000;
+const WARM_FILE = 'lumen-server-warm';
 const REQUEST_TIMEOUT_MS = 30000;
 const IDLE_MS = 90000; // stopped this long after the last recording ended
 const HOST = '127.0.0.1';
@@ -97,10 +102,10 @@ async function endOrphan(pidFile, { spawnImpl, platform = process.platform, kill
 }
 
 // deps: { prepare(locale) -> Promise<{ exe, model, lang, threads }> (downloads what is missing; rejects with err.key set for a message),
-//         spawnImpl, port?() -> Promise<number>, request?, idleMs?, startTimeoutMs?, requestTimeoutMs?, pidFile?, platform?, kill? }
+//         spawnImpl, port?() -> Promise<number>, request?, idleMs?, startTimeoutMs?, firstStartTimeoutMs?, requestTimeoutMs?, pidFile?, platform?, kill? }
 function createSttServer({
   prepare, spawnImpl = (...a) => require('./cli-utils').spawn(...a), port = freePort, request = httpCall,
-  idleMs = IDLE_MS, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, pidFile = null, platform = process.platform, kill,
+  idleMs = IDLE_MS, startTimeoutMs = START_TIMEOUT_MS, firstStartTimeoutMs = FIRST_START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, pidFile = null, platform = process.platform, kill,
 }) {
   let proc = null; // { child, port, locale, lang, exited } while running
   let starting = null; // { locale, promise } while starting
@@ -135,13 +140,15 @@ function createSttServer({
     child.on('error', (err) => { errTail = short(err); p.exited = true; });
     child.on('close', (code) => { p.exited = true; p.code = code; if (proc === p) { proc = null; clearPid(); } });
     writePid(child);
-    const end = Date.now() + startTimeoutMs;
+    const warmFile = path.join(path.dirname(files.exe), WARM_FILE);
+    const end = Date.now() + (fs.existsSync(warmFile) ? startTimeoutMs : Math.max(startTimeoutMs, firstStartTimeoutMs)); // (the first start of this download may take minutes)
     for (;;) {
       if (p.exited) { clearPid(); throw Object.assign(new Error(short(errTail.trim().split(/\r?\n/).pop() || `the speech server stopped (${p.code ?? 'no code'})`)), { retryNoGpu: !noGpu }); }
       try { const res = await request({ port: where, path: '/health', timeoutMs: 2000 }); if (res.status === 200) break; } catch { /* not listening yet */ }
       if (Date.now() > end) { p.exited = true; try { child.kill(); } catch { /* gone */ } clearPid(); throw new Error('the speech server took too long to start'); }
       await sleep(HEALTH_POLL_MS);
     }
+    try { fs.writeFileSync(warmFile, ''); } catch { /* the next start waits the longer time again */ }
     proc = p;
     return p;
   }
@@ -192,4 +199,4 @@ function createSttServer({
   return { transcribe, warm, hold, release, stop, running: () => Boolean(proc && !proc.exited) };
 }
 
-module.exports = { createSttServer, wavFromPcm, multipartBody, cleanText, freePort, httpCall, endOrphan, HOST, IDLE_MS };
+module.exports = { createSttServer, wavFromPcm, multipartBody, cleanText, freePort, httpCall, endOrphan, HOST, IDLE_MS, WARM_FILE, FIRST_START_TIMEOUT_MS };

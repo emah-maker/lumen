@@ -3,8 +3,8 @@
 // card() for the card and puts it in the reply. Run plan sends the plan as the user left it (edits included) as the next message,
 // with plan mode off for that chat, and main allows exactly the plan's sites for the chat (main.js agent:ask approvedPlan).
 // The chip is per chat: a new chat starts as Settings → AI → "Start new chats in plan mode" says (planModeDefault, ui-prefs.js).
-// Claude Code, Codex, Grok Build and Antigravity bring tools of their own that Lumen can't hold back: on them the chip is off and
-// says why (agent.js answers a plan-mode message there with a note too).
+// [engine parity] It works the same on every engine: on Claude Code, Codex, Grok Build and Antigravity the CLI runs in its own read-only
+// mode for that message and is offered propose_plan over its MCP session (agent.js cliPlanToolDefs, each engine's run).
 /* global shownChatId */ // renderer/chat-core.js: the chat the view shows
 (() => {
   const rules = window.planMode; // ai/plan-mode.js
@@ -15,9 +15,6 @@
     const text = window.t ? window.t(key, vars) : key;
     return text && text !== key ? text : (vars ? fallback.replace(/\{(\w+)\}/g, (w, n) => (n in vars ? String(vars[n]) : w)) : fallback);
   };
-  const CLI = /^(claudecode|grokbuild|antigravity|codex):/;
-  const modelSelect = document.getElementById('model');
-  const onCli = () => CLI.test(String(modelSelect?.value || ''));
 
   let on = false;
   const byChat = new Map(); // chat id -> the chip's state there (this view only)
@@ -35,17 +32,14 @@
   if (tag) tag.querySelector('.plan-tag-text').textContent = tr('plan.chip', 'Plan');
 
   function render() {
-    const cli = onCli();
-    chip.disabled = cli;
-    chip.setAttribute('aria-pressed', String(on && !cli));
-    chip.setAttribute('aria-checked', String(on && !cli));
-    chip.title = cli ? tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.')
-      : on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
+    chip.setAttribute('aria-pressed', String(on));
+    chip.setAttribute('aria-checked', String(on));
+    chip.title = on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
         : tr('plan.chip.off', 'Plan first: the AI only reads, then shows you a plan before it acts.');
     chip.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
-    composer.classList.toggle('planning', on && !cli);
+    composer.classList.toggle('planning', on);
     if (tag) {
-      tag.hidden = !(on && !cli);
+      tag.hidden = !on;
       tag.title = chip.title;
       tag.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
     }
@@ -53,8 +47,6 @@
   function setOn(value) { on = Boolean(value); remember(); render(); }
   chip.addEventListener('click', () => { setOn(!on); promptEl.focus(); });
   tag?.addEventListener('click', () => { setOn(false); promptEl.focus(); });
-  modelSelect?.addEventListener('change', render);
-  promptEl.addEventListener('focus', render); // (the model can change from another view)
 
   // A chat shown: the same one keeps the chip as it is; another one takes what it had here, or for an empty chat the Settings default.
   function chatShown(view, sameChat) {
@@ -166,7 +158,6 @@
     hint: tr('slash.plan.hint', 'The task to plan, then press Enter'),
     takesInput: true,
     run({ input }) {
-      if (onCli()) return { ok: false, message: tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.') };
       if (!input) { setOn(true); return { ok: true }; } // "/plan" alone: the chip goes on for this chat
       window.ask(input, [], null, undefined, { plan: true });
       return { ok: true };
@@ -174,7 +165,7 @@
   });
 
   window.planModeUI = {
-    forSend: () => on && !onCli(),
+    forSend: () => on,
     card,
     chatShown,
     setOn,

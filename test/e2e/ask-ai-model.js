@@ -74,16 +74,21 @@ const LIMIT_MS = 200;
   await waitFor(async () => (await inSettings("Boolean(document.getElementById('ai-model'))").catch(() => false)) === true);
 
   await app.evaluate(() => global.__chatPage.open());
-  const chatWc = (code) => app.evaluate(async (_e, c) => {
-    const t = global.__chatPage.tabs().find((x) => x.chat);
+  // "This window's tabs" in main (global.__chatPage.tabs(), the new-tab page, closeTab) are those of whichever window spoke last, and
+  // window 2's own messages make it current. Read in the second window, the chat page looked missing ("NO CHAT TAB"), so the test
+  // opened one there and went to it: a real tab switch, which shows that chat's model and undoes the pick just made. Everything this
+  // test does to window 1's tabs runs in window 1 (__windows.inWindow), as the other multi-window tests do.
+  const W1 = await app.evaluate(() => global.__windows.list().find((w) => w.current).windowId);
+  const chatWc = (code) => app.evaluate(async (_e, [w, c]) => {
+    const t = global.__windows.inWindow(w, () => { const x = global.__chatPage.tabs().find((y) => y.chat); return x ? { id: x.id, wc: global.__chatPage.contents(x.id) } : null; });
     if (!t) return 'NO CHAT TAB';
-    try { return await global.__chatPage.contents(t.id).executeJavaScript(c, true); } catch (err) { return `ERROR ${err?.message || err}`; }
-  }, code);
+    try { return await t.wc.executeJavaScript(c, true); } catch (err) { return `ERROR ${err?.message || err}`; }
+  }, [W1, code]);
   await waitFor(async () => (await chatWc("Boolean(document.getElementById('model')?.value) && document.readyState === 'complete'")) === true);
 
   // A new-tab page (in the Ask AI mode) open for the whole run, in this window (made before the second one exists).
-  const newTab = () => app.evaluate(async () => {
-    const t = global.__agent.browser.openTab();
+  const newTab = () => app.evaluate(async (_e, w) => {
+    const t = global.__windows.inWindow(w, () => global.__agent.browser.openTab());
     // Ready when the page's own script has run (its Ask AI switch exists); the load event may already have passed.
     const end = Date.now() + 8000;
     for (;;) {
@@ -93,7 +98,7 @@ const LIMIT_MS = 200;
     }
     global.__homeTab = t;
     return t.id;
-  });
+  }, W1);
   const home = (code) => app.evaluate((_e, c) => { let timer; return Promise.race([
     global.__homeTab.webContents.executeJavaScript(c, true),
     new Promise((_r, reject) => { timer = setTimeout(() => { const w = global.__homeTab.webContents; reject(new Error(w.isDestroyed() ? 'new-tab page did not answer: destroyed' : `new-tab page did not answer: loading=${w.isLoading()} crashed=${w.isCrashed()} url=${w.getURL().slice(0, 60)}`)); }, 5000); }),
@@ -119,7 +124,7 @@ const LIMIT_MS = 200;
 
   // The chat page is a tab: bring it back if something closed it.
   const ensureChatPage = async () => {
-    if ((await chatWc("document.readyState")) === 'NO CHAT TAB') await app.evaluate(() => global.__chatPage.open());
+    if ((await chatWc("document.readyState")) === 'NO CHAT TAB') await app.evaluate((_e, w) => global.__windows.inWindow(w, () => global.__chatPage.open()), W1);
     await waitFor(async () => (await chatWc("Boolean(document.getElementById('model')?.value) && document.readyState === 'complete'")) === true);
   };
   // Polls every surface at once until each shows `id` (or the limit passes); each one's own time is checked.
@@ -142,7 +147,7 @@ const LIMIT_MS = 200;
     const results = await Promise.all(Object.entries(surfaces).map(([name, read]) => watch(name, read)));
     const homeDebug = results.some((r) => r.ms === undefined || r.ms > LIMIT_MS) ? await home("JSON.stringify({ hidden: document.hidden, hashModel: JSON.parse(decodeURIComponent(location.hash.slice(1))).assistant, mode: document.getElementById('mode-ask').dataset.model })").catch((e) => String(e)) : '';
     const settingsSelect = homeDebug ? await inSettings("document.getElementById('ai-model')?.value").catch(() => 'x') : '';
-    const chatTabsDebug = homeDebug ? await app.evaluate(async () => Promise.all(global.__chatPage.tabs().filter((t) => t.chat).map(async (t) => [t.id, await global.__chatPage.contents(t.id).executeJavaScript("[document.getElementById('model')?.value, document.visibilityState, document.hasFocus()].join('/')")]))).catch((e) => String(e)) : '';
+    const chatTabsDebug = homeDebug ? await app.evaluate(async (_e, w) => Promise.all(global.__windows.inWindow(w, () => global.__chatPage.tabs()).filter((t) => t.chat).map(async (t) => [t.id, await global.__chatPage.contents(t.id).executeJavaScript("[document.getElementById('model')?.value, document.visibilityState, document.hasFocus()].join('/')")])), W1).catch((e) => String(e)) : '';
     const mainModel = homeDebug ? await ui.evaluate(() => window.assistant.getSettings().then((s) => s.model)).catch((e) => String(e.message)) : '';
     Object.keys(surfaces).forEach((name, i) => {
       const r = results[i];
@@ -171,7 +176,7 @@ const LIMIT_MS = 200;
     else if (how === 'chat page') { await chatWc(`(() => { const p = document.getElementById('prompt'); p.value = 'ask ${before} from the chat page'; p.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('send').click(); })()`); }
     else if (how === 'new tab') {
       // An ask turns its new-tab page into a chat tab, so each ask gets a throwaway new-tab page (and tab) of its own; the long-lived one stays.
-      keepHome = await app.evaluate(() => global.__homeTab.id); chatsBefore = await app.evaluate(() => global.__chatPage.tabs().filter((t) => t.chat).map((t) => t.id));
+      keepHome = await app.evaluate(() => global.__homeTab.id); chatsBefore = await app.evaluate((_e, w) => global.__windows.inWindow(w, () => global.__chatPage.tabs().filter((t) => t.chat).map((t) => t.id)), W1);
       await app.evaluate(() => { global.__keptHome = global.__homeTab; });
       await newTab();
       await home("document.getElementById('mode-ask').getAttribute('aria-checked') === 'true' || document.getElementById('mode-ask').click()"); 
@@ -180,7 +185,7 @@ const LIMIT_MS = 200;
     const got = await waitFor(async () => (await used()).length > before && (await used()).slice(before));
     check(`next ask (${how}) used ${id}`, Boolean(got) && got[0] === (id.includes(':') ? id : `anthropic:${id}`), JSON.stringify(got));
     await sleep(400); // let the reply end
-    if (how === 'new tab') await app.evaluate((_e, before) => { for (const t of global.__chatPage.tabs()) if (t.chat && !before.includes(t.id)) global.__agent.browser.closeTab(t.id); global.__homeTab = global.__keptHome; }, chatsBefore);
+    if (how === 'new tab') await app.evaluate((_e, [w, before]) => { global.__windows.inWindow(w, () => { for (const t of global.__chatPage.tabs()) if (t.chat && !before.includes(t.id)) global.__agent.browser.closeTab(t.id); }); global.__homeTab = global.__keptHome; }, [W1, chatsBefore]);
     if (how === 'new tab') { await sleep(800); await ensureChatPage(); await waitFor(async () => (await chatWc("document.readyState === 'complete' && Boolean(document.getElementById('model')?.value)")) === true); }
   }
 
