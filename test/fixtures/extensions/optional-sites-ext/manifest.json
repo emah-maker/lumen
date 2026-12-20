@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Lumen optional sites test extension",
+  "version": "1.0.0",
+  "description": "A fixture for test/e2e/extension-optional-sites.js: like Teleparty, it may ask for every site later (optional_host_permissions) and then injects a script into a page.",
+  "permissions": ["scripting", "storage"],
+  "optional_host_permissions": ["*://*/*"],
+  "background": { "service_worker": "background.js" }
+}

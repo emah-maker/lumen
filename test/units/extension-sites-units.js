@@ -102,6 +102,30 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check('no key: left alone', same(JSON.parse(fs.readFileSync(path.join(dir3, 'manifest.json'), 'utf8')), manifest), '');
   check('a missing or broken manifest does not throw', (await X.applyToDir(path.join(dir, 'nope'), {})) === null, '');
 
+  // ---- optional sites an extension asked for and the person allowed (browser/extension-grants.js; Teleparty)
+  const G = require('../../src/browser/extension-grants');
+  const tp = { manifest_version: 3, name: 'Party', key, permissions: ['scripting'], optional_host_permissions: ['*://*/*'] };
+  check('grants: a declared optional site is grantable; one it never declared is refused', same(G.grantable(tp, ['*://*/*']), ['*://*/*']) && G.grantable({ ...tp, optional_host_permissions: ['https://a.com/*'] }, ['https://b.com/*']) === null && same(G.grantable({ ...tp, optional_host_permissions: ['https://a.com/*'] }, ['https://a.com/*']), ['https://a.com/*']), '');
+  check('grants: a sweeping optional pattern lets it ask for any site; nonsense is refused', same(G.grantable(tp, ['https://netflix.com/*']), ['https://netflix.com/*']) && G.grantable(tp, ['netflix']) === null && G.grantable(tp, []) === null && G.grantable(tp, 'x') === null, '');
+  const granted = G.withGrants(tp, ['*://*/*']);
+  check('grants: an allowed site joins host_permissions and the input is not changed', same(granted.host_permissions, ['*://*/*']) && !('host_permissions' in tp) && G.withGrants(granted, ['*://*/*']) === granted, JSON.stringify(granted));
+  check('grants: a manifest v2 or an undeclared site is left as it is', G.withGrants({ ...tp, manifest_version: 2 }, ['*://*/*']).host_permissions === undefined && G.withGrants({ ...tp, optional_host_permissions: [] }, ['https://x.com/*']).host_permissions === undefined, '');
+  check('grants: the question says "all websites" or names the sites', G.describe(['*://*/*']) === 'all websites' && G.describe(['https://*.netflix.com/*', 'https://hulu.com/*']) === 'netflix.com, hulu.com', G.describe(['https://*.netflix.com/*', 'https://hulu.com/*']));
+  const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-grants-'));
+  const file4 = path.join(dir4, 'manifest.json');
+  fs.writeFileSync(file4, JSON.stringify(tp));
+  await X.applyToDir(dir4, {}, { [id]: ['*://*/*'] });
+  check('grants on disk: the manifest loads with the allowed site, the original kept beside it', same(JSON.parse(fs.readFileSync(file4, 'utf8')).host_permissions, ['*://*/*']) && same(JSON.parse(fs.readFileSync(path.join(dir4, X.ORIGINAL), 'utf8')), tp), '');
+  await X.applyToDir(dir4, { [id]: ['instructure.com'] }, { [id]: ['*://*/*'] });
+  check('grants with "only these sites": the allowed sweep is narrowed to the sites', same(JSON.parse(fs.readFileSync(file4, 'utf8')).host_permissions, ['*://*.instructure.com/*']), fs.readFileSync(file4, 'utf8'));
+  await X.applyToDir(dir4, {}, {});
+  check('grants taken away: the original manifest is back exactly', same(JSON.parse(fs.readFileSync(file4, 'utf8')), tp) && !fs.existsSync(path.join(dir4, X.ORIGINAL)), '');
+  const gfile = path.join(dir4, G.FILE);
+  G.add(gfile, id, ['https://a.com/*']); G.add(gfile, id, ['https://a.com/*', 'https://b.com/*']); G.add(gfile, 'other', ['*://*/*']);
+  check('grants file: sites are kept per extension without repeats', same(G.read(gfile)[id], ['https://a.com/*', 'https://b.com/*']) && same(G.read(gfile).other, ['*://*/*']), JSON.stringify(G.read(gfile)));
+  G.remove(gfile, id);
+  check('grants file: removing an extension drops its sites only; a missing or broken file reads as none', !(id in G.read(gfile)) && 'other' in G.read(gfile) && same(G.read(path.join(dir4, 'nope.json')), {}) && (fs.writeFileSync(gfile, '{oops'), same(G.read(gfile), {})), '');
+
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

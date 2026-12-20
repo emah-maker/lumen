@@ -90,23 +90,26 @@ const SUGGESTED = {
 const suggestedSites = (id) => SUGGESTED[id] || [];
 
 // Writes (or restores) the manifest in `dir` for the saved sites, before the extension loads from it. Returns the manifest in effect.
-async function applyToDir(dir, savedSites) {
+// grants: { [id]: [origins] } the person allowed when the extension asked (browser/extension-grants.js); they join its host_permissions first,
+// so "only these sites" narrows them like the rest.
+async function applyToDir(dir, savedSites, grants = {}) {
   const file = path.join(dir, 'manifest.json');
   const original = path.join(dir, ORIGINAL);
   const hasOriginal = await fs.promises.stat(original).then(() => true, () => false);
-  let source;
-  try { source = JSON.parse((await fs.promises.readFile(hasOriginal ? original : file, 'utf8')).replace(/^\uFEFF/, '')); } catch { return null; }
-  const id = idOfKey(source.key);
+  let pristine;
+  try { pristine = JSON.parse((await fs.promises.readFile(hasOriginal ? original : file, 'utf8')).replace(/^\uFEFF/, '')); } catch { return null; }
+  const id = idOfKey(pristine.key);
+  const source = id && grants?.[id] ? require('./extension-grants').withGrants(pristine, grants[id]) : pristine;
   const { mode, sites } = id ? accessOf(savedSites?.[id]) : { mode: 'all' };
   const narrowed = mode === 'only' && hasBroadAccess(source) ? narrowManifest(source, sites)
-    : mode === 'except' && hasContentScripts(source) ? excludeManifest(source, sites) : null;
+    : mode === 'except' && hasContentScripts(source) ? excludeManifest(source, sites) : source !== pristine ? source : null;
   if (narrowed) {
     if (!hasOriginal) await fs.promises.copyFile(file, original);
     await fs.promises.writeFile(file, JSON.stringify(narrowed));
     return narrowed;
   }
   if (hasOriginal) { await fs.promises.copyFile(original, file); await fs.promises.rm(original, { force: true }); }
-  return source;
+  return pristine;
 }
 
 module.exports = { patternsOf, cleanSites, accessOf, savedOf, narrowManifest, excludeManifest, hasContentScripts, hasBroadAccess, idOfKey, suggestedSites, applyToDir, isBroad, ORIGINAL };

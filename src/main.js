@@ -65,6 +65,8 @@ const editMenu = require('./browser/edit-menu'); // Cut / Copy / Paste (and Past
 // after the first window is created, so their ~25 modules are not read before it; these two are used later, on a click or a test.
 const installExtension = (...args) => require('electron-chrome-web-store').installExtension(...args);
 const uninstallExtension = (...args) => require('electron-chrome-web-store').uninstallExtension(...args).then((out) => { afterUninstall(args[0]); return out; });
+const extensionGrants = () => require('./browser/extension-grants'); // sites an extension asked for with permissions.request and the person allowed (loaded with the first extension)
+const extensionGrantsFile = () => path.join(app.getPath('userData'), 'extension-grants.json'); // (the module is read only when this file exists)
 const extensionSites = () => require('./browser/extension-sites'); // Settings → Extensions → Site access (loaded when an extension is loaded with sites saved, or one is changed)
 const { replyOnThrow, setBlockReasons } = require('./ai/page-debug');
 const { Agent, pageDebugShared, MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, validateInput: validateToolInput, transcriptFor } = require('./ai/agent');
@@ -1825,6 +1827,7 @@ async function reloadOpenPages() {
 // The blocking extension removed some other way (Settings → Extensions, the Extensions menu) in uBlock mode: Lumen's blocker takes over at once.
 function afterUninstall(id) {
   settingsBackend.forgetExtension(id); // [extensions] an unpacked or turned-off one is forgotten too (browser/extension-manage.js)
+  if (fs.existsSync(extensionGrantsFile())) { try { extensionGrants().remove(extensionGrantsFile(), id); } catch { /* the file is only a record */ } } // (sites it was allowed: gone with it)
   if (!ublockOn() || id !== ublockExtension()) return;
   ublockGone();
   reloadOpenPages().catch(() => {});
@@ -1942,7 +1945,10 @@ async function setupExtensions() {
   // Every load goes through here: start-up, an install, the library's updates. Nothing is read when no extension has sites saved.
   const loadRaw = ses.extensions.loadExtension.bind(ses.extensions);
   ses.extensions.loadExtension = async (dir, ...rest) => {
-    if (typeof dir === 'string' && (Object.keys(readSettings().extensionSites || {}).length || fs.existsSync(path.join(dir, 'manifest.lumen-original.json')))) await extensionSites().applyToDir(dir, readSettings().extensionSites).catch(() => {});
+    if (typeof dir === 'string') {
+      const grants = fs.existsSync(extensionGrantsFile()) ? extensionGrants().read(extensionGrantsFile()) : {}; // (sites an extension asked for and the person allowed)
+      if (Object.keys(readSettings().extensionSites || {}).length || Object.keys(grants).length || fs.existsSync(path.join(dir, 'manifest.lumen-original.json'))) await extensionSites().applyToDir(dir, readSettings().extensionSites, grants).catch(() => {});
+    }
     // Its content scripts' alert/confirm/prompt as Lumen's dialog (browser/extension-dialogs.js), after the narrowing above so the shim reaches the same sites.
     if (typeof dir === 'string') await extensionDialogsFor().prepare(dir).catch(() => {});
     const ext = await loadRaw(dir, ...rest);
@@ -1989,6 +1995,7 @@ async function setupExtensions() {
       return win;
     },
     removeWindow: () => {},
+    requestPermissions: (extension, request) => requestExtensionHosts(extension, request), // (the sites it may ask for later: see requestExtensionHosts)
   });
   { // (the library's own insertCSS ignored the frame and the origin, and it has no removeCSS; loaded on an extension's first call, off startup)
     let css = null;
@@ -2139,10 +2146,57 @@ async function setExtensionSites(id, list, mode) {
   const ses = session.defaultSession;
   const ext = ses.extensions.getExtension(id);
   if (!ext) return;
+  await reloadExtension(id);
+}
+
+// Unloads an extension and loads it again from its folder (the load hook re-applies its saved sites and allowed grants), and starts its
+// service worker. Returns the loaded extension, or null.
+async function reloadExtension(id) {
+  const ses = session.defaultSession;
+  const ext = ses.extensions.getExtension(id);
+  if (!ext) return null;
   const dir = ext.path;
   ses.extensions.removeExtension(id);
   const loaded = await ses.extensions.loadExtension(dir).catch((err) => { console.error('[lumen] extension reload failed:', err?.message || err); return null; });
   if (loaded?.manifest?.manifest_version === 3 && loaded.manifest.background?.service_worker) ses.serviceWorkers.startWorkerForScope(`chrome-extension://${id}`).catch(() => {});
+  return loaded;
+}
+
+// chrome.permissions.request({ origins }) from an extension: the sites it declared as optional (Teleparty asks for every site before a party
+// starts). The library said "granted" to anything, but Chromium never heard of it and the extension's next executeScript on the site failed,
+// so this asks the person, keeps the answer (browser/extension-grants.js), and loads the extension again with the sites among its host
+// permissions, as Chrome does. The library answers the page first; the reload follows, then onAdded (a popup that asked is gone by then,
+// as in Chrome, where the prompt closes it, so an extension finishes what it was doing in that event).
+// In a test run nothing is asked: LUMEN_TEST_EXT_GRANT=deny refuses, anything else allows.
+async function requestExtensionHosts(extension, request) {
+  const origins = Array.isArray(request?.origins) ? request.origins : [];
+  if (!origins.length) return true; // (only API permissions: as before)
+  const G = extensionGrants();
+  const asked = G.grantable(extension.manifest, origins);
+  if (!asked) return false; // (a site it never declared: refused, as Chrome does)
+  const id = extension.id;
+  if (extensionSites().idOfKey(extension.manifest?.key) !== id) return true; // (no key: its id cannot be matched when it loads again, so it keeps the old answer)
+  const held = new Set([...(extension.manifest.host_permissions || []), ...(G.read(extensionGrantsFile())[id] || [])]);
+  const fresh = asked.filter((o) => !held.has(o));
+  if (!fresh.length) return true;
+  let ok;
+  if (TEST) ok = process.env.LUMEN_TEST_EXT_GRANT !== 'deny';
+  else {
+    const { response } = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, {
+      type: 'question', buttons: ['Allow', 'Don’t allow'], defaultId: 1, cancelId: 1, noLink: true,
+      title: 'Extension access', message: `Let ${extension.name || 'this extension'} read and change your data on ${G.describe(fresh)}?`,
+      detail: 'It asked for this site access. You can remove the extension in the extensions menu at any time.',
+    }).catch(() => ({ response: 1 }));
+    ok = response === 0;
+  }
+  if (!ok) return false;
+  G.add(extensionGrantsFile(), id, fresh);
+  setTimeout(async () => {
+    const loaded = await reloadExtension(id);
+    if (!loaded) return;
+    setTimeout(() => { try { extensions?.ctx.router.sendEvent(id, 'permissions.onAdded', { permissions: [], origins: fresh }); } catch { /* the extension is gone */ } }, 1000).unref?.();
+  }, 100).unref?.();
+  return true;
 }
 
 // Help > Report an issue: the new-issue page with the version and OS filled in (nothing is sent until the user submits it on GitHub)
