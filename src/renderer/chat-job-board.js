@@ -231,6 +231,85 @@
       return el('div', { className: 'jb-panel jb-follow' }, head, list, due.length > 6 ? el('p', { className: 'jb-caption jb-more', textContent: tr('jobs.followMore', '{n} more in the table.', { n: due.length - 6 }) }) : null);
     }
 
+    // [job runs] Applying now: the project's automation runs while they work. Their tabs stay off the tab strip (main.js runTabHidden),
+    // so this is where each posting shows: where it stands, why it waits for the user, and its buttons (the run page's own: Open tab,
+    // Submit, Continue, Mark as done, Skip). Asked for again every few seconds while a run is live, drawn in its own box (runsBox) so
+    // the rest of the dashboard isn't redrawn under the user.
+    const RUN_PILL = { running: 's-applied', review: 's-applied', 'needs-you': 's-interview', done: 's-offer', failed: 's-rejected', queued: 's-saved', skipped: 's-saved' };
+    const runsBox = el('div', { className: 'jb-runs-box' });
+    let runsTimer = null;
+    async function runAct(run, item, op, btn) {
+      if (btn) btn.disabled = true;
+      const out = await api.projectApplications(id, 'run-item', { runId: run.id, itemId: item.id, op }).catch(() => null);
+      if (!out?.ok) say.textContent = out?.error || tr('jobs.src.failed', 'That didn’t work. Try again.');
+      await pollRuns();
+    }
+    function runRow(run, item) {
+      const name = [item.company || item.title || item.url, item.role].filter(Boolean).join(' · ');
+      const waiting = item.status === 'needs-you' || item.status === 'review';
+      const btns = [];
+      if (item.hasTab) btns.push(small(tr('automations.item.open', 'Open tab'), (b) => runAct(run, item, 'open', b)));
+      if (item.status === 'review') btns.push(small(tr('automations.item.approve', 'Submit'), (b) => runAct(run, item, 'approve', b), 'primary'));
+      if (waiting && item.hasTab) btns.push(small(tr('automations.item.continue', 'Continue'), (b) => runAct(run, item, 'continue', b)));
+      if (waiting) btns.push(small(tr('automations.item.markDone', 'Mark as done'), (b) => runAct(run, item, 'done', b)));
+      if (waiting || item.status === 'running' || item.status === 'queued') btns.push(small(tr('automations.item.skip', 'Skip'), (b) => runAct(run, item, 'skip', b)));
+      const statusKey = item.status === 'needs-you' ? 'needs' : item.status;
+      const li = el('li', { className: `jb-run-item ${RUN_PILL[item.status] || 's-saved'}` },
+        el('div', { className: 'jb-row jb-run-row' },
+          el('span', { className: 'jb-pill', textContent: tr(`automations.status.${statusKey}`, item.status) }),
+          el('span', { className: 'jb-follow-name', title: item.url || '' }, el('strong', { textContent: name || '?' })),
+          ...btns));
+      const why = item.status === 'needs-you' && item.need ? tr(`automations.need.${item.need}`, '') : item.status === 'review' ? tr('automations.item.reviewHint', 'Check what was filled. Submit sends it; Open tab lets you change it first.') : '';
+      if (why || item.note) li.append(el('p', { className: 'jb-caption jb-run-why', textContent: why || item.note }));
+      if (item.status === 'needs-you' && item.questions?.length) li.append(el('ul', { className: 'jb-run-questions' }, ...item.questions.map((q) => el('li', { textContent: q }))));
+      return li;
+    }
+    function runsPanel(runs) {
+      if (!runs?.length) return null;
+      const shown = ['needs-you', 'review', 'running'];
+      return section('runs', tr('jobs.runs', 'Applying now'), tr('jobs.runs.hint', 'Their tabs stay off the tab bar. Open tab shows one.'), ...runs.map((run) => {
+        const c = run.counts || {};
+        const total = run.items.length;
+        const finished = (c.done || 0) + (c.skipped || 0) + (c.failed || 0);
+        const items = run.items.filter((i) => shown.includes(i.status)).sort((a, b) => shown.indexOf(a.status) - shown.indexOf(b.status));
+        const rest = [c.queued ? tr('jobs.runs.queued', '{n} waiting', { n: c.queued }) : '', c.done ? tr('jobs.runs.done', '{n} submitted', { n: c.done }) : '', c.skipped ? tr('jobs.runs.skipped', '{n} skipped', { n: c.skipped }) : '', c.failed ? tr('jobs.runs.failed', '{n} failed', { n: c.failed }) : ''].filter(Boolean).join(' · ');
+        const head = el('div', { className: 'jb-panel-head' }, icon('sync'), el('strong', { className: 'jb-sub', textContent: run.name }),
+          el('span', { className: 'jb-caption', textContent: run.state === 'paused' ? tr('jobs.runs.paused', 'Paused · {done} of {total} done', { done: finished, total }) : tr('jobs.runs.progress', '{done} of {total} done', { done: finished, total }) }));
+        return el('div', { className: 'jb-panel jb-runs' }, head, items.length ? el('ul', { className: 'jb-list' }, ...items.map((i) => runRow(run, i))) : null, rest ? el('p', { className: 'jb-caption jb-more', textContent: rest }) : null);
+      }));
+    }
+    // [job run cards] The same live cards as the Job assistant's chat: one per posting of the project's live runs, a small picture of its tab
+    // refreshed while this page shows, the step it is on, and a click that opens its tab in a view over the page (renderer/job-run-cards.js).
+    const cardsBox = el('div', { className: 'jb-live-cards' });
+    let liveCards = null;
+    let cardsLoad = null;
+    function drawLiveCards(runs) {
+      if (!(runs || []).some((r) => r.state === 'running' || r.state === 'paused') || !window.assistant?.jobCards) return;
+      if (liveCards) { if (liveCards.ended()) liveCards.refresh(); return; }
+      cardsLoad ||= window.jobRunCards ? Promise.resolve() : new Promise((done) => {
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+        document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: done, onerror: done }));
+      });
+      cardsLoad.then(() => { if (!liveCards && !disposed && window.jobRunCards) liveCards = window.jobRunCards.mount(cardsBox, { req: { projectId: id }, head: tr('jobCards.pageHead', 'Live: click a posting to watch it or take over. The run keeps going when you close it.') }); });
+    }
+    function drawRuns(runs) {
+      drawLiveCards(runs);
+      runsBox.replaceChildren(...[runsPanel(runs)].filter(Boolean));
+      clearTimeout(runsTimer);
+      runsTimer = null;
+      if (!disposed && (runs || []).some((r) => r.state === 'running' || r.state === 'paused')) runsTimer = setTimeout(pollRuns, 3000);
+    }
+    async function pollRuns() {
+      if (disposed || !root.isConnected) return;
+      const out = await api.projectApplications(id, 'runs').catch(() => null);
+      if (disposed || !root.isConnected) return;
+      const had = (data?.runs || []).length;
+      if (data && out?.ok) data.runs = out.runs;
+      if (runsBox.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON' && !document.activeElement.disabled) { runsTimer = setTimeout(pollRuns, 3000); return; } // (not under a focused button)
+      drawRuns(data?.runs || []);
+      if (had && !(data?.runs || []).length) load(); // (a run ended: its submits are in the tracker now)
+    }
+
     // Sources: what is linked and how it is doing (Sync and Check email are in the action bar)
     function sources() {
       if (!src) return null;
@@ -299,6 +378,8 @@
     const exportCsv = async () => { const out = await api.projectApplications(id, 'export').catch(() => null); say.textContent = out?.ok ? tr('projecttpl.apps.exported', 'Saved.') : out?.canceled ? '' : tr('projecttpl.apps.exportFailed', 'Could not save the file.'); };
     const editProfile = () => api.projectApplications(id, 'open').catch(() => null);
     const actBtn = (label, iconName, run, className = '') => { const b = el('button', { type: 'button', className: `jb-act ${className}`.trim() }, icon(iconName), el('span', { textContent: label })); b.onclick = () => run(b); return b; };
+    // (an icon button: its name in the tooltip; the same action is in the Ctrl+K palette with its words)
+    const iconBtn = (label, iconName, run, className = '') => { const b = actBtn(label, iconName, run, `jb-act-icon ${className}`); b.lastChild.className = 'jb-sr'; b.title = label; b.setAttribute('aria-label', label); return b; };
     function actionBar() {
       const switcher = el('div', { className: 'jb-switch' });
       switcher.setAttribute('role', 'tablist');
@@ -320,8 +401,8 @@
       const bar = el('div', { className: 'jb-panel jb-actions' }, switcher, el('span', { className: 'jb-grow' }),
         src?.gmail ? actBtn(tr('jobs.email.check', 'Check email'), 'mail', (b) => act('check-email', null, b), 'jb-check-email') : null,
         src?.sheet && src?.sheets ? actBtn(tr('jobs.sheet.sync', 'Sync now'), 'sync', (b) => act('sync', null, b), 'jb-sync') : null,
-        actBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
-        actBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
+        iconBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
+        iconBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
         kbd, add);
       bar.setAttribute('role', 'toolbar');
       bar.setAttribute('aria-label', tr('jobs.actions', 'Dashboard actions'));
@@ -566,6 +647,8 @@
         actionBar(),
         keepForm,
         say,
+        cardsBox, // [job run cards] one live card per posting (drawLiveCards)
+        runsBox, // [job runs] Applying now (drawRuns)
         section('view', viewTitle, '', content), // (right under the switcher: picking a view changes what is next to it, not something a screen below)
         attention.length ? el('div', { className: 'jb-pair' }, section('attention', tr('jobs.sec.attention', 'Needs attention'), '', ...attention), outcomes()) : outcomes(), // (side by side on a wide page)
         progress(),
@@ -573,6 +656,7 @@
         src ? section('sources', tr('jobs.sec.sources', 'Sources'), '', sources(), profileLine()) : section('sources', tr('jobs.sec.sources', 'Sources'), '', profileLine()),
       ];
       root.replaceChildren(...parts.filter(Boolean));
+      drawRuns(data.runs);
     }
 
     // ---- the command palette: Ctrl+K / ⌘K, or the hint button in the action bar
@@ -709,6 +793,8 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      clearTimeout(runsTimer); // [job runs]
+      liveCards?.dispose(); // [job run cards]
       closePalette({ restore: false });
       document.removeEventListener('cp:shortcut', onShortcut);
       document.removeEventListener('keydown', onKey);

@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin), // [link peek] a link in an AI reply: a peek over the tab (a tab when Link Peek is off)
   // Dropped files: the page can't see paths, so they're resolved here (webUtils) and main.js opens them.
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -138,6 +139,8 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onReadAloud: on('read-aloud'), // [read aloud] right-click → Read aloud / Read page aloud (main.js readAloudFromMenu)
+  onPeekAsk: on('peek:ask'), // [link peek] "Ask AI about it": the peeked page is now the tab in front
   onAttachImage: on('attach-image'), // a screenshot for the sidebar composer (features/screenshot.js)
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),
@@ -257,7 +260,7 @@ contextBridge.exposeInMainWorld('assistant', {
     restoreProject: (id) => ipcRenderer.invoke('chats:project-undo', id),
     moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
     restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
-    newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+    newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId), // [job assistant] a job project's main chat ({ jobMain: true } makes the new one it)
     pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'),
     projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg),
     projectTemplates: () => ipcRenderer.invoke('chats:project-templates'), // [project templates] the New project dialog's templates
@@ -286,6 +289,11 @@ contextBridge.exposeInMainWorld('assistant', {
     undo: (token) => ipcRenderer.invoke('memory:undo', token),
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
   },
+  // [schedule] /assistant: the Assistant chat's id (or null: start one and claim it)
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
+  },
   // [ai preferences] Settings the AI changed (ai/preferences.js): the chat's "Changed" row (Undo) and the project page's list.
   preferences: {
     list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),
@@ -310,6 +318,7 @@ contextBridge.exposeInMainWorld('assistant', {
     onChanged: on('research:changed'),
   },
   offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) }, // the "New in Lumen" card (renderer/offer-card.js)
+  tts: { status: () => ipcRenderer.invoke('tts:status'), choose: (answer) => ipcRenderer.invoke('tts:choose', answer), speak: (req) => ipcRenderer.invoke('tts:speak', req), cancel: (id) => ipcRenderer.send('tts:cancel', id), pageText: () => ipcRenderer.invoke('tts:page-text'), onEvent: (fn) => ipcRenderer.on('tts:event', (_e, p) => fn(p)) }, // [read aloud] the natural voice (renderer/read-aloud.js; features/read-aloud.js)
   dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } }, // [dictation] voice input (renderer/dictation.js): which provider, the recording's text, and live (the words as they are spoken: ai/live-stt.js)
   // Meeting helper (renderer/meeting.js; features/meeting.js): live prompting, context, stealth overlay, live listener.
   meeting: {
@@ -373,6 +382,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') }, // [tab chips] a tab the chat names, as a chip
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target), // [activity cards] the tab a Browser card shows (or its page again)
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)), // a Browser card is on screen: its thumbnail may refresh
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have), // [job run cards] a job run's posting cards (renderer/job-run-cards.js): where each stands, or { open } its tab in a view (one call: the preload bundle's budget)
   onSidebar: on('chat:sidebar'), // fold the sidebar away (the page opened) or bring it back (the page closed)
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers), // [ask options] a question card's picks -> true when the run took them
@@ -395,6 +405,7 @@ contextBridge.exposeInMainWorld('assistant', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
   setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level), // the open chat's own reasoning effort ('' = Auto)
+  setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true), // [long memory] the open chat compacts later
   useGrokBuild: () => ipcRenderer.invoke('settings:use-grok-build'), // the setup card
   useCodex: () => ipcRenderer.invoke('settings:use-codex'), // the setup card (Codex, once found)
   useAntigravity: () => ipcRenderer.invoke('settings:use-antigravity'), // the setup card (Antigravity replaces Gemini CLI)

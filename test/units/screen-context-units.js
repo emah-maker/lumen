@@ -201,6 +201,35 @@ const base = { text: 'what is this', url: WEB, vision: true };
     check('the next message that points at the screen gets exactly one', messages.filter((m) => m.role === 'user').flatMap((m) => m.content).filter((b) => b.type === 'image').length === 1 && agent.captured === 1);
   }
   {
+    // An open PDF goes with every message, however it is worded: "part b" on an exam was answered blind (2026-12-14).
+    const pdfTab = tabAt(require('../../src/features/pdf-viewer').viewerUrl('https://canvas.example.edu/files/2341Final.pdf'), '2341Final.pdf');
+    for (const words of ['part b', '12 b', 'what is the transform oif b', 'ok', 'why']) {
+      const { agent, log } = makeAgent();
+      const messages = fresh(SEES);
+      await ask(agent, log, messages, words, { tab: pdfTab });
+      check(`a PDF open: "${words}" carries the PDF's text (a short message is not a "simple question" there)`, log.pageReads === 1, J(log));
+    }
+    const { agent, log } = makeAgent();
+    const messages = fresh(SEES);
+    await ask(agent, log, messages, 'tell me a joke');
+    check('a web page: a short message with no pointer still skips the page read', log.pageReads === 0, J(log.pageReads));
+  }
+  {
+    // pageContextFor itself: a PDF in the viewer is read without words that point at it; a file on this computer only once shared
+    const pv = require('../../src/features/pdf-viewer');
+    const make = (shared) => Object.assign(Object.create(Agent.prototype), {
+      browser: { aiOff: () => false }, getOptions: () => ({ pageContext: true }), pageContexts: new WeakMap(),
+      fileShared: () => shared, localFileOf: (u) => (/file%3A|file:/i.test(u) ? 'C:\\exam.pdf' : null),
+      async documentText() { return { text: 'Problem 12 (b): find the Laplace transform of 30t^2.', totalTextChars: 52, note: '[Page 4 of 6 shown]' }; },
+    });
+    const webPdf = tabAt(pv.viewerUrl('https://canvas.example.edu/files/2341Final.pdf'), '2341Final.pdf');
+    const webOut = await make(false).pageContextFor(webPdf, { messages: fresh(SEES), screen: false, ask: 'part b' });
+    check('pageContextFor: a web PDF in the viewer is sent with no pointer words', /Problem 12 \(b\)/.test(webOut), webOut.slice(0, 200));
+    const localPdf = tabAt(pv.viewerUrl('file:///C:/exam.pdf'), 'exam.pdf');
+    check('pageContextFor: a PDF on this computer the user has not shared is not sent', (await make(false).pageContextFor(localPdf, { messages: fresh(SEES), screen: false, ask: 'part b' })) === '');
+    check('pageContextFor: a PDF on this computer the user shared is sent with no pointer words', /Problem 12 \(b\)/.test(await make(true).pageContextFor(localPdf, { messages: fresh(SEES), screen: false, ask: 'part b' })));
+  }
+  {
     // the button
     const a = makeAgent();
     const on = fresh(SEES);

@@ -66,7 +66,7 @@ const READY_WAIT_MS = 8000; // a new thread's wait for Lumen's MCP server to be 
 const CANCEL_WAIT_MS = 5000; // Stop: how long an interrupted turn may take to end before its process is killed
 const QUIT_GRACE_MS = 2000; // stdin closed: time to flush before the process is killed
 const EXIT_WAIT_MS = 8000; // a headless run in the same home waits this long at most for an ending process
-const modeOf = (fullAccess) => (fullAccess === true ? 'full' : 'locked');
+const modeOf = (fullAccess, longMemory = false) => (fullAccess === true ? 'full' : 'locked') + (longMemory === true ? '-long' : '');
 // [mid-run messages] Items that are a tool call at work: a message the user typed goes in (turn/steer) while one of these runs, as for Claude Code.
 const TOOL_ITEMS = new Set(['mcpToolCall', 'commandExecution', 'fileChange', 'webSearch', 'dynamicToolCall', 'collabAgentToolCall', 'imageView']);
 const STEER_TIMEOUT_MS = 10000;
@@ -243,6 +243,28 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     t.unref?.();
   }
 
+  // A message has the process (busy) from find() or its claimed start until its turn is over. freeP resolves when it is let go.
+  function claim(p) {
+    p.busy = true;
+    p.freeP = new Promise((resolve) => { p.free = resolve; });
+  }
+  function letGo(p) {
+    p.busy = false;
+    const free = p.free;
+    p.free = null;
+    free?.();
+  }
+
+  // [one writer] Codex lets one process at a time hold a thread ("thread-store conflict: thread … already has an active writer",
+  // exit 1). A turn of this chat that is still ending (Stop pressed, then a new message at once) holds it: the next message
+  // waits for it, as long as a Stop takes at most (the interrupt, then the kill), and a turn still going after that is ended.
+  async function settle(key) {
+    const busy = [...procs].filter((p) => p.key === key && p.busy);
+    if (!busy.length) return;
+    await Promise.race([Promise.all(busy.map((p) => p.freeP)), sleep(cancelWaitMs + quitGraceMs + 1000, { unref: true })]);
+    for (const p of busy) if (p.busy) dispose(p, { now: true });
+  }
+
   // Over MAX_PROCS: the least recently used idle ones go (spares first).
   function trim(keep) {
     const idle = [...procs].filter((p) => p !== keep && !p.busy).sort((a, b) => (a.spare === b.spare ? a.used - b.used : a.spare ? -1 : 1));
@@ -250,7 +272,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
   }
 
   // A new kept process with its thread: resumed (sessionId) or new. Resolves the process, or throws (nothing sent).
-  async function start({ chatId, sessionId = null, spare = false, fullAccess = false, chat = null }, slot = {}) {
+  async function start({ chatId, sessionId = null, spare = false, fullAccess = false, longMemory = false, chat = null }, slot = {}) {
     if (process.env.LUMEN_CODEX_MCP === 'stdio') throw new Error('stdio bridge');
     const prepared = await engine.prepare();
     if (!prepared?.spec) throw new Error('not installed');
@@ -262,7 +284,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     await fs.promises.mkdir(home, { recursive: true, mode: 0o700 });
     await cx.pullAuth({ userHome, home });
     const tag = crypto.randomBytes(18).toString('hex');
-    const p = { tag, gate, key: cx.chatKey(chatId), mode: modeOf(fullAccess), full: fullAccess === true, home, dir: null, threadId: null, effort: '', spare, busy: false, turns: 0, exited: false, disposed: false, cleaned: false, idle: null, used: ++used, stderr: '', mcp: 'starting', mcpError: '', onNote: null, child: null, rpc: null, owner: null, exitedP: null };
+    const p = { tag, gate, key: cx.chatKey(chatId), mode: modeOf(fullAccess, longMemory), full: fullAccess === true, home, dir: null, threadId: null, effort: '', spare, busy: false, turns: 0, exited: false, disposed: false, cleaned: false, idle: null, used: ++used, stderr: '', mcp: 'starting', mcpError: '', onNote: null, child: null, rpc: null, owner: null, exitedP: null };
     // The owner of this process's MCP tag (features/ai-agents.js engineForSession / onTerminalApproval): its `active` is the
     // turn in progress (with that message's own task scope), null between turns.
     p.owner = {
@@ -286,7 +308,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       // No `model` line: the model is chosen per turn (turn/start), so a process serves any of the chat's messages.
       await cx.seedModelsCache({ userHome, home }); // [web search] (see codex.js searchOkFromCache)
       await fs.promises.writeFile(path.join(home, 'config.toml'), cx.configFor({ run: gateRun, fullAccess, webSearch: cx.searchOkIn(home, 'default'), contextWindow: cx.maxWindowIn(engine.userHome()) }), { mode: 0o600 });
-      const inv = locate.buildInvocation(spec, ['app-server']);
+      const inv = locate.buildInvocation(spec, ['app-server', ...cx.compactArgs(longMemory)]); // [compact window] (none for [long memory])
       const env = cx.buildEnv({ home, run: gateRun, extra: inv.options.envExtra || {}, fullAccess });
       p.child = engine.spawn(inv.file, inv.args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: p.dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) });
       stats.spawned++;
@@ -337,8 +359,8 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
 
   // start(), recorded while in flight so a run() can wait for a prewarm()'s start of the same chat.
   function starting(opts) {
-    const slot = { key: cx.chatKey(opts.chatId), mode: modeOf(opts.fullAccess), wanted: opts.sessionId || null, spare: opts.spare === true, promise: null, proc: null, cancelled: false };
-    slot.promise = start(opts, slot).then((p) => { if (opts.claimed) p.busy = true; failures = 0; return p; }, (err) => { failures++; throw err; }).finally(() => pending.delete(slot));
+    const slot = { key: cx.chatKey(opts.chatId), mode: modeOf(opts.fullAccess, opts.longMemory), wanted: opts.sessionId || null, spare: opts.spare === true, promise: null, proc: null, cancelled: false };
+    slot.promise = start(opts, slot).then((p) => { if (opts.claimed) claim(p); failures = 0; return p; }, (err) => { failures++; throw err; }).finally(() => pending.delete(slot));
     pending.add(slot);
     return slot.promise;
   }
@@ -351,7 +373,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     for (const p of [...procs]) {
       if (p.key !== key || !live(p) || p.busy) continue;
       if (p.mode !== mode || (resume ? p.spare || p.threadId !== sessionId : !p.spare)) { dispose(p); continue; } // (the other kind of process, or another thread)
-      p.busy = true;
+      claim(p);
       return p;
     }
     return null;
@@ -359,8 +381,9 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
 
   // One message through the chat's kept process. Resolves codex.js run()'s result, or null when this message must go through
   // a headless run instead (nothing was sent to Codex then).
-  async function run({ chatId, prompt, images = [], sessionId, systemPrompt, model = 'default', effort = '', fullAccess = false, signal, emit, runAgent = null, scope = null, steers = null }) {
+  async function run({ chatId, prompt, images = [], sessionId, systemPrompt, model = 'default', effort = '', fullAccess = false, longMemory = false, signal, emit, runAgent = null, scope = null, steers = null }) {
     fullAccess = fullAccess === true;
+    longMemory = longMemory === true;
     if (!enabled()) { disposeAll(); return null; }
     if (chatId == null || failures >= FAILURES_BEFORE_GIVING_UP) { stats.fallbacks++; return null; }
     const resume = Boolean(sessionId) && cx.SAFE_SESSION.test(sessionId);
@@ -372,28 +395,29 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       if (home) { await fs.promises.mkdir(home, { recursive: true, mode: 0o700 }).catch(() => {}); await cx.seedModelsCache({ userHome: engine.userHome(), home }); }
       if (!home || !cx.searchOkIn(home, model)) { stats.fallbacks++; return null; }
     }
-    let p = await find({ key, sessionId, resume, mode: modeOf(fullAccess) });
+    await settle(key); // [one writer] a stopped turn of this chat still ending holds the thread
+    let p = await find({ key, sessionId, resume, mode: modeOf(fullAccess, longMemory) });
     // The user's sign-in changed since this process copied it (a new login, or a token another Codex refreshed): start over.
-    if (p && await userSignInChanged(p)) { p.busy = false; dispose(p); stats.restarts++; p = null; }
+    if (p && await userSignInChanged(p)) { letGo(p); dispose(p); stats.restarts++; p = null; }
     // [tools] A kept process listed Lumen's tools once, when it connected (a prewarm at composer focus, before the chat was about Word): a
     // chat that has since turned to a Word document (or got the desktop, project or connector tool) found the word tool missing ("The Word
     // tool was unavailable"). That process goes and a new one resumes the same thread with the full list, as Claude Code does (#914;
     // features/ai-agents.js toolsMissing).
-    if (p && toolsMissing?.(p.tag, scope?.chat)) { p.busy = false; dispose(p); stats.restarts++; stats.toolRestarts++; p = null; }
+    if (p && toolsMissing?.(p.tag, scope?.chat)) { letGo(p); dispose(p); stats.restarts++; stats.toolRestarts++; p = null; }
     // A reasoning effort chosen earlier stays on a thread until another is chosen: back to Codex's own default needs a new process.
-    if (p && p.effort && !effort) { p.busy = false; dispose(p); stats.restarts++; p = null; }
+    if (p && p.effort && !effort) { letGo(p); dispose(p); stats.restarts++; p = null; }
     if (p && scope?.chat) p.owner.chat = scope.chat; // [tools] (a reused process: the chat object of this message)
     if (p) stats.reused++;
     else {
       emit({ type: 'status', text: 'Starting Codex…' }); // the working line says why it waits (cleared on the first output)
-      try { p = await starting({ chatId, sessionId: resume ? sessionId : null, claimed: true, fullAccess, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
+      try { p = await starting({ chatId, sessionId: resume ? sessionId : null, claimed: true, fullAccess, longMemory, chat: scope?.chat }); } catch { stats.fallbacks++; return null; }
     }
     p.spare = false;
     p.used = ++used;
     clearTimeout(p.idle);
-    if (signal.aborted) { p.busy = false; idleLater(p, idleMs()); return { text: '', sessionId: p.threadId, stopped: true }; }
+    if (signal.aborted) { letGo(p); idleLater(p, idleMs()); return { text: '', sessionId: p.threadId, stopped: true }; }
     const out = await turn(p, { prompt, resume, systemPrompt, images, model, effort, signal, emit, runAgent, scope, steers });
-    p.busy = false;
+    letGo(p);
     if (out.keep && live(p)) idleLater(p, idleMs());
     else dispose(p, { now: true });
     delete out.keep;
@@ -609,16 +633,27 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     const resume = Boolean(spec.sessionId) && cx.SAFE_SESSION.test(spec.sessionId);
     const key = cx.chatKey(spec.chatId);
     const fullAccess = spec.fullAccess === true;
-    const mode = modeOf(fullAccess);
+    const longMemory = spec.longMemory === true;
+    const mode = modeOf(fullAccess, longMemory);
     for (const p of [...procs]) if (p.key === key && p.mode !== mode && !p.busy) dispose(p); // the setting changed: the other kind of process goes
     const mine = (x) => x.key === key && x.mode === mode && (resume ? (x.threadId || x.wanted) === spec.sessionId && !x.spare : x.spare);
     const kept = [...procs].find((p) => live(p) && mine(p));
     if (kept || [...pending].some(mine)) { if (kept && !kept.busy) { kept.used = ++used; idleLater(kept, kept.spare ? spareIdleMs : idleMs()); } return false; }
     stats.prewarmed++;
-    starting({ chatId: spec.chatId, sessionId: resume ? spec.sessionId : null, spare: !resume, fullAccess })
+    starting({ chatId: spec.chatId, sessionId: resume ? spec.sessionId : null, spare: !resume, fullAccess, longMemory })
       .then((p) => { if (!p.busy) idleLater(p, p.spare ? spareIdleMs : idleMs()); })
       .catch(() => {});
     return true;
+  }
+
+  // [one writer] A headless run is about to resume this chat's thread (a work-folder chat, or run() returned null): every kept process of
+  // the chat goes first, a turn still ending included (settle), so no process holds the thread. codex.js then waits for their exits
+  // (afterLast).
+  async function quiet(chatId) {
+    if (chatId == null) return;
+    dropChat(chatId);
+    await settle(cx.chatKey(chatId));
+    dropChat(chatId);
   }
 
   // The chat is gone (tab closed, chat deleted) or a headless run is about to use its Codex home: its idle process ends.
@@ -657,7 +692,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     } catch { return null; }
   }
 
-  return { run, prewarm, dropChat, disposeAll, count, settled, owner, stats, rateLimits };
+  return { run, prewarm, dropChat, quiet, disposeAll, count, settled, owner, stats, rateLimits };
 }
 
 module.exports = { createSubAgents, createCodexWarm, modeOf, approvalAnswer, offItemOf, reasoningText, addUsage, OPT_OUT, IDLE_MS, MAX_PROCS };

@@ -21,7 +21,7 @@ With **Search past chats** on (the default while Memory is on), the AI can look 
 
 - **Temporary chats** neither read nor write memory, and the text you type in one is never kept as an unsent draft.
 - **Private windows** have no AI sidebar.
-- **Background tasks and routines** don't read or write it.
+- **Background tasks and routines** don't read or write it, except a job project's runs: their one AI call a posting gets that project's memory with its instructions ([Automations](automations.md#fit-check-and-tailored-résumés)).
 - **Outside agents** connected over MCP can't use the `memory` tool.
 
 ## See, edit and delete

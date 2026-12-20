@@ -114,7 +114,7 @@ function closeAfterRun({ setting, n = 0 } = {}) {
 
 // ---- hands-off mode
 // The tools that click, type, move or run something in a page (or close a tab). Reading tools are not here.
-const ACTION_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'upload_file', 'scroll', 'navigate', 'reload', 'go_back', 'go_forward', 'run_script', 'hover', 'close_tab', 'group_tabs', 'ungroup_tabs', 'handle_dialog', 'run_macro', 'document']);
+const ACTION_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_form', 'press_key', 'upload_file', 'scroll', 'navigate', 'reload', 'go_back', 'go_forward', 'run_script', 'hover', 'close_tab', 'group_tabs', 'ungroup_tabs', 'handle_dialog', 'run_macro', 'document', 'sign_in']);
 const isActionTool = (name) => ACTION_TOOLS.has(name);
 
 const handsOffRefusal = (tool) => tool === 'close_tab' ? CLOSE_REFUSAL : `Hands-off mode is on: the user does not let the AI click, type, scroll or navigate in their own tabs, so ${tool} was not run on this tab. Open a tab of your own with open_tab (it opens in the background) and work there. Reading the user's tabs (read_page, find, screenshot, read_tabs, list_tabs) still works.`;
@@ -248,8 +248,10 @@ function guardsFocus({ pageFocused = false, userInputAt = 0, now = Date.now(), r
 // May open_tab / switch_tab bring a tab to the front? Never by default: only when the tool asked to show it, the user is looking at the run's
 // own tab (they are watching this chat work: tab-chats.js mayTakeFront), AND the user's own latest message asked to see or go to a tab. The model
 // asking to show a page is not enough: it switched the user's view to the pages it worked in while they were reading their own tab.
-function showsTab({ show = false, asked = false, runTabId = null, activeId = null } = {}) {
-  return show === true && asked === true && runTabId != null && runTabId === activeId;
+// `jobWork`: [job runs stay behind] the Job assistant chat's run, or a job run's tab the user has not opened: never in front, whatever was asked.
+// The user watches that work on its live cards and opens a posting with a click (job-run-cards.js); "lumen keeps jumping to the job tabs".
+function showsTab({ show = false, asked = false, runTabId = null, activeId = null, jobWork = false } = {}) {
+  return jobWork !== true && show === true && asked === true && runTabId != null && runTabId === activeId;
 }
 // Did the user's words ask to be taken to a tab or page ("go to", "switch to", "show me", "take me to", "open ... for me", "bring up")? Only
 // the user's own text counts (never a page's or the model's).

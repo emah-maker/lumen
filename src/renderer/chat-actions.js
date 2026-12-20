@@ -13,6 +13,7 @@
     up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></svg>',
     note: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6.5L13 5v8.5H4zM10.5 2.5V5H13M6 8h5M6 10.5h3"/></svg>',
     humanize: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5 3 11l7.6-7.6a1.4 1.4 0 0 1 2 2L5 13zM9.5 4.5l2 2"/></svg>',
+    reply: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 4 2.5 8l4 4M2.5 8h6.5a4.5 4.5 0 0 1 4.5 4.5v.5"/></svg>',
     down: '<svg viewBox="0 0 16 16" aria-hidden="true"><g transform="rotate(180 8 8)"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></g></svg>',
   };
   const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -109,6 +110,7 @@
     if (time) hover.append(time);
     const ask = askOf(bubble);
     if (ask?.text) hover.append(button('msg-copy', t('chat.copyMessage'), ICONS.copy, (e) => copyText(ask.text, e.currentTarget)));
+    if (ask && !bubble.dataset.skill) hover.append(replyButton('msg-copy msg-reply', bubble));
     if (ask && !bubble.dataset.skill) {
       const edit = el('button', { type: 'button', className: 'msg-edit', textContent: t('chat.editMessage'), title: t('chat.editMessage.title') });
       edit.onclick = () => editBubble(bubble);
@@ -117,6 +119,24 @@
     tools.append(hover);
     row.append(tools);
     bubble.after(row);
+  }
+
+  // ---- [reply] Reply to this message (chat-reply.js, loaded on first use): the selection inside it when there is one, else the whole message.
+  // The selection is read as the button is pressed, before the click could clear it.
+  function replyButton(className, bubble) {
+    const b = button(className, t('chat.reply.title'), ICONS.reply, () => startReply(bubble, b._sel));
+    b.onpointerdown = () => { b._sel = replySelection(bubble); };
+    b.onkeydown = () => { b._sel = replySelection(bubble); };
+    return b;
+  }
+  // In the row under a reply, before Humanize and Add to notes (finishReply calls it once the reply is whole).
+  function replyAction(bubble) {
+    if (!bubble || bubble.querySelector(':scope > .reply-meta .reply-reply')) return;
+    let strip = bubble.querySelector(':scope > .reply-meta');
+    if (!strip) { strip = el('div', { className: 'reply-meta' }); bubble.append(strip); }
+    const b = replyButton('reply-thumb reply-reply', bubble);
+    const after = strip.querySelector('.reply-humanize, .reply-note');
+    if (after) after.before(b); else strip.append(b);
   }
 
   // ---- under a reply
@@ -248,5 +268,5 @@
     copy.click();
   });
 
-  window.chatActions = { noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
+  window.chatActions = { replyAction, noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
 })();

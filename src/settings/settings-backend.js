@@ -96,6 +96,8 @@ const DEFAULTS = {
   sideTabsCollapsed: false, // [tabs] the side list shows icons only (it opens out while the pointer is over it)
   startup: 'restore', // restore | newtab | pages
   startupPages: [],
+  searchKeywords: [], // [bangs] the user's own address-bar keywords: [{ name, keyword, url with %s }] (browser/bangs.js)
+  bangUsage: {}, // [bangs] how often each bang was used, local only: ranks the bangs offered while typing "!y"
   blockThirdPartyCookies: false,
   sendDoNotTrack: false,
   sendGpc: true, // Sec-GPC: 1, and navigator.globalPrivacyControl (preload/activity-preload.js)
@@ -112,8 +114,12 @@ const DEFAULTS = {
   focusSchedules: [], // [focus] recurring focus: { id, days, from, to, on } (features/focus.js)
   adblock: true,
   adblockAllow: [],
+  warmConnections: true, // [warm connections] a link's site (hovered ~65 ms) and the address bar's top suggestion are connected to before the click: DNS, TCP, TLS only (features/warm-connections.js)
   adblockCname: true, // [cname] the built-in blocker also checks the real host behind a first-party subdomain that is a CNAME for a tracker (features/cname-uncloak.js)
-  adBlocker: 'lumen', // [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
+  linkPeek: true, // [link peek] Shift+click, "Peek" in the link menu, links in AI replies and the reading list open in a card over the tab (features/link-peek.js); off: tabs, as before
+  signInEmailCodes: true, // [email codes] after the AI's sign_in, Lumen enters the code (or opens the link) a site emails, from the mailbox connected in Apps and connections (Gmail or Email (IMAP)); nothing happens with none (features/email-codes.js)
+  cookieConsent: true, // [cookie pop-ups] refuse optional cookies on a site's consent pop-up for the person (features/autoconsent.js); a site in adblockAllow is left alone
+  adBlocker: 'lumen',// [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
   permissionDefaults: {}, // permission -> 'ask' | 'block'
   downloadDir: '',
   projectsDir: '', // [projects] the folder new projects' folders are made in; empty: <Documents>Lumen Projects (main.js projectsParent)
@@ -126,6 +132,7 @@ const DEFAULTS = {
   reduceMotion: false,
   minimumFontSize: 0,
   focusRings: false,
+  linkHintsKey: false, // [link hints] F (outside a field) shows a label on every link and button (features/link-hints.js); Ctrl+Shift+. and the command bar always do
   screenReaderSupport: 'auto', // [a11y mode] auto | on | off: how much accessibility another program may switch on (features/a11y-mode.js)
   hardwareAcceleration: true, // restart
   tabSleep: true, // free memory from long-unused background tabs (main.js sweepSleep); false = off, whatever the mode
@@ -188,6 +195,7 @@ const DEFAULTS = {
   telegramFiles: true, // [phone files] photos and files sent to the bot are saved to Downloads/From phone, and links open as tabs (features/phone-inbox.js)
   telegramSignedIn: false, // [telegram] ...and those tasks use the user's sign-ins (a background task's "Use my sign-ins")
   automationsKeepTabs: false, // [automations] an item's tab stays open after it is done (features/automations-runtime.js)
+  jobAddon: false, // [job add-on] the job features (the Job applications template and dashboard, Automations, the applications tool); decided once on update by decideJobAddon
   bypassBackground: false, // [ai] with Bypass permissions on, background tasks and routines bypass too: their approval cards (new sites, buy / send / submit steps) are answered Allow (features/background-runner.js)
   aiDesktopControl: false, // [ai] the AI may operate other programs on this computer, each one only after the user allows it (src/desktop/; Windows only for now); security prompts, password managers, banking apps and password fields stay out of reach
   aiFilesInApps: 'auto', // [ai] app: the AI opens a file in the app that owns it (Word, Excel, PowerPoint...) and reads and edits it there; auto: it chooses; file: it reads and edits the file's own data and does not open apps (agent.js filesInApps, src/word/)
@@ -226,6 +234,7 @@ const DEFAULTS = {
   skillsSuggest: false, // [skills] offer "Save how I did this as a skill?" after a long run and "Update the skill?" after corrections; never saves by itself
   aiMemory: false, // [ai] Settings → AI → Instructions and memory: the sidebar AI keeps short notes between chats and gets them in its system prompt (ai/memory.js); never in temporary chats
   aiMemoryChatSearch: true, // [ai] ...and, while Memory is on, may search the titles and text of your saved chats (the memory tool's search_chats)
+  aiSchedule: true, // [schedule] Settings → AI → Instructions and memory → Schedule: the AI keeps the classes, deadlines and reminders you tell it (ai/schedule.js), reminds you, and /assistant opens one ongoing chat for it
   aiHandsOff: false, // [ai] INVERTED in Settings (switch "Let the AI act on my pages" is on when this is false): true = hands-off mode: the AI reads the user's tabs but only clicks, types and navigates in tabs it opened itself (features/ai-manners.js)
   autoNewChat: true, // [ai] a typed message with nothing in common with the open chat moves to a new chat by itself, with "Keep in last chat" (renderer/chat-topic.js, chat-core.js askOnNewTopic); off: every message stays in the open chat
   sidebarNewChat: true, // [ai] the AI button (and Ctrl+J) opens the sidebar on a new empty chat (an empty open chat is reused); off: it reopens the chat it had (renderer/sidebar-open.js)
@@ -240,6 +249,7 @@ const DEFAULTS = {
   keepViewedAiTabs: true, // [ai] a tab the AI opened stays open after it finishes if the user clicked it in the tab strip to look at it (main.js 'tab:switch'); off: it closes like any other
   dictationProvider: 'auto', // [dictation] who turns the chat box's voice input into text: auto (OpenAI, then Gemini, then on this device: the keyed ones first, each falling back to the next) | local (on this device, ai/local-stt.js, no key) | openai | gemini | off (ai/dictation.js)
   dictationAutoSend: false, // [dictation] on: the transcript is sent at once; off: it goes into the box to read over first
+  readAloudVoices: 'auto', // [read aloud] the voice for a reply's Read aloud and Reader's Listen: auto (a natural on-device voice where the computer can run it, asked once) | natural (download and use it) | system (the computer's own voices) (ai/local-tts.js, features/read-aloud.js)
   translateOffer: true, // offer to translate pages in another language (features/translate.js); never automatic
   translateTarget: '', // '' = Lumen's language
   translateNever: [], // sites where the offer stays away
@@ -328,6 +338,7 @@ function validate(key, value) {
     case 'closeAiTabs': return pick(value, ['off', 'ask', 'always'], null);
     case 'aiTabsGrace': return pick(value, ['15m', '1h', '4h'], null);
     case 'dictationProvider': return pick(value, require('../ai/dictation').SETTINGS, null);
+    case 'readAloudVoices': return pick(value, ['auto', 'natural', 'system'], null);
     case 'imageGen': return pick(value, require('../ai/image-router').SETTINGS, null);
     case 'keysOff': return Array.isArray(value) ? [...new Set(value.map(String).filter((v) => KEY_PROVIDERS.includes(v)))] : null;
     case 'autoExclude': return Array.isArray(value) ? [...new Set(value.map((v) => String(v).trim()).filter((v) => /^[\w.:/@+-]{1,100}$/.test(v)))].slice(0, 60) : null;
@@ -357,6 +368,8 @@ function validate(key, value) {
     case 'graphicsMode': return pick(value, ['auto', 'full', 'light'], null);
     case 'pdfViewer': return pick(value, ['lumen', 'chrome'], null);
     case 'readerPrefs': return value && typeof value === 'object' ? require('../features/reader-prefs').clean(value) : null;
+    case 'searchKeywords': return require('../browser/bangs').cleanKeywords(value);
+    case 'bangUsage': return require('../browser/bangs').cleanUsage(value);
     case 'startupPages':
       return Array.isArray(value) ? value.map((u) => String(u).trim()).filter(webUrl).slice(0, 20) : null;
     case 'aiSharedFiles': return require('../features/shared-files').clean(value);
@@ -420,6 +433,16 @@ function migrateMaxChatRuns(settings) {
   return { ...settings, ...(Number(settings.maxChatRuns) === 3 ? { maxChatRuns: 0 } : {}), [MAX_CHAT_RUNS_MARK]: true };
 }
 
+// [job add-on] Settings → AI → Projects → Job applications (jobAddon). It ships off; a profile from before it was a setting gets it on
+// when it already uses the job features (a Job applications project, or an automations file), once. A jobAddon already in the file
+// (chosen in Settings) is kept. Returns the settings to write, or null when this was decided before.
+const JOB_ADDON_MARK = 'jobAddonDecided';
+function decideJobAddon(settings, { jobProject = false, automations = false } = {}) {
+  if (!settings || settings[JOB_ADDON_MARK] === true) return null;
+  const on = typeof settings.jobAddon === 'boolean' ? settings.jobAddon : Boolean(jobProject || automations);
+  return { ...settings, jobAddon: on, [JOB_ADDON_MARK]: true };
+}
+
 // [dead setting] meetingHelper was written by the settings page's defaults but nothing read it (the meeting panel has no switch).
 // Dropped from a settings file that still holds it, once; returns the settings to write, or null when nothing changes.
 function dropMeetingHelper(settings) {
@@ -476,19 +499,25 @@ function classifyGpu(devices) {
   return { integrated: false, why: 'the active GPU is a discrete card', device: name };
 }
 
-// deps: { app, readSettings, onChange? }
+const BATTERY_HOLD_MS = 10e3; // a change of power source must hold this long before the effects follow it
+
+// deps: { app, readSettings, onChange?, setTimer?, clearTimer? }
 function createGraphics(deps) {
   const { app, readSettings, onChange } = deps;
   let detected = { integrated: false, why: 'not checked yet', device: null };
   let last = null;
   let softSeen = deps.launchSoftware === true; // drawing is in software: hardware acceleration off at launch (the setting or --lumen-safe-gpu), or Chromium fell back / was started with --disable-gpu
   let lastSoft = null;
+  let onBattery = false; // [battery] the laptop is unplugged (committed state; see watchPower)
+  let batteryTimer = null;
+  const setTimer = deps.setTimer || setTimeout;
+  const clearTimer = deps.clearTimer || clearTimeout;
   const mode = () => (GFX_MODES.includes(readSettings().graphicsMode) ? readSettings().graphicsMode : 'auto');
   // Software drawing: Automatic is Light, and the software level goes further (no backdrop blur anywhere, a still new-tab effect, the sidebar without a page snapshot,
   // short transitions). Full effects, chosen by hand, keeps every effect even here. See renderer/prefs.css .pref-gfx-soft, newtab.html body.gfx-soft.
   const software = () => softSeen && mode() !== 'full';
-  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen)) || software();
-  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
+  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen || onBattery)) || software();
+  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, onBattery, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
   const refresh = () => { const now = light(); const soft = software(); if (now !== last || soft !== lastSoft) { last = now; lastSoft = soft; onChange?.(info()); } };
   // Chromium's feature-status words (app.getGPUFeatureStatus): compositing or rasterization not on the GPU.
   const softStatus = (st) => Boolean(st) && (/disabled_software|disabled_off|unavailable/i.test(String(st.gpu_compositing ?? '')) || /disabled_software|unavailable/i.test(String(st.rasterization ?? '')));
@@ -500,7 +529,25 @@ function createGraphics(deps) {
     refresh();
     return detected;
   }
-  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, setDetected: (d) => { detected = d; refresh(); } };
+  // [battery] Automatic also follows the power source: unplugged, Lumen's own pages drop the blur and the new-tab effect runs lighter, which saves the GPU's
+  // power on any laptop (not only an integrated-GPU one). A source that flips every few seconds is read with a hold (BATTERY_HOLD_MS), so the pages are not
+  // re-rendered on each flip. Full and Light, chosen by hand, are not touched.
+  function setBattery(now) {
+    clearTimer(batteryTimer); batteryTimer = null;
+    if (now === onBattery) return;
+    batteryTimer = setTimer(() => { batteryTimer = null; onBattery = now; refresh(); }, BATTERY_HOLD_MS);
+    batteryTimer?.unref?.();
+  }
+  function watchPower(powerMonitor) {
+    try {
+      const pm = typeof powerMonitor === 'function' ? powerMonitor() : powerMonitor;
+      if (!pm) return;
+      try { if (pm.isOnBatteryPower?.() === true) { onBattery = true; refresh(); } } catch { /* unknown: not on battery */ }
+      pm.on('on-battery', () => setBattery(true));
+      pm.on('on-ac', () => setBattery(false));
+    } catch { /* no power events here */ }
+  }
+  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, watchPower, setDetected: (d) => { detected = d; refresh(); } };
 }
 
 const graphics = { MODES: GFX_MODES, classify: classifyGpu, isIntegrated: isIntegratedGpu, create: createGraphics };
@@ -965,7 +1012,9 @@ function create(deps) {
       case 'routineWebhooks': case 'routineWebhookPort': return deps.onRoutineWebhooksChange?.(); // [routines] the web links' listener starts, stops or moves
       // The blocker reads these on every request, so the change applies to whatever loads next.
       // Open tabs are left alone: reloading every one of them lost whatever was typed in their forms.
-      case 'adblock': case 'adblockAllow': case 'adblockCname': break;
+      case 'adblock': case 'adblockAllow': case 'adblockCname': case 'cookieConsent': case 'warmConnections': break;
+      case 'linkPeek': break; // [link peek] read at each click
+      case 'jobAddon': deps.onJobAddonChange?.(); break; // [job add-on] the project lists, the AI's project tools and the automation schedules follow
       case 'safeBrowsing': deps.onSafeBrowsingChange?.(); break;
       case 'focusSites': case 'focusSchedules': deps.onFocusChange?.(); break; // [focus]
       case 'telegramChannel': deps.onTelegramChange?.(); break; // [telegram]
@@ -1020,7 +1069,7 @@ function create(deps) {
     if (key === 'aiSignedInSites') throw new Error('Signed-in sites are added from the AI\'s approval card and removed with settings:remove-signed-in-site'); // [signed-in sites]
     const valid = validate(key, value);
     if (valid === null) throw new Error(`Invalid value for ${key}`);
-    writeSettings({ ...readSettings(), [key]: valid, ...(key === 'maxChatRuns' ? { [MAX_CHAT_RUNS_MARK]: true } : {}) }); // (a 3 chosen now is not the old default)
+    writeSettings({ ...readSettings(), [key]: valid, ...(key === 'maxChatRuns' ? { [MAX_CHAT_RUNS_MARK]: true } : {}), ...(key === 'jobAddon' ? { [JOB_ADDON_MARK]: true } : {}) }); // (a 3 chosen now is not the old default; [job add-on] a choice made here is never decided again)
     await apply(key);
     return state();
   }
@@ -1516,4 +1565,4 @@ function create(deps) {
   };
 }
 
-module.exports = { graphics, create, validate, cleanVersion, cleanHiddenTiles, migrateMaxChatRuns, dropMeetingHelper, ACCENTS, NEW_TAB_BACKGROUNDS, NEW_TAB_EFFECTS, SETTINGS_URL, HTTPS_ONLY_URL, SECTIONS, SECTION_ALIASES, SECTION_SUBPAGES, SECTION_LINKS, isSettingsUrl, urlFor, displayUrl, parseSettingsInput, acceptLanguage, DEFAULTS };
+module.exports = { graphics, create, validate, cleanVersion, cleanHiddenTiles, migrateMaxChatRuns, dropMeetingHelper, decideJobAddon, ACCENTS, NEW_TAB_BACKGROUNDS, NEW_TAB_EFFECTS, SETTINGS_URL, HTTPS_ONLY_URL, SECTIONS, SECTION_ALIASES, SECTION_SUBPAGES, SECTION_LINKS, isSettingsUrl, urlFor, displayUrl, parseSettingsInput, acceptLanguage, DEFAULTS };

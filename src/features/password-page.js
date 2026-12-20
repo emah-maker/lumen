@@ -27,6 +27,10 @@ const PASSWORD_WORLD = 1077; // agent.js uses 1001 (CLAUDE_WORLD); main.js has i
 function notALogin(f) {
   const ac = String(f.autocomplete || '').toLowerCase();
   if (/one-time-code|(^|\s)cc-/.test(ac)) return true;
+  // [AI sign-in] A field marked as a password, or named one ("verifyPassword", a confirm box named "verify" with autocomplete=new-password),
+  // is a password: "verif" alone left the confirm box empty, the sign-up form never went, and sign_in still said the account was made.
+  if (/(^|\s)(new|current)-password/.test(ac)) return false;
+  if (/pass(word|wd)/i.test(`${f.name || ''} ${f.id || ''}`) && !/otp|one.?time|2fa|mfa|captcha|card|cvv|cvc|\bpin\b/i.test(`${f.name || ''} ${f.id || ''}`)) return false;
   return /otp|totp|one.?time|2fa|mfa|verif|captcha|security.?code|cvv|cvc|card.?num|\bpin\b/i.test(`${f.name || ''} ${f.id || ''}`);
 }
 
@@ -100,6 +104,44 @@ function generatorTargets(fields, focused = -1) {
   return { fields: group.map((f) => f.order), minLength: mins.length ? Math.max(...mins) : 0, maxLength: maxes.length ? Math.min(...maxes) : 0, pattern };
 }
 
+// [job site accounts] What kind of account form the page shows, for signInFor (features/passwords.js), from the field descriptions alone
+// (no values are read): 'signup' (a new-password field: generatorTargets finds the password and confirm pair, with their constraints),
+// 'signin' (a password field to fill), 'username' (step one of a two-step sign-in: an email or username field and no password field)
+// or 'none'. -> { kind, form, minLength, maxLength, pattern }
+function accountForm(fields) {
+  const ac = (f) => String(f.autocomplete || '').toLowerCase();
+  const usable = (f) => f.visible && !f.readOnly && !f.disabled && !notALogin(f);
+  const passwords = fields.filter((f) => f.type === 'password' && usable(f));
+  const none = { kind: 'none', form: -1, minLength: 0, maxLength: 0, pattern: '' };
+  if (!passwords.length) {
+    const user = fields.find((f) => usable(f) && (f.type === 'email' || /username|email/.test(ac(f)) || /e-?mail|user.?name|login/i.test(`${f.name || ''} ${f.id || ''} ${f.hint || ''}`)) && ['text', 'email', ''].includes(f.type));
+    return user ? { ...none, kind: 'username', form: user.form } : none;
+  }
+  const first = passwords[0];
+  if (!fields.some((f) => f.form === first.form && /current-password/.test(ac(f)))) {
+    const gen = generatorTargets(fields, first.order);
+    if (gen) return { kind: 'signup', form: first.form, minLength: gen.minLength, maxLength: gen.maxLength, pattern: gen.pattern };
+  }
+  return { ...none, kind: 'signin', form: first.form };
+}
+
+// A link or button that opens a site's sign-up form ("Create account", "Sign up", "Register"), by its words.
+const SIGN_UP_TEXT = /^(create (an |your |a new )?account|create (a |your |a new )?(candidate )?profile|sign ?up|register|new (user|candidate)|join( now)?|get started)\b/i; // ("Create Profile": job sites' word for a new account)
+const isSignUpText = (text) => SIGN_UP_TEXT.test(String(text || '').replace(/\s+/g, ' ').trim());
+// [AI sign-in] A button or link that shows a site's own sign-in form on a page that has none yet: a chooser ("Sign in with Login" /
+// "Sign in with email" on Workday, "Continue with email", "Use password") or a plain "Sign in" / "Log in". Never one for another account
+// (Google, LinkedIn, SSO...) nor a code by text or a passkey: Lumen signs in only with the login saved for this site.
+const SIGN_IN_TEXT = /^(?:(?:sign ?in|log ?in)(?: (?:with|using) (?:your |my |an? )?(?:e-?mail(?: address)?|login|password|username|user ?name|account|candidate (?:account|login)))?|continue with (?:e-?mail|password)|use (?:your |my )?(?:e-?mail|password)(?: instead)?|(?:i )?already have an account(?:\??,? (?:sign ?in|log ?in))?|existing (?:users?|candidates?)(?:,? (?:sign ?in|log ?in))?)$/i;
+const OTHER_ACCOUNT_TEXT = /google|apple|microsoft|outlook|linkedin|facebook|meta\b|github|indeed|amazon|okta|azure|twitter|yahoo|\bx\b|\bsso\b|single sign|saml|passkey|face id|touch id|phone|sms|text me|magic link|\bcode\b/i;
+const isSignInText = (text) => { const s = String(text || '').replace(/\s+/g, ' ').trim().replace(/[.!→›>]+$/, '').trim(); return s.length <= 60 && SIGN_IN_TEXT.test(s) && !OTHER_ACCOUNT_TEXT.test(s); };
+// A checkbox a sign-up form needs ticked: the site's terms or privacy policy.
+const TERMS_TEXT = /\b(agree|accept|terms|privacy|consent)\b/i;
+// [AI sign-in] What a page says after Lumen sent a form: the account is already there (a sign-up), or not yet activated (a sign-in).
+const EXISTS_TEXT = /\balready (?:exists|registered|in use|taken|(?:have|has) an account|associated|been used)|\baccount (?:with|for|using) (?:this|that|the|your) e-?mail(?: address)? (?:already|exists)/i;
+// [AI sign-in] A sign-in page's own password reset link ("Forgot your password?"), by its words.
+const FORGOT_TEXT = /^(?:forgot(?:ten)?(?: your| my)? password|reset(?: your| my)? password|forgot(?: your)? login|trouble signing in|can.?t sign in|need help signing in)\??$/i;
+const UNVERIFIED_TEXT = /\b(?:verify|activate|confirm) your (?:e-?mail|account)\b|\b(?:not|isn.t|hasn.t)(?: been)? (?:yet )?(?:been )?(?:verified|activated|confirmed)\b/i;
+
 // Shared by both scripts: the rules above, and collect(), which lists the page's input fields (open
 // shadow roots included) with their descriptions. A field that was a password field when the user typed
 // in it still counts as one after a "show password" button turned it into a text field.
@@ -109,6 +151,9 @@ const HELPERS = `
   ${fillTargets.toString()}
   ${generatorTargets.toString()}
   const state = window.__lumenPasswords || (window.__lumenPasswords = { seen: new WeakSet() });
+  // [job site accounts] What a field says about itself besides name and id: Workday's data-automation-id, its <label>, aria-label and
+  // placeholder (Workday's email box is id="input-4", labelled "Email Address" only by its <label>).
+  const hintOf = (el) => [el.getAttribute('data-automation-id'), el.labels && el.labels[0] && el.labels[0].innerText, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase().slice(0, 200);
   const collect = () => {
     const els = [];
     const walk = (root, depth) => {
@@ -124,7 +169,7 @@ const HELPERS = `
       const s = getComputedStyle(el);
       const visible = r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
       const type = state.seen.has(el) ? 'password' : String(el.type || '').toLowerCase();
-      return { el, info: { type, value: el.value, autocomplete: el.getAttribute('autocomplete') || '', name: el.name || '', id: el.id || '', visible, form, order, readOnly: el.readOnly, disabled: el.disabled, minLength: el.minLength, maxLength: el.maxLength, pattern: el.getAttribute('pattern') || '' } };
+      return { el, info: { type, value: el.value, autocomplete: el.getAttribute('autocomplete') || '', name: el.name || '', id: el.id || '', visible, form, order, readOnly: el.readOnly, disabled: el.disabled, minLength: el.minLength, maxLength: el.maxLength, pattern: el.getAttribute('pattern') || '', hint: hintOf(el) } };
     });
   };
 `;
@@ -334,4 +379,205 @@ function fill(username, password) {
   })()`;
 }
 
-module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, notALogin, watch, offer, fill, FLUSH, STOP };
+// ---------- [job site accounts] the scripts signInFor (features/passwords.js) runs for an automation ----------
+// They live here, in PASSWORD_WORLD, like fill(): the AI's worlds never see them or the values they carry. Each answers with a word or
+// a few numbers, never a field's value.
+const ACCOUNT_HELPERS = `
+  ${HELPERS}
+  ${accountForm.toString()}
+  const SIGN_UP_TEXT = ${SIGN_UP_TEXT.toString()};
+  const TERMS_TEXT = ${TERMS_TEXT.toString()};
+  const EXISTS_TEXT = ${EXISTS_TEXT.toString()};
+  const UNVERIFIED_TEXT = ${UNVERIFIED_TEXT.toString()};
+  const textOf = (el) => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+  const shownEl = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const FORGOT_TEXT = ${FORGOT_TEXT.toString()};
+  const forgotLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"], [data-automation-id]')].find((el) => shownEl(el) && (FORGOT_TEXT.test(textOf(el)) || /^forgotPassword(?:Link|Button)?$/i.test(el.getAttribute('data-automation-id') || ''))) || null;
+  const signUpLink = () => [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].find((el) => shownEl(el) && SIGN_UP_TEXT.test(textOf(el))) || null;
+  // [AI sign-in] The page's own sign-in reveal (isSignInText), by its words, else Workday's by its data-automation-id; a dialog's first.
+  const SIGN_IN_TEXT = ${SIGN_IN_TEXT.toString()};
+  const OTHER_ACCOUNT_TEXT = ${OTHER_ACCOUNT_TEXT.toString()};
+  const isSignInText = ${isSignInText.toString()};
+  const signInLink = () => {
+    const all = [...document.querySelectorAll('a, button, input[type="button"], input[type="submit"], [role="button"], [role="link"], [data-automation-id]')].filter((el) => shownEl(el) && !el.disabled);
+    const byText = all.filter((el) => isSignInText(textOf(el)));
+    const byId = all.filter((el) => /^(?:signInWithEmailButton|signInLink|utilityButtonSignIn|signInButton)$/i.test(el.getAttribute('data-automation-id') || '') && !OTHER_ACCOUNT_TEXT.test(textOf(el)));
+    const list = byText.length ? byText : byId;
+    // A dialog's first, then a chooser's own words ("Sign in with Login") before a bare "Sign in" (a page header's); else page order.
+    const score = (el) => (el.closest('[role="dialog"], dialog, [aria-modal="true"]') ? 2 : 0) + (/\\b(?:with|using|use|continue|already|existing)\\b/i.test(textOf(el)) ? 1 : 0);
+    return list.reduce((best, el) => (!best || score(el) > score(best) ? el : best), null);
+  };
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  const put = (el, value) => {
+    el.focus();
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  // The form's own submit button (else the one a sign-in or sign-up page shows), clicked; a form with none is submitted. -> 'submitted' | 'none'
+  const SUBMIT_TEXT = /^(sign ?in|log ?in|next|continue|submit|create( an| my)? account|sign ?up|register|verify|get started|reset( my| your)? password|send|save|change( my| your)? password|set( a| new)? password|update( my| your)? password)\\b/i;
+  // A page with no <form> (Workday): a button after the field, the one for this page's kind first (want), so a header's "Sign In" is
+  // never pressed for a Create Account form.
+  const submitFrom = (el, want = null) => {
+    const form = el && el.form;
+    const inForm = form ? [...form.querySelectorAll('button, input[type="submit"], input[type="image"]')].filter((b) => shownEl(b) && !b.disabled && String(b.type || 'submit').toLowerCase() === 'submit') : [];
+    const all = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((b) => shownEl(b) && !b.disabled && SUBMIT_TEXT.test(textOf(b)));
+    const after = el ? all.filter((b) => el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
+    const pick = (list) => (want && list.find((b) => want.test(textOf(b)))) || list[0];
+    const button = inForm[0] || pick(after) || pick(all);
+    if (button) { button.click(); return 'submitted'; }
+    if (form) { try { form.requestSubmit(); return 'submitted'; } catch { return 'none'; } }
+    return 'none';
+  };
+`;
+
+// What the page asks for: { kind, minLength, maxLength, pattern, signUpLink } (accountForm, and whether a "Create account" link shows).
+function accountScan() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const got = accountForm(collect().map((d) => d.info));
+    // ([email codes] a page waiting on a code or an emailed link is never left for a header's "Sign in": main.js aiEmailStep finishes it)
+    const atCode = () => collect().some((d) => d.info.visible && notALogin(d.info)) || /check your (?:e-?mail|inbox)|we (?:just )?(?:sent|emailed)|verification (?:code|link|e-?mail)|verify your (?:e-?mail|account)|enter (?:the|your) (?:code|passcode)/i.test(String((document.body && document.body.innerText) || '').slice(0, 4000));
+    // [AI sign-in] The page's own complaint after a form went (a turned-down password, a taken email): a field marked invalid, and the
+    // shortest alert or error text shown (page words, never a field's value), so a sign-in that didn't go through is never 'signed-in'.
+    const invalid = collect().some((d) => d.info.visible && d.el.getAttribute('aria-invalid') === 'true');
+    const alerts = [...document.querySelectorAll('[role="alert"], [aria-live="assertive"], [data-automation-id*="rror" i], [class*="error" i], [id*="error" i]')].filter((el) => !/^(?:input|select|textarea)$/i.test(el.tagName) && shownEl(el)).map(textOf).filter((t) => t.length > 2 && t.length < 300).sort((a, b) => a.length - b.length);
+    const said = alerts.find((t) => EXISTS_TEXT.test(t) || UNVERIFIED_TEXT.test(t)) || alerts[0] || '';
+    const told = said ? { error: said.slice(0, 200), ...(EXISTS_TEXT.test(said) ? { exists: true } : {}), ...(UNVERIFIED_TEXT.test(said) ? { unverified: true } : {}) } : {};
+    return { kind: got.kind, minLength: got.minLength, maxLength: got.maxLength, pattern: got.pattern, signUpLink: Boolean(signUpLink()), ...(forgotLink() ? { forgotLink: true } : {}), ...(invalid ? { invalid } : {}), ...told, ...(got.kind === 'none' ? (atCode() ? { atCode: true } : { signInLink: Boolean(signInLink()) }) : {}) };
+  })()`;
+}
+
+// [AI sign-in] Clicks the page's own sign-in reveal (signInLink above) on a page with no sign-in fields yet. -> true when there was one.
+function openSignIn() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const el = signInLink();
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`;
+}
+
+// Clicks the page's "Create account" link or button. -> true when there was one.
+function openSignUp() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const el = signUpLink();
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`;
+}
+
+// [AI sign-in] Clicks the page's "Forgot your password?" link. -> true when there was one.
+function openForgot() {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const el = forgotLink();
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`;
+}
+
+// [AI sign-in] A password reset page asking for the email (Forgot your password?): the email, then its button. -> 'submitted' | 'none'
+function requestReset(email) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const got = accountForm(list.map((d) => d.info));
+    if (got.kind !== 'username') return 'none';
+    const user = list.find((d) => d.info.form === got.form && accountForm([d.info]).kind === 'username');
+    if (!user) return 'none';
+    put(user.el, ${JSON.stringify(String(email))});
+    return submitFrom(user.el, /^(reset|send|submit|continue|next)\\b/i);
+  })()`;
+}
+
+// [AI sign-in] The page a reset email opens: the password into its new-password box and its confirm box, then its button.
+// -> 'submitted' | 'invalid' (the page won't send it) | 'none'
+function newPassword(password) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const infos = list.map((d) => d.info);
+    const first = list.find((d) => d.info.type === 'password' && d.info.visible && !notALogin(d.info));
+    const gen = first ? generatorTargets(infos, first.info.order) : null;
+    if (!gen) return 'none';
+    const password = ${JSON.stringify(String(password))};
+    for (const i of gen.fields) { put(list[i].el, password); state.seen.add(list[i].el); }
+    state.generated = password;
+    const form = first.el.form;
+    if (form && typeof form.checkValidity === 'function' && !form.checkValidity()) return 'invalid';
+    return submitFrom(list[gen.fields[gen.fields.length - 1]].el, /^(reset|save|change|update|set|submit|continue)\\b/i);
+  })()`;
+}
+
+// A saved login into a sign-in page (or only the username, on step one of a two-step sign-in), then the form's button.
+// -> 'submitted' | 'none'
+function signIn(username, password) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const got = accountForm(list.map((d) => d.info));
+    const username = ${JSON.stringify(String(username))};
+    if (got.kind === 'username') {
+      const user = list.find((d) => d.info.form === got.form && accountForm([d.info]).kind === 'username');
+      if (!user) return 'none';
+      put(user.el, username);
+      return submitFrom(user.el, /^(next|continue|sign ?in|log ?in)\\b/i);
+    }
+    if (got.kind !== 'signin') return 'none';
+    const target = fillTargets(list.map((d) => d.info), -1);
+    if (!target || target.password < 0) return 'none';
+    if (target.username >= 0 && username) put(list[target.username].el, username);
+    const pw = list[target.password].el;
+    put(pw, ${JSON.stringify(String(password))});
+    state.seen.add(pw);
+    return submitFrom(pw, /^(sign ?in|log ?in|continue|submit)\\b/i);
+  })()`;
+}
+
+// A new account: the email (and the name, when the form asks for it), the new password in the password and confirm fields, the
+// terms box ticked, then the form's button. The password is remembered here as Lumen's own (state.generated), as offer() does.
+// who: { email, firstName, lastName }. -> 'submitted' | 'none'
+function signUp(who, password) {
+  return `(() => {
+    ${ACCOUNT_HELPERS}
+    const list = collect();
+    const infos = list.map((d) => d.info);
+    const got = accountForm(infos);
+    if (got.kind !== 'signup') return 'none';
+    const who = ${JSON.stringify({ email: String(who?.email || ''), firstName: String(who?.firstName || ''), lastName: String(who?.lastName || '') })};
+    const password = ${JSON.stringify(String(password))};
+    const first = list.find((d) => d.info.type === 'password' && d.info.form === got.form && d.info.visible);
+    const gen = generatorTargets(infos, first ? first.info.order : -1);
+    if (!gen) return 'none';
+    const same = list.filter((d) => d.info.form === got.form && d.info.visible && !d.info.readOnly && !d.info.disabled);
+    const ac = (d) => String(d.info.autocomplete || '').toLowerCase();
+    const words = (d) => (d.info.name + ' ' + d.info.id + ' ' + ac(d) + ' ' + String(d.info.hint || '') + ' ' + String(d.el.getAttribute('aria-label') || '') + ' ' + String(d.el.placeholder || '')).toLowerCase();
+    const email = same.find((d) => d.info.type === 'email' || /email/.test(words(d)));
+    if (!email || !who.email) return 'none';
+    put(email.el, who.email);
+    for (const d of same) {
+      if (d === email || d.info.type === 'password' || d.el.value) continue;
+      if (/confirm|verify|repeat|again/.test(words(d)) && /email/.test(words(d))) put(d.el, who.email);
+      else if (who.firstName && /given-name|first.?name|fname/.test(words(d))) put(d.el, who.firstName);
+      else if (who.lastName && /family-name|last.?name|lname|surname/.test(words(d))) put(d.el, who.lastName);
+    }
+    for (const i of gen.fields) { put(list[i].el, password); state.seen.add(list[i].el); }
+    state.generated = password;
+    const form = first.el.form;
+    for (const box of (form || document).querySelectorAll('input[type="checkbox"]')) {
+      if (box.checked || box.disabled || !shownEl(box)) continue;
+      const label = String((box.labels && box.labels[0] && box.labels[0].innerText) || box.getAttribute('aria-label') || (box.closest('label') && box.closest('label').innerText) || '');
+      if (TERMS_TEXT.test(label)) box.click();
+    }
+    // [AI sign-in] A form the browser won't send (a required field still empty): said, not "submitted" (the account was never made).
+    if (form && typeof form.checkValidity === 'function' && !form.checkValidity()) return 'invalid';
+    return submitFrom(first.el, /^(create|sign ?up|register|join|get started)\\b/i);
+  })()`;
+}
+
+module.exports = { PASSWORD_WORLD, pickCredentials, fillTargets, generatorTargets, accountForm, isSignUpText, isSignInText, notALogin, EXISTS_TEXT, UNVERIFIED_TEXT, FORGOT_TEXT, openForgot, requestReset, newPassword, watch, offer, fill, accountScan, openSignUp, openSignIn, signIn, signUp, FLUSH, STOP };
