@@ -100,9 +100,23 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 
 // CI for one commit: { state: 'none' | 'pending' | 'failed' | 'success', runs }. Polls gh's run list with status and conclusion
 // (not `gh run watch --exit-status`: that exits early when a run carries an annotation warning).
+// Only the newest run of each workflow and event counts: a run dispatched again replaces the one before it (release.js cancels its
+// build preflight when the checks fail and dispatches a new one on --resume; the cancelled one stays on the commit and stopped the
+// resume with "CI failed: Release (cancelled)", 2026-12-13).
+function latestRuns(runs) {
+  const newest = new Map();
+  const when = (r) => Date.parse(r.createdAt || '') || 0;
+  for (const r of runs) {
+    const key = `${r.workflowName}\u0000${r.event || ''}`;
+    const had = newest.get(key);
+    if (!had || when(r) > when(had) || (when(r) === when(had) && (r.databaseId || 0) > (had.databaseId || 0))) newest.set(key, r);
+  }
+  return [...newest.values()];
+}
 async function ciState(cwd, sha, opts = {}) {
-  const runs = await ghJsonRetry(cwd, ['run', 'list', '--commit', sha, '--json', 'databaseId,status,conclusion,workflowName,url'], { tries: NET_TRIES, ...opts });
-  if (!runs || !runs.length) return { state: 'none', runs: [] };
+  const listed = await ghJsonRetry(cwd, ['run', 'list', '--commit', sha, '--json', 'databaseId,status,conclusion,workflowName,event,createdAt,url'], { tries: NET_TRIES, ...opts });
+  const runs = listed && listed.length ? latestRuns(listed) : [];
+  if (!runs.length) return { state: 'none', runs: [] };
   const bad = runs.find((r) => r.status === 'completed' && r.conclusion !== 'success' && r.conclusion !== 'skipped');
   if (bad) return { state: 'failed', runs, bad };
   if (runs.every((r) => r.status === 'completed')) return { state: 'success', runs };
@@ -135,4 +149,4 @@ async function waitForCi(cwd, sha, { appearMs = 10 * 60000, timeoutMs = 40 * 600
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
-module.exports = { Stop, sleep, say, run, must, git, gh, ghJson, ghRetry, ghJsonRetry, gitRetry, retryCmd, backoffMs, NET_TRIES, isTransient, mainCheckout, worktreesDir, listWorktrees, listElectron, killTree, alive, ciState, waitForCi, readJson };
+module.exports = { Stop, sleep, say, run, must, git, gh, ghJson, ghRetry, ghJsonRetry, gitRetry, retryCmd, backoffMs, NET_TRIES, isTransient, mainCheckout, worktreesDir, listWorktrees, listElectron, killTree, alive, ciState, latestRuns, waitForCi, readJson };

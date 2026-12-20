@@ -68,7 +68,8 @@ process.stdin.on('data', (d) => {
 
   const full = await runOnce({ fullAccess: true, silenceMs: WATCHDOG * 3, watchdogMs: WATCHDOG });
   const { argv, cwd } = full.rec;
-  check('full access: bypassPermissions, no tool lockdown, Lumen prompt appended', after(argv, '--permission-mode') === 'bypassPermissions' && !argv.includes('--tools') && !argv.includes('--allowedTools') && !argv.includes('--strict-mcp-config') && after(argv, '--append-system-prompt') === 'LUMEN', argv.join(' '));
+  // [lean full access] the shell and file tools run unprompted; only Lumen's MCP server and the built-ins its chats use are offered
+  check('full access: bypassPermissions, shell and file tools, no Lumen-only lockdown, Lumen prompt appended', after(argv, '--permission-mode') === 'bypassPermissions' && ['Bash', 'Read', 'Write', 'Edit', 'Agent'].every((t) => String(after(argv, '--tools')).split(',').includes(t)) && !argv.includes('--allowedTools') && after(argv, '--append-system-prompt') === 'LUMEN', argv.join(' '));
   check('full access: runs in the home folder, as in a terminal', fs.realpathSync(cwd) === fs.realpathSync(os.homedir()), cwd);
   check('full access: Lumen\'s MCP server is still given', argv.includes('--mcp-config'), argv.join(' '));
   check('full access: a silent built-in tool longer than the watchdog is not treated as hung', full.out.text === 'Done.' && !full.events.some((e) => e.type === 'error'), JSON.stringify(full.events.filter((e) => e.type === 'error')));

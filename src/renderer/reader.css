@@ -62,6 +62,10 @@ a { color: var(--rd-accent); }
 .pop { position: absolute; top: calc(var(--hit) + var(--sp-3)); inset-inline-end: 0; width: 280px; box-sizing: border-box; padding: var(--sp-10); border: 1px solid var(--rd-hairline); border-radius: var(--r-xl); background: var(--rd-surface); box-shadow: 0 8px 28px color-mix(in srgb, var(--rd-text) 18%, transparent); display: grid; gap: var(--sp-8); animation: pop-in var(--t-fast) ease-out; }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
 .pop[hidden] { display: none; }
+/* the natural voice's note under the buttons: loading, its download, the first-time choice */
+.tts-note { gap: var(--sp-4); }
+.tts-note .label { font-size: var(--fs-sm); color: var(--rd-muted); }
+.tts-note .tool { width: 100%; justify-content: flex-start; text-align: start; padding-block: var(--sp-3); }
 .row { display: grid; gap: var(--sp-3); }
 .row > .label { font-size: var(--fs-sm); color: var(--rd-muted); }
 .seg { display: flex; gap: var(--sp-2); padding: var(--sp-1); border-radius: var(--r-md); background: var(--rd-field); }

@@ -25,6 +25,11 @@ const NEWS = [
   'cnn.com', 'bloomberg.com', 'ft.com', 'economist.com', 'usatoday.com', 'latimes.com', 'politico.com', 'axios.com', 'theatlantic.com',
   'newyorker.com', 'time.com', 'forbes.com', 'cnbc.com', 'nbcnews.com', 'abcnews.go.com', 'cbsnews.com', 'pbs.org', 'aljazeera.com',
   'wired.com', 'arstechnica.com', 'theverge.com', 'techcrunch.com', 'statnews.com', 'scientificamerican.com', 'newscientist.com', 'bostonglobe.com',
+  // science news and press releases: stories about a study, which /research follows back to the study (ai/primary-source.js)
+  'sciencedaily.com', 'phys.org', 'medicalxpress.com', 'techxplore.com', 'eurekalert.org', 'theconversation.com', 'livescience.com',
+  'sciencealert.com', 'sciencenews.org', 'quantamagazine.org', 'psypost.org', 'newatlas.com', 'futurism.com', 'popsci.com',
+  'smithsonianmag.com', 'nationalgeographic.com', 'medicalnewstoday.com', 'healthline.com', 'businessinsider.com', 'independent.co.uk',
+  'dailymail.co.uk', 'nypost.com', 'huffpost.com', 'vox.com', 'inverse.com', 'sciencex.com',
 ];
 const BLOGS = ['medium.com', 'substack.com', 'wordpress.com', 'blogspot.com', 'tumblr.com', 'dev.to', 'hashnode.dev', 'ghost.io', 'wixsite.com', 'quora.com'];
 const FORUMS = ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'stackoverflow.com', 'quora.com', 'discourse.org', '4chan.org', 'lemmy.world', 'x.com', 'twitter.com', 'facebook.com', 'tiktok.com'];

@@ -10,12 +10,44 @@ const path = require('path');
 const health = require('./page-health');
 const { htmlToMarkdown } = require('./page-markdown');
 const { outlineDom, formatOutline } = require('./page-outline');
-const { PAGE_TEXT } = require('./page-scripts');
+const { PAGE_TEXT, captchaKind } = require('./page-scripts');
 
 const READER_WORLD = 1002; // the isolated world Readability runs in (features/page-tools.js); 1001 is the AI's page scripts
 const vendor = (name) => fs.readFileSync(path.join(__dirname, '..', 'vendor', 'readability', name), 'utf8');
 let readabilitySrc = null;
 let readerableSrc = null;
+let defuddleSrc = null;
+const defuddleSource = () => (defuddleSrc ??= fs.readFileSync(path.join(__dirname, '..', 'vendor', 'defuddle', 'defuddle.js'), 'utf8'));
+
+// Runs in the page (serialized into the scripts below, and into Reader mode's in features/page-tools.js): the article
+// of `doc`. Defuddle (kepano/defuddle) goes first; Mozilla Readability is the fallback when Defuddle throws or finds
+// less than minChars of text, and it wins only when it finds more than Defuddle did. libs = { Defuddle, Readability }
+// (either may be missing); opts = { url, minChars, prep } where prep(clone) tidies the copy Readability gets.
+// -> { title, byline, siteName, content, dir, lang, engine } or null.
+function pickArticle(doc, libs, opts) {
+  const min = (opts && opts.minChars) || 200;
+  const textLen = (html) => String(html || '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().length;
+  let best = null;
+  let bestLen = 0;
+  try {
+    if (libs && libs.Defuddle) {
+      const r = new libs.Defuddle(doc, { url: opts && opts.url, useAsync: false }).parse();
+      const len = r && r.content ? textLen(r.content) : 0;
+      if (len >= min) return { title: r.title || '', byline: r.author || '', siteName: r.site || '', content: r.content, dir: '', lang: r.language || '', engine: 'defuddle' };
+      if (len) { best = { title: r.title || '', byline: r.author || '', siteName: r.site || '', content: r.content, dir: '', lang: r.language || '', engine: 'defuddle' }; bestLen = len; }
+    }
+  } catch {}
+  try {
+    if (libs && libs.Readability) {
+      const copy = doc.cloneNode(true);
+      if (opts && opts.prep) opts.prep(copy);
+      const a = new libs.Readability(copy).parse();
+      const len = a && a.content ? textLen(a.content) : 0;
+      if (len && len > bestLen) return { title: a.title || '', byline: a.byline || '', siteName: a.siteName || '', content: a.content, dir: a.dir || '', lang: a.lang || '', engine: 'readability' };
+    }
+  } catch {}
+  return best;
+}
 
 // Globals that hold a page's whole state as an object (assigned in an inline script, so an isolated world cannot see
 // them: the script text is scanned for the assignment instead).
@@ -24,7 +56,7 @@ const MAX_ISLAND_TEXT = 600000; // a bigger island is counted but not sent over 
 
 // Runs in the page: health signals, and with withData the raw structured data. Self-contained (serialized with
 // extractAssignedJson, which it receives as `extract`).
-function pageProbe(opts, extract) {
+function pageProbe(opts, extract, captchaShown) {
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const scripts = [...document.scripts];
   const jsonTypes = /json/i;
@@ -40,7 +72,7 @@ function pageProbe(opts, extract) {
     scriptBytes,
     rootEmpty,
     hasPassword: visible(document.querySelector('input[type=password]')),
-    hasCaptcha: Boolean(document.querySelector('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],.g-recaptcha,.h-captcha,.cf-turnstile,#challenge-form,#cf-challenge-running')),
+    hasCaptcha: Boolean(document.querySelector('#challenge-form,#cf-challenge-running') || (captchaShown && captchaShown())), // [no false CAPTCHA] a widget a person sees (page-scripts.js captchaKind)
   };
   // Candidate data islands, biggest first: JSON script tags over 2 KB, and inline scripts assigning a state global.
   const found = [];
@@ -75,7 +107,7 @@ function pageProbe(opts, extract) {
 
 // -> JS source: the probe for this page. withData false: signals only (cheap).
 function probeScript(withData) {
-  return `(() => { ${health.extractAssignedJson.toString()}; return (${pageProbe.toString()})(${JSON.stringify({ withData: Boolean(withData), globals: ISLAND_GLOBALS, maxText: MAX_ISLAND_TEXT })}, extractAssignedJson); })()`;
+  return `(() => { ${health.extractAssignedJson.toString()}; return (${pageProbe.toString()})(${JSON.stringify({ withData: Boolean(withData), globals: ISLAND_GLOBALS, maxText: MAX_ISLAND_TEXT })}, extractAssignedJson, ${captchaKind.toString()}); })()`;
 }
 
 // -> JS source for a background read: the whole visible text, the probe's raw data, and (when the page looks like an
@@ -92,7 +124,10 @@ function backgroundReadScript() {
         ${readabilitySrc}
         ${readerableSrc}
         if (!isProbablyReaderable(document)) return null;
-        const doc = document.cloneNode(true);
+        ;${pickArticle.toString()}
+        ;${defuddleSource()}
+        ;
+        const prep = (doc) => {
         // A heading wrapped with small links of its own (Wikipedia's div.mw-heading + "[edit]", a "#" permalink) reads to
         // Readability as a short, link-heavy block and is dropped with its wrapper: the article lost every section title.
         // The heading is kept alone.
@@ -103,8 +138,9 @@ function backgroundReadScript() {
           const extra = (w.textContent || '').trim().length - (h.textContent || '').trim().length;
           if (others.length && extra <= 30 && others.every((c) => (c.textContent || '').trim().length <= 24)) w.replaceWith(h);
         }
-        const a = new Readability(doc).parse();
-        return a && a.content ? { title: a.title || '', byline: a.byline || '', content: a.content.slice(0, 600000) } : null;
+        };
+        const a = pickArticle(document, { Defuddle: self.Defuddle, Readability }, { url: location.href, prep });
+        return a && a.content ? { title: a.title || '', byline: a.byline || '', content: a.content.slice(0, 600000), engine: a.engine } : null;
       };
       article = run();
     } catch {}
@@ -243,4 +279,4 @@ async function readOutline(runScript, { requested = '' } = {}) {
   return formatOutline(page.outline, { title: page.title, url: page.url, healthLine: health.healthLine(verdict), structured: (() => { const s = health.summarizeStructured(probe); return s ? `Structured data: ${s}` : ''; })() });
 }
 
-module.exports = { runIn, readBackground, finishRead, fullReadExtras, readOutline, landedWall, probeScript, outlineScript, backgroundReadScript, pageProbe, ISLAND_GLOBALS };
+module.exports = { pickArticle, defuddleSource, runIn, readBackground, finishRead, fullReadExtras, readOutline, landedWall, probeScript, outlineScript, backgroundReadScript, pageProbe, ISLAND_GLOBALS };

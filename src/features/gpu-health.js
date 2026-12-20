@@ -180,10 +180,14 @@ function install({ app, screen, hwOn, send, readStatus, dir, version = '', log =
   const onDisplay = (name) => () => { if (poke('display')) record({ e: name }); };
   const wired = () => {
     for (const n of ['display-added', 'display-removed']) screen.on(n, onDisplay(n));
-    const t = setTimeoutFn(() => { baseline = status(); if (softwareFallback(baseline)) { try { onSoftware?.(); } catch { /* ignore */ } } }, 10000); // once: what drawing looked like before any reset (unless one came first)
+    const t = setTimeoutFn(() => {
+      baseline = status(); if (softwareFallback(baseline)) { try { onSoftware?.(); } catch { /* ignore */ } }
+      // Which GPU is drawing, to tell a later change from the first report. Asked here, not at startup: the call costs the main process ~25 ms
+      // while the first page is painting, and nothing needs the answer before a change can be noticed.
+      if (app.getGPUInfo && !activeGpu) app.getGPUInfo('basic').then((i) => { activeGpu ||= gpuId(i); }).catch(() => {});
+    }, 10000); // once: what drawing looked like before any reset (unless one came first)
     t.unref?.();
     const first = setTimeoutFn(() => { if (notice.resets()) baseline = null; }, 10001); first.unref?.();
-    if (app.getGPUInfo) app.getGPUInfo('basic').then((i) => { activeGpu = gpuId(i); }).catch(() => {});
   };
   app.whenReady().then(wired).catch(() => {});
 

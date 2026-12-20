@@ -9,7 +9,7 @@
 // page only through JSON. The page's own text is data: nothing here follows it.
 const WORLD = 1061;
 
-function kit() {
+function kit(captchaShown = () => '') {
   const clean = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const attr = (el, n) => (el && el.getAttribute ? el.getAttribute(n) || '' : '');
   const shown = (el) => {
@@ -51,7 +51,6 @@ function kit() {
   const required = (el, label) => Boolean(el.required || attr(el, 'aria-required') === 'true' || /\*\s*$|\(required\)/i.test(label));
   const optionText = (el) => (el.labels && el.labels[0] ? textOf(el.labels[0]) : clean(attr(el, 'aria-label') || el.value));
 
-  const CAPTCHA = /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha|captcha/i;
   const EMBED = /greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|jobvite\.com|icims\.com|myworkdayjobs\.com|bamboohr\.com|recruitee\.com|breezy\.hr|jazzhr|applytojob\.com/i;
   const SUBMIT = /^(submit|apply|send|finish|complete)\b|submit application|send application|apply now|submit your application/i;
 
@@ -94,7 +93,7 @@ function kit() {
       fields.push(f);
     }
     const password = [...document.querySelectorAll('input[type="password"]')].some(shown);
-    const captcha = [...document.querySelectorAll('iframe')].some((f) => CAPTCHA.test(f.src || '') && shown(f)) || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].some(shown);
+    const captcha = Boolean(captchaShown()); // [no false CAPTCHA] only one a person sees and must answer (page-scripts.js captchaKind)
     const embeds = [...document.querySelectorAll('iframe')].filter((f) => EMBED.test(f.src || '')).map((f) => f.src).slice(0, 3);
     const buttons = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter(shown);
     const signIn = buttons.some((b) => /^(sign in|log in|login)\b/i.test(clean(b.innerText || b.value)));
@@ -167,20 +166,29 @@ function kit() {
     const alerts = [...document.querySelectorAll('[role="alert"], .error, .errors, .field-error, .invalid-feedback')].filter(shown).map(textOf).filter(Boolean).slice(0, 5);
     return { url: location.href, text: textOf(document.body).slice(0, 3000), invalid, alerts };
   }
+  // [job fit] The posting itself: its words (the main part of the page when it marks one), for the fit check. Read-only.
+  function posting() {
+    const meta = document.querySelector('meta[property="og:site_name"]');
+    const main = document.querySelector('main, [role="main"], article, #content, .job, .posting, #job-description');
+    const text = (main && textOf(main).length > 400 ? (main.innerText || main.textContent || '') : (document.body.innerText || document.body.textContent || ''));
+    return { url: location.href, page: { title: document.title, h1: textOf(document.querySelector('h1')).slice(0, 200), siteName: meta ? clean(meta.content) : '' }, title: document.title, text: String(text).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 15000) };
+  }
   function links() {
     return [...document.querySelectorAll('a[href]')].slice(0, 2000).map((a) => ({ href: a.href, text: textOf(a).slice(0, 200) })).filter((l) => /^https?:/i.test(l.href)).slice(0, 800);
   }
-  return { scan, fill, find, click, check, links, labelOf };
+  return { scan, fill, find, click, check, links, posting, labelOf };
 }
 
-const call = (fn, arg) => `(${kit.toString()})().${fn}(${arg === undefined ? '' : JSON.stringify(arg)})`;
+const { captchaKind } = require('./page-scripts'); // (already loaded by agent.js)
+const call = (fn, arg) => `(${kit.toString()})(${captchaKind.toString()}).${fn}(${arg === undefined ? '' : JSON.stringify(arg)})`;
 const scanSource = () => call('scan');
 const fillSource = (fills) => call('fill', (fills || []).map((f) => ({ ref: f.ref, kind: f.kind, value: f.value, option: f.option, checked: f.checked })));
 const findSource = (locator) => call('find', locator || {});
 const clickSource = (ref) => call('click', String(ref));
 const checkSource = () => call('check');
 const linksSource = () => call('links');
+const postingSource = () => call('posting');
 // The page's main world (the DevTools session's Runtime.evaluate) finds a file field by its ref this way.
 const fileSelector = (ref) => `[data-lumen-auto="${String(ref).replace(/[^a-z0-9]/gi, '')}"]`;
 
-module.exports = { WORLD, kit, scanSource, fillSource, findSource, clickSource, checkSource, linksSource, fileSelector };
+module.exports = { WORLD, kit, scanSource, fillSource, findSource, clickSource, checkSource, linksSource, postingSource, fileSelector };

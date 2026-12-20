@@ -2,7 +2,8 @@
 // loopback port: test/helpers/fake-whisper-server.js, no whisper.cpp, no download): it starts on first use and waits until the
 // model is loaded, parallel callers share one process, a crash is retried once and then reported, a program that cannot start
 // is reported with its own words and quickly, it stops after the last recording and not during one, a leftover process from a
-// crash is ended only when its id still names whisper-server.exe, and everything it sends is on 127.0.0.1.
+// crash is ended only when its id still names whisper-server.exe, everything it sends is on 127.0.0.1, and the first start of a new
+// download gets the longer time a Mac needs to set the engine up (then the usual limit, once a start got through).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,11 +29,15 @@ const tasklist = (output) => () => {
   return child;
 };
 
+// The stand-in's folder (the warm-start marker is written next to the program): already warm unless a test says otherwise.
+const EXE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-stt-server-exe-'));
+fs.writeFileSync(path.join(EXE_DIR, S.WARM_FILE), '');
+
 // A manager whose "whisper-server.exe" is the stand-in; `env` sets its behaviour, `spawns` records every start.
 function make(over = {}) {
   const spawns = [];
   const children = [];
-  const files = { exe: path.join(os.tmpdir(), 'whisper-server.exe'), model: 'ggml-base.en-q5_1.bin', lang: 'en', threads: 4 };
+  const files = { exe: path.join(over.exeDir || EXE_DIR, 'whisper-server.exe'), model: 'ggml-base.en-q5_1.bin', lang: 'en', threads: 4 };
   const mgr = S.createSttServer({
     prepare: over.prepare || (async () => files),
     spawnImpl: (exe, args, opts) => {
@@ -42,7 +47,7 @@ function make(over = {}) {
       children.push(child);
       return child;
     },
-    idleMs: over.idleMs ?? 60000, startTimeoutMs: over.startTimeoutMs ?? 10000, requestTimeoutMs: over.requestTimeoutMs ?? 5000,
+    idleMs: over.idleMs ?? 60000, startTimeoutMs: over.startTimeoutMs ?? 10000, firstStartTimeoutMs: over.firstStartTimeoutMs, requestTimeoutMs: over.requestTimeoutMs ?? 5000,
     pidFile: over.pidFile || null, platform: over.platform, kill: over.kill,
   });
   return { mgr, spawns, children };
@@ -83,7 +88,7 @@ function make(over = {}) {
 
     // ---- the language changes: a new server for it
     {
-      const files = { en: { exe: 'x', model: 'ggml-base.en-q5_1.bin', lang: 'en', threads: 2 }, fr: { exe: 'x', model: 'ggml-base-q5_1.bin', lang: 'fr', threads: 2 } };
+      const files = { en: { exe: path.join(EXE_DIR, 'x'), model: 'ggml-base.en-q5_1.bin', lang: 'en', threads: 2 }, fr: { exe: path.join(EXE_DIR, 'x'), model: 'ggml-base-q5_1.bin', lang: 'fr', threads: 2 } };
       const m = track(make({ prepare: async (locale) => files[String(locale).slice(0, 2)] }));
       const a = await m.mgr.transcribe(pcm(300), { locale: 'en-US' });
       const b = await m.mgr.transcribe(pcm(300), { locale: 'fr-FR' });
@@ -114,6 +119,27 @@ function make(over = {}) {
       const res = await m.mgr.transcribe(pcm(300), { locale: 'en' });
       await sleep(150);
       check('a program that never gets ready is given up on and ended', res.error?.key === 'dictation.error.localRun' && /took too long/.test(res.error.params.detail) && (m.children[0].exitCode !== null || m.children[0].killed), JSON.stringify(res));
+    }
+    // ---- the first start of a new download (a Mac sets the engine up then: minutes, once)
+    {
+      const cold = fs.mkdtempSync(path.join(tmp, 'cold-'));
+      const m = track(make({ exeDir: cold, env: { FAKE_LOAD_MS: '900' }, startTimeoutMs: 300, firstStartTimeoutMs: 5000 }));
+      const res = await m.mgr.transcribe(pcm(300), { locale: 'en' });
+      check('the first start may take longer than the usual limit, and is not stopped part way', Boolean(res.text) && m.spawns.length === 1, JSON.stringify({ res, spawns: m.spawns.length }));
+      check('…and the program\'s folder records that it got through once', fs.existsSync(path.join(cold, S.WARM_FILE)));
+      m.mgr.stop();
+      const again = track(make({ exeDir: cold, env: { FAKE_LOAD_MS: '900' }, startTimeoutMs: 300, firstStartTimeoutMs: 5000 }));
+      const res2 = await again.mgr.transcribe(pcm(300), { locale: 'en' });
+      check('later starts have the usual limit again', res2.error?.key === 'dictation.error.localRun' && /took too long/.test(res2.error.params.detail), JSON.stringify(res2));
+    }
+    {
+      const cold = fs.mkdtempSync(path.join(tmp, 'cold-'));
+      const m = track(make({ exeDir: cold, env: { FAKE_NEVER_READY: '1' }, startTimeoutMs: 100, firstStartTimeoutMs: 600 }));
+      const t0 = Date.now();
+      const res = await m.mgr.transcribe(pcm(300), { locale: 'en' });
+      const ms = Date.now() - t0;
+      check('a first start that never gets ready is still given up on, at the longer limit', /took too long/.test(res.error?.params?.detail || '') && ms >= 550 && !fs.existsSync(path.join(cold, S.WARM_FILE)), JSON.stringify({ res, ms }));
+      check('the default first-start limit allows minutes (a busy Mac took about two)', S.FIRST_START_TIMEOUT_MS >= 180000);
     }
     {
       const marker = path.join(tmp, 'crashed-once');
@@ -198,6 +224,7 @@ function make(over = {}) {
   } finally {
     for (const m of all) { try { m.mgr.stop(); } catch { /* gone */ } for (const c of m.children) { try { c.kill(); } catch { /* gone */ } } }
     fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(EXE_DIR, { recursive: true, force: true });
   }
   console.log(`\nstt-server-units: ${failures ? `${failures} failed` : 'all passed'}`);
   process.exit(failures ? 1 : 0);
