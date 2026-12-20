@@ -628,6 +628,7 @@
     host.querySelector('.slide')?.remove();
     const slideEl = el('div', 'slide');
     const vw = window.innerWidth; const vh = window.innerHeight;
+    drawnAt = `${vw}x${vh}`;
     const ratio = (deck.height || 1) / (deck.width || 1);
     const w = Math.min(vw, vh / ratio);
     const h = w * ratio;
@@ -659,7 +660,13 @@
     setCurrent(current, { scroll: true });
   }
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) stopPresenting(); });
-  window.addEventListener('resize', () => { if (presenting) showPresented(); });
+  // Entering or leaving full screen fires several resizes in a row; redrawing the whole slide on each one flashed and jumped. One redraw per frame, and
+  // none when the size is the one already drawn.
+  let drawnAt = ''; let resizeFrame = 0;
+  window.addEventListener('resize', () => {
+    if (!presenting || resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; const at = `${window.innerWidth}x${window.innerHeight}`; if (presenting && at !== drawnAt) { drawnAt = at; showPresented(); } });
+  });
   $('present').addEventListener('click', (e) => setCurrent(current + (e.clientX < window.innerWidth / 4 ? -1 : 1)));
   window.lumenPresent = present;
   // A slice of a picture's data: URL (see slides-viewer.js): the picture is complete when its last slice arrives.

@@ -83,10 +83,10 @@
       const demo = el('fieldset', { className: 'pab-group' }, el('legend', { textContent: tr('about.demographics', 'Demographic questions') }));
       const pick = el('select', { className: 'pjp-input pab-input' });
       pick.dataset.key = 'demographics';
-      for (const [v, label] of [['saved', tr('about.demographics.saved', 'Use my saved answers')], ['decline', tr('about.demographics.decline', 'Choose “Decline to self-identify”')], ['ask', tr('about.demographics.ask', 'Ask me')]]) pick.append(el('option', { value: v, textContent: label, selected: about.demographics === v }));
+      for (const [v, label] of [['saved', tr('about.demographics.saved', 'Use my saved answers, else decline')], ['decline', tr('about.demographics.decline', 'Choose “Decline to self-identify”')], ['ask', tr('about.demographics.ask', 'Ask me')]]) pick.append(el('option', { value: v, textContent: label, selected: about.demographics === v }));
       pick.addEventListener('change', () => send({ demographics: pick.value }));
       demo.append(el('label', { className: 'pab-field' }, el('span', { textContent: tr('about.demographics.label', 'Gender, race or ethnicity, veteran, disability') }), pick),
-        el('p', { className: 'pjp-note', textContent: tr('about.demographics.tip', 'The AI never picks these for you. Saved answers are the ones in Saved answers below.') }));
+        el('p', { className: 'pjp-note', textContent: tr('about.demographics.tip', 'The AI never picks these for you. Saved answers are the ones in Saved answers below; a question with none gets the form’s “Decline to self-identify”.') }));
       grid.append(demo);
       // [job site accounts] what an automation does at a job site's sign-in page (features/passwords.js signInFor)
       const acct = el('fieldset', { className: 'pab-group' }, el('legend', { textContent: tr('about.accounts', 'Job site accounts') }));

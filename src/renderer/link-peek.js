@@ -22,8 +22,11 @@
       document.body.classList.toggle('narrow', c.width < 640);
       document.body.classList.toggle('tiny', c.width < 420);
     }
-    $('host').textContent = info.host || '';
-    $('title').textContent = info.title && info.title !== info.host ? info.title : '';
+    // [job run cards] a background job run's tab: the posting's name and "the run keeps going" instead of the address, and Close only
+    const run = info.run || null;
+    document.body.classList.toggle('run', Boolean(run));
+    $('host').textContent = run ? run.name || info.host || '' : info.host || '';
+    $('title').textContent = run ? run.note || '' : info.title && info.title !== info.host ? info.title : '';
     bar.title = info.url || '';
     $('split').hidden = info.canSplit === false;
     document.body.classList.toggle('loading', Boolean(info.loading));

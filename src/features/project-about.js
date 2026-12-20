@@ -28,9 +28,9 @@ const DEMOGRAPHIC = /gender|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]|veteran|
 const DEMOGRAPHICS = ['saved', 'decline', 'ask'];
 const ACCOUNTS = ['ask', 'auto']; // [job site accounts] (automations.js ACCOUNTS: kept apart, this file requires nothing of Lumen's)
 const demographicsOf = (profile) => (DEMOGRAPHICS.includes(profile?.demographics) ? profile.demographics : 'saved');
-const DEMOGRAPHICS_LABEL = { saved: 'use my saved answers', decline: 'choose “Decline to self-identify”', ask: 'ask me' };
+const DEMOGRAPHICS_LABEL = { saved: 'use my saved answers, else decline', decline: 'choose “Decline to self-identify”', ask: 'ask me' };
 const DEMOGRAPHICS_RULE = {
-  saved: 'Demographic questions (gender, race or ethnicity, veteran, disability): use the saved answer for each; one with no saved answer goes in your one question. Never pick one yourself.',
+  saved: 'Demographic questions (gender, race or ethnicity, veteran, disability): use the saved answer for each, else the form’s "Decline to self-identify" option, without asking. Never pick one yourself.',
   decline: 'Demographic questions (gender, race or ethnicity, veteran, disability): the user chose to decline them. Pick the form’s "Decline to self-identify" / "I don’t wish to answer" / "Prefer not to say" option without asking; a required one with no such option goes in your one question.',
   ask: 'Demographic questions (gender, race or ethnicity, veteran, disability): the user answers these themselves each time. Leave them and list them in your one question; never pick one yourself or save the answer.',
 };
@@ -55,13 +55,14 @@ function block(profile, { tailored = '', max = 3000 } = {}) {
   const highlights = text(profile.highlights, 4000);
   const answers = (profile.answers || []).filter((a) => a?.question && a?.answer);
 
-  const head = '<about_user>\nWhat the user told Lumen about themselves for this project. Use it instead of asking again; ask only for what is missing. When they tell you a new lasting fact about themselves (a date, a link, an answer they approved), save it with the applications tool, action remember, note "<key>: <value>" for one of the details below (keys: ' + KEYS.join(', ') + ') or "<question>? <answer>" for an answer they approved.';
+  const head = '<about_user>\nWhat the user told Lumen about themselves for this project: use it instead of asking again. Save a new lasting fact they tell you with the applications tool, action remember, note "<key>: <value>" (keys: ' + KEYS.join(', ') + ') or "<question>? <answer>".';
   // How a job application gets filled (the fixed prompt's "stop and ask for personal info" is about what is not here).
   const rules = [
-    'Filling a job application: the user saved these details to have them entered for them, so fill every question they answer (work authorization, sponsorship, start date, a saved answer to a screening question) without asking. Match a select or radio option to the saved answer ("Yes" → "Yes, I am authorized…").',
+    'Filling a job application: fill every question they answer (work authorization, sponsorship, start date, saved answers) without asking, also when the form words it differently (relatives at one employer: a saved No holds for others, a Yes does not). Match a select or radio option to it ("Yes" → "Yes, I am authorized…").',
     DEMOGRAPHICS_RULE[demographicsOf(profile)],
-    'Anything still missing: fill all you can first, then call ask_user once, one question per remaining item (up to 4 per card; a second card only for the rest), each with likely options from the profile and the form. With no ask_user, ask ONE short question listing every remaining item at once. Never one per turn. When the user answers, save each with remember (a question with no box: "<question>? <answer>", in their words) and fill them. Never guess or make up an answer.',
-    'Never submit or send the application until the user says to.',
+    'Questions applying already answers are a Yes or "I agree", never asked: willing to interview or take assessments, allow reference or background checks, agree to the privacy notice or terms, certify the information is accurate, consent to be contacted about this application, do onboarding paperwork (this wins over older project instructions). Leave marketing, job-alert and talent-community opt-ins unticked.',
+    'Anything still missing: fill all you can first, then call ask_user once, one question per remaining item (up to 4 per card; a second for the rest), with likely options. With no ask_user, ask ONE short question listing every remaining item. Never one per turn. Then save each with remember (a question with no box: "<question>? <answer>", their words) and fill it. Never guess.',
+    'Go through every step: an account made or a step done is no place to stop. Never submit or send the application until the user says to; their "submit" also covers an e-signature with their full name. Your final message lists what you answered for them unasked (a short line each).',
   ].join('\n');
   const missing = ASK_FIRST.filter((k) => !f[k]).map((k) => LABELS[k]);
   if (!facts.length && !files.length && !highlights && !answers.length) return `${head}
@@ -88,13 +89,17 @@ Nothing is saved yet: the user can fill it in on the project page (About you).
 }
 
 // [about you] Codex and Antigravity read Lumen's system prompt only on a thread's first message (codex.js / antigravity.js promptFor), so
-// a profile filled in or changed since then rides on the next message instead. instructions: the chat's settings.projectInstructions;
-// seen: what the thread was last given (a short hash, kept in the chat's settings); resume: a follow-up on an existing thread.
-// -> { text: the block to put first ('' when the thread has it), seen }
+// a profile filled in or changed since then rides on the next message instead, and so do the project's instructions ([standing notes]: a
+// note the user had saved in this chat or another one of the project). instructions: the chat's settings.projectInstructions; seen: what
+// the thread was last given (short hashes, kept in the chat's settings: the profile's, then the instructions'); resume: a follow-up on an
+// existing thread. -> { text: the blocks to put first ('' when the thread has them), seen }
+const REFRESHED = [/<about_user>[\s\S]*?<\/about_user>/, /<project_instructions>[\s\S]*?<\/project_instructions>/];
 function refreshFor(instructions, seen, resume) {
-  const m = /<about_user>[\s\S]*?<\/about_user>/.exec(String(instructions || ''));
-  const now = m ? require('crypto').createHash('sha256').update(m[0]).digest('hex').slice(0, 16) : '';
-  return { text: resume && m && seen !== now ? `${m[0]}\n\n` : '', seen: now };
+  const blocks = REFRESHED.map((re) => (re.exec(String(instructions || '')) || [''])[0]);
+  const now = blocks.map((b) => (b ? require('crypto').createHash('sha256').update(b).digest('hex').slice(0, 16) : ''));
+  const before = String(seen || '').split('|');
+  const text = resume ? blocks.filter((b, i) => b && before[i] !== now[i]).map((b) => `${b}\n\n`).join('') : '';
+  return { text, seen: now.some(Boolean) ? now.join('|').replace(/\|$/, '') : '' };
 }
 
 // The AI's save (applications tool, action remember): { field, value } for one of the profile's boxes, or { question, answer } for a saved

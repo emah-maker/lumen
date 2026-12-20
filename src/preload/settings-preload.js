@@ -106,6 +106,13 @@ if (location.protocol === 'file:' && /\/renderer\/settings\.html$/.test(location
       removeAll: call('settings:memory-delete-all'),
       startOver: call('settings:memory-start-over'),
     },
+    // [schedule] Settings → AI → Instructions and memory → Schedule (ai/schedule.js): the saved items, edited and deleted here
+    schedule: {
+      list: call('settings:schedule-list'),
+      update: call('settings:schedule-update'),
+      remove: call('settings:schedule-delete'),
+      removeAll: call('settings:schedule-delete-all'),
+    },
     // [sync] Settings → General → Sync (features/sync-folder.js). The passphrase goes in once and never comes back out.
     sync: {
       state: call('settings:sync-state'),

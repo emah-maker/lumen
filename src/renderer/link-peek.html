@@ -36,6 +36,9 @@
     /* A narrow page area: the buttons keep their words, the title goes first. */
     body.narrow #title { display: none; }
     body.tiny #split, body.tiny #ask { display: none; }
+    /* [job run cards] a job run's tab: Close only; the run goes on */
+    body.run #tab, body.run #split, body.run #ask { display: none; }
+    body.run #host { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 0 1 auto; }
   </style>
 </head>
 <body>

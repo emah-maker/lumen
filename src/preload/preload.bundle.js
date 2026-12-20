@@ -664,7 +664,7 @@ contextBridge.exposeInMainWorld('assistant', {
     restoreProject: (id) => ipcRenderer.invoke('chats:project-undo', id),
     moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
     restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
-    newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+    newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId),
     pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'),
     projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg),
     projectTemplates: () => ipcRenderer.invoke('chats:project-templates'),
@@ -692,6 +692,11 @@ contextBridge.exposeInMainWorld('assistant', {
     list: () => ipcRenderer.invoke('memory:list'),
     undo: (token) => ipcRenderer.invoke('memory:undo', token),
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
+  },
+
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
   },
 
   preferences: {
@@ -781,6 +786,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') },
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target),
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)),
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have),
   onSidebar: on('chat:sidebar'),
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers),

@@ -278,7 +278,22 @@
         return el('div', { className: 'jb-panel jb-runs' }, head, items.length ? el('ul', { className: 'jb-list' }, ...items.map((i) => runRow(run, i))) : null, rest ? el('p', { className: 'jb-caption jb-more', textContent: rest }) : null);
       }));
     }
+    // [job run cards] The same live cards as the Job assistant's chat: one per posting of the project's live runs, a small picture of its tab
+    // refreshed while this page shows, the step it is on, and a click that opens its tab in a view over the page (renderer/job-run-cards.js).
+    const cardsBox = el('div', { className: 'jb-live-cards' });
+    let liveCards = null;
+    let cardsLoad = null;
+    function drawLiveCards(runs) {
+      if (!(runs || []).some((r) => r.state === 'running' || r.state === 'paused') || !window.assistant?.jobCards) return;
+      if (liveCards) { if (liveCards.ended()) liveCards.refresh(); return; }
+      cardsLoad ||= window.jobRunCards ? Promise.resolve() : new Promise((done) => {
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+        document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: done, onerror: done }));
+      });
+      cardsLoad.then(() => { if (!liveCards && !disposed && window.jobRunCards) liveCards = window.jobRunCards.mount(cardsBox, { req: { projectId: id }, head: tr('jobCards.pageHead', 'Live: click a posting to watch it or take over. The run keeps going when you close it.') }); });
+    }
     function drawRuns(runs) {
+      drawLiveCards(runs);
       runsBox.replaceChildren(...[runsPanel(runs)].filter(Boolean));
       clearTimeout(runsTimer);
       runsTimer = null;
@@ -363,6 +378,8 @@
     const exportCsv = async () => { const out = await api.projectApplications(id, 'export').catch(() => null); say.textContent = out?.ok ? tr('projecttpl.apps.exported', 'Saved.') : out?.canceled ? '' : tr('projecttpl.apps.exportFailed', 'Could not save the file.'); };
     const editProfile = () => api.projectApplications(id, 'open').catch(() => null);
     const actBtn = (label, iconName, run, className = '') => { const b = el('button', { type: 'button', className: `jb-act ${className}`.trim() }, icon(iconName), el('span', { textContent: label })); b.onclick = () => run(b); return b; };
+    // (an icon button: its name in the tooltip; the same action is in the Ctrl+K palette with its words)
+    const iconBtn = (label, iconName, run, className = '') => { const b = actBtn(label, iconName, run, `jb-act-icon ${className}`); b.lastChild.className = 'jb-sr'; b.title = label; b.setAttribute('aria-label', label); return b; };
     function actionBar() {
       const switcher = el('div', { className: 'jb-switch' });
       switcher.setAttribute('role', 'tablist');
@@ -384,8 +401,8 @@
       const bar = el('div', { className: 'jb-panel jb-actions' }, switcher, el('span', { className: 'jb-grow' }),
         src?.gmail ? actBtn(tr('jobs.email.check', 'Check email'), 'mail', (b) => act('check-email', null, b), 'jb-check-email') : null,
         src?.sheet && src?.sheets ? actBtn(tr('jobs.sheet.sync', 'Sync now'), 'sync', (b) => act('sync', null, b), 'jb-sync') : null,
-        actBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
-        actBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
+        iconBtn(tr('projecttpl.apps.export', 'Export CSV'), 'save', exportCsv, 'jb-export'),
+        iconBtn(tr('projecttpl.apps.profile', 'Edit profile'), 'user', editProfile, 'jb-profile'),
         kbd, add);
       bar.setAttribute('role', 'toolbar');
       bar.setAttribute('aria-label', tr('jobs.actions', 'Dashboard actions'));
@@ -630,6 +647,7 @@
         actionBar(),
         keepForm,
         say,
+        cardsBox, // [job run cards] one live card per posting (drawLiveCards)
         runsBox, // [job runs] Applying now (drawRuns)
         section('view', viewTitle, '', content), // (right under the switcher: picking a view changes what is next to it, not something a screen below)
         attention.length ? el('div', { className: 'jb-pair' }, section('attention', tr('jobs.sec.attention', 'Needs attention'), '', ...attention), outcomes()) : outcomes(), // (side by side on a wide page)
@@ -776,6 +794,7 @@
       if (disposed) return;
       disposed = true;
       clearTimeout(runsTimer); // [job runs]
+      liveCards?.dispose(); // [job run cards]
       closePalette({ restore: false });
       document.removeEventListener('cp:shortcut', onShortcut);
       document.removeEventListener('keydown', onKey);

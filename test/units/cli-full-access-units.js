@@ -108,6 +108,23 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cliaccess-'));
   check('antigravity env on Windows: agy\'s background updater is off (AGY_CLI_DISABLE_AUTO_UPDATE=true), full access too', agWin({}).AGY_CLI_DISABLE_AUTO_UPDATE === 'true' && agWin({ fullAccess: true }).AGY_CLI_DISABLE_AUTO_UPDATE === 'true', JSON.stringify(agWin({})));
   check('antigravity env elsewhere: agy updates itself as usual', !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'darwin' })) && !('AGY_CLI_DISABLE_AUTO_UPDATE' in ag.buildEnv({ home: path.join(tmp, 'agh'), base, platform: 'linux' })), '');
 
+  // [AI sign-in] No password manager from an engine's shell: 1Password's desktop app asked the user to give Lumen's terminal session every
+  // vault when a full-access engine ran op. Every engine, both modes: op's app link off, no manager token or session; the rest kept.
+  {
+    const cu = require('../../src/ai/cli-utils');
+    const cx = require('../../src/ai/codex');
+    const pmBase = { ...base, OP_SERVICE_ACCOUNT_TOKEN: 'ops_x', OP_SESSION_kitchenlab: 's', OP_SESSION: 's', OP_CONNECT_TOKEN: 'c', op_biometric_unlock_enabled: 'true', BW_SESSION: 'b', BW_CLIENTSECRET: 'b', PROTON_PASS_PERSONAL_ACCESS_TOKEN: 'p', KEEPASSXC_PASSWORD: 'k' };
+    const leaked = (env) => Object.keys(env).filter((k) => /^(OP_(SERVICE|SESSION|CONNECT)|BW_|PROTON_PASS_|KEEPASSXC_)/i.test(k) || (/^OP_BIOMETRIC_UNLOCK_ENABLED$/i.test(k) && env[k] !== 'false'));
+    const envs = { ccOff: null, gbOff: gb.buildEnv({ userData: tmp, base: pmBase }), gbOn: gb.buildEnv({ userData: tmp, base: pmBase, fullAccess: true }), agOff: ag.buildEnv({ home: path.join(tmp, 'agh'), base: pmBase }), agOn: ag.buildEnv({ home: path.join(tmp, 'agh'), base: pmBase, fullAccess: true }), cxOff: cx.buildEnv({ home: '/h', base: pmBase }), cxOn: cx.buildEnv({ home: '/h', base: pmBase, fullAccess: true }), helper: cu.withoutPasswordManagers(pmBase) };
+    delete envs.ccOff;
+    const bad = Object.entries(envs).filter(([, env]) => env.OP_BIOMETRIC_UNLOCK_ENABLED !== 'false' || leaked(env).length);
+    check('engines: op\'s desktop-app link is off and no password manager token or session reaches Grok Build, Antigravity or Codex (either mode)', !bad.length, JSON.stringify(bad.map(([k, env]) => [k, leaked(env), env.OP_BIOMETRIC_UNLOCK_ENABLED])));
+    check('engines: the rest of the user\'s environment is kept under full access', envs.gbOn.MY_TOKEN === 't' && envs.agOn.MY_TOKEN === 't' && envs.cxOn.MY_TOKEN === 't' && envs.helper.PATH === '/bin', '');
+    check('Claude Code: its process gets the same environment (claude-code.js)', /const childEnv = withoutPasswordManagers\(process\.env\);/.test(fs.readFileSync(path.join(__dirname, '../../src/ai/claude-code.js'), 'utf8')), '');
+    const notes = [grokBuildNote(null, { fullAccess: true }), antigravityNote(null, new Date(), { fullAccess: true }), require('../../src/ai/agent').codexNote(null, new Date(), { fullAccess: true })];
+    check('full-access prompts: never run op / bw / pass-cli / keepassxc-cli, Lumen holds the token, call sign_in', notes.every((n) => String(n).includes(cu.NO_PASSWORD_CLI)) && /op, bw, pass-cli, keepassxc-cli\): Lumen holds the token\. At a sign-in or create-account page, call sign_in\./.test(cu.NO_PASSWORD_CLI), notes.map((n) => String(n).slice(0, 80)).join(' | '));
+  }
+
   // ---------- Lumen's own tool gate under full access (mcp-http.js) ----------
   const tools = ['ping', 'click', 'read_page'];
   check('grok gate decision on: the CLI\'s own tools pass, Lumen\'s tool names must be real', fullGateDecision('run_terminal_command', tools) === null && fullGateDecision('edit_file', tools) === null && fullGateDecision('other__ping', tools) === null && fullGateDecision('lumen__click', tools) === null && fullGateDecision('lumen__format_disk', tools)?.decision === 'deny' && fullGateDecision('LUMEN__ping', tools)?.decision === 'deny' && fullGateDecision('lumen__', tools)?.decision === 'deny', '');

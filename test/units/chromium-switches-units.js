@@ -2,7 +2,7 @@
 //   - every switch name, and every feature named in a *-features switch, is a string in the Electron we ship
 //     (node_modules/electron/dist), so none is a switch Chromium dropped. An unknown switch is ignored without a word:
 //     --disable-direct-composition-video-overlays (0.5.87, the gray box over Muse's avatar video) did nothing at all.
-//   - on Windows, video overlays are off through --disable-direct-composition, the switch Chromium still reads
+//   - on Windows, DirectComposition is on unless the user asks for --disable-direct-composition (the setting disableDirectComposition)
 //   - --disable-features and --enable-features are each set in one place (Chromium keeps only the last value of a switch)
 // Without the Electron binary (npm ci --ignore-scripts and no run that downloaded it), the binary check is skipped and says so.
 const fs = require('fs');
@@ -24,7 +24,7 @@ check('the launch switches are found in src/', calls.length >= 8, calls.length);
 
 // ---- Windows: video overlays off with a switch that exists
 const main = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
-check('main.js turns DirectComposition (and with it the video overlay planes) off on Windows', /if \(process\.platform === 'win32'\) app\.commandLine\.appendSwitch\('disable-direct-composition'\);/.test(main), '');
+check('main.js keeps DirectComposition on in Windows by default (smooth video and full screen); it goes off only by the disableDirectComposition setting or --lumen-no-dcomp', /process\.platform === 'win32' && \(readSettings\(\)\.disableDirectComposition === true \|\| process\.argv\.includes\('--lumen-no-dcomp'\)\)\) app\.commandLine\.appendSwitch\('disable-direct-composition'\)/.test(main) && !/^if \(process\.platform === 'win32'\) app\.commandLine\.appendSwitch\('disable-direct-composition'\)/m.test(main), '');
 check('...and no longer sets the dropped --disable-direct-composition-video-overlays', !calls.some((c) => c.name === 'disable-direct-composition-video-overlays'), '');
 
 // ---- one place per *-features switch

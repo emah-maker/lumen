@@ -186,7 +186,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { turnLimitHit } = require('./loop-guard');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -409,9 +409,10 @@ const FULL_WATCHDOG_MS = 15 * 60 * 1000;
 // "Red"). The system prompt (~2-3 KB) stays on the command line: there is no file form of it.
 // model: one of `grok models`' ids, or 'default' (no -m: the CLI's own default model).
 // fullAccess: [full access] ARGS_FULL instead of the lockdown (never for a background task).
-function buildArgs({ promptFile, sessionId, resume, systemPrompt, cwd, model = 'default', maxTurns = 0, background = false, fullAccess = false, effort = '' }) {
+// plan: [plan mode] the background lockdown (no run_terminal_command either), whatever the access.
+function buildArgs({ promptFile, sessionId, resume, systemPrompt, cwd, model = 'default', maxTurns = 0, background = false, fullAccess = false, effort = '', plan = false }) {
   return [
-    ...(background ? argsBase(true) : fullAccess ? ARGS_FULL : ARGS_BASE),
+    ...(background || plan ? argsBase(true) : fullAccess ? ARGS_FULL : ARGS_BASE),
     '--max-turns', String(maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS), // hitting it ends in a "continue" notice (turnLimitHit), not an error
     ...(model !== 'default' && validModel(model) ? ['--model', model] : []),
     ...effortLib.cliArgs('grokbuild', effort), // Settings → AI → AI providers: --reasoning-effort (none: Grok's own default)
@@ -530,7 +531,7 @@ function buildEnv({ userData, base = process.env, run = null, home: grokHome = g
   const home = fullAccess ? os.homedir() : workDir;
   const kept = fullAccess ? Object.fromEntries(Object.entries(base).filter(([k, v]) => k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string')) : Object.fromEntries(Object.entries(base).filter(([k]) => ENV_KEEP.test(k)));
   const gate = run ? { LUMEN_MCP_URL: run.mcpUrl, LUMEN_MCP_TOKEN: run.mcpToken, LUMEN_HOOK_URL: run.hookUrl } : {};
-  return { ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' }); // [AI sign-in]
 }
 
 // The hook command Grok runs for UserPromptSubmit and PreToolUse: hands the event (stdin) to
@@ -940,6 +941,12 @@ class GrokBuildEngine {
 
   async run({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false, longMemory = false }) {
     fullAccess = fullAccess === true && !this.background;
+    // [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs Grok locked down whatever the access: its
+    // dontAsk lockdown with run_terminal_command denied too (buildArgs plan), so none of its own tools runs, in Lumen's empty folder and
+    // never on a kept process (that one has the chat's own access). Lumen's own gate (agent.js planCheck) refuses its acting browser
+    // tools; propose_plan shows the plan. (Grok's --permission-mode plan is not used: what it does to MCP tools is not documented.)
+    const plan = scope?.planMode === true;
+    if (plan) { fullAccess = false; workFolder = ''; routeSubagents = false; }
     routeSubagents = routeSubagents === true && !this.background;
     // (routeSubagents: agent.js runs a spawn_subagent job with Lumen's helpers and sends the answer back; never for a background task) // [full access] never for a background task
     // [keep connected] Settings → AI → Keep Grok Build connected (features/grok-warm.js, off by default): the chat's own
@@ -947,7 +954,7 @@ class GrokBuildEngine {
     // grok-warm.js). It returns null when it can't take this message (setting off, images, a start that failed before
     // anything was sent): then the one-process-per-message run below does.
     if (this.keepWarm) {
-      const warm = this.background || workFolder ? null : await this.keepWarm.run({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, quietExpired, fullAccess, effort, routeSubagents, longMemory });
+      const warm = this.background || workFolder || plan ? null : await this.keepWarm.run({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, quietExpired, fullAccess, effort, routeSubagents, longMemory });
       if (warm) return warm;
       this.keepWarm.drop(sessionId); // a kept process must not hold a stale copy of a session this run is about to extend
     }
@@ -1013,7 +1020,7 @@ class GrokBuildEngine {
     // working folder instead (it must be there). The lockdown above is unchanged: Grok's own file tools stay off, and Lumen's list_files
     // reads that folder, so nothing outside it becomes reachable.
     const workDir = workFolder || dir;
-    const argv = this.argsFor({ promptFile, sessionId, resume, systemPrompt, cwd: workDir, model, maxTurns, background: this.background, fullAccess, effort });
+    const argv = this.argsFor({ promptFile, sessionId, resume, systemPrompt, cwd: workDir, model, maxTurns, background: this.background, fullAccess, effort, plan: scope?.planMode === true });
     // stdio: no stdin, and nothing of Lumen's is inherited beyond the two pipes (Node opens its own
     // handles non-inheritable). The environment is buildEnv's short list, not Lumen's own.
     emit({ type: 'status', text: 'Starting Grok Build…' }); // the working line says why it waits (the renderer clears it on the first output)

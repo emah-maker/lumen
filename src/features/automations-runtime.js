@@ -19,7 +19,7 @@
 //   tabById(id) -> { id, webContents } | null, tabLoaded(tab), runSteps(tab, steps, signal) -> { ok, text }, permissionMode() -> 'ask'|'auto'|'bypass',
 //   keepTabs() -> boolean, complete({ system, user, schema }), record: { start(), stop() -> { ok, steps } }, pickFile(kind) -> path|'',
 //   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params),
-//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows) }
+//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows), instructions(projectId) -> the project's instructions block ('' for none) }
 const fs = require('fs');
 const path = require('path');
 const auto = require('./automations');
@@ -194,6 +194,7 @@ function create(deps) {
 
   async function processItem(ctx, item, signal) {
     auto.moveItem(ctx.run, item.id, 'running', { note: '' }, now());
+    item.phase = 'open'; // [job run cards] the step the posting's card shows (features/job-run-cards.js PHASES)
     changed();
     const tab = deps.openTab(item.url);
     ctx.tabs.set(item.id, tab.id);
@@ -207,6 +208,7 @@ function create(deps) {
       return;
     }
     if (ctx.automation.steps.length) {
+      item.phase = 'form'; // [job run cards]
       const r = await deps.runSteps(tab, ctx.automation.steps, signal);
       if (signal.aborted) return;
       if (!r?.ok) { wait(ctx, item, 'needs-you', { need: 'step', note: String(r?.text || '').slice(0, 300) }); return; }
@@ -227,10 +229,11 @@ function create(deps) {
     item.role = item.role || job.role;
     item.company = item.company || job.company;
     item.note = t('automations.fit.checking');
+    item.phase = 'fit'; // [job run cards]
     changed();
     try {
       const r = await require('./job-fit').assess(
-        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role },
+        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role, instructions: deps.instructions?.(a.projectId) || '' }, // [standing notes] what the user told the project's chats
         { assess: deps.assess, tailoredDir: (profile) => deps.tailoredDir?.(a.projectId, profile) || '' },
       );
       if (signal?.aborted) return;
@@ -250,6 +253,7 @@ function create(deps) {
 
   // Reads the form, fills what has an answer, and moves the item to Review, Needs you, or (submitting alone) on to Submit.
   async function examine(ctx, item, tab, signal, { again = false } = {}) {
+    item.phase = 'fill'; // [job run cards]
     await sleep(SETTLE_MS);
     if (signal?.aborted) return;
     let scan = await inPage(tab, page.scanSource());
@@ -331,6 +335,7 @@ function create(deps) {
     const work = ctx.work.get(item.id);
     if (!work) return;
     auto.moveItem(ctx.run, item.id, 'running', {}, now());
+    item.phase = 'submit'; // [job run cards]
     changed();
     const before = await inPage(tab, page.checkSource()).catch(() => null);
     const wc = wcOf(tab);
@@ -365,12 +370,118 @@ function create(deps) {
       items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', questions: (i.questions || []).slice(0, 6).map((q) => String(q?.label ?? q ?? '').slice(0, 120)), hasTab: tabs.has(i.id) })),
     }));
   }
+  // [job run cards] One run as its posting cards show it (features/job-run-cards.js): live or ended (from the store), each posting with its
+  // tab while the run has one open. Read only.
+  function runCards(runId) {
+    const ctx = active.get(String(runId ?? ''));
+    const run = ctx?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return null;
+    return {
+      id: run.id, name: run.name, state: run.state, live: Boolean(ctx), projectId: (ctx?.automation || store.automation(run.automationId))?.projectId || '',
+      items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', phase: i.phase || '', questions: (i.questions || []).slice(0, 8), tabId: ctx?.tabs.get(i.id) ?? null })),
+    };
+  }
+  // The ids of a run's postings at these addresses (the ones the Job assistant just handed out), in that order.
+  function itemIdsFor(runId, urls) {
+    const run = active.get(String(runId ?? ''))?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return [];
+    const keys = (Array.isArray(urls) ? urls : []).map((u) => auto.urlKey(u));
+    return keys.map((k) => run.items.find((i) => auto.urlKey(i.url) === k)?.id).filter(Boolean);
+  }
+  const projectRunIds = (projectId) => [...active.values()].filter((x) => projectId && x.automation.projectId === String(projectId)).map((x) => x.run.id);
   // The dashboard's buttons act on a run of the project's own automations only.
   function projectItemAct(projectId, input = {}) {
     const ctx = active.get(String(input.runId ?? ''));
     if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
     if (!['open', 'approve', 'continue', 'done', 'skip'].includes(input.op)) return { ok: false };
     return itemAct({ op: input.op, runId: ctx.run.id, itemId: input.itemId });
+  }
+
+  // ---- [job assistant] what the project's Job assistant chat hands out (agent.js job_runs, through main.js projects.jobRuns)
+  // Postings the chat was asked to apply to go in one queue of the project's own: an automation marked `assistant` (made the first time, one per
+  // project), with no recorded steps, so each posting is opened, checked and filled like any run's. Postings added while its run is live join
+  // that run (one posting at a time, as always); the tracker is read first, so a posting past Saved is never applied to again.
+  // -> { ok, runId, added: [urls], skipped: [{ url, why }] } | { ok: false, error }
+  async function assistantApply(projectId, { profileId = '', urls = [], fit, tailor } = {}) {
+    const pid = String(projectId ?? '');
+    if (!pid) return { ok: false, error: t('automations.error.gone') };
+    if (!store.profile(String(profileId))) return { ok: false, error: t('automations.error.noProfile') };
+    const tracked = templates().trackedKeys(applications(pid));
+    const seen = new Set();
+    const want = [];
+    const skipped = [];
+    for (const raw of (Array.isArray(urls) ? urls : [urls]).slice(0, 20)) {
+      const url = auto.webUrl(raw);
+      if (!url) { skipped.push({ url: String(raw ?? '').slice(0, 200), why: 'not a web address' }); continue; }
+      const key = auto.urlKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (tracked.has(key)) { skipped.push({ url, why: 'already in the tracker past Saved' }); continue; }
+      want.push(url);
+    }
+    let automation = store.automations().find((a) => a.assistant && a.projectId === pid) || null;
+    const settings = { ...(typeof fit === 'boolean' ? { fit } : {}), ...(typeof tailor === 'boolean' ? { tailor } : {}) }; // (said once, kept for the next postings)
+    const live = automation ? [...active.values()].find((x) => x.automation.id === automation.id && (x.run.state === 'running' || x.run.state === 'paused')) : null;
+    if (live) { // (the queue is running: the postings join it)
+      const inRun = new Set(live.run.items.map((i) => auto.urlKey(i.url)));
+      const fresh = want.filter((u) => { if (!inRun.has(auto.urlKey(u))) return true; skipped.push({ url: u, why: 'already in the queue' }); return false; });
+      const room = Math.max(0, auto.LIMITS.items - live.run.items.length);
+      for (const u of fresh.slice(room)) skipped.push({ url: u, why: 'the queue is full' });
+      const items = auto.itemsFor({ inputs: { kind: 'urls', urls: fresh.slice(0, room), skipDone: false } });
+      live.run.items.push(...items);
+      if (live.run.state === 'running') setTimeout(() => pump(live.run.id), 0);
+      save();
+      changed();
+      return { ok: true, runId: live.run.id, added: items.map((i) => i.url), skipped };
+    }
+    if (!want.length) return { ok: true, runId: '', added: [], skipped };
+    const r = store.saveAutomation({ ...(automation || {}), id: automation?.id, name: automation?.name || t('automations.assistant.name'), assistant: true, projectId: pid, profileId: String(profileId), inputs: { kind: 'urls', urls: want, skipDone: false }, steps: [], ...settings });
+    if (!r.ok) return r;
+    automation = r.automation;
+    const started = await start(automation.id, { trigger: 'assistant' });
+    if (!started.ok) return started;
+    const run = store.runs().find((x) => x.id === started.runId);
+    return { ok: true, runId: started.runId, added: (run?.items || []).map((i) => i.url), skipped };
+  }
+  // The project's saved automations the chat may start (not its own queue), each with whether a run of it is live.
+  function projectAutomations(projectId) {
+    const pid = String(projectId ?? '');
+    if (!pid) return [];
+    return store.automations().filter((a) => a.projectId === pid && !a.assistant).map((a) => ({
+      id: a.id, name: a.name, kind: a.inputs.kind, live: [...active.values()].some((x) => x.automation.id === a.id), schedule: a.scheduleOn ? 'on a schedule' : '',
+    }));
+  }
+  // Start, pause, resume or stop: only a run or an automation of the project's own.
+  async function projectStart(projectId, automationId) {
+    const a = store.automation(String(automationId ?? ''));
+    if (!a || !projectId || a.projectId !== String(projectId) || a.assistant) return { ok: false, error: t('automations.error.gone') };
+    return start(a.id, { trigger: 'assistant' });
+  }
+  function projectRunAct(projectId, input = {}) {
+    const ctx = active.get(String(input.runId ?? ''));
+    if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
+    if (!['pause', 'resume', 'stop'].includes(input.op)) return { ok: false };
+    return runAct({ op: input.op, runId: ctx.run.id });
+  }
+  // What the chat is told at the start of each turn: the project's live runs (each posting that waits, and why) and what ended since `since`
+  // (the chat's last turn). Short on purpose: it goes into every request of that chat. '' when nothing ran.
+  function projectDigest(projectId, since = 0) {
+    const pid = String(projectId ?? '');
+    if (!pid) return '';
+    const name = (i) => [i.company, i.role || i.title].filter(Boolean).join(' — ') || i.url;
+    const lines = [];
+    for (const { run } of [...active.values()].filter((x) => x.automation.projectId === pid)) {
+      const c = auto.counts(run);
+      lines.push(`Run "${run.name}" (id ${run.id}, ${run.state}): ${c.done} applied, ${c.queued + c.running} to go, ${c.review} ready to submit, ${c['needs-you']} need the user, ${c.failed + c.skipped} failed or skipped.`);
+      for (const i of run.items.filter((x) => x.status === 'review' || x.status === 'needs-you').slice(0, 8)) {
+        const qs = (i.questions || []).slice(0, 4).map((q) => String(q?.label ?? q ?? '').slice(0, 60)).filter(Boolean);
+        const said = (i.filled || []).filter((r) => r.source === 'assumed' || r.source === 'decline').slice(0, 4).map((r) => `${String(r.label).slice(0, 50)}: ${String(r.value).slice(0, 20)}`); // [obvious answers] answered for the user, so the chat can say so
+        lines.push(`- item ${i.id} ${name(i)}: ${i.status === 'review' ? 'filled, waiting for approve' : `needs the user (${i.need || 'check'})${qs.length ? `: ${qs.join('; ')}` : ''}`}${said.length ? ` (answered for the user: ${said.join('; ')})` : ''}`);
+      }
+    }
+    const ended = store.runs().filter((r) => r.endedAt && r.endedAt > since && !active.has(r.id) && store.automation(r.automationId)?.projectId === pid).slice(-3);
+    for (const r of ended) { const c = auto.counts(r); lines.push(`Ended since the last message: "${r.name}" ${r.state}, ${c.done} applied, ${c.failed} failed, ${c.skipped} skipped${r.error ? ` (${String(r.error).slice(0, 80)})` : ''}.`); }
+    return lines.join('\n').slice(0, 1500);
   }
 
   // ---- what the user does on the run screen
@@ -630,6 +741,8 @@ function create(deps) {
     init, shutdown, state, start, itemAct, runAct, describe, recordStart, recordStop, saveAutomation, removeAutomation, saveProfile, removeProfile, exportCsv, clearLog,
     applications, logApplication, updateApplication, moveApplication, applySheetPlan, applyEmail, exportProjectCsv, // [project templates]
     projectRuns, projectItemAct, // [job runs] the job dashboard's Applying now
+    runCards, itemIdsFor, projectRunIds, // [job run cards] the live cards of each posting (features/job-run-cards.js)
+    assistantApply, projectAutomations, projectStart, projectRunAct, projectDigest, // [job assistant] the project's Job assistant chat (job_runs)
     profile: (id) => store.profile(String(id ?? '')),
     pickFile: (kind) => deps.pickFile(kind), runDue, armSchedule,
     // Test hooks (test/e2e/automations.js): nothing in the app itself uses these.

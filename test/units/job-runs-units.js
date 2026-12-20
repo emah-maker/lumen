@@ -105,6 +105,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const again = await rt.start(a.automation.id);
   const items = rt.state().runs.find((r) => r.id === again.runId)?.items.map((i) => i.url) || [];
   check('the next run reads the tracker again: only the skipped posting is left', J(items) === J([U(6)]), J(items));
+  rt.runAct({ op: 'stop', runId: again.runId });
+
+  // ---- [job assistant] what the project's Job assistant chat hands out (job_runs): one queue of the project's own
+  {
+    check('assistant: no profile, nothing is started', (await rt.assistantApply(PID, { profileId: 'nope', urls: [U(7)] })).ok === false);
+    const r = await rt.assistantApply(PID, { profileId: p.profile.id, urls: [U(1), U(7), `${U(7)}?utm_source=x`, 'javascript:alert(1)', U(8)] });
+    check('assistant: the new postings go to a run; one already applied to (the tracker), a repeat and a non-web address do not', r.ok && J(r.added) === J([U(7), U(8)]) && r.skipped.some((s) => s.url === U(1) && /tracker/.test(s.why)) && r.skipped.some((s) => /web address/.test(s.why)), J(r));
+    const queue = rt.store.automations().find((x) => x.assistant);
+    check('assistant: its queue is an automation of the project\'s own, marked as the assistant\'s, with the profile', queue?.projectId === PID && queue.profileId === p.profile.id && queue.steps.length === 0 && queue.submitMode === 'review', J(queue));
+    check('assistant: the queue is not in the list of automations the chat may start', !rt.projectAutomations(PID).some((x) => x.id === queue.id) && rt.projectAutomations(PID).some((x) => x.name === 'Apply to co-ops'));
+    for (let i = 0; i < 100 && rt.projectRuns(PID).find((x) => x.id === r.runId)?.items.some((x) => x.status === 'queued' || x.status === 'running'); i++) await sleep(50);
+    const more = await rt.assistantApply(PID, { profileId: p.profile.id, urls: [U(9), U(7)] });
+    const live = rt.projectRuns(PID).find((x) => x.id === r.runId);
+    check('assistant: postings added while its run is live join that run (no second run); one already in it is not added again', more.ok && more.runId === r.runId && J(more.added) === J([U(9)]) && more.skipped.some((s) => s.url === U(7) && /queue/.test(s.why)) && live?.items.length === 3 && rt.projectRuns(PID).length === 1, J([more, live?.items.map((x) => x.url)]));
+    for (let i = 0; i < 100 && rt.projectRuns(PID).find((x) => x.id === r.runId)?.items.some((x) => x.status === 'queued' || x.status === 'running'); i++) await sleep(50);
+    const digest = rt.projectDigest(PID, 0);
+    check('digest: the live run, and each posting that waits with why', digest.includes(`id ${r.runId}`) && (digest.match(/needs the user \(noform\)/g) || []).length === 3 && digest.length <= 1500, digest);
+    check('digest: another project\'s chat is told nothing of it', rt.projectDigest('another-project', 0) === '' && rt.projectDigest('', 0) === '');
+    check('runs: another project can\'t pause or stop it, nor do anything but pause, resume or stop', rt.projectRunAct('another-project', { op: 'stop', runId: r.runId }).ok === false && rt.projectRunAct(PID, { op: 'delete', runId: r.runId }).ok === false);
+    check('runs: start refuses the assistant\'s queue and another project\'s automation', (await rt.projectStart(PID, queue.id)).ok === false && (await rt.projectStart('another-project', a.automation.id)).ok === false);
+    const t0 = Date.now();
+    check('runs: stop', rt.projectRunAct(PID, { op: 'stop', runId: r.runId }).ok === true && rt.projectRuns(PID).length === 0);
+    const after = rt.projectDigest(PID, t0 - 1);
+    check('digest: a run that ended since the chat\'s last message is said once', after.includes(`Ended since the last message: "${queue.name}" stopped`) && rt.projectDigest(PID, Date.now() + 1) === '', after);
+    const again2 = await rt.assistantApply(PID, { profileId: p.profile.id, urls: [U(10)], fit: false });
+    check('assistant: after its run ended, the next postings start a new run of the same queue (and a fit choice is kept)', again2.ok && again2.runId !== r.runId && rt.store.automations().filter((x) => x.assistant).length === 1 && rt.store.automations().find((x) => x.assistant).fit === false, J(again2));
+    rt.projectRunAct(PID, { op: 'stop', runId: again2.runId });
+  }
 
   rt.shutdown();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });

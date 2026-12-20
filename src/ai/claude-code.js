@@ -19,7 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { removeDir, removeDirSync } = require('./temp-dirs');
-const { exists, lookup, killTree, validModel, usageOf, perTurnResult } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, usageOf, perTurnResult, withoutPasswordManagers } = require('./cli-utils');
 const { turnLimitHit } = require('./loop-guard');
 const { isSignedOutText } = require('./auth-sync');
 const effortLib = require('./effort'); // Settings → AI → AI providers: reasoning effort per AI
@@ -154,6 +154,20 @@ function workArgs(args, workDir) {
   return out;
 }
 
+// [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs the CLI in its own plan mode, at any access
+// level: its file edits and any shell command that is not read-only are refused (nothing can prompt in -p), and so is every MCP tool
+// not marked readOnlyHint (checked against the CLI, 2.1.332: "Cannot call mcp__lumen__click while in plan mode"). Lumen marks the tools
+// a plan may use (automation/mcp-http.js planAnnotate), and its own gate (agent.js planCheck) refuses the rest too. The plan is shown
+// with Lumen's propose_plan, not Claude Code's ExitPlanMode, which full access would otherwise offer.
+function planArgs(args) {
+  const out = args.slice();
+  out[out.indexOf('--permission-mode') + 1] = 'plan';
+  const i = out.indexOf('--disallowedTools');
+  if (i >= 0) out[i + 1] = `${out[i + 1]},ExitPlanMode`;
+  else out.push('--disallowedTools', 'ExitPlanMode');
+  return out;
+}
+
 // The picker's Claude Code choices (the part after 'claudecode:'). 'default' passes no --model, so
 // the CLI's own choice applies (its /model setting, else the plan's default); the rest are the family
 // aliases `claude --model` accepts (claude --help, 2.1.283), each following that family's latest model.
@@ -175,9 +189,10 @@ const MODELS = [
 // only project settings (--setting-sources project; the cwd is an empty folder, so none), which skips the user's CLAUDE.md, rules,
 // memory and hooks (about 1.9k tokens and a few hundred ms of SessionStart hooks per chat) while the OAuth login still works.
 // [full access] always loads them: it runs as in a terminal.
-function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', forkSession = false }) {
+function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', forkSession = false, plan = false }) {
+  const base = fullAccess ? ARGS_FULL : workDir ? workArgs(ARGS_BASE, workDir) : ARGS_BASE;
   return [
-    ...(fullAccess ? ARGS_FULL : workDir ? workArgs(ARGS_BASE, workDir) : ARGS_BASE),
+    ...(plan ? planArgs(base) : base),
     ...(fullAccess && !userSettings ? LEAN_FULL : []),
     ...(!fullAccess && !userSettings ? SETTING_SOURCES_PROJECT : []),
     ...(maxTurns > 0 ? ['--max-turns', String(maxTurns)] : []), // unset: no cap
@@ -259,7 +274,7 @@ function mcpConfigFor({ http = null, bridge = null, userData, tag }) {
 // (agent.js claudeCodeNote) is left out of the key: a kept CLI serves on past midnight with the date it
 // started with rather than respawning, and a warm start made before midnight stays usable after it.
 // [cc settings] userSettings is part of the key too (last, so warmModel's index holds): changing the setting ends a warm process.
-const procKey = ({ bin, sessionId, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false }) => JSON.stringify([bin, sessionId, model, maxTurns, Boolean(fullAccess), crypto.createHash('sha256').update(String(systemPrompt).replace(/Today's date is \d{4}-\d\d-\d\d\./g, "Today's date is (today).")).digest('hex'), Boolean(userSettings), effortLib.clean('claudecode', effort), String(workDir || ''), Boolean(longMemory)]); // (effort last too, so warmModel's index holds; the work folder, then long memory, after it)
+const procKey = ({ bin, sessionId, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false, plan = false }) => JSON.stringify([bin, sessionId, model, maxTurns, Boolean(fullAccess), crypto.createHash('sha256').update(String(systemPrompt).replace(/Today's date is \d{4}-\d\d-\d\d\./g, "Today's date is (today).")).digest('hex'), Boolean(userSettings), effortLib.clean('claudecode', effort), String(workDir || ''), Boolean(longMemory), Boolean(plan)]); // (effort last too, so warmModel's index holds; the work folder, then long memory, then [plan mode], after it)
 
 // [model switch] The model is the one part of a key a live CLI can change without a restart: a stream-json
 // `set_model` control request (checked against the CLI, 2.1.288) applies to the process's next message, even before
@@ -470,7 +485,7 @@ class ClaudeCodeEngine {
   helping() { return this.watched.size > 0 || this.busy; }
 
   // Starts one CLI process: its own tag, its own MCP token (revoked when it ends), its own empty folder.
-  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false }, { emit = null } = {}) {
+  async spawnProc({ bin, key, sessionId, resume, systemPrompt, model, maxTurns, fullAccess = false, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false, plan = false }, { emit = null } = {}) {
     const tag = crypto.randomBytes(18).toString('hex');
     let http = null;
     if (this.gate) {
@@ -490,8 +505,8 @@ class ClaudeCodeEngine {
     }
     // [work folder] only a folder that is there is used (one that was deleted or moved since is the old empty folder again)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
-    const argv = buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, forkSession });
-    const childEnv = { ...process.env };
+    const argv = buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, forkSession, plan });
+    const childEnv = withoutPasswordManagers(process.env); // [AI sign-in] (cli-utils)
     delete childEnv.ELECTRON_RUN_AS_NODE;
     // [full access] The CLI loads the user's own MCP servers too, and its first turn waits for every one of them to connect (up to
     // MCP_TIMEOUT, 30 s): measured with six of them, a cold start took 8 to 20 s before the first token, against 2.5 s with Lumen's
@@ -511,7 +526,7 @@ class ClaudeCodeEngine {
     // The CLI may name the session it continues differently from the id it was started with (a
     // resumed session forked): the process is then kept for the id the chat saves.
     proc.model = model; // (set_model changes it: switchModel)
-    proc.rekey = (id) => { proc.key = procKey({ bin, sessionId: id, systemPrompt, model: proc.model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory }); };
+    proc.rekey = (id) => { proc.key = procKey({ bin, sessionId: id, systemPrompt, model: proc.model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory, plan }); };
     const finish = (code) => {
       if (proc.exited) return;
       proc.exited = true;
@@ -925,7 +940,7 @@ class ClaudeCodeEngine {
     }
   }
 
-  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false, adopt = null, onFollowUp = null, steers = null }, { fresh = false, attempt = 0 } = {}) {
+  async turn({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, fullAccess = false, signal, emit, runAgent = null, scope = null, quietExpired = false, lateUsage = null, prestart = true, userSettings = false, effort = '', workDir = '', longMemory = false, forkSession = false, adopt = null, onFollowUp = null, steers = null, plan = scope?.planMode === true }, { fresh = false, attempt = 0 } = {}) {
     const notInstalled = () => {
       emit({ type: 'error', text: `Claude Code isn't installed. ${INSTALL_HINT}` });
       return { text: '', sessionId: null, failed: true };
@@ -936,7 +951,7 @@ class ClaudeCodeEngine {
     // [tools] A kept process was given Lumen's tools when it started: a chat that needs one it lacks (the word tool once the chat is
     // about a Word file) gets a new process, resuming the same session (features/ai-agents.js toolsMissing).
     try { if (!adopt && !fresh && this.proc && !this.proc.exited && this.toolsMissing?.(this.proc.tag, scope?.chat)) fresh = true; } catch {}
-    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory, ...(forkSession ? { forkSession: true } : {}) }, { fresh, emit });
+    const proc = adopt || await this.take({ sessionId, resume, systemPrompt, model, maxTurns, fullAccess, userSettings, effort, workDir, longMemory, ...(forkSession ? { forkSession: true } : {}), ...(plan ? { plan: true } : {}) }, { fresh, emit }); // ([plan mode] the CLI's own plan mode: a process of its own, planArgs)
     if (!proc) return notInstalled();
     // The read cache is reset for a process only once a message uses it (spawnProc kept the args): a
     // pre-started one that no message takes must not wipe the chat's reads.

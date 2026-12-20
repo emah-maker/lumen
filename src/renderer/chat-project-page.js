@@ -27,6 +27,7 @@
   const ICON = {
     folder: '<path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/>',
     plus: '<path d="M8 3.5v9M3.5 8h9"/>',
+    spark: '<path d="M8 2.5l1.3 3.7 3.7 1.3-3.7 1.3L8 12.5l-1.3-3.7L3 7.5l3.7-1.3z"/>',
     pencil: '<path d="M3 13l.7-2.8 7-7a1.4 1.4 0 0 1 2 2l-7 7z"/>',
     trash: '<path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 8h5L11 5"/>',
     refresh: '<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/>',
@@ -615,7 +616,7 @@
       edit.textContent = editing ? tr('projectws.done', 'Done') : tr('projectws.edit', 'Edit');
       const d = data.project.defaults || {};
       if (!editing) {
-        const bits = [label(d.model), d.plan ? tr('projectws.defaults.plan.on', 'Plan first') : ''].filter(Boolean); // ([project tools] the apps, servers and skills are on the Tools card)
+        const bits = [label(d.model), d.plan ? tr('projectws.defaults.plan.on', 'Plan first') : '', d.assistant === false ? tr('projectws.defaults.assistant.off', 'New chat each time') : ''].filter(Boolean); // ([project tools] the apps, servers and skills are on the Tools card)
         root.body.replaceChildren(el('p', { className: 'pjp-summary', textContent: bits.join(' · ') }), say);
         return;
       }
@@ -627,13 +628,15 @@
       model.value = d.model || '';
       const check = (text, on) => { const input = el('input', { type: 'checkbox', checked: on }); return { input, label: el('label', { className: 'pjp-check' }, input, el('span', { textContent: text })) }; };
       const plan = check(tr('projectws.defaults.plan', 'Plan first: the AI only reads and shows a plan before it acts'), d.plan === true);
+      // [project assistant] on: the page's box continues one ongoing chat; off: it starts a new chat each time
+      const helper = check(tr('projectws.defaults.assistant', 'Assistant: the box on the project page continues one ongoing chat (off: it starts a new chat each time)'), d.assistant !== false);
       const save = async () => {
-        const out = await page.api.projectDefaults(page.id, { model: model.value, plan: plan.input.checked }).catch(() => null);
+        const out = await page.api.projectDefaults(page.id, { model: model.value, plan: plan.input.checked, assistant: helper.input.checked }).catch(() => null);
         say.textContent = out ? tr('projectws.saved', 'Saved.') : tr('chatpage.project.failed', 'Could not save the project.');
-        if (out) { data.project = out; page.syncModel?.(); }
+        if (out) { const was = data.project.assistant; data.project = out; page.data.project = out; page.syncModel?.(); if (was !== out.assistant) page.redrawStart?.(); }
       };
-      for (const n of [model, plan.input]) n.onchange = save;
-      root.body.replaceChildren(el('label', { className: 'pjp-field' }, el('span', { textContent: tr('projectws.defaults.model', 'Model for new chats') }), model), plan.label, say);
+      for (const n of [model, plan.input, helper.input]) n.onchange = save;
+      root.body.replaceChildren(el('label', { className: 'pjp-field' }, el('span', { textContent: tr('projectws.defaults.model', 'Model for new chats') }), model), plan.label, helper.label, say);
     }
     draw();
     return root;
@@ -1149,8 +1152,38 @@
   // ---- the box that starts a chat in this project: the real composer's parts (message, attach, model), Enter sends
   function composer(data) {
     const form = el('form', { className: 'pjp-composer' });
-    const text = el('textarea', { className: 'pjp-compose-text', rows: 3, placeholder: tr('projectws.compose.placeholder', 'Start a chat in {name}…', { name: data.project.name }) });
-    text.setAttribute('aria-label', tr('projectws.compose.label', 'Message for a new chat in this project'));
+    // [project assistant] The box talks to the project's assistant: its one ongoing main chat (a job project's is the Job assistant, which hands
+    // applications out to runs). With the assistant off in Defaults (main.js projectPage: assistant false) it starts a new chat each time.
+    const assistant = data.project.assistant === true && Boolean(host().jobAssistant);
+    const job = assistant && isJob(data.project);
+    const say = assistant ? (job ? {
+      title: tr('jobs.assistant.title', 'Job assistant'),
+      hint: tr('jobs.assistant.hint', 'One chat: it applies in the background and tells you what needs you.'),
+      placeholder: tr('jobs.assistant.placeholder', 'Tell your Job assistant what to apply to, or ask how it’s going…'),
+      label: tr('jobs.assistant.label', 'Message for your Job assistant'),
+      go: tr('jobs.assistant.send', 'Send to your Job assistant'),
+    } : {
+      title: tr('projectws.assistant.title', 'Assistant'),
+      hint: tr('projectws.assistant.hint', 'One ongoing chat that knows this project. New chat starts a separate one.'),
+      placeholder: tr('projectws.assistant.placeholder', 'Ask anything about {name}, or pick up where you left off…', { name: data.project.name }),
+      label: tr('projectws.assistant.label', 'Message for this project’s assistant'),
+      go: tr('projectws.assistant.send', 'Send to the assistant'),
+    }) : {
+      title: tr('projectws.compose.title', 'New chat'),
+      hint: tr('projectws.compose.hint', 'Uses this project’s instructions, files and defaults.'),
+      placeholder: tr('projectws.compose.placeholder', 'Start a chat in {name}…', { name: data.project.name }),
+      label: tr('projectws.compose.label', 'Message for a new chat in this project'),
+      go: tr('projectws.compose.go', 'Start chat'),
+    };
+    form.classList.toggle('assistant', assistant);
+    const mainId = assistant ? data.project.mainChat || '' : '';
+    const openMain = el('button', { type: 'button', className: 'pjp-compose-open', hidden: !mainId || !host().chats().some((c) => c.id === mainId), textContent: tr('projectws.assistant.open', 'Open the chat') });
+    openMain.onclick = () => host().openChat(mainId);
+    const badge = el('span', { className: 'pjp-compose-mark' });
+    badge.append(icon(assistant ? 'spark' : 'plus'));
+    form.append(el('div', { className: 'pjp-compose-head' }, badge, el('div', { className: 'pjp-compose-who' }, el('span', { className: 'pjp-compose-title', textContent: say.title }), el('span', { className: 'pjp-compose-hint', textContent: say.hint })), openMain));
+    const text = el('textarea', { className: 'pjp-compose-text', rows: 2, placeholder: say.placeholder });
+    text.setAttribute('aria-label', say.label);
     const picked = el('div', { className: 'pjp-attached', hidden: true });
     let files = [];
     const drawFiles = () => {
@@ -1185,17 +1218,18 @@
     model.hidden = !model.options.length;
     model.onchange = () => { touched = true; };
     page.syncModel = () => { if (!touched) fill(); };
-    const go = el('button', { type: 'submit', className: 'btn primary pjp-go', title: tr('projectws.compose.go', 'Start chat') });
-    go.setAttribute('aria-label', tr('projectws.compose.go', 'Start chat'));
+    const goLabel = say.go;
+    const go = el('button', { type: 'submit', className: 'btn primary pjp-go', title: goLabel });
+    go.setAttribute('aria-label', goLabel);
     go.append(icon('send'));
-    form.append(text, picked, el('div', { className: 'pjp-compose-bar' }, el('div', { className: 'pjp-compose-left' }, attach, model), el('span', { className: 'pjp-compose-hint', textContent: tr('projectws.compose.hint', 'Uses this project’s instructions, files and defaults.') }), go), input);
-    const grows = () => grow(text, 72, 240);
+    form.append(text, picked, el('div', { className: 'pjp-compose-bar' }, el('div', { className: 'pjp-compose-left' }, attach, model), go), input);
+    const grows = () => grow(text, 52, 240);
     text.addEventListener('input', grows);
     form.onsubmit = (e) => {
       e.preventDefault();
       if (!text.value.trim() && !files.length) { text.focus(); return; }
       go.disabled = true;
-      host().newChat(page.data.project, text.value, { model: touched ? model.value : '', files });
+      (assistant ? host().jobAssistant : host().newChat)(page.data.project, text.value, { model: touched ? model.value : '', files });
     };
     text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isImeEnter(e)) { e.preventDefault(); form.requestSubmit(); } });
     // files dropped on the box are attached to the chat it starts
@@ -1309,6 +1343,7 @@
       window.chatProjects.menu({
         anchor: more, label: data.project.name,
         items: [
+          { label: tr('projectws.addFiles', 'Add files…'), icon: svg('clip'), run: () => addFiles.click() },
           { label: tr('projectws.folder', 'Folder and more…'), icon: '<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg>', run: () => h.editFolder(page.data.project) },
           { label: tr('projectws.export', 'Export project…'), icon: svg('open'), run: exportProject },
           ...(isJob(page.data.project) || page.data.jobs !== false ? [{ label: isJob(page.data.project) ? tr('projecttpl.type.toStandard', 'Make it a standard project') : tr('projecttpl.type.toJob', 'Make it a Job applications project'), icon: `<svg viewBox="0 0 16 16">${ICON.briefcase}</svg>`, run: () => setType(isJob(page.data.project) ? '' : JOB) }] : []), // ([job add-on] off: not offered)
@@ -1344,7 +1379,7 @@
       el('div', { className: 'pjp-head-row' },
         mark,
         el('div', { className: 'pjp-head-text' }, ...[badge, title, desc, sub].filter(Boolean)),
-        el('div', { className: 'pjp-actions' }, fresh, addFiles, folder, more)),
+        el('div', { className: 'pjp-actions' }, folder, fresh, more)),
       confirm);
     // [temp projects] [project list] what the project is (temporary, archived), above the views
     const notice = el('div', { className: 'pjp-notice', hidden: true });
@@ -1499,6 +1534,7 @@
     page.extras = () => { drawNotice(); if (page.view && !['overview', 'tools', 'about'].includes(page.view) && !page.editing.size) setView(page.view); }; // ([about you] that view keeps itself too: a box being typed in) // (the Tools view keeps itself: redrawn, a Connect in progress would be lost)
     page.recent = recentSection();
     page.start = el('div', { className: 'pjp-start' }, composer(data), startersRow()); // [project presets] the box and the template's first questions
+    page.redrawStart = () => { const box = page.start.querySelector('.pjp-composer'); if (box) box.replaceWith(composer(page.data)); };
     const main = [page.start, page.recent, chatsSection()];
     const instructions = instructionsCard(data);
     const side = el('aside', { className: 'pjp-side' }, ...[applicationsCard(data), aboutCard(data)].filter(Boolean), instructions, sourcesCard(data), toolsCard(data), folderCard(data), defaultsCard(data), permissionsCard(data), memoryCard(data), placesCard(data));
@@ -1516,7 +1552,7 @@
     document.body.classList.add('cp-project-open');
     window.addEventListener('focus', onFocus);
     page.instructions = instructions;
-    if (focus === 'instructions') { setView('overview'); instructions.scrollIntoView({ block: 'nearest' }); instructions.start(); } else if (page.view === 'overview') page.composerText.focus(); else tabs.querySelector('.pjp-tab.on')?.focus();
+    if (focus === 'instructions') { setView('overview'); instructions.scrollIntoView({ block: 'nearest' }); instructions.start(); } else if (page.view === 'overview' || page.view === 'jobs') page.composerText.focus({ preventScroll: true }); else tabs.querySelector('.pjp-tab.on')?.focus(); // ([project assistant] the box is where the page starts)
     return true;
   }
   function close(notify = true) {

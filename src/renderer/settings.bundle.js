@@ -3098,7 +3098,7 @@ await refresh();
 });
 return { row: r, input };
 };
-const aiSw = svc.connector ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
+const aiSw = svc.connector && !c0()?.lumenOnly ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
 data = await C.setPaused(svc.id, !on);
 say(on ? `The AI can use ${svc.name}.` : `The AI can’t use ${svc.name} now. You stay signed in.`, 'ok');
 }) : null;
@@ -5384,6 +5384,8 @@ instructionBox('aiInstructionsStyle', 'ai-instructions-style', tr('settings.ai.i
 );
 
 if (S.memory) buildMemory(memoryPage.group(tr('settings.ai.groupMemory', 'Memory')));
+
+if (S.schedule) buildSchedule(memoryPage.group(tr('settings.ai.groupSchedule', 'Schedule')));
 
 const projectsWhere = h('span', { class: 'mono desc', id: 'projects-dir' });
 const showProjectsDir = () => { projectsWhere.textContent = st.prefs.projectsDir || tr('settings.ai.projectsDirDefault', 'Documents/Lumen Projects'); };
@@ -7687,7 +7689,9 @@ renderLogins();
 const toggleRow = withKeywords(row(tr('settings.row.savePasswords', 'Save passwords'), tr('settings.row.offersToSaveA', 'Offers to save a password when you sign in, and fills it in from the key in the address bar. Never in private windows. Encrypted with your system’s keychain; the AI and outside agents can’t read them.'), input), 'autofill auto fill sign-in login logins credentials keychain');
 toggleRow.querySelector('.label').addEventListener('click', () => input.click());
 toggleRow.querySelector('.text').append(note);
-card.group('Passwords').append(toggleRow);
+
+const codesRow = withKeywords(toggle('signInEmailCodes', tr('settings.row.signInEmailCodes', 'Enter email codes for me'), tr('settings.row.signInEmailCodesDesc', 'When the AI signs in for you and the site emails a code or a link, Lumen reads that one email and enters the code itself. It needs your mailbox connected in Apps and connections (Gmail, or Email (IMAP) for any other address). Only mail from that site, from the last few minutes; the AI never sees it.'), null, { fallback: true }), 'email code verification verify one-time otp passcode magic link inbox gmail imap');
+card.group('Passwords').append(toggleRow, codesRow);
 renderNote();
 
 const page = card.subpage('passwords', 'Saved passwords', 'See, edit and delete saved passwords, or import them.', 'passwords logins keychain import csv username');
@@ -7948,6 +7952,50 @@ const details = collapsible(tr('settings.ai.memoryEntries', 'Saved memory'), [st
 details.addEventListener('toggle', () => load(details.open));
 group.append(details);
 M.list().then((v) => { view = v; render(); }).catch(() => render());
+}
+
+
+
+function buildSchedule(group) {
+const C = S.schedule;
+const list = h('div', { class: 'list', id: 'schedule-list' });
+const result = status('schedule-result');
+const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+let view = { items: [] };
+const KIND = { class: tr('settings.ai.scheduleKindClass', 'Class'), deadline: tr('settings.ai.scheduleKindDeadline', 'Deadline'), event: tr('settings.ai.scheduleKindEvent', 'Event'), routine: tr('settings.ai.scheduleKindRoutine', 'Routine'), reminder: tr('settings.ai.scheduleKindReminder', 'Reminder') };
+const REMIND = [[-1, tr('settings.ai.scheduleRemindNone', 'No reminder')], [0, tr('settings.ai.scheduleRemindAt', 'At the time')], [10, tr('settings.ai.scheduleRemind10', '10 minutes before')], [30, tr('settings.ai.scheduleRemind30', '30 minutes before')], [60, tr('settings.ai.scheduleRemind60', '1 hour before')], [1440, tr('settings.ai.scheduleRemind1440', '1 day before')]];
+const row = (i) => {
+const el = h('div', { class: 'item', 'data-id': i.id },
+h('span', { class: 'grow' }, i.title, h('span', { class: 'note', text: ` · ${KIND[i.kind] || KIND.event} · ${i.when}${i.where ? ` · ${i.where}` : ''}` })),
+h('button', { text: tr('settings.ai.memoryEdit', 'Edit'), 'aria-label': tr('settings.ai.scheduleEditOne', 'Edit this item'), onclick: () => el.replaceWith(editor(i)) }),
+h('button', { class: 'danger', text: tr('settings.ai.memoryDelete', 'Delete'), 'aria-label': tr('settings.ai.scheduleDeleteOne', 'Delete this item'), onclick: async () => { try { view = await C.remove(i.id); render(); } catch (err) { flash(result, errText(err), 'err'); } } }));
+return el;
+};
+const editor = (i) => {
+const title = h('input', { type: 'text', class: 'grow', value: i.title, maxlength: 120, 'aria-label': tr('settings.ai.scheduleTitle', 'What it is') });
+const date = h('input', { type: 'date', value: i.date, 'aria-label': i.repeat === 'none' ? tr('settings.ai.scheduleDate', 'Day') : tr('settings.ai.scheduleFirstDate', 'First day') });
+const time = h('input', { type: 'time', value: i.time, 'aria-label': tr('settings.ai.scheduleTime', 'Time (empty: all day)') });
+const choices = REMIND.some(([m]) => m === (i.remind ?? -1)) ? REMIND : [...REMIND, [i.remind, i.when.replace(/^.*, reminder /, '')]];
+const remind = h('select', { 'aria-label': tr('settings.ai.scheduleRemind', 'Reminder') }, choices.map(([m, text]) => h('option', { value: String(m), text, selected: m === (i.remind ?? -1) })));
+const err = status();
+return h('div', { class: 'item', 'data-id': i.id }, title, date, time, remind,
+h('button', { class: 'primary', text: tr('settings.ai.memorySave', 'Save'), onclick: async () => { try { view = await C.update(i.id, { title: title.value, date: date.value, time: time.value, remind: Number(remind.value) }); render(); } catch (x) { flash(err, errText(x), 'err'); } } }),
+h('button', { text: tr('settings.ai.memoryCancel', 'Cancel'), onclick: () => render() }), err);
+};
+const deleteAll = armedButton(tr('settings.ai.scheduleDeleteAll', 'Delete the whole schedule'), tr('settings.ai.memoryDeleteAllSure', 'Delete all? Click again'), async () => { try { view = await C.removeAll(); render(); } catch (err) { flash(result, errText(err), 'err'); } }, 'danger', 'schedule-delete-all');
+function render() {
+const items = view.items || [];
+deleteAll.button.disabled = items.length === 0;
+list.replaceChildren(...(items.length ? items.map(row) : [h('span', { class: 'note', text: tr('settings.ai.scheduleEmpty', 'Nothing saved yet. Tell the AI your classes, deadlines or routines, or type /assistant in the chat.') })]));
+if (view.readOnly) flash(result, tr('settings.ai.scheduleReadOnly', 'Your schedule can’t be read on this computer (the system keychain, or a damaged file), so it can’t be changed.'), 'err');
+else if (result.classList.contains('err')) flash(result, '', '');
+}
+const load = async (open) => { if (!open) return; view = await C.list().catch(() => ({ items: [] })); render(); };
+group.append(toggle('aiSchedule', tr('settings.ai.schedule', 'Keep my schedule'), tr('settings.ai.scheduleDesc', 'When you tell the AI about a class, a deadline, an appointment or a routine, it saves it here with its day and time, answers “what’s on today?”, and shows a notification when you ask to be reminded. Type /assistant for one ongoing chat that keeps it. Upcoming items go to the AI at the start of every chat. Kept on this computer only, encrypted. Never in temporary chats or private windows.')));
+const details = collapsible(tr('settings.ai.scheduleEntries', 'Saved schedule'), [stackRow(tr('settings.ai.scheduleEntries', 'Saved schedule'), tr('settings.ai.scheduleEntriesDesc', 'Up to 300 items. Times are this computer’s local time.'), list, h('div', { class: 'controls' }, result, deleteAll))], tr('settings.ai.scheduleEntriesSummary', 'See, edit or delete what the AI keeps in your schedule.'));
+details.addEventListener('toggle', () => load(details.open));
+group.append(details);
+C.list().then((v) => { view = v; render(); }).catch(() => render());
 }
 
 
@@ -8406,9 +8454,11 @@ const showGfxNote = () => {
 const g = st.graphics;
 const mode = st.prefs?.graphicsMode || 'auto';
 const soft = Boolean(g?.drawing) && mode !== 'full';
-const on = mode === 'light' || (mode === 'auto' && g?.integrated);
+const byBattery = mode === 'auto' && Boolean(g?.onBattery) && !g?.integrated;
+const on = mode === 'light' || (mode === 'auto' && (g?.integrated || g?.onBattery));
 const perf = tr(st.performance?.active ? 'settings.graphics.status.perfOn' : 'settings.graphics.status.perfOff', st.performance?.active ? 'Performance mode is on.' : 'Performance mode is off.');
 const effects = soft ? tr('settings.graphics.status.software', 'Right now: software drawing, Light effects, a still background and no blur. Choose Full to keep every effect.')
+: byBattery ? tr('settings.graphics.status.battery', 'Right now: Light effects while on battery.')
 : tr(on ? 'settings.graphics.status.light' : 'settings.graphics.status.full', on ? 'Right now: Light effects{device}.' : 'Right now: Full effects.', { device: g?.device ? ` (${g.device})` : '' });
 gfxNote.textContent = soft ? effects : `${effects} ${perf}`;
 gfxRestart.hidden = !soft;

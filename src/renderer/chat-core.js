@@ -493,6 +493,24 @@ function loadAskCard() {
   askCardLoad = (window.askUser ? Promise.resolve() : script('../ai/ask-user.js')).then(() => script('ask-card.js'));
   return askCardLoad;
 }
+// [job run cards] A background job run's posting cards (renderer/job-run-cards.js and .css): loaded with the first one, not with the window.
+let jobCardsLoad = null;
+function loadJobCards() {
+  if (window.jobRunCards) return Promise.resolve();
+  if (jobCardsLoad) return jobCardsLoad;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+  jobCardsLoad = new Promise((resolve) => { document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: resolve, onerror: resolve })); });
+  return jobCardsLoad;
+}
+// One run's cards, in a box placed now (so they stay where the message put them), filled once the code is in. head: the line above them.
+function jobCardsBox(run, head, place) {
+  const box = place(Object.assign(document.createElement('div'), { className: 'msg assistant job-cards' }));
+  loadJobCards().then(() => {
+    if (!window.jobRunCards || !window.assistant?.jobCards) { if (head) box.replaceWith(Object.assign(document.createElement('div'), { className: 'notice', textContent: head })); else box.remove(); return; }
+    window.jobRunCards.mount(box, { req: { runs: [{ runId: run.runId, items: run.items || [] }] }, head });
+  });
+  return box;
+}
 function askDone(event) {
   const box = askCards.get(event.askId);
   if (!box) return;
@@ -1318,7 +1336,7 @@ sidebarEl.addEventListener('drop', async (e) => {
 // what is typed in the box: Enter) wait their turn instead of disappearing. Each shows under the reply as your own bubble, dimmed, with a clock
 // and "Queued · 2nd"; Send now, Edit and × sit on it. The line itself (order, owner chat, merging) is renderer/chat-queue.js (`line`, above).
 function queueUp(entry) {
-  const bubble = userBubble(entry.text, entry.images, entry.tabs);
+  const bubble = userBubble(entry.text, entry.images, entry.tabs, entry.opts?.reply || null);
   bubble.className = 'queued-bubble queued';
   entry.label = Object.assign(document.createElement('span'), { className: 'queue-label' });
   entry.meta = Object.assign(document.createElement('div'), { className: 'queue-meta' });
@@ -1509,13 +1527,15 @@ function ask(text, images = [], tabs = null, screen, opts = null, forChat = null
     return;
   }
   if (tabs?.gone?.length) append(Object.assign(document.createElement('div'), { className: 'notice', textContent: t('tabs.gone', { names: tabs.gone.join(', ') }) }));
-  lastAsk = { text, images, tabs, screen };
-  startTurn(text, images, tabs);
+  const reply = opts?.reply || null; // [reply] the message this one replies to (chat-reply.js): its quote goes with it to main
+  lastAsk = { text, images, tabs, screen, ...(reply ? { reply } : {}) };
+  startTurn(text, images, tabs, reply);
   // Run ids stay unique across chats: a chat left running still sends events under its own id.
   runId = Math.max(runId + 1, Date.now());
   runOwner = shownChatId; // (the chat this run continues: what is typed before its first event names the chat belongs to it)
   shownChatId = null; // (main may switch to this window's tab's chat as the message arrives: the first event names the chat)
-  const planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined; // [plan mode] (/plan sends opts.plan)
+  let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined; // [plan mode] (/plan sends opts.plan)
+  if (reply) planOpts = { ...planOpts, reply };
   window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -1591,7 +1611,7 @@ async function askAgain(version = false) {
   const users = messages.querySelectorAll('.msg.user');
   const from = users[users.length - 1];
   if (from) { while (from.nextSibling) from.nextSibling.remove(); from.remove(); }
-  ask(again.text, again.images, again.tabs, again.screen);
+  ask(again.text, again.images, again.tabs, again.screen, again.reply ? { reply: again.reply } : null); // ([reply] asked again, it is still a reply)
   return true;
 }
 
@@ -1653,7 +1673,7 @@ function editBubble(bubble) {
     }
     while (bubble.nextSibling) bubble.nextSibling.remove();
     bubble.remove();
-    ask(text, again.images || [], again.tabs);
+    ask(text, again.images || [], again.tabs, undefined, again.reply ? { reply: again.reply } : null); // ([reply] an edited reply keeps its quote)
     prompt.focus();
   };
   box.addEventListener('keydown', (e) => {
@@ -1702,9 +1722,10 @@ function setMark(bubble, status) {
   mark.setAttribute('aria-label', label);
 }
 // Your message as a bubble: the one being sent, or one waiting in the line.
-function userBubble(text, images, tabs = null) {
+function userBubble(text, images, tabs = null, reply = null) {
   const bubble = document.createElement('div');
   bubble.className = 'msg user';
+  if (reply) withReply((lib) => lib.quote(bubble, reply)); // [reply] the message it replies to, quoted at its top
   const pictures = imageItems(images);
   if (pictures.length) {
     const row = document.createElement('div');
@@ -1722,12 +1743,12 @@ function userBubble(text, images, tabs = null) {
   if (files.length) bubble.append(fileChips(files));
   if (text) bubble.append(document.createTextNode(text));
   if (tabs?.ids?.length) window.tabsAsk?.describeSent(bubble, tabs.names || []); // "3 tabs attached: …"
-  bubbleAsks.set(bubble, { text, images, tabs });
+  bubbleAsks.set(bubble, { text, images, tabs, ...(reply ? { reply } : {}) });
   return bubble;
 }
-function startTurn(text, images, tabs = null) {
+function startTurn(text, images, tabs = null, reply = null) {
   loadStepUI();
-  const bubble = userBubble(text, images, tabs);
+  const bubble = userBubble(text, images, tabs, reply);
   dropReplyActions(); // only the latest reply can be regenerated
   for (const b of messages.querySelectorAll('.notice-continue')) b.remove(); // (a Continue left under an earlier reply)
   for (const b of messages.querySelectorAll('.msg.user.editing')) b.cancelEdit?.(); // (an edit left open)
@@ -2303,6 +2324,10 @@ function onAgentEvent(event) {
       }
       break;
     }
+    case 'job_runs': { // [job run cards] the postings the Job assistant just handed out: one live card each
+      if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn); // (runId is the chat run's, as on every event)
+      break;
+    }
     case 'notice': {
       if (event.stopped) turn.stopped = true;
       // A chain of "couldn't reach X, switched to Y" lines in a row says one thing: keep the newest only.
@@ -2737,6 +2762,55 @@ function announce(text) {
   setTimeout(() => { liveNote.textContent = text; }, 50); // (a repeat of the same words is still read)
 }
 
+// ---------- [reply] reply to one message, as in a messaging app ----------
+// The Reply button on every message (chat-actions.js), the message's right-click menu and R on a focused message start one: a quote of it waits
+// above the box (Esc or × lets go) and goes with the next message. chat-reply.js and .css load on first use, or for a chat that has a quote
+// (data-later: not part of startup). main tells the model (ai/reply-quote.js) and keeps the quote with the message.
+let replyLoad = null;
+function withReply(fn) {
+  if (window.chatReply) return Promise.resolve(fn(window.chatReply));
+  replyLoad ||= new Promise((done) => {
+    const mark = (node) => { node.dataset.later = ''; return node; };
+    const css = new Promise((ok) => document.head.append(mark(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'chat-reply.css', onload: ok, onerror: ok }))));
+    const js = new Promise((ok) => document.body.append(mark(Object.assign(document.createElement('script'), { src: 'chat-reply.js', onload: () => ok(true), onerror: () => ok(false) }))));
+    Promise.all([js, css]).then(([ok]) => { if (!ok) replyLoad = null; done(ok); });
+  });
+  return replyLoad.then((ok) => (ok && window.chatReply ? fn(window.chatReply) : null));
+}
+// The text selected inside `bubble`, if any (the part to quote).
+function replySelection(bubble) {
+  const sel = window.getSelection?.();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !bubble.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
+  return sel.toString().trim();
+}
+function startReply(bubble, selection = '') {
+  if (!bubble?.isConnected) return;
+  withReply((lib) => lib.start(bubble, { selection }));
+}
+// The message a key or a right-click is on: a bubble of yours or of the AI's (not one waiting in the line or being edited).
+function replyTarget(node) {
+  const row = node?.closest?.('.msg-user-actions');
+  const bubble = row ? row.previousElementSibling : node?.closest?.('.msg.user, .msg.assistant');
+  if (!bubble || !messages.contains(bubble) || !bubble.matches('.msg.user, .msg.assistant') || bubble.matches('.queued, .editing, .streaming, .reply-actions-only, .gen-pics, .ai-files')) return null;
+  return bubble;
+}
+messages.addEventListener('contextmenu', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.closest?.('a[href], .gen-img')) return; // (a link, a picture and a box keep their own menus)
+  const bubble = replyTarget(e.target);
+  if (!bubble) return;
+  e.preventDefault();
+  const selection = replySelection(bubble);
+  const point = e.button === -1 || (!e.clientX && !e.clientY) ? (() => { const r = bubble.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 12 }; })() : { x: e.clientX, y: e.clientY }; // (the menu key: at the message)
+  withReply((lib) => lib.menu(bubble, { selection, ...point }));
+});
+messages.addEventListener('keydown', (e) => {
+  if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+  const bubble = replyTarget(e.target);
+  if (!bubble) return;
+  e.preventDefault();
+  startReply(bubble, replySelection(bubble)); // R on a focused message (or one of its buttons): reply to it
+});
+
 // ---------- copy a reply ----------
 
 const COPY_ICON = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>';
@@ -2806,6 +2880,7 @@ function finishReply(bubble, source, { latest = false } = {}) {
   bubble.append(button);
   window.chatActions?.noteButton(bubble, source); // "Add to notes" (renderer/chat-actions.js)
   window.chatActions?.humanizeButton?.(bubble, source); // [humanize] "Humanize" (renderer/chat-actions.js, humanize.js)
+  window.chatActions?.replyAction?.(bubble); // [reply] "Reply" (renderer/chat-actions.js, chat-reply.js)
 }
 
 // ---------- permissions: how much the sidebar's AI asks (the bolt in the sidebar head) ----------
@@ -3519,6 +3594,7 @@ function drawItems(items, userEntries, replyEntries) {
     }
     if (narration.has(item)) continue;
     const bubble = document.createElement('div');
+    if (typeof item.id === 'string') bubble.dataset.mid = item.id; // [reply] a quote finds its original by this
     if (item.role === 'user') {
       bubble.className = 'msg user';
       const images = (item.images || []).filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
@@ -3531,8 +3607,9 @@ function drawItems(items, userEntries, replyEntries) {
       const files = restoredFiles(item.files);
       if (files.length) bubble.append(fileChips(files));
       if (item.text) bubble.append(document.createTextNode(item.text));
+      if (item.reply) withReply((lib) => lib.quote(bubble, item.reply)); // [reply] the message it replied to (its saved words, whatever became of it)
       if (item.screen) screenChip(bubble, { id: item.screen.id, kind: item.screen.kind, title: item.screen.title, thumb: typeof item.screen.image === 'string' && item.screen.image.startsWith('data:image/') ? item.screen.image : '' });
-      bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null });
+      bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null, ...(item.reply ? { reply: item.reply } : {}) });
       if (item.read) setMark(bubble, 'read'); // (a chat saved before the marks existed shows none)
       if (item.steered) { bubble.classList.add('steered'); bubble.append(Object.assign(document.createElement('div'), { className: 'queue-meta', textContent: t('chat.queued.steered') })); bubble.classList.add('restored'); append(bubble); continue; } // [mid-run messages] (no Edit: it went into a reply)
       userEntries.push({ bubble, item });
@@ -3561,6 +3638,7 @@ function drawItems(items, userEntries, replyEntries) {
         append(summary);
       }
       if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
+      if (Array.isArray(item.jobRuns)) for (const r of item.jobRuns) if (r && typeof r.runId === 'string') jobCardsBox(r, '', (box) => { box.classList.add('restored'); append(box); return box; }); // [job run cards] the postings it handed out, as they stand now
       // [quiet run] A turn that ended while its run went on: what it said was the card's line then, so no bubble now (unless it asked something).
       if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
       bubble.className = 'msg assistant';
@@ -3605,7 +3683,7 @@ function renderLatest(items) {
       const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/);
       return { media_type, data, url: src };
     });
-    lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null };
+    lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null, ...(lastUser.reply ? { reply: lastUser.reply } : {}) };
     if (items[lastIndex].acted) { const step = document.createElement('div'); step.className = 'step done restored'; step.dataset.acts = '1'; step.hidden = true; lastReply.before(step); }
     lastReply.querySelector('.reply-copy')?.remove();
     { const last = items[items.length - 1]; finishReply(lastReply, last.cards && last.tools?.length && window.runQuiet ? window.runQuiet.finalReply(last.text) : last.text, { latest: true }); }
@@ -3821,6 +3899,10 @@ prompt.addEventListener('keydown', (e) => {
       return;
     }
     $('composer').requestSubmit();
+  } else if (e.key === 'Escape' && window.chatReply?.pending()) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.chatReply.cancel(); // [reply] Esc lets go of the message being replied to first
   } else if (e.key === 'Escape' && running && !prompt.value) {
     e.preventDefault();
     e.stopPropagation(); // (and doesn't also leave the full-page chat)
@@ -3867,8 +3949,10 @@ async function sendComposer({ now = false } = {}) {
   autosize();
   const tabs = window.tabsAsk ? await window.tabsAsk.take() : null; // the "@" chips, resolved against the tabs open now
   const screen = takeScreenMode(); // [screen context] the camera button's choice for this message
-  if (running) { const entry = ask(text, images, tabs, screen); if (now && entry) sendNow(entry); } // (queued for after the reply, or Send now)
-  else if (hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen);
+  const reply = window.chatReply?.take() || null; // [reply] the quote above the box goes with this message (and never starts a new chat)
+  const replyOpts = reply ? { reply } : null;
+  if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); } // (queued for after the reply, or Send now)
+  else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
   updateSend();
 }
 
@@ -3916,6 +4000,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
   const staying = line.drain((q) => keepBox || Boolean(incomingChatId && q.chatId === incomingChatId) || (ownRun && q.chatId == null));
   // Leaving a chat: its own waiting messages go back to ITS box, saved with its draft just below (they used to land in the box of the next chat).
   if (!keepBox) queuedToDraft();
+  if (!keepBox) window.chatReply?.cancel(); // [reply] a quote belongs to the chat it was taken from
   if (!keepBox) {
     if (!lazyItems && !messages.querySelector('.msg') && prompt.value.trim()) emptyOwner = shownChatId; // (kept while other chats are shown in between)
     saveDraft(); // (this chat's unsent text stays with it; the next chat gets its own, shown after the callers name it)

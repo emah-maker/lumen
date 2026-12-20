@@ -243,6 +243,28 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     t.unref?.();
   }
 
+  // A message has the process (busy) from find() or its claimed start until its turn is over. freeP resolves when it is let go.
+  function claim(p) {
+    p.busy = true;
+    p.freeP = new Promise((resolve) => { p.free = resolve; });
+  }
+  function letGo(p) {
+    p.busy = false;
+    const free = p.free;
+    p.free = null;
+    free?.();
+  }
+
+  // [one writer] Codex lets one process at a time hold a thread ("thread-store conflict: thread … already has an active writer",
+  // exit 1). A turn of this chat that is still ending (Stop pressed, then a new message at once) holds it: the next message
+  // waits for it, as long as a Stop takes at most (the interrupt, then the kill), and a turn still going after that is ended.
+  async function settle(key) {
+    const busy = [...procs].filter((p) => p.key === key && p.busy);
+    if (!busy.length) return;
+    await Promise.race([Promise.all(busy.map((p) => p.freeP)), sleep(cancelWaitMs + quitGraceMs + 1000, { unref: true })]);
+    for (const p of busy) if (p.busy) dispose(p, { now: true });
+  }
+
   // Over MAX_PROCS: the least recently used idle ones go (spares first).
   function trim(keep) {
     const idle = [...procs].filter((p) => p !== keep && !p.busy).sort((a, b) => (a.spare === b.spare ? a.used - b.used : a.spare ? -1 : 1));
@@ -338,7 +360,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
   // start(), recorded while in flight so a run() can wait for a prewarm()'s start of the same chat.
   function starting(opts) {
     const slot = { key: cx.chatKey(opts.chatId), mode: modeOf(opts.fullAccess, opts.longMemory), wanted: opts.sessionId || null, spare: opts.spare === true, promise: null, proc: null, cancelled: false };
-    slot.promise = start(opts, slot).then((p) => { if (opts.claimed) p.busy = true; failures = 0; return p; }, (err) => { failures++; throw err; }).finally(() => pending.delete(slot));
+    slot.promise = start(opts, slot).then((p) => { if (opts.claimed) claim(p); failures = 0; return p; }, (err) => { failures++; throw err; }).finally(() => pending.delete(slot));
     pending.add(slot);
     return slot.promise;
   }
@@ -351,7 +373,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     for (const p of [...procs]) {
       if (p.key !== key || !live(p) || p.busy) continue;
       if (p.mode !== mode || (resume ? p.spare || p.threadId !== sessionId : !p.spare)) { dispose(p); continue; } // (the other kind of process, or another thread)
-      p.busy = true;
+      claim(p);
       return p;
     }
     return null;
@@ -373,16 +395,17 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       if (home) { await fs.promises.mkdir(home, { recursive: true, mode: 0o700 }).catch(() => {}); await cx.seedModelsCache({ userHome: engine.userHome(), home }); }
       if (!home || !cx.searchOkIn(home, model)) { stats.fallbacks++; return null; }
     }
+    await settle(key); // [one writer] a stopped turn of this chat still ending holds the thread
     let p = await find({ key, sessionId, resume, mode: modeOf(fullAccess, longMemory) });
     // The user's sign-in changed since this process copied it (a new login, or a token another Codex refreshed): start over.
-    if (p && await userSignInChanged(p)) { p.busy = false; dispose(p); stats.restarts++; p = null; }
+    if (p && await userSignInChanged(p)) { letGo(p); dispose(p); stats.restarts++; p = null; }
     // [tools] A kept process listed Lumen's tools once, when it connected (a prewarm at composer focus, before the chat was about Word): a
     // chat that has since turned to a Word document (or got the desktop, project or connector tool) found the word tool missing ("The Word
     // tool was unavailable"). That process goes and a new one resumes the same thread with the full list, as Claude Code does (#914;
     // features/ai-agents.js toolsMissing).
-    if (p && toolsMissing?.(p.tag, scope?.chat)) { p.busy = false; dispose(p); stats.restarts++; stats.toolRestarts++; p = null; }
+    if (p && toolsMissing?.(p.tag, scope?.chat)) { letGo(p); dispose(p); stats.restarts++; stats.toolRestarts++; p = null; }
     // A reasoning effort chosen earlier stays on a thread until another is chosen: back to Codex's own default needs a new process.
-    if (p && p.effort && !effort) { p.busy = false; dispose(p); stats.restarts++; p = null; }
+    if (p && p.effort && !effort) { letGo(p); dispose(p); stats.restarts++; p = null; }
     if (p && scope?.chat) p.owner.chat = scope.chat; // [tools] (a reused process: the chat object of this message)
     if (p) stats.reused++;
     else {
@@ -392,9 +415,9 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     p.spare = false;
     p.used = ++used;
     clearTimeout(p.idle);
-    if (signal.aborted) { p.busy = false; idleLater(p, idleMs()); return { text: '', sessionId: p.threadId, stopped: true }; }
+    if (signal.aborted) { letGo(p); idleLater(p, idleMs()); return { text: '', sessionId: p.threadId, stopped: true }; }
     const out = await turn(p, { prompt, resume, systemPrompt, images, model, effort, signal, emit, runAgent, scope, steers });
-    p.busy = false;
+    letGo(p);
     if (out.keep && live(p)) idleLater(p, idleMs());
     else dispose(p, { now: true });
     delete out.keep;
@@ -623,6 +646,16 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     return true;
   }
 
+  // [one writer] A headless run is about to resume this chat's thread (a work-folder chat, or run() returned null): every kept process of
+  // the chat goes first, a turn still ending included (settle), so no process holds the thread. codex.js then waits for their exits
+  // (afterLast).
+  async function quiet(chatId) {
+    if (chatId == null) return;
+    dropChat(chatId);
+    await settle(cx.chatKey(chatId));
+    dropChat(chatId);
+  }
+
   // The chat is gone (tab closed, chat deleted) or a headless run is about to use its Codex home: its idle process ends.
   function dropChat(chatId) {
     if (chatId == null) return;
@@ -659,7 +692,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     } catch { return null; }
   }
 
-  return { run, prewarm, dropChat, disposeAll, count, settled, owner, stats, rateLimits };
+  return { run, prewarm, dropChat, quiet, disposeAll, count, settled, owner, stats, rateLimits };
 }
 
 module.exports = { createSubAgents, createCodexWarm, modeOf, approvalAnswer, offItemOf, reasoningText, addUsage, OPT_OUT, IDLE_MS, MAX_PROCS };

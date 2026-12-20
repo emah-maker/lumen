@@ -260,7 +260,7 @@ contextBridge.exposeInMainWorld('assistant', {
     restoreProject: (id) => ipcRenderer.invoke('chats:project-undo', id),
     moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
     restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
-    newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+    newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId), // [job assistant] a job project's main chat ({ jobMain: true } makes the new one it)
     pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'),
     projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg),
     projectTemplates: () => ipcRenderer.invoke('chats:project-templates'), // [project templates] the New project dialog's templates
@@ -288,6 +288,11 @@ contextBridge.exposeInMainWorld('assistant', {
     list: () => ipcRenderer.invoke('memory:list'),
     undo: (token) => ipcRenderer.invoke('memory:undo', token),
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
+  },
+  // [schedule] /assistant: the Assistant chat's id (or null: start one and claim it)
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
   },
   // [ai preferences] Settings the AI changed (ai/preferences.js): the chat's "Changed" row (Undo) and the project page's list.
   preferences: {
@@ -377,6 +382,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') }, // [tab chips] a tab the chat names, as a chip
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target), // [activity cards] the tab a Browser card shows (or its page again)
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)), // a Browser card is on screen: its thumbnail may refresh
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have), // [job run cards] a job run's posting cards (renderer/job-run-cards.js): where each stands, or { open } its tab in a view (one call: the preload bundle's budget)
   onSidebar: on('chat:sidebar'), // fold the sidebar away (the page opened) or bring it back (the page closed)
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers), // [ask options] a question card's picks -> true when the run took them

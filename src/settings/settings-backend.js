@@ -117,6 +117,7 @@ const DEFAULTS = {
   warmConnections: true, // [warm connections] a link's site (hovered ~65 ms) and the address bar's top suggestion are connected to before the click: DNS, TCP, TLS only (features/warm-connections.js)
   adblockCname: true, // [cname] the built-in blocker also checks the real host behind a first-party subdomain that is a CNAME for a tracker (features/cname-uncloak.js)
   linkPeek: true, // [link peek] Shift+click, "Peek" in the link menu, links in AI replies and the reading list open in a card over the tab (features/link-peek.js); off: tabs, as before
+  signInEmailCodes: true, // [email codes] after the AI's sign_in, Lumen enters the code (or opens the link) a site emails, from the mailbox connected in Apps and connections (Gmail or Email (IMAP)); nothing happens with none (features/email-codes.js)
   cookieConsent: true, // [cookie pop-ups] refuse optional cookies on a site's consent pop-up for the person (features/autoconsent.js); a site in adblockAllow is left alone
   adBlocker: 'lumen',// [uBlock mode] lumen (the built-in blocker) | ublock (uBlock Origin Lite) | ublock-origin (uBlock Origin): the user's own extension (features/ublock-mode.js)
   permissionDefaults: {}, // permission -> 'ask' | 'block'
@@ -233,6 +234,7 @@ const DEFAULTS = {
   skillsSuggest: false, // [skills] offer "Save how I did this as a skill?" after a long run and "Update the skill?" after corrections; never saves by itself
   aiMemory: false, // [ai] Settings → AI → Instructions and memory: the sidebar AI keeps short notes between chats and gets them in its system prompt (ai/memory.js); never in temporary chats
   aiMemoryChatSearch: true, // [ai] ...and, while Memory is on, may search the titles and text of your saved chats (the memory tool's search_chats)
+  aiSchedule: true, // [schedule] Settings → AI → Instructions and memory → Schedule: the AI keeps the classes, deadlines and reminders you tell it (ai/schedule.js), reminds you, and /assistant opens one ongoing chat for it
   aiHandsOff: false, // [ai] INVERTED in Settings (switch "Let the AI act on my pages" is on when this is false): true = hands-off mode: the AI reads the user's tabs but only clicks, types and navigates in tabs it opened itself (features/ai-manners.js)
   autoNewChat: true, // [ai] a typed message with nothing in common with the open chat moves to a new chat by itself, with "Keep in last chat" (renderer/chat-topic.js, chat-core.js askOnNewTopic); off: every message stays in the open chat
   sidebarNewChat: true, // [ai] the AI button (and Ctrl+J) opens the sidebar on a new empty chat (an empty open chat is reused); off: it reopens the chat it had (renderer/sidebar-open.js)
@@ -497,19 +499,25 @@ function classifyGpu(devices) {
   return { integrated: false, why: 'the active GPU is a discrete card', device: name };
 }
 
-// deps: { app, readSettings, onChange? }
+const BATTERY_HOLD_MS = 10e3; // a change of power source must hold this long before the effects follow it
+
+// deps: { app, readSettings, onChange?, setTimer?, clearTimer? }
 function createGraphics(deps) {
   const { app, readSettings, onChange } = deps;
   let detected = { integrated: false, why: 'not checked yet', device: null };
   let last = null;
   let softSeen = deps.launchSoftware === true; // drawing is in software: hardware acceleration off at launch (the setting or --lumen-safe-gpu), or Chromium fell back / was started with --disable-gpu
   let lastSoft = null;
+  let onBattery = false; // [battery] the laptop is unplugged (committed state; see watchPower)
+  let batteryTimer = null;
+  const setTimer = deps.setTimer || setTimeout;
+  const clearTimer = deps.clearTimer || clearTimeout;
   const mode = () => (GFX_MODES.includes(readSettings().graphicsMode) ? readSettings().graphicsMode : 'auto');
   // Software drawing: Automatic is Light, and the software level goes further (no backdrop blur anywhere, a still new-tab effect, the sidebar without a page snapshot,
   // short transitions). Full effects, chosen by hand, keeps every effect even here. See renderer/prefs.css .pref-gfx-soft, newtab.html body.gfx-soft.
   const software = () => softSeen && mode() !== 'full';
-  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen)) || software();
-  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
+  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen || onBattery)) || software();
+  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, onBattery, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
   const refresh = () => { const now = light(); const soft = software(); if (now !== last || soft !== lastSoft) { last = now; lastSoft = soft; onChange?.(info()); } };
   // Chromium's feature-status words (app.getGPUFeatureStatus): compositing or rasterization not on the GPU.
   const softStatus = (st) => Boolean(st) && (/disabled_software|disabled_off|unavailable/i.test(String(st.gpu_compositing ?? '')) || /disabled_software|unavailable/i.test(String(st.rasterization ?? '')));
@@ -521,7 +529,25 @@ function createGraphics(deps) {
     refresh();
     return detected;
   }
-  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, setDetected: (d) => { detected = d; refresh(); } };
+  // [battery] Automatic also follows the power source: unplugged, Lumen's own pages drop the blur and the new-tab effect runs lighter, which saves the GPU's
+  // power on any laptop (not only an integrated-GPU one). A source that flips every few seconds is read with a hold (BATTERY_HOLD_MS), so the pages are not
+  // re-rendered on each flip. Full and Light, chosen by hand, are not touched.
+  function setBattery(now) {
+    clearTimer(batteryTimer); batteryTimer = null;
+    if (now === onBattery) return;
+    batteryTimer = setTimer(() => { batteryTimer = null; onBattery = now; refresh(); }, BATTERY_HOLD_MS);
+    batteryTimer?.unref?.();
+  }
+  function watchPower(powerMonitor) {
+    try {
+      const pm = typeof powerMonitor === 'function' ? powerMonitor() : powerMonitor;
+      if (!pm) return;
+      try { if (pm.isOnBatteryPower?.() === true) { onBattery = true; refresh(); } } catch { /* unknown: not on battery */ }
+      pm.on('on-battery', () => setBattery(true));
+      pm.on('on-ac', () => setBattery(false));
+    } catch { /* no power events here */ }
+  }
+  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, watchPower, setDetected: (d) => { detected = d; refresh(); } };
 }
 
 const graphics = { MODES: GFX_MODES, classify: classifyGpu, isIntegrated: isIntegratedGpu, create: createGraphics };

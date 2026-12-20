@@ -437,20 +437,7 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
     stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
     check('electron dist: no download at all stops too', stopped instanceof Stop && /missing/.test(stopped.message), String(stopped && stopped.message));
   }
-  // the dry run itself, when origin/main is here
-  const root = path.join(__dirname, '..', '..');
-  const have = spawnSync('git', ['rev-parse', '-q', '--verify', 'origin/main'], { cwd: root, encoding: 'utf8' }).status === 0;
-  if (have) {
-    const offline = { ...process.env, LUMEN_RELEASE_OFFLINE: '1' }; // no gh lookup of an old tag's release PR, no fetch of a missing commit
-    const dry = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), 'patch', '--dry-run', ...a], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    const d = dry();
-    const at = (re) => d.stdout.search(re);
-    check('dry-run: prints the new plan (preflight before checks, the lanes, the retry policy) and changes nothing', d.status === 0 && at(/preflight: push release/) > 0 && at(/preflight: push release/) < at(/\| checks:/) && /checks lanes:/.test(d.stdout) && /retry up to 5 times/.test(d.stdout) && /nothing was fetched, created, stopped, pushed, dispatched or tagged/.test(d.stdout), d.stdout.slice(-600) + d.stderr);
-    const dc = dry('--checks-only', '--serial-checks');
-    check('dry-run: --checks-only --serial-checks plans no push and one lane', dc.status === 0 && !/pr: push/.test(dc.stdout) && /one after another/.test(dc.stdout) && /stop here/.test(dc.stdout), dc.stdout.slice(-400));
-    const dr = spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), '--resume', '--dry-run'], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    check('dry-run: --resume --dry-run runs and says what it would do', dr.status === 0 && /--resume/.test(dr.stdout), dr.stdout.slice(-300) + dr.stderr);
-  } else console.log('SKIP  dry-run: no origin/main here');
+  // (the dry run itself: test/units/release-dryrun-units.js. Each run diffs everything since the last tag, ~15 s apiece on Windows, which pushed this suite past the 120 s unit limit)
 }
 
 // ---- main moving during a release (0.5.115 and #1124), and what the next release diffs against (0.5.116 ran 9 of 323 suites)
@@ -750,6 +737,19 @@ async function machineAndLeftoverTests() {
   const fakeGh = () => { polls++; return polls < 3 ? rr(1, 'dial tcp: i/o timeout') : { status: 0, stdout: JSON.stringify([{ status: 'completed', conclusion: 'success', workflowName: 'CI', url: 'u', databaseId: 1 }]), stderr: '' }; };
   const state = await sc.ciState('.', 'sha', { runner: fakeGh, nap: nap5 });
   check('net-retry: ciState rides out transient gh failures and reads the run', state.state === 'success' && polls === 3, JSON.stringify(state));
+  // a cancelled build preflight replaced by a new dispatch on the same commit: the newest run of a workflow decides
+  const runsGh = (runs) => () => ({ status: 0, stdout: JSON.stringify(runs), stderr: '' });
+  const ci = { workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', url: 'ci', databaseId: 10, createdAt: '2026-12-13T18:49:30Z' };
+  const oldPf = { workflowName: 'Release', event: 'workflow_dispatch', status: 'completed', conclusion: 'cancelled', url: 'old', databaseId: 1, createdAt: '2026-12-13T18:35:00Z' };
+  const newPf = { workflowName: 'Release', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', url: 'new', databaseId: 2, createdAt: '2026-12-13T18:49:27Z' };
+  const resumed = await sc.ciState('.', 'sha', { runner: runsGh([newPf, ci, oldPf]), nap: nap5 });
+  check('ciState: a cancelled preflight replaced by a newer dispatch does not fail CI', resumed.state === 'success' && resumed.runs.length === 2, JSON.stringify(resumed));
+  const running = await sc.ciState('.', 'sha', { runner: runsGh([ci, oldPf, { ...newPf, status: 'in_progress', conclusion: '' }]), nap: nap5 });
+  check('ciState: ... and while the new one runs, CI is pending, not failed', running.state === 'pending', JSON.stringify(running));
+  const stillBad = await sc.ciState('.', 'sha', { runner: runsGh([ci, oldPf]), nap: nap5 });
+  check('ciState: a cancelled run nothing replaced still fails CI', stillBad.state === 'failed' && stillBad.bad.url === 'old', JSON.stringify(stillBad));
+  const otherEvent = await sc.ciState('.', 'sha', { runner: runsGh([{ ...ci, event: 'push', conclusion: 'failure', url: 'push', createdAt: '2026-12-13T18:00:00Z' }, ci]), nap: nap5 });
+  check('ciState: a failed run of another event is not hidden by a newer one', otherEvent.state === 'failed' && otherEvent.bad.url === 'push', JSON.stringify(otherEvent));
   const land = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'release', 'land.js'), 'utf8');
   check('net-retry: land.js fetches, pushes, views the PR and merges through the retry helpers, with the merged-already recheck', /gitRetry\(main, \['fetch'/.test(land) && /gitRetry\(wt, \['push'/.test(land) && /ghJsonRetry\(main, \['pr', 'view'/.test(land) && /ghRetry\(wt, \['pr', 'merge'/.test(land) && /recheck: merged/.test(land) && !/\bghJson\(/.test(land) && !/must\(git\([a-z]+, 'fetch'/.test(land) && !/must\(git\(wt, 'push'/.test(land));
   check('net-retry: release.js fetches, pushes the branch and the tag, lists remote tags and dispatches through the retry helpers', /gitRetry\(main, \['fetch'/.test(relSrc) && /gitRetry\(wt, \['push', '-q', '-u'/.test(relSrc) && /gitRetry\(wt, \['push', '-q', 'origin', tag\]/.test(relSrc) && /gitRetry\(main, \['ls-remote'/.test(relSrc) && /ghRetry\(wt, \['workflow', 'run'/.test(relSrc) && !/must\(git\((main|wt), '(fetch|push)'/.test(relSrc));

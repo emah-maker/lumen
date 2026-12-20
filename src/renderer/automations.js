@@ -263,7 +263,7 @@ function drawProfile(view, id) {
     fileRow('coverLetterPath', 'cover', T('automations.profile.coverFile', 'Cover letter file (for a file upload)')),
     el('label', { class: 'wide' }, T('automations.profile.coverTemplate', 'Cover letter text (for a text box). {{company}}, {{role}}, {{name}} and {{date}} are filled in.'), el('textarea', { id: 'p-cover', rows: '6' }, p.coverLetterTemplate || '')),
     el('div', { class: 'wide answers' }, el('span', { class: 'label', text: T('automations.profile.answers', 'Answers to common questions') }),
-      el('p', { class: 'hint', text: T('automations.profile.answersHint', 'A form question close to one of these gets its answer. Demographic and salary questions are only answered from here.') }),
+      el('p', { class: 'hint', text: T('automations.profile.answersHint', 'A form question close to one of these gets its answer, also when it is worded differently. Salary and other personal questions are only answered from here; questions applying already answers (willing to interview, the privacy notice) are a Yes.') }),
       p.answers.map((a, i) => el('div', { class: 'answer' }, el('input', { class: 'q', value: a.question, 'aria-label': T('automations.profile.question', 'Question') }), el('input', { class: 'a', value: a.answer, 'aria-label': T('automations.profile.answer', 'Answer') }), button(T('automations.edit.removeStep', 'Remove'), () => { sync(); p.answers.splice(i, 1); draw(); }))),
       button(T('automations.profile.addAnswer', 'Add an answer'), () => { sync(); p.answers.push({ question: '', answer: '' }); draw(); }, { id: 'p-add' })),
     el('div', { class: 'buttons' },
@@ -323,7 +323,7 @@ function itemCard(run, item) {
     if (item.hasTab && !['review', 'needs-you'].includes(item.status)) buttons.push(b('open', T('automations.item.open', 'Open tab')));
   }
   const filled = (item.filled || []).length ? el('details', { open: item.status === 'review' }, el('summary', {}, T('automations.item.filled', 'What was filled ({n})', { n: item.filled.length })),
-    el('table', { class: 'filled' }, item.filled.map((f) => el('tr', {}, el('th', { text: f.label }), el('td', { text: f.value }))))) : null;
+    el('table', { class: 'filled' }, item.filled.map((f) => el('tr', {}, el('th', { text: f.label }), el('td', { text: f.source === 'assumed' || f.source === 'decline' ? `${f.value} · ${T('automations.item.assumed', 'answered for you')}` : f.value }))))) : null; // [obvious answers] what applying already answers, or a demographic declined
   return el('div', { class: `card item status-${item.status}`, dataset: { id: item.id, status: item.status } },
     el('div', { class: 'who' }, el('span', { class: 'chip', text: STATUS[item.status]() }), ' ', item.company || ''),
     el('p', { class: 'what', text: item.role || item.url }),

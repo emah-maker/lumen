@@ -59,7 +59,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS } = require('./cli-utils');
+const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { removeDir, removeDirSync } = require('./temp-dirs');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -310,7 +310,7 @@ const ENV_KEEP = /^(CODEX_API_KEY|OPENAI_API_KEY|OPENAI_BASE_URL|PATH|PATHEXT|SY
 // [full access] fullAccess: the user's whole environment (as in a terminal, minus Electron's own switch).
 function buildEnv({ home, base = process.env, run = null, extra = {}, fullAccess = false } = {}) {
   const kept = Object.fromEntries(Object.entries(base).filter(([k, v]) => (fullAccess ? k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string' : ENV_KEEP.test(k) && typeof v === 'string')));
-  return { ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' }); // [AI sign-in]
 }
 // [full access] The picture files a finished shell command or file change names (command line, output, changed paths), for agent.js enginePictures to check.
 // A reported item that is not one of Lumen's tools: the label to stop the run with, else null.
@@ -468,14 +468,24 @@ class CodexEngine {
   // quietExpired: a resumed thread Codex no longer has resolves { expired: true } without an error (the caller starts a new one).
   async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, quietExpired = false, effort = '', fullAccess = false, workDir = '', steers = null, longMemory = false }) {
     fullAccess = fullAccess === true; // [full access] Settings → AI (codexFullAccess)
+    // [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs Codex read-only, whatever the access: the
+    // read-only sandbox, its shell, patch and web tools off, the empty working folder, and offItemOf stopping the run if one is used
+    // anyway. Lumen's own gate (agent.js planCheck) refuses its acting browser tools; propose_plan shows the plan. The chat's kept
+    // app-server has the chat's own access, so the message runs headless.
+    const plan = scope?.planMode === true;
+    if (plan) { fullAccess = false; workDir = ''; }
     // [work folder] a folder that is there: the run happens in it (the kept app-server below has no such folder, so it does not take the message)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
     // [keep connected] The chat's kept `codex app-server` (features/codex-warm.js) takes the message when it can: null means it did not
     // (setting off, no app-server, a thread it can't resume...), and nothing was sent, so a headless run below does it.
-    if (this.keepWarm && scope?.chatId != null && !workDir) {
-      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
-      if (warm) return warm;
-      this.keepWarm.dropChat(scope.chatId); // (the headless run rewrites this chat's config.toml: no kept process may be left on the old one)
+    if (this.keepWarm && scope?.chatId != null) {
+      if (!workDir && !plan) {
+        const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
+        if (warm) return warm;
+      }
+      // [one writer] The headless run rewrites this chat's config.toml and resumes its thread, which Codex lets one process hold at a time:
+      // every kept process of the chat goes first (a work-folder chat's too: a prewarm may have started one), a turn still ending included.
+      await this.keepWarm.quiet(scope.chatId);
     }
     try { steers?.off?.(); } catch { /* optional */ } // [mid-run messages] `codex exec` takes nothing mid-run: what the user types waits for the reply's end
     const { spec, gate } = await this.prepare();

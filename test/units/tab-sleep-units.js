@@ -1,6 +1,6 @@
 // Pure unit test for features/tab-sleep.js: sleep eligibility, the page check, wake plan, wake bounds.
 const assert = require('assert');
-const { keepReason, pageBusyScript, pageBusy, wakePlan, wakeBounds } = require('../../src/features/tab-sleep');
+const { keepReason, pageBusyScript, pageBusy, holdKeepsOnClose, wakePlan, wakeBounds } = require('../../src/features/tab-sleep');
 
 const ok = { alive: true, webPage: true };
 assert.strictEqual(keepReason(ok), null);
@@ -19,6 +19,10 @@ for (const a of ['input', 'streaming', 'changing', undefined, null, true, 0]) as
 const script = pageBusyScript(900);
 assert.ok(script.includes('900') && script.includes('streaming') && script.includes('aria-busy'));
 new Function(`return ${script}`); // parses
+
+// Closing a tab (not sleeping it): a playing video or aria-busy region (YouTube) is not work to lose; typed text, an upload, a streaming reply and doubt are.
+for (const h of ['', 'media', 'busy']) assert.strictEqual(holdKeepsOnClose(h), false, h);
+for (const h of ['input', 'upload', 'streaming', 'changing', 'unknown']) assert.strictEqual(holdKeepsOnClose(h), true, h);
 
 // Wake plan
 const e = (url) => ({ url, title: '', pageState: 'x' });

@@ -229,6 +229,11 @@ const tick = () => new Promise((r) => setImmediate(r));
   wc = page('https://third.acme.com/', [{ kind: 'signup' }]);
   r = await pw.signInFor(wc, who);
   check('the manager not answering stops the sign-in: no account is made (it may have a login already)', !r.ok && r.reason === 'manager' && r.manager === '1Password' && !wc.calls.some((c) => c.op) && pw.vault.count('third.acme.com') === 0, J(r));
+  t += 61000;
+  fail = { stderr: '[ERROR] 2026/12/12 10:00:00 You are not currently signed in. Please run `op signin --help` for instructions' };
+  wc = page('https://fourth.acme.com/login', [{ kind: 'signin' }]);
+  r = await pw.signInFor(wc, who);
+  check('1Password "not signed in" (a service account has no unlock): the token was refused, so the sign-in and the card say to make a new one, not "unlock it"', !r.ok && r.reason === 'manager-token' && r.manager === '1Password' && pm.status().error?.code === 'token' && !pm.status().locked, J({ r, s: pm.status() }));
   installed = false;
   t += 61000;
   wc = page('https://jobs.acme.com/login', [{ kind: 'signin' }]);
@@ -236,7 +241,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   check('the CLI gone: the sign-in stops and says to install it again', !r.ok && r.reason === 'manager-cli', J(r));
   installed = true;
   const en = require('../../src/locales/en.json');
-  check('every new reason and note has its words', ['manager', 'manager-cli', 'manager-locked'].every((k) => require('../../src/features/automations').SIGN_IN_REASONS.includes(k) && typeof en[`automations.signIn.reason.${k}`] === 'string')
+  check('every new reason and note has its words', ['manager', 'manager-cli', 'manager-locked', 'manager-token'].every((k) => require('../../src/features/automations').SIGN_IN_REASONS.includes(k) && typeof en[`automations.signIn.reason.${k}`] === 'string')
     && ['done.manager', 'made.manager', 'made.fallback'].every((k) => /\{name\}/.test(en[`automations.signIn.${k}`] || '')) && typeof en['passwords.managerSaveFailed'] === 'string');
 
   // ---- a strong password Lumen suggested in a normal tab: kept here, and a copy in the manager

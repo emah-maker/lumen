@@ -76,7 +76,7 @@ function whyFailed(r) {
   if (r?.timedOut) return 'timeout';
   const err = `${r?.stderr || ''}\n${r?.code ? r?.stdout || '' : ''}`;
   if (/rate limit|too many requests|429/i.test(err)) return 'rate';
-  if (/vault is locked|not logged in|requires an authenticated client|session.*(expired|invalid)|you are not logged/i.test(err)) return 'locked';
+  if (/vault is locked|not logged in|not currently signed in|requires an authenticated client|session.*(expired|invalid)|you are not logged/i.test(err)) return 'locked';
   if (/invalid.*token|token.*invalid|unauthori[sz]ed|authentication|401|invalid_client|client_id or client_secret|invalid master password|invalid credentials|wrong password|HMAC mismatch|key file|failed to (decode|parse).*token|service account.*(deleted|disabled|expired)/i.test(err)) return 'token';
   if (/permission|forbidden|403|not allowed|isn.t a vault|no vault|access denied/i.test(err)) return 'permission';
   return 'failed';
@@ -172,6 +172,7 @@ const PROVIDERS = {
     async open(run) { return { vaults: parseVaults(await run(['vault', 'list', '--format', 'json'])) }; },
     async list(run, vault, ctx) { return parseOpList(await run(['item', 'list', '--vault', vault.id, '--categories', 'Login', '--format', 'json']), ctx.siteOf); },
     async get(run, vault, id) { return parseOpItem(await run(['item', 'get', id, '--vault', vault.id, '--reveal', '--format', 'json'])); },
+    async byName(run, vault, name) { return parseOpItem(await run(['item', 'get', name, '--vault', vault.id, '--reveal', '--format', 'json'])); }, // (op takes a title for the id)
     async create(run, vault, login) {
       const out = await run(['item', 'create', '--vault', vault.id, '--title', line(login.site, 200), '--url', login.url.slice(0, 2000), '--tags', 'Lumen', '--format', 'json', '-'], { input: opTemplate(login) });
       return { id: cleanId(json(out)?.id) || '' };
@@ -213,6 +214,7 @@ const PROVIDERS = {
       return parseBwList(await run(['list', 'items', '--nointeraction']), ctx.siteOf);
     },
     async get(run, vault, id) { return parseBwItem(await run(['get', 'item', id, '--nointeraction'])); },
+    async byName(run, vault, name) { return parseBwItem(await run(['get', 'item', name, '--nointeraction'])); }, // (bw searches by name; several hits is an error)
     async create(run, vault, login) {
       const out = await run(['create', 'item', '--nointeraction'], { input: Buffer.from(bwItem(login), 'utf8').toString('base64') });
       return { id: cleanId(json(out)?.id) || '' };
@@ -496,6 +498,9 @@ function createPasswordManagers({ file, dir = path.join(path.dirname(file), DIR_
         throw err;
       }
     } catch (err) {
+      // Only Bitwarden locks (its master password). For the others "not logged in" after a fresh login means the token or key was refused:
+      // the user makes a new one, so the card and the AI say that, not "unlock it" (1Password's app being unlocked changes nothing here).
+      if (err.code === 'locked' && s.provider !== 'bitwarden') err.code = 'token';
       if (err.code === 'locked' && s.provider === 'bitwarden') { try { persist({ ...s, session: null }); } catch { /* the card says */ } }
       fail(err);
       throw err;
@@ -519,6 +524,19 @@ function createPasswordManagers({ file, dir = path.join(path.dirname(file), DIR_
       return item;
     });
   }
+  // [AI sign-in] An item the user named for new accounts ("my internship password"), by its title: { username, password }. Only the managers
+  // whose CLI looks an item up by name (1Password, Bitwarden). The name is the user's words: never one that reads as an option.
+  async function byName(raw) {
+    const name = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!name || name.length > 200 || /^-/.test(name) || /[\u0000-\u001f\u007f]/.test(name)) throw errorOf('failed', 'Not an item name');
+    return call(async (p, run, s, work) => {
+      if (!p.byName) throw errorOf('failed', `${p.name} can’t look an item up by its name`);
+      const item = await p.byName(run, s.vault, name, work);
+      if (!item?.password) throw errorOf('failed', `No item named “${name}” with a password`);
+      lastError = null;
+      return item;
+    });
+  }
   async function save({ site, url, username, password }) {
     const address = /^https?:\/\//i.test(String(url || '')) ? String(url) : `https://${site}/`;
     return call(async (p, run, s, work) => {
@@ -530,7 +548,7 @@ function createPasswordManagers({ file, dir = path.join(path.dirname(file), DIR_
   }
   const name = () => { try { return PROVIDERS[load()?.provider]?.name || ''; } catch { return ''; } };
 
-  return { status, install, connect, chooseVault, unlock, disconnect, connected, forSite, get, save, name, vaultName: () => { try { return load()?.vault?.name || ''; } catch { return ''; } } };
+  return { status, install, connect, chooseVault, unlock, disconnect, connected, forSite, get, byName, save, name, vaultName: () => { try { return load()?.vault?.name || ''; } catch { return ''; } } };
 }
 
 module.exports = {
