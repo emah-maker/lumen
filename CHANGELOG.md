@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **Start-up skips a ~25 ms graphics query before the first page.** The GPU-health watcher asked Chromium which graphics card is drawing as soon as the app was ready, a native call that holds the main process while the first window paints; it only needs the answer to tell a later card change from the first report, so it now asks with its 10 s baseline check. `scripts/measure/measure-perf.js` also reports what 15 tabs cost once every background tab sleeps (about 0.9 GB against 3.1 GB awake). Tests: `test/units/gpu-health-units.js`.
+
 ## 0.5.150 (2026-12-17)
 
 - **PDF viewer no longer draws the boxed "?" a Mac export leaves where a symbol had no glyph.** Slides exported from Mac PowerPoint or Keynote can embed Apple's LastResort placeholder font (a dot accent over an ε is the usual case); its glyphs are boxes. The viewer now draws nothing for that font. Tests: `test/units/pdf-viewer-units.js`.
