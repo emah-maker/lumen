@@ -3711,9 +3711,11 @@ function buildSystem(card) {
     const g = st.graphics;
     const mode = st.prefs?.graphicsMode || 'auto';
     const soft = Boolean(g?.drawing) && mode !== 'full';
-    const on = mode === 'light' || (mode === 'auto' && g?.integrated);
+    const byBattery = mode === 'auto' && Boolean(g?.onBattery) && !g?.integrated; // Light only because the laptop is unplugged
+    const on = mode === 'light' || (mode === 'auto' && (g?.integrated || g?.onBattery));
     const perf = tr(st.performance?.active ? 'settings.graphics.status.perfOn' : 'settings.graphics.status.perfOff', st.performance?.active ? 'Performance mode is on.' : 'Performance mode is off.');
     const effects = soft ? tr('settings.graphics.status.software', 'Right now: software drawing, Light effects, a still background and no blur. Choose Full to keep every effect.')
+      : byBattery ? tr('settings.graphics.status.battery', 'Right now: Light effects while on battery.')
       : tr(on ? 'settings.graphics.status.light' : 'settings.graphics.status.full', on ? 'Right now: Light effects{device}.' : 'Right now: Full effects.', { device: g?.device ? ` (${g.device})` : '' });
     gfxNote.textContent = soft ? effects : `${effects} ${perf}`;
     gfxRestart.hidden = !soft; // (a restart is what brings hardware drawing back; the next start is normal)

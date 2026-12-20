@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Lumen's own pages go light while your laptop is unplugged.** Visual effects on Automatic used to be Light only on an integrated GPU, so a laptop with a discrete GPU kept the backdrop blur and the full new-tab effect on battery. Now, once the power source has held for 10 seconds, Automatic is Light while unplugged (no backdrop blur, a cheaper new-tab effect) and Full again when plugged in. Choose Full by hand to keep every effect on battery. Tests: `test/units/graphics-units.js`.
 - **Start-up skips a ~25 ms graphics query before the first page.** The GPU-health watcher asked Chromium which graphics card is drawing as soon as the app was ready, a native call that holds the main process while the first window paints; it only needs the answer to tell a later card change from the first report, so it now asks with its 10 s baseline check. `scripts/measure/measure-perf.js` also reports what 15 tabs cost once every background tab sleeps (about 0.9 GB against 3.1 GB awake). Tests: `test/units/gpu-health-units.js`.
 
 ## 0.5.150 (2026-12-17)

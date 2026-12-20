@@ -586,7 +586,7 @@ const graphicsMode = settingsPage.graphics.create({
   onChange: () => { try { settingsBackend.pushUiPrefs(); refreshNewTabs(); } catch { /* the UI isn't up yet */ } },
 });
 if (TEST) global.__graphics = graphicsMode;
-app.whenReady().then(() => graphicsMode.detect()); // which GPU draws: asked once, as soon as the GPU process is up
+app.whenReady().then(() => { graphicsMode.watchPower(() => (TEST ? (global.__fakePower ||= new (require('events'))()) : require('electron').powerMonitor)); return graphicsMode.detect(); }); // which GPU draws: asked once, as soon as the GPU process is up; Automatic also follows the power source (unplugged: Light)
 
 // Favicons out of settings.json and into their own debounced/async store (see favicon-store.js) —
 // settings.json is rewritten fully and synchronously, which a new favicon shouldn't have to pay for.

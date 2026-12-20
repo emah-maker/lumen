@@ -1,4 +1,4 @@
-// Graphics (settings-backend.js [igpu]): which GPUs count as integrated, and that the choice is made once and never follows power events.
+// Graphics (settings-backend.js [igpu]): which GPUs count as integrated; the choice follows only the power source (unplugged: Light), held 10 s, never speed-limit, thermal or Performance mode.
 require('../helpers/_tmp-cleanup');
 const G = require('../../src/settings/settings-backend').graphics;
 
@@ -38,8 +38,33 @@ const g = G.create({ app: { getGPUInfo: async () => ({ gpuDevice: [intel(true), 
   // power flapping: the module never subscribes to anything and never reads Performance mode
   const whole = require('fs').readFileSync(require.resolve('../../src/settings/settings-backend.js'), 'utf8');
   const src = whole.slice(whole.indexOf('// ---- [igpu]'), whole.indexOf('const graphics = {'));
-  check('it never listens to power, battery or speed-limit events and never reads Performance mode', !/powerMonitor|speed-limit|on-battery|thermal|performanceMode|\.on\(/.test(src.replace(/\/\/.*$/gm, '')), 'found');
+  check('it never reads speed-limit or thermal events or Performance mode (only the power source, in watchPower)', !/speed-limit|thermal|performanceMode/.test(src.replace(/\/\/.*$/gm, '')), 'found');
   check('the answer does not change between calls', JSON.stringify(g.info()) === before, 'changed');
+  // ---- [battery] Automatic follows the power source, held for 10 s
+  {
+    const EventEmitter = require('events');
+    const pm = new EventEmitter(); pm.isOnBatteryPower = () => false;
+    const timers = []; const fake = { setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); } };
+    let bs = {}; const seen = [];
+    const gb = G.create({ app: { getGPUInfo: async () => ({ gpuDevice: [nvidia(true), intel(false)] }) }, readSettings: () => bs, onChange: (i) => seen.push(i.light), ...fake });
+    await gb.detect(); gb.watchPower(pm);
+    check('plugged in on a discrete GPU: Full effects', gb.light() === false && gb.info().onBattery === false, JSON.stringify(gb.info()));
+    pm.emit('on-battery');
+    check('unplugging does not switch at once (held 10 s)', gb.light() === false && timers.length === 1 && timers[0].ms === 10e3, JSON.stringify([gb.info(), timers.length]));
+    pm.emit('on-ac'); pm.emit('on-battery'); pm.emit('on-ac');
+    check('a source that flips back inside the hold changes nothing', gb.light() === false && timers.length === 0, JSON.stringify(timers.length));
+    pm.emit('on-battery'); timers.shift().fn();
+    check('on battery for 10 s: Automatic is Light, and it is announced once (after the first report of detection)', gb.light() === true && gb.info().onBattery === true && JSON.stringify(seen) === '[false,true]', JSON.stringify([gb.info(), seen]));
+    bs = { graphicsMode: 'full' }; check('Full chosen by hand keeps every effect on battery', gb.light() === false, 'light');
+    bs = { graphicsMode: 'light' }; check('Light chosen by hand is Light either way', gb.light() === true, 'full');
+    bs = {}; pm.emit('on-ac'); timers.shift().fn();
+    check('plugged back in for 10 s: Full effects again, announced', gb.light() === false && seen[seen.length - 1] === false, JSON.stringify(seen));
+    const pm2 = new EventEmitter(); pm2.isOnBatteryPower = () => true;
+    const gb2 = G.create({ app: { getGPUInfo: async () => ({ gpuDevice: [nvidia(true), intel(false)] }) }, readSettings: () => ({}) });
+    gb2.watchPower(pm2);
+    check('started already on battery: Light from the first read', gb2.light() === true, JSON.stringify(gb2.info()));
+    check('no power monitor (a desktop, a test): nothing happens', (() => { try { G.create({ app: {}, readSettings: () => ({}) }).watchPower(undefined); G.create({ app: {}, readSettings: () => ({}) }).watchPower(() => { throw new Error('x'); }); return true; } catch { return false; } })(), 'threw');
+  }
   const nv = G.create({ app: { getGPUInfo: async () => ({ gpuDevice: [intel(false), nvidia(true)] }) }, readSettings: () => ({}) });
   await nv.detect();
   check('a discrete active GPU: Automatic stays Full; Light can still be chosen', nv.light() === false && G.create({ app: {}, readSettings: () => ({ graphicsMode: 'light' }) }).light() === true, JSON.stringify(nv.info()));
