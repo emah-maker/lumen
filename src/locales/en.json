@@ -3020,6 +3020,7 @@
   "settings.graphics.light": "Light",
   "settings.graphics.status.light": "Right now: Light effects{device}.",
   "settings.graphics.status.full": "Right now: Full effects.",
+  "settings.graphics.status.battery": "Right now: Light effects while on battery.",
   "settings.graphics.status.software": "Right now: software drawing, Light effects, a still background and no blur. Choose Full to keep every effect.",
   "settings.graphics.status.perfOn": "Performance mode is on.",
   "settings.graphics.status.perfOff": "Performance mode is off.",

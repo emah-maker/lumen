@@ -499,19 +499,25 @@ function classifyGpu(devices) {
   return { integrated: false, why: 'the active GPU is a discrete card', device: name };
 }
 
-// deps: { app, readSettings, onChange? }
+const BATTERY_HOLD_MS = 10e3; // a change of power source must hold this long before the effects follow it
+
+// deps: { app, readSettings, onChange?, setTimer?, clearTimer? }
 function createGraphics(deps) {
   const { app, readSettings, onChange } = deps;
   let detected = { integrated: false, why: 'not checked yet', device: null };
   let last = null;
   let softSeen = deps.launchSoftware === true; // drawing is in software: hardware acceleration off at launch (the setting or --lumen-safe-gpu), or Chromium fell back / was started with --disable-gpu
   let lastSoft = null;
+  let onBattery = false; // [battery] the laptop is unplugged (committed state; see watchPower)
+  let batteryTimer = null;
+  const setTimer = deps.setTimer || setTimeout;
+  const clearTimer = deps.clearTimer || clearTimeout;
   const mode = () => (GFX_MODES.includes(readSettings().graphicsMode) ? readSettings().graphicsMode : 'auto');
   // Software drawing: Automatic is Light, and the software level goes further (no backdrop blur anywhere, a still new-tab effect, the sidebar without a page snapshot,
   // short transitions). Full effects, chosen by hand, keeps every effect even here. See renderer/prefs.css .pref-gfx-soft, newtab.html body.gfx-soft.
   const software = () => softSeen && mode() !== 'full';
-  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen)) || software();
-  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
+  const light = () => mode() === 'light' || (mode() === 'auto' && (detected.integrated || softSeen || onBattery)) || software();
+  const info = () => ({ mode: mode(), light: light(), software: software(), integrated: detected.integrated, onBattery, device: detected.device, why: software() ? 'drawing is in software' : detected.why, drawing: softSeen, discrete: detected.discrete || null });
   const refresh = () => { const now = light(); const soft = software(); if (now !== last || soft !== lastSoft) { last = now; lastSoft = soft; onChange?.(info()); } };
   // Chromium's feature-status words (app.getGPUFeatureStatus): compositing or rasterization not on the GPU.
   const softStatus = (st) => Boolean(st) && (/disabled_software|disabled_off|unavailable/i.test(String(st.gpu_compositing ?? '')) || /disabled_software|unavailable/i.test(String(st.rasterization ?? '')));
@@ -523,7 +529,25 @@ function createGraphics(deps) {
     refresh();
     return detected;
   }
-  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, setDetected: (d) => { detected = d; refresh(); } };
+  // [battery] Automatic also follows the power source: unplugged, Lumen's own pages drop the blur and the new-tab effect runs lighter, which saves the GPU's
+  // power on any laptop (not only an integrated-GPU one). A source that flips every few seconds is read with a hold (BATTERY_HOLD_MS), so the pages are not
+  // re-rendered on each flip. Full and Light, chosen by hand, are not touched.
+  function setBattery(now) {
+    clearTimer(batteryTimer); batteryTimer = null;
+    if (now === onBattery) return;
+    batteryTimer = setTimer(() => { batteryTimer = null; onBattery = now; refresh(); }, BATTERY_HOLD_MS);
+    batteryTimer?.unref?.();
+  }
+  function watchPower(powerMonitor) {
+    try {
+      const pm = typeof powerMonitor === 'function' ? powerMonitor() : powerMonitor;
+      if (!pm) return;
+      try { if (pm.isOnBatteryPower?.() === true) { onBattery = true; refresh(); } } catch { /* unknown: not on battery */ }
+      pm.on('on-battery', () => setBattery(true));
+      pm.on('on-ac', () => setBattery(false));
+    } catch { /* no power events here */ }
+  }
+  return { mode, light, software, info, refresh, detect, markSoftware, softStatus, watchPower, setDetected: (d) => { detected = d; refresh(); } };
 }
 
 const graphics = { MODES: GFX_MODES, classify: classifyGpu, isIntegrated: isIntegratedGpu, create: createGraphics };

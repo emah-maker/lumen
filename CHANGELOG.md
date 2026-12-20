@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Lumen's own pages go light while your laptop is unplugged.** Visual effects on Automatic used to be Light only on an integrated GPU, so a laptop with a discrete GPU kept the backdrop blur and the full new-tab effect on battery. Now, once the power source has held for 10 seconds, Automatic is Light while unplugged (no backdrop blur, a cheaper new-tab effect) and Full again when plugged in. Choose Full by hand to keep every effect on battery. Tests: `test/units/graphics-units.js`.
 ## 0.5.150 (2026-12-17)
 
 - **PDF viewer no longer draws the boxed "?" a Mac export leaves where a symbol had no glyph.** Slides exported from Mac PowerPoint or Keynote can embed Apple's LastResort placeholder font (a dot accent over an ε is the usual case); its glyphs are boxes. The viewer now draws nothing for that font. Tests: `test/units/pdf-viewer-units.js`.
