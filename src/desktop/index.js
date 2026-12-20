@@ -164,7 +164,7 @@ function createDesktop(deps = {}) {
     };
     const s = session;
     if (deps.live) startLive(s);
-    s.timers.push(setInterval(() => poll(s), POLL_MS), setInterval(() => thumb(s), THUMB_MS), setInterval(() => { if (now() - s.lastCall > IDLE_END_MS) endSession(s, 'completed'); }, 5000));
+    s.timers.push(setInterval(() => poll(s), POLL_MS), setInterval(() => thumb(s), THUMB_MS), setInterval(() => idleEnd(s), 5000));
     for (const t of s.timers) t.unref?.();
     try { deps.shortcut?.register('Ctrl+Alt+Esc', () => stop('shortcut')); } catch { /* taken by another program: Esc held and the banner still work */ }
     if (ctx.signal) {
@@ -172,6 +172,13 @@ function createDesktop(deps = {}) {
       if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
     }
     return s;
+  }
+
+  // A session with no call for a while ends. One the person took over waits for Resume as long as a call does (no call comes while it is paused:
+  // ending it at 90 s hid the banner and left Resume with nothing to resume, and the AI's waiting call was told the person had not let it carry on).
+  function idleEnd(s) {
+    if (session !== s || s.busy) return;
+    if (now() - s.lastCall > (s.paused ? PAUSE_WAIT_MS + IDLE_END_MS : IDLE_END_MS)) endSession(s, 'completed');
   }
 
   function cardEvent(s, status, extra = {}) {
@@ -236,6 +243,7 @@ function createDesktop(deps = {}) {
     const s = session;
     if (!s || !s.paused) return false;
     s.paused = false;
+    s.lastCall = now(); // (the idle count starts again from Resume)
     try { getApi()?.mousePressed?.(); } catch { /* gone */ } // (a click made while paused is not a new takeover after Resume)
     Promise.resolve(deps.banner?.update({ paused: false })).catch(() => {});
     if (s.card) cardEvent(s, 'working');
@@ -693,6 +701,7 @@ function createDesktop(deps = {}) {
     destroy() { if (session) endSession(session, 'stopped'); try { client?.destroy?.(); } catch { /* gone */ } try { deps.banner?.destroy?.(); } catch { /* gone */ } try { deps.cursor?.destroy?.(); } catch { /* gone */ } },
     // tests
     _poll: () => session && poll(session),
+    _idle: () => session && idleEnd(session),
     _thumb: () => (session ? thumb(session) : null),
     liveStats: () => session?.live?.stats() || null,
     _live: () => session?.live || null, // (tests)

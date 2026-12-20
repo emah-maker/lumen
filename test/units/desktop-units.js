@@ -479,6 +479,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     clock.resume();
     await waiting;
     check('takeover: Resume lets it carry on (and unpauses the banner)', resolved === true && !clock.paused() && rig.ban.updates.some((u) => u.paused === false));
+    {
+      // the person takes over and works in the app for minutes: the session stays, and Resume still carries on
+      let tt = 50000; const wi = { ...winapi };
+      const rigI = makeRig({ apps: [word], allowed: allowWord, winapi: wi });
+      const idle = createDesktop({ platform: 'win32', client: { call: async () => ({ ok: true, apps: [word], tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }), abort: () => {} }, settings: rigI.settings, banner: rigI.ban, winapi: wi, now: () => tt, stopRun: () => {}, shortcut: {}, lumen: { pid: 4242, exe: '' } });
+      await idle.run({ action: 'read_app', args: { name: 'word' } }, rigI.ctx);
+      underCursor = 10; pressed = true; idle._poll();
+      check('idle: a click in the app pauses it', idle.paused());
+      let gone = null;
+      const wait = idle.run({ action: 'click', args: { element: 'e1' } }, rigI.ctx).then(() => { gone = 'ok'; }, (e) => { gone = e.message; });
+      tt += 5 * 60e3; idle._idle(); await sleep(20);
+      check('idle: a paused session is not ended after 90 s (the banner stays, Resume has something to resume)', idle.active() && idle.paused() && gone === null && rigI.ban.hidden !== 1, `${idle.active()} ${gone}`);
+      check('idle: Resume still works after minutes', idle.resume() === true);
+      await wait;
+      check('idle: the waiting call carries on after Resume', gone === 'ok', String(gone));
+      tt += 100e3; idle._idle();
+      check('idle: an unpaused session with no call for 90 s still ends', !idle.active());
+    }
     pressed = true; clock.resume(); clock._poll();
     clock.resume();
     underCursor = 99; cursor = { x: 500, y: 500 };
