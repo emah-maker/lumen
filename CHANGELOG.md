@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.150 (2026-12-17)
+
 - **PDF viewer no longer draws the boxed "?" a Mac export leaves where a symbol had no glyph.** Slides exported from Mac PowerPoint or Keynote can embed Apple's LastResort placeholder font (a dot accent over an ε is the usual case); its glyphs are boxes. The viewer now draws nothing for that font. Tests: `test/units/pdf-viewer-units.js`.
 - **Smooth video, slides and full screen on Windows, on an integrated GPU too.** Lumen had turned DirectComposition off for everyone to stop a gray video-overlay box on some two-GPU laptops; that made YouTube stutter, loaded the GPU and made slides glitch in full screen. It is on again by default. If a video ever draws as a gray rectangle, set `disableDirectComposition: true` in `settings.json` (or start with `--lumen-no-dcomp`). Tests: `test/units/chromium-switches-units.js`.
 - **Slide presentation no longer flashes entering full screen.** The viewer redrew the slide on every resize event Chromium fires while the window changes size; it now redraws once per frame, and not at all when the size has not changed.
