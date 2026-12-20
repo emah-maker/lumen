@@ -92,6 +92,41 @@ function notifyAssociationsChanged(execFile = require('../ai/cli-utils').execFil
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 15000 }, () => {});
 }
 
+// After an update Explorer keeps drawing the icons it cached for Lumen's shortcuts, the taskbar and file types, so a new icon showed
+// only after a restart of Explorer. The first start of each new version tells Windows its icons changed (the same SHChangeNotify as
+// above), once: the version is remembered in a small file in the profile. Returns true when it notified. `notify` is injectable.
+function refreshShellIconsAfterUpdate(app, notify = notifyAssociationsChanged) {
+  try {
+    if (process.platform !== 'win32' || !app.isPackaged || !isInstalledExe()) return false;
+    const marker = path.join(app.getPath('userData'), 'shell-icons-version');
+    const version = String(app.getVersion());
+    let seen = ''; try { seen = fs.readFileSync(marker, 'utf8').trim(); } catch { /* first run */ }
+    if (seen === version) return false;
+    notify();
+    fs.writeFileSync(marker, version);
+    return true;
+  } catch { return false; }
+}
+
+// macOS: Launch Services and the Dock keep the icon they cached for Lumen.app, so an update with a new icon kept showing the old one in
+// Finder and in the Dock when Lumen was not running. The first start of each new version touches the .app folder (its modification time
+// is what invalidates that cache), once. Returns true when it touched. `execPath` is injectable for tests.
+function touchMacBundleAfterUpdate(app, execPath = process.execPath) {
+  try {
+    if (process.platform !== 'darwin' || !app.isPackaged) return false;
+    const m = /^(.*?\.app)\/Contents\/MacOS\//.exec(String(execPath));
+    if (!m) return false;
+    const marker = path.join(app.getPath('userData'), 'mac-icons-version');
+    const version = String(app.getVersion());
+    let seen = ''; try { seen = fs.readFileSync(marker, 'utf8').trim(); } catch { /* first run */ }
+    if (seen === version) return false;
+    const now = new Date();
+    fs.utimesSync(m[1], now, now);
+    fs.writeFileSync(marker, version);
+    return true;
+  } catch { return false; }
+}
+
 // Startup, installed exe only (never dev or test electron.exe, #450): background, silent on any failure.
 function fixAssociationIconsAtStartup(app) {
   if (process.platform !== 'win32' || !app.isPackaged || !isInstalledExe()) return Promise.resolve([]);
@@ -353,4 +388,4 @@ function tellStuck() {
   try { require('electron').dialog.showErrorBox('Lumen did not start', message); } catch {}
 }
 
-module.exports = { isInstalledExe, TOAST_CLSID, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };
+module.exports = { isInstalledExe, TOAST_CLSID, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, refreshShellIconsAfterUpdate, touchMacBundleAfterUpdate, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };

@@ -12,6 +12,14 @@ const TEXT_CHUNK = 12000;
 const ELEMENT_PAGE = 150;
 const STABLE_MAX = 3000; // [stable ids] slots a page keeps before its ids start over at 1
 
+// What read_page lists as a clickable thing; link hints (features/link-hints-page.js) look for the same elements.
+const CLICKABLE_SELECTOR = [
+  'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
+  '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=checkbox]',
+  '[role=radio]', '[role=option]', '[role=combobox]', '[role=searchbox]', '[role=textbox]',
+  '[role=switch]', '[role=slider]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]', '[draggable=true]',
+].join(',');
+
 // The page's visible text. document.body.innerText leaves out open shadow roots (web components), so
 // on a page that has them the text is put together from the rendered tree: the components' text
 // where they are, a slot's assigned nodes in place of the slot, hidden elements left out.
@@ -113,6 +121,10 @@ const HELPERS = `
   // button turns the field into a text field, but its value is still the password.
   const secretField = (el) => el.tagName === 'INPUT' && (String(el.type).toLowerCase() === 'password'
     || /password|one-time-code/i.test(el.getAttribute('autocomplete') || '') || /pass(word|wd|code)|pwd/i.test((el.name || '') + ' ' + (el.id || '')));
+  // [AI sign-in] A password the AI may not type (Lumen fills it: sign_in). A one-time code field is a secret to read but the AI types the
+  // code the user or their email gave, so it stays typeable.
+  const passwordInput = (el) => secretField(el) && !/one-time-code/i.test(el.getAttribute('autocomplete') || '')
+    && (String(el.type).toLowerCase() === 'password' || /password/i.test(el.getAttribute('autocomplete') || '') || /pass(word|wd)|pwd/i.test((el.name || '') + ' ' + (el.id || '')));
   const entryFor = (id) => {
     const entry = (window.__claudeEls || [])[id - 1];
     return entry && entry.el.isConnected ? entry : null;
@@ -127,12 +139,7 @@ ${PAGE_TEXT}
 function readPage(textOffset, elementOffset, { frames = true, list = true } = {}) {
   return `(() => {
     ${HELPERS}
-    const selector = [
-      'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
-      '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]', '[role=checkbox]',
-      '[role=radio]', '[role=option]', '[role=combobox]', '[role=searchbox]', '[role=textbox]',
-      '[role=switch]', '[role=slider]', '[contenteditable=""]', '[contenteditable=true]', '[onclick]', '[draggable=true]',
-    ].join(',');
+    const selector = ${JSON.stringify(CLICKABLE_SELECTOR)};
     const registry = [];
     let crossOriginFrames = 0;
     // A styled label is often the only visible part of a file upload (its input is hidden): it can be named to upload_file.
@@ -404,6 +411,7 @@ function focusForTyping(id) {
       if (['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(el.type)) return 'setvalue';
     }
     if (!(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return 'notext'; // a button, a link, a plain element: typed text goes nowhere
+    if (passwordInput(el)) return 'secret'; // [AI sign-in] the AI never types a password: Lumen fills it (sign_in)
     el.focus();
     if (typeof el.select === 'function') el.select();
     else if (el.isContentEditable) {
@@ -671,7 +679,8 @@ function findTarget(text, mode) {
       const own = entry.label ?? accessibleName(entry.el);
       const group = ${JSON.stringify(mode)} === 'field' ? groupOf(entry.el) : '';
       if (group) groups.set(index, group);
-      const names = [own, entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el), group && own ? group + ' ' + own : null] // never match on a password; "Shipping address Street"
+      const whole = own && own.length >= 80 ? accessibleName(entry.el) : null; // [obvious answers] the registry keeps 80 characters: a long question ("Are you willing to participate in our hiring process, including…") by its whole wording
+      const names = [own, whole, entry.el.getAttribute('placeholder'), entry.el.name, secretField(entry.el) ? null : entry.el.value, legend, standIn(entry.el), group && own ? group + ' ' + own : null] // never match on a password; "Shipping address Street"
         .filter(Boolean).map((n) => clean(String(n)).toLowerCase());
       let score = 0;
       for (const n of names) {
@@ -1005,7 +1014,7 @@ const focusedField = `(() => {
   // into it works, and an empty read-back means nothing)
   const r = a.getBoundingClientRect();
   const sink = r.width < 4 || r.height < 4 || r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight || Number(getComputedStyle(a).opacity) < 0.05;
-  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60), value, sink };
+  return { tag, text, readOnly: Boolean(a.readOnly || a.getAttribute('aria-readonly') === 'true'), disabled: Boolean(a.disabled), label: accessibleName(a).slice(0, 60), value, sink, secret: text && passwordInput(a) };
 })()`;
 
 // What a field holds now (after typing): its value, or an editor's text. null: gone. Never a secret field's value (secret: true).
@@ -1203,14 +1212,42 @@ function markTried(id) {
   return `(() => { ${HELPERS} const f = entryFor(${id})?.el.form; if (f) (window[Symbol.for('lumen.triedForms')] ||= new WeakSet()).add(f); return Boolean(f); })()`; // (kept in the AI's own world: nothing is written to the page)
 }
 
-// A CAPTCHA on the page (reCAPTCHA, hCaptcha, Turnstile, Arkose, or a "verify you are human" check): its kind, or ''.
-const captchaProbe = `(() => {
-  const sel = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[src*="arkoselabs"], iframe[title*="captcha" i], .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]';
-  const el = document.querySelector(sel);
-  if (el) { const s = (el.getAttribute('src') || el.className || el.title || '').toLowerCase(); return /hcaptcha/.test(s) ? 'hCaptcha' : /cloudflare|turnstile/.test(s) ? 'Cloudflare Turnstile' : /arkose/.test(s) ? 'Arkose' : 'reCAPTCHA'; }
-  const t = (document.body ? document.body.innerText : '').slice(0, 4000);
+// [no false CAPTCHA] A CAPTCHA a person on the page would see and have to answer (reCAPTCHA, hCaptcha, Turnstile, Arkose, or a "verify
+// you are human" page): its kind, or ''. Many sign-up pages load a CAPTCHA that asks nothing: reCAPTCHA v3 and invisible v2 (the corner
+// badge, a submit button with class g-recaptcha and data-sitekey, the challenge frame parked off screen until a challenge pops), hCaptcha
+// or Turnstile in invisible mode. None of those count: telling the AI "this page shows a CAPTCHA" there made it stop a job application
+// on a Create Profile page that had none. A widget counts only when it is shown on the page, not marked invisible, not a button or
+// field, and big enough to click. Injected as source (its toString) by captchaProbe, page-reading.js pageProbe and automation-page.js.
+function captchaKind() {
+  const FRAME = /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha/i;
+  const BOX = '.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]';
+  const attr = (el, n) => (el.getAttribute && el.getAttribute(n)) || '';
+  const shown = (el) => {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || Number(s.opacity) === 0) return false;
+    }
+    const r = el.getBoundingClientRect();
+    const x = window.scrollX || 0;
+    const y = window.scrollY || 0;
+    return r.width >= 30 && r.height >= 30 && r.right + x > 0 && r.bottom + y > 0; // (a frame parked at top: -10000px is not on the page)
+  };
+  const invisible = (el) => /invisible/i.test(`${attr(el, 'src')} ${attr(el, 'data-size')}`) || Boolean(el.closest && el.closest('.grecaptcha-badge, [data-size="invisible"]'));
+  const kindOf = (el) => {
+    const s = `${attr(el, 'src')} ${attr(el, 'class')} ${attr(el, 'title')}`.toLowerCase();
+    return /h-?captcha/.test(s) ? 'hCaptcha' : /cloudflare|turnstile/.test(s) ? 'Cloudflare Turnstile' : /arkose|funcaptcha/.test(s) ? 'Arkose' : 'reCAPTCHA';
+  };
+  for (const f of document.querySelectorAll('iframe')) {
+    if ((FRAME.test(attr(f, 'src')) || /captcha/i.test(attr(f, 'title'))) && !invisible(f) && shown(f)) return kindOf(f);
+  }
+  for (const el of document.querySelectorAll(BOX)) {
+    if (/^(BUTTON|INPUT|A|FORM|SELECT|TEXTAREA)$/.test(el.tagName) || invisible(el) || !shown(el)) continue;
+    return kindOf(el);
+  }
+  const t = (document.body ? document.body.innerText || '' : '').slice(0, 4000);
   return /verify (that )?you are (a )?human|are you a robot|i'?m not a robot|press (&|and) hold|unusual traffic from your (computer|network)/i.test(t) ? 'a human check' : '';
-})()`;
+}
+const captchaProbe = `(${captchaKind.toString()})()`;
 
 // What covers element \`id\` at its center (locate said covered): { label, modal, layer, buttons }. modal: inside a dialog; layer: a fixed
 // or sticky layer, big: one over most of the window. A dialog open elsewhere on the page (a cookie banner beside a click-catching layer)
@@ -1428,4 +1465,4 @@ const viewState = `(() => {
   return parts.join(' ');
 })()`;
 
-module.exports = { CHANGE_WATCH_ARM, viewState, hiddenField, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };
+module.exports = { CLICKABLE_SELECTOR, CHANGE_WATCH_ARM, viewState, hiddenField, moneyControls, moneyContext, clickEffect, hoverWatch, fieldValue, menuTrigger, sliderState, focusedField, disabledMatch, nearTargets, plainTextTarget, changeWatch, formProblems, markTried, captchaProbe, captchaKind, coverOf, glance, PAGE_TEXT, HELPERS, readPage, formatFull, locate, agentCursor, cursorsHidden, domClick, domHover, domClickAt, clickProbeArm, clickProbeRead, clickProbeWait, focusSave, focusRestore, userInField, focusForTyping, setValue, scroll, labelOf, findTarget, findToggle, toggleState, submitForm, textProbe, uploadProbe, fileFieldMark, uploadReport, uploadCleanup, domPress, fileHookInstall, fileHookRead, fileHookInput, fileHookRemove, dropProbeArm, dropProbeRead, dropProbeDisarm, dropFilesReset, dropTargets, dropFilesAdd, dropFilesSend };

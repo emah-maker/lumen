@@ -50,7 +50,7 @@
        behind it takes room from the space above it (--main-pad, set by newtab-system.js), so the search box, the
        sections and every card stay where they are. (The top padding is fixed px, not a share of the window's height,
        so resizing the window doesn't move them either.) */
-    main { --clock-size: 88px; --search-w: 640px; width: min(var(--search-w), 88vw); margin: 0 auto; padding: var(--main-pad, 88px) 0 var(--main-room, 48px); }
+    main { --clock-size: 88px; --search-w: 640px; width: min(var(--search-w), 88vw); margin: 0 auto; padding: var(--main-pad, 88px) 0 var(--main-room, 96px); }
 
     /* [look] Backgrounds (Settings → Appearance → New tab page). On anything but Plain, text turns
        light and the cards become frosted glass over the picture or gradient. */
@@ -293,7 +293,11 @@
     .ni-dropnote[hidden] { display: none; }
     form.ni-drop input { background: var(--bg); box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--ring); }
     form.ni-drop input::placeholder { color: transparent; }
-    .mode-hint { margin-left: 8px; font-size: 12px; color: var(--muted); }
+    /* The shortcut hint: out of sight until it is useful (newtab.js: the first time the box is focused, then whenever the
+       Search | Ask AI toggle is hovered for a moment or focused, or a note is showing). It keeps its space, so nothing jumps. */
+    .mode-hint { margin-left: 8px; font-size: 12px; color: var(--muted); opacity: 0; transition: opacity 150ms ease-out; }
+    .mode-hint.show { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { .mode-hint { transition: none; } }
     .mode-connect { appearance: none; margin: 0 0 0 6px; min-height: 24px; padding: 2px 12px; border: 0; border-radius: 999px; background: var(--accent-deep); color: var(--on-accent); font: 500 12px/18px system-ui, sans-serif; cursor: default; outline: none; }
     .mode-connect[hidden] { display: none; }
     .mode-connect:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
@@ -302,7 +306,8 @@
 
     section { margin-top: var(--gutter); }
     section:first-of-type { margin-top: 0; }
-    h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+    /* Section headings (Favorites, Privacy, ...): small caps-style labels, clearly apart from the 12-13px tile labels under them. */
+    h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
 
     /* The tiles (56 px, centred in 1fr columns 10 px apart) line up with the section's edges: the grid widens by a column's inset, (W - 6x56)/10 - 5 for six columns
        (W = the section, which a margin percentage is of). The links' 8 px top and bottom padding is taken back: the heading is 10 px over the tiles, and the next section 24 px under them. */
@@ -1149,7 +1154,9 @@
     .greet { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .greet h1 { min-width: 0; overflow-wrap: anywhere; }
     header:hover .hdr-edit, header:focus-within .hdr-edit, .greet:hover .hdr-edit, .hdr-edit:focus-visible { opacity: 1; }
-    .hdr-edit { opacity: 0.35; } /* resting, so the clock and greeting edit can be found */
+    .hdr-edit { opacity: 0; transition: opacity 150ms ease-out; } /* only on hover or keyboard focus; a touch screen has no hover, so it rests faint there */
+    @media (hover: none) { .hdr-edit { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .hdr-edit { transition: none; } }
     body.w-editing .hdr-edit { display: none; }
     .w-toast-hint { font-size: 11px; opacity: 0.6; margin-left: 2px; }
     /* Custom recipes, Notes, Countdown and Timer. */

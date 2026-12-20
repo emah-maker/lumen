@@ -9,6 +9,7 @@
 // dragged out of it into Finder, Explorer, mail or chat, as in Chrome.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { hostOf } = require('./adblock');
 const { t } = require('./i18n');
 const { menuLabel } = require('../browser/menu-label'); // a file name as a menu label (a literal & is written &&)
@@ -16,7 +17,20 @@ const settingsFile = require('../settings/settings-file'); // tmp + rename + .ba
 
 // Programs, installers and scripts Windows runs on open, and shortcut/settings files that launch them (a .url, .scf,
 // .inf or .diagcab file runs something when opened). Not disk images or documents: those are ordinary downloads.
-const RISKY_TYPES = /^\.(exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms)$/i;
+const RISKY_EXTS = 'exe|msi|msp|mst|msix|msixbundle|bat|cmd|com|scr|pif|cpl|msc|ps1|ps1xml|psm1|psd1|vbs|vbe|vb|js|jse|wsf|wsh|wsc|sct|hta|jar|jnlp|dll|ocx|lnk|url|scf|inf|reg|appx|appxbundle|appinstaller|application|gadget|diagcab|settingcontent-ms|appref-ms|library-ms|search-ms|searchconnector-ms|iqy|slk|xll|xbap|website|ws|mmc|shb|shs|xnk|mof|job|ps2|psc1|psc2|msh|msh1|msh2|mshxml|msh1xml|msh2xml'.split('|');
+// A name that ends in dots or spaces ("x.exe.") is the same file to Windows: they are dropped before the type is read.
+const typeOf = (name) => path.extname(String(name || '').replace(/[. ]+$/, ''));
+const RISKY_TYPES = new RegExp(`^\\.(${RISKY_EXTS.join('|')})$`, 'i');
+// Everything the system would run on "open" (the risky types plus Unix and Mac programs and help files): file cards and the Files list never offer Open for these.
+// Beyond the download prompt's list: Python, Perl and Ruby scripts, Access files, Mac and Linux programs (blocked on Open only).
+// (.js and .py still open in a tab through TAB_EXTS: that is Lumen's viewer, not the system.)
+const MORE_RUNS_CODE = ['py', 'pyw', 'pyz', 'pyzw', 'pl', 'rb',
+  'mdb', 'mde', 'accdb', 'accde', 'mad', 'maf', 'mag', 'mam', 'maq', 'mar', 'mas', 'mat', 'maw',
+  'pkg', 'mpkg', 'terminal', 'workflow', 'scpt', 'applescript', 'osax', 'mobileconfig', 'fileloc', 'desktop', 'run'];
+const RUNS_CODE = new Set([...RISKY_EXTS, 'sh', 'bash', 'command', 'app', 'dmg', 'appimage', 'deb', 'rpm', 'apk', 'chm', ...MORE_RUNS_CODE]);
+const HELD_PREFIX = 'lumen-download-';
+const TAGGED = /^lumen-download-[0-9a-f]{8}-/;
+const SWEEP_DELAY_MS = 20000;
 const { trailingThrottle } = require('../browser/trailing-throttle');
 const PROGRESS_MS = 250; // how often a running download's progress reaches the panel and the page
 const KEEP = 1000; // downloads remembered in the list (the Downloads page pages through them; the panel shows the latest PANEL_ROWS, the menu 10)
@@ -47,14 +61,41 @@ function createDownloads(deps) {
   }
   // Quitting: a change from the last half second is written now, synchronously (temp file and rename, so never half a file).
   function flush() {
+    discardHeld(); // a risky or agent download still waiting for an answer: its temporary copy goes with the quit
     if (!saveTimer) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     saveGen++;
     try { settingsFile.writeJsonAtomic(listFile(), keptList(), 0); } catch (err) { console.error('[lumen] could not save the downloads list:', err.message); }
   }
+  // A risky or agent download waits in %TEMP%\lumen-download-XXXX until the user answers. Quitting or crashing used to leave
+  // a finished, unapproved program there for good: quitting removes the ones still waiting, and the next start removes
+  // any older than this run (a crash).
+  function discardHeld() {
+    for (const d of downloads) if (d.holding && d.state === 'progressing') { try { fs.rmSync(path.dirname(d.holding), { recursive: true, force: true }); } catch {} }
+  }
+  // Each profile's held folders carry its own tag, so a sweep never touches another running Lumen's downloads (another profile, or
+  // the installed app while a test build runs). Folders without a tag (older versions) are removed only after a day.
+  const profileTag = () => crypto.createHash('sha1').update(String(deps.app.getPath('userData'))).digest('hex').slice(0, 8);
+  async function sweepHeld() {
+    try {
+      const fsp = fs.promises;
+      const tmp = deps.app.getPath('temp');
+      const own = `${HELD_PREFIX}${profileTag()}-`;
+      const startedAt = Date.now() - process.uptime() * 1000;
+      const dayAgo = Date.now() - 24 * 3600 * 1000;
+      for (const name of await fsp.readdir(tmp)) {
+        if (!name.startsWith(HELD_PREFIX)) continue;
+        const tagged = TAGGED.test(name);
+        if (tagged && !name.startsWith(own)) continue; // another profile's
+        const dir = path.join(tmp, name);
+        try { if ((await fsp.stat(dir)).mtimeMs < (tagged ? startedAt : dayAgo)) await fsp.rm(dir, { recursive: true, force: true }); } catch {}
+      }
+    } catch {}
+  }
   // Last session's list. A download that was still running when Lumen quit can only be retried.
   function load() {
+    setTimeout(() => { sweepHeld(); }, SWEEP_DELAY_MS).unref?.(); // (a little after start, off the startup path)
     let list = [];
     try { list = settingsFile.loadJson(listFile()); } catch (err) { console.error('[lumen] could not read the downloads list:', err.message); } // (an unparseable file is restored from .bak or set aside, never overwritten)
     if (!Array.isArray(list)) return;
@@ -145,6 +186,14 @@ function createDownloads(deps) {
       if (index === -1) break;
       downloads.splice(index, 1);
     }
+    pruneCaches();
+  }
+  // The icon and thumbnail caches keep only what a listed (or Undo-able) row still shows.
+  function pruneCaches() {
+    if (icons.size + thumbs.size === 0) return;
+    const live = new Set([...downloads, ...removed.map((r) => r.entry)].map((d) => d.path));
+    for (const k of icons.keys()) if (!live.has(k)) icons.delete(k);
+    for (const k of thumbs.keys()) if (!live.has(k)) thumbs.delete(k);
   }
 
   function setup(ses = deps.session.defaultSession) { // ([account tabs] an account's session too: the same list)
@@ -157,7 +206,7 @@ function createDownloads(deps) {
       const dir = deps.downloadDir(); // [settings] Downloads folder unless changed in Settings
       const base = path.basename(item.getFilename() || 'download');
       const url = item.getURL();
-      const risky = RISKY_TYPES.test(path.extname(base));
+      const risky = RISKY_TYPES.test(typeOf(base));
       // [settings] "Ask where to save": Electron shows its save dialog when no path is set. A risky
       // file is asked about first, so it takes the usual folder.
       // Save Link As… / Save Image As… (features/link-menu.js) ask for that one download, by its address.
@@ -165,7 +214,7 @@ function createDownloads(deps) {
       let target = null;
       let holding = null; // risky: the temporary file it downloads to until approved
       if (risky || agent) {
-        const tmpDir = fs.mkdtempSync(path.join(deps.app.getPath('temp'), 'lumen-download-'));
+        const tmpDir = fs.mkdtempSync(path.join(deps.app.getPath('temp'), `${HELD_PREFIX}${profileTag()}-`));
         holding = path.join(tmpDir, base);
         item.setSavePath(holding); // must be set synchronously, or Electron shows its own save dialog
         item.pause();
@@ -262,7 +311,7 @@ function createDownloads(deps) {
       cancelId: 0,
       message: ask.message || t('downloads.confirm', { name: base }),
       detail: ask.detail || (hostOf(url) ? t('downloads.confirm.detail', { host: hostOf(url) }) : t('downloads.confirm.detailNoHost')),
-    }).then(({ response }) => {
+    }).catch(() => ({ response: 0 })).then(({ response }) => {
       const { item } = entry;
       if (entry.state !== 'progressing' || (!entry.held && item.getState() !== 'progressing')) return; // cancelled from the menu meanwhile
       entry.awaitingOk = false;
@@ -348,7 +397,7 @@ function createDownloads(deps) {
     if (action === 'resume' && d.state === 'progressing' && d.item && !d.awaitingOk && d.paused) { d.item.resume(); return true; }
     if (action === 'cancel' && d.state === 'progressing') { if (d.held) finish(d, 'cancelled'); else d.item?.cancel(); return true; }
     if (action === 'retry' && (d.state === 'cancelled' || d.state === 'interrupted')) { retry(d); return true; }
-    if (action === 'remove' && d.state !== 'progressing') { const index = downloads.indexOf(d); downloads.splice(index, 1); removed.push({ entry: d, index }); if (removed.length > UNDO_KEEP) removed.shift(); sendDownloads(); return true; }
+    if (action === 'remove' && d.state !== 'progressing') { const index = downloads.indexOf(d); downloads.splice(index, 1); removed.push({ entry: d, index }); if (removed.length > UNDO_KEEP) removed.shift(); pruneCaches(); sendDownloads(); return true; }
     return false;
   }
   // Undo of a removal (the Downloads page): the row goes back where it was.
@@ -364,6 +413,7 @@ function createDownloads(deps) {
 
   function clearFinished() {
     for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1);
+    pruneCaches();
     sendDownloads();
   }
   // Drag a finished file out of the panel. startDrag needs an icon right away, so it uses the one
@@ -388,7 +438,7 @@ function createDownloads(deps) {
     return entry.id;
   }
 
-  return { list: downloads, addFile, flush, send: sendDownloads, setup, menu, summary, act, load, clearFinished, drag, panelList: () => downloads.slice(0, PANEL_ROWS).map(panelEntry), openFolder: () => deps.shell.openPath(deps.downloadDir()) };
+  return { list: downloads, sweepHeld, addFile, flush, send: sendDownloads, setup, menu, summary, act, load, clearFinished, drag, panelList: () => downloads.slice(0, PANEL_ROWS).map(panelEntry), openFolder: () => deps.shell.openPath(deps.downloadDir()) };
 }
 
-module.exports = { createDownloads, RISKY_TYPES };
+module.exports = { createDownloads, RISKY_TYPES, RUNS_CODE, typeOf };

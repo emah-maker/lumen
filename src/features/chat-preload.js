@@ -65,6 +65,10 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
       undo: (token) => ipcRenderer.invoke('memory:undo', token),
       forget: (id) => ipcRenderer.invoke('memory:forget', id),
     },
+    personal: { // [schedule] /assistant: the Assistant chat's id (or null: start one and claim it)
+      open: () => ipcRenderer.invoke('assistant:open'),
+      claim: () => ipcRenderer.invoke('assistant:claim'),
+    },
     preferences: { // [ai preferences] the chat's Changed row (Undo) and the project page's list (ai/preferences.js)
       list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),
       undo: (token) => ipcRenderer.invoke('ai-changes:undo', token),
@@ -118,7 +122,7 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
       moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
       restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
       runNow: () => ipcRenderer.invoke('chats:run-now'),
-      newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+      newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId), // [job assistant] a job project's main chat ({ jobMain: true } makes the new one it)
       pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'), // [project folders] "Use an existing folder…"
       projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg), // open / locate / recreate / rename / work / work-clear / write-all
       workFolder: (action, arg, confirmed) => ipcRenderer.invoke('chats:work-folder', action, arg, confirmed), // [work folder] the open chat's folder: get / pick / set / clear / open
@@ -140,6 +144,7 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
     tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') }, // [tab chips] a tab the chat names, as a chip
     openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target), // [activity cards] the tab a Browser card shows (or its page again)
     thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)), // a Browser card is on screen: its thumbnail may refresh
+    jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have), // [job run cards] a job run's posting cards: where each stands, or { open } its tab in a view
     undoRun: (runId) => ipcRenderer.invoke('agent:undo', runId),
     chatTabs: (chatId) => ipcRenderer.invoke('chat:ai-tabs', chatId), // [ai tab finder]
     closeAiTabs: (opts) => ipcRenderer.invoke('agent:ai-tabs-close', opts), // [ai manners]
@@ -152,11 +157,13 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
     preferFractions: (on) => ipcRenderer.invoke('agent:prefer-fractions', on), // [prefer fractions] /fractions
     stopHelper: (key) => ipcRenderer.invoke('agent:helper-stop', key), // [acting helpers]
     routines: { preview: (text) => ipcRenderer.invoke('chat:routine-preview', { text }), create: (spec) => ipcRenderer.invoke('chat:routine-create', spec) }, // [routines] "Schedule this" (renderer/chat-routines.js)
+    tts: { status: () => ipcRenderer.invoke('tts:status'), choose: (answer) => ipcRenderer.invoke('tts:choose', answer), speak: (req) => ipcRenderer.invoke('tts:speak', req), cancel: (id) => ipcRenderer.send('tts:cancel', id), pageText: () => ipcRenderer.invoke('tts:page-text'), onEvent: (fn) => ipcRenderer.on('tts:event', (_e, p) => fn(p)) }, // [read aloud] the natural voice (renderer/read-aloud.js)
     dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } }, // [dictation] voice input (renderer/dictation.js), live included
     offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) }, // the "New in Lumen" card (renderer/offer-card.js)
     getSettings: () => ipcRenderer.invoke('settings:get'),
     setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
     setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level),
+    setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true), // [long memory]
     onModelsUpdated: on('models-updated'), // the model was picked elsewhere (sidebar, Settings, another window): the page's picker follows at once
     openRouterModels: () => ipcRenderer.invoke('openrouter:models'),
     // Page only

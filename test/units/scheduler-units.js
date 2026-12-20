@@ -168,5 +168,17 @@ const job = (sched, name) => sched.stats().jobs.find((j) => j.name === name);
     check('real timers: fires roughly on period', seen >= 3 && seen <= 6, seen);
     check('stop() clears everything', n === seen && sched.jobNames().length === 0);
   }
+  { // onPause: told once when the first reason arrives and once when the last leaves (the hang recorder stops and restarts its beat)
+    const told = [];
+    const { sched } = rig({ onPause: (p) => told.push(p) });
+    sched.pause('hidden'); sched.pause('locked'); sched.pause('hidden');
+    sched.resume('hidden');
+    check('onPause: told true once for the first reason, nothing while another is still held', JSON.stringify(told) === '[true]', JSON.stringify(told));
+    sched.resume('locked'); sched.resume('locked');
+    check('onPause: told false once when the last reason leaves', JSON.stringify(told) === '[true,false]', JSON.stringify(told));
+    const bad = rig({ onPause: () => { throw new Error('x'); } }).sched;
+    let ok = true; try { bad.pause('hidden'); } catch { ok = false; }
+    check('onPause: a listener that throws never breaks the scheduler', ok, '');
+  }
   process.exit(failures ? 1 : 0);
 })();

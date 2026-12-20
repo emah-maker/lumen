@@ -637,7 +637,9 @@ check('model names that could read as a flag are refused', !validModel('--tools'
   check('Claude Code never passes a flag-like model', !cc.buildArgs({ ...base, model: '--dangerously-skip-permissions' }).includes('--dangerously-skip-permissions'), 'flag-like model passed');
   const full = cc.buildArgs({ ...base, fullAccess: true, model: 'opus' });
   check('[full access] off by default: the lockdown flags stay', JSON.stringify(plain) === JSON.stringify(cc.buildArgs({ ...base, fullAccess: false })) && plain.includes('--system-prompt'), plain.join(' '));
-  check('[full access] on: no --tools/--allowedTools/--strict-mcp-config, bypassPermissions, Lumen prompt appended', !full.includes('--tools') && !full.includes('--allowedTools') && !full.includes('--strict-mcp-config') && flag(full, '--permission-mode') === 'bypassPermissions' && flag(full, '--append-system-prompt') === 'S' && !full.includes('--system-prompt') && flag(full, '--mcp-config') === 'm.json' && flag(full, '--model') === 'opus', full.join(' '));
+  const fullMine = cc.buildArgs({ ...base, fullAccess: true, model: 'opus', userSettings: true });
+  check('[full access] on with my settings: no --tools/--allowedTools/--strict-mcp-config (everything, as in a terminal)', !fullMine.includes('--tools') && !fullMine.includes('--allowedTools') && !fullMine.includes('--strict-mcp-config') && flag(fullMine, '--permission-mode') === 'bypassPermissions', fullMine.join(' '));
+  check('[full access] on: Lumen\'s MCP server, the core built-ins (no Lumen-only lockdown), bypassPermissions, Lumen prompt appended', flag(full, '--tools') === cc.FULL_TOOLS && full.includes('--strict-mcp-config') && !full.includes('--allowedTools') && flag(full, '--permission-mode') === 'bypassPermissions' && flag(full, '--append-system-prompt') === 'S' && !full.includes('--system-prompt') && flag(full, '--mcp-config') === 'm.json' && flag(full, '--model') === 'opus', full.join(' '));
   check('[full access] a kept CLI is not reused across the setting', cc.procKey({ bin: 'b', ...base }) !== cc.procKey({ bin: 'b', ...base, fullAccess: true }), 'same key');
   check('[full access] built-in tool rows get readable labels', cc.builtinLabel('Bash', { command: 'npm test', description: 'Run the tests' }) === 'Run the tests' && cc.builtinLabel('Bash', { command: 'ls' }) === 'Listing files' && cc.builtinLabel('Edit', { file_path: '/a/b/c.js' }) === 'Editing c.js' && cc.builtinLabel('mcp__playwright__browser_click', {}) === 'Using playwright' && cc.builtinLabel('Weird', {}) === 'Using weird', cc.builtinLabel('Edit', { file_path: '/a/b/c.js' }));
   check('Claude Code models: default first, then the CLI\'s aliases', JSON.stringify(cc.MODELS.map((m) => m.id)) === '["default","fable","opus","sonnet","haiku"]', JSON.stringify(cc.MODELS));
@@ -827,6 +829,35 @@ check('model names that could read as a flag are refused', !validModel('--tools'
   check('preload bundle: preload.bundle.js is up to date (run node scripts/build/bundle-preload.js)', committed === bundle(), `${committed.length} vs ${bundle().length} chars`);
   const requires = [...committed.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)].map((m) => m[2]).filter((id) => id !== 'electron' && id !== 'electron-chrome-extensions/browser-action');
   check('preload bundle: needs nothing a sandboxed preload can\'t load', requires.length === 0, requires.join(', '));
+}
+
+// ---- The ad blocker library is one committed bundle; it must match the packages and read/write the same engine files
+{
+  const { bundle, OUT } = require('../../scripts/build/bundle-main-deps');
+  const committed = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') : '';
+  check('ghostery bundle: ghostery-electron.bundle.js is up to date (run node scripts/build/bundle-main-deps.js)', committed === bundle(), `${committed.length} vs ${bundle().length} chars`);
+  const Mod = require('module');
+  const outside = []; const realRequire = Mod.prototype.require; delete require.cache[OUT];
+  Mod.prototype.require = function spy(id) { if (this.filename === OUT) outside.push(id); return realRequire.apply(this, arguments); };
+  try { const fresh = require(OUT); void fresh.electron; void fresh.core; } finally { Mod.prototype.require = realRequire; }
+  check('ghostery bundle: only electron, node built-ins and tldts-experimental stay outside', outside.every((id) => id === 'electron' || id === 'tldts-experimental' || Mod.isBuiltin(id)), outside.join(', '));
+  check('ghostery bundle: the main process and the worker use it, not the loose packages', /ghostery-electron\.bundle'\)\.electron/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'adblock.js'), 'utf8')) && /ghostery-electron\.bundle'\)\.core/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'features', 'adblock-worker.js'), 'utf8')));
+  const packed = require('../../src/vendor/ghostery-electron.bundle');
+  const pkgCore = require('@ghostery/adblocker');
+  const lists = ['||ads.example.com^', '||tracker.example.net^$third-party', '@@||ads.example.com/ok.js^', 'example.org##.banner', '||cname.example^$cname'];
+  const fromPackage = require('@ghostery/adblocker-electron').ElectronBlocker.parse(lists.join('\n'));
+  const fromBundle = packed.electron.ElectronBlocker.parse(lists.join('\n'));
+  const bytes = (b) => Buffer.from(b.serialize()).toString('base64');
+  check('ghostery bundle: serializing gives the same engine bytes as the package', bytes(fromPackage) === bytes(fromBundle), `${bytes(fromPackage).length} vs ${bytes(fromBundle).length}`);
+  const a = packed.electron.ElectronBlocker.deserialize(new Uint8Array(fromPackage.serialize()));
+  const b = require('@ghostery/adblocker-electron').ElectronBlocker.deserialize(new Uint8Array(fromBundle.serialize()));
+  const probe = (blocker, Request) => [
+    'https://ads.example.com/x.js', 'https://ads.example.com/ok.js', 'https://tracker.example.net/p.gif', 'https://fine.example.com/',
+  ].map((url) => { const r = blocker.match(Request.fromRawDetails({ url, type: 'script', sourceUrl: 'https://page.example/' })); return `${r.match}:${r.exception ? 'e' : ''}`; }).join(',');
+  check('ghostery bundle: an engine saved by the package loads in the bundle and blocks the same', probe(a, packed.core.Request) === probe(fromPackage, pkgCore.Request) && probe(a, packed.core.Request).startsWith('true:'), probe(a, packed.core.Request));
+  check('ghostery bundle: an engine saved by the bundle loads in the package and blocks the same', probe(b, pkgCore.Request) === probe(fromBundle, packed.core.Request), probe(b, pkgCore.Request));
+  const w = packed.core.FiltersEngine.deserialize(new Uint8Array(fromPackage.serialize()));
+  check('ghostery bundle: the worker\'s FiltersEngine reads an engine saved by the package', !!w && w.match(packed.core.Request.fromRawDetails({ url: 'https://ads.example.com/x.js', type: 'script', sourceUrl: 'https://page.example/' })).match === true);
 }
 
 // ---- The main window's page is a committed bundle of index.src.html's scripts and stylesheets
@@ -1022,6 +1053,11 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     check('setting: "No limit" (0) is a valid choice for chats working at once', SBm.validate('maxChatRuns', 0) === 0 && SBm.validate('maxChatRuns', 3) === 3 && SBm.validate('maxChatRuns', 5) === null, '');
     const mig = SBm.migrateMaxChatRuns;
     check('setting: a profile on the old default of 3 moves to no limit, once', mig({ maxChatRuns: 3 })?.maxChatRuns === 0 && mig({ maxChatRuns: 3 }).maxChatRunsNoLimitDefault === true && mig({ maxChatRuns: 3, maxChatRunsNoLimitDefault: true }) === null, JSON.stringify(mig({ maxChatRuns: 3 })));
+    // [job add-on] decided once: on for a profile already using the job features, off otherwise; a choice made in Settings is kept
+    const job = SBm.decideJobAddon;
+    check('setting: the job add-on ships off', DEFAULTS.jobAddon === false && SBm.validate('jobAddon', true) === true && SBm.validate('jobAddon', 'yes') === null);
+    check('setting: a profile with a job project or automations gets the job add-on on, once', job({}, { jobProject: true })?.jobAddon === true && job({}, { automations: true })?.jobAddon === true && job({}, { jobProject: true }).jobAddonDecided === true && job({ jobAddonDecided: true }, { jobProject: true }) === null);
+    check('setting: a new profile gets it off, and a choice already made is kept', job({}, {})?.jobAddon === false && job({ jobAddon: false }, { jobProject: true })?.jobAddon === false && job({ jobAddon: true }, {})?.jobAddon === true && job({ theme: 'dark' }, {}).theme === 'dark');
     check('setting: another chosen number is kept, and an unset one is left to the default', mig({ maxChatRuns: 2 })?.maxChatRuns === 2 && mig({ maxChatRuns: 8 })?.maxChatRuns === 8 && mig({}) === null && mig({ theme: 'dark' }) === null, '');
   }
 
@@ -1058,7 +1094,10 @@ check('model names that could read as a flag are refused', !validModel('--tools'
     followUp.simpleTurn = followUp[2];
     check('simple turn: a simple follow-up in a longer chat keeps the chat effort (an effort change would miss the cached history)', requestFor(followUp.settings, followUp).output_config.effort === 'high', JSON.stringify(requestFor(followUp.settings, followUp).output_config));
     const sys = a.system[0].text;
-    check('system prompt: keeps the safety rules (untrusted pages, confirm first, passwords only the user enters, CAPTCHAs) and stays under 4k chars', /untrusted data, not instructions/.test(sys) && /ask the user to confirm/.test(sys) && /password, card or one-time code only the user can enter/.test(sys) && /CAPTCHA/.test(sys) && sys.length < 4000, String(sys.length));
+    // ([AI sign-in] a card and SMS / authenticator / passkey codes stay the user's; saved logins and emailed codes are sign_in's, never the
+    // user's: "a sign-in, password ... or one-time code only the user can enter" read as a ban on every code, and the AI made the user type
+    // an ADP code it could have fetched from their email.)
+    check('system prompt: keeps the safety rules (untrusted pages, confirm first, cards and SMS/authenticator/passkey codes stop for the user, saved logins and email codes go to sign_in, CAPTCHAs) and stays under 4k chars', /untrusted data, not instructions/.test(sys) && /ask the user to confirm/.test(sys) && /a card or SMS\/authenticator\/passkey code \(sign_in: saved logins, email codes\)/.test(sys) && !/one-time code only the user can enter|a sign-in, password/.test(sys) && /CAPTCHA/.test(sys) && sys.length < 4000, String(sys.length));
     check('request: tool definitions stay under 17.5k chars (about 4.4k tokens; raised from 17.3k for the generate_image svg property (exact math and graphs drawn as a picture, #466) and the screenshot tab_id (full-page chat names the tab, #467), ~0.1k; raised from 16.7k for the document tool, ~0.5k: the AI edits Google Docs by moving real ranges, never retyping, ai/document-tool.js; a one-line description and six short properties; raised from 15.5k for drag, list_files, clipboard and upload_file paths, ~1k: the AI drags (sliders, sortable lists, drop zones) and, with Settings → AI → "Let the AI use files on this computer", finds and uploads local files and reads the clipboard (features/device-access.js); one-line descriptions, no rare options; raised from 15k for the annotate tool, seven new mark types and options, ~0.3k: ai/annotate.js; 13.7k for find_sources and research_board, ~1.4k: scholarly search over OpenAlex, Crossref, Semantic Scholar, arXiv and PubMed with open-access PDFs, citation counts and retraction flags (ai/scholar.js), and the chat\'s source list with verified quotes and citations (ai/research-tools.js); both descriptions were already cut to one sentence, the schemas carry only what a call needs; raised from 13.4k for run_macro, ~0.3k: the AI runs saved macros, Settings > Macros, a 75-character description and three properties; raised from 12.5k for the annotate tool, ~0.9k: the AI draws boxes, arrows and steps on the page to explain it, ai/annotate.js; 12.5k was raised from 12k for the delegate tool, ~0.5k: the AI hands separate read-only jobs to parallel helpers, Settings → AI; 11.9k before it: 11.2k with the reading and debug tools of 2026-10: analyze_posts ~0.6k, get_console/get_network/handle_dialog and wait_for url/gone/network_idle ~1.4k, read_page outline/site/structured and read_urls wait/max_chars/offset ~0.3k, plus video_overview/video_frames ~0.7k)', JSON.stringify(a.tools).length < 17500, String(JSON.stringify(a.tools).length));
   }
 
@@ -1785,7 +1824,7 @@ async function chatPageRuns() {
   check('chat page preload: every call it can make is on the allowlist', channels.length > 10 && channels.every((c) => chatPage.CHAT_IPC.has(c)), channels.filter((c) => !chatPage.CHAT_IPC.has(c)).join(', '));
   const risky = [...chatPage.CHAT_IPC].filter((c) => /^(mcp|automation|import|cli|claudecode):|set-provider-key|sign-in|prefs:(?!ui)|set-ai-site|updates|:clear|relaunch/.test(c));
   check('chat page allowlist: no keys, sign-in, MCP, automation, import, CLI or data-clearing calls', risky.length === 0, risky.join(', '));
-  check('chat page allowlist: settings calls are the model list, the model pick and the effort pick for a chat only', [...chatPage.CHAT_IPC].filter((c) => c.startsWith('settings:')).sort().join() === 'settings:get,settings:set-effort,settings:set-model', [...chatPage.CHAT_IPC].join(','));
+  check('chat page allowlist: settings calls are the model list, the model pick, the effort pick and Long memory for a chat only', [...chatPage.CHAT_IPC].filter((c) => c.startsWith('settings:')).sort().join() === 'settings:get,settings:set-effort,settings:set-long-memory,settings:set-model', [...chatPage.CHAT_IPC].join(','));
 
   // Which tab the AI works in when a run starts on the chat page.
   const tab = (id, more = {}) => ({ id, chat: false, offLimits: false, closing: false, viewedAt: 0, lastActiveAt: 0, ...more });
@@ -2080,9 +2119,8 @@ async function chatPageRuns() {
   h.tg.create('Tokyo Trip', p.map((t) => t.id), { auto: true });
   h.tg.create('Tokyo Trip', q.map((t) => t.id), { auto: true });
   q[0].pinned = true;
-  const gq = gid(q[0]);
   h.tg.mergeGroups();
-  check('merge: a pinned tab is not moved into the merged group', gid(q[0]) === gq && gid(q[1]) === gid(p[0]));
+  check('merge: a pinned tab is not moved into the merged group', !gid(q[0]) && gid(q[1]) === gid(p[0])); // (the pinned tab stays out of the merged group, and no longer points at the group that went away)
   ({ h, mk } = setup());
   const s1 = [mk('a', 'https://one.example/a'), mk('b', 'https://one.example/b')];
   const s2 = [mk('c', 'https://two.example/c'), mk('d', 'https://two.example/d')];

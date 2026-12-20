@@ -14,7 +14,6 @@
 //   --suite-timeout <minutes> (default 15)   --ci-timeout <minutes> (default 40)   --assets <n> (default 13)
 //   --no-preflight   do not dispatch release.yml on the release branch before the PR (the build then happens only at the tag)
 //   --preflight-timeout <minutes> (default 45)   how long to wait for that build
-//   --no-skip-ci     always wait for CI on the release PR (default: skip when the commit is verified to be only the release)
 //   --serial-checks  run the checks one after another (default: the pure-node lane alongside the Electron lane)
 //   --electron-jobs <n>  run n ordinary Electron suites at once (default min(3, cores/4, RAM/10 GB); 1 = one at a time). Suites that bind a
 //                    fixed port or share the clipboard or the machine's windows/processes run alone, perf-sensitive ones last and alone
@@ -31,7 +30,7 @@ const { spawnTree } = require('../test/proc-tree');
 const e2eLock = require('../test/e2e-lock');
 const {
   cutChangelog, changelogSection, readSuites, suiteFile, bumpVersion, deriveChecks, procsUnder,
-  findBurned, foldBurned, compareVersions, releaseTagMessage, tagTarget, ciSkipVerdict, pickPreflightRun, runVerdict, nodeModulesMatch, planLanes, unitJobs, electronJobs, sharedResources, selectSuites, splitDiff, srcImporters, releasePlan, stageDone, stagesLeft,
+  findBurned, foldBurned, compareVersions, releaseTagMessage, tagTarget, pickPreflightRun, runVerdict, nodeModulesMatch, planLanes, unitJobs, electronJobs, sharedResources, selectSuites, splitDiff, srcImporters, releasePlan, stageDone, stagesLeft,
 } = require('./release-lib');
 const { Stop, sleep, say, run, must, git, gh, ghRetry, ghJsonRetry, gitRetry, NET_TRIES, mainCheckout, worktreesDir, listWorktrees, listElectron, killTree, alive, ciState } = require('./ship-common');
 const { mergeMainInto, releaseBase, contains } = require('./release-git');
@@ -192,6 +191,7 @@ function runStage(wt, stage, logFile, timeoutMs) {
 const failLines = (logFile) => { try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => /^FAIL/.test(l)).slice(0, 5); } catch { return []; } };
 
 async function runChecks(wt, st, opts) {
+  say('checks', `Electron ${checkElectron(wt) || '(not locked)'}`);
   let { stages, derived, sources, shared } = planChecks((f) => fs.readFileSync(path.join(wt, f), 'utf8'), () => ['units', 'e2e'].flatMap((d) => fs.readdirSync(path.join(wt, 'test', d))).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)));
   // --only a,b,c: a targeted release (the suites a change touches). The pure-node stages and perf-budget always run; the choice is kept
   // in the state file so --resume runs the same set, and the release PR names it.
@@ -326,11 +326,42 @@ async function runChecks(wt, st, opts) {
 
 // ----------------------------------------------------------------------------------------------------------------- the stages
 
+// [electron dist] The Electron the lockfile names ("45.2.1+wvcus") and the one a node_modules/electron folder holds (dist/version, what
+// the download wrote). npm ci --ignore-scripts installs the package but not its download, so the binary comes from elsewhere; a copy
+// from the main checkout made every release from #1061 (Electron 45.2.1, 2026-11-25) to 0.5.136 check on 44.1.0, a build that did not ship.
+function lockedElectron(wt) {
+  try { return JSON.parse(fs.readFileSync(path.join(wt, 'package-lock.json'), 'utf8')).packages['node_modules/electron'].version || null; } catch { return null; }
+}
+function distVersion(electronDir) {
+  try { return fs.readFileSync(path.join(electronDir, 'dist', 'version'), 'utf8').trim(); } catch { return null; }
+}
+// Stops when the worktree's Electron is not the locked one (before the checks, so a resumed run can't check another build either).
+function checkElectron(wt) {
+  const want = lockedElectron(wt);
+  const have = distVersion(path.join(wt, 'node_modules', 'electron'));
+  if (want && have !== want) throw new Stop(`node_modules/electron/dist in ${wt} is Electron ${have || 'missing'}, the lockfile wants ${want}: the checks would run on a build that does not ship. Fix: delete ${path.join(wt, 'node_modules', 'electron', 'dist')} and run node node_modules/electron/install.js there (or copy dist + path.txt from a worktree that has ${want}), then --resume`);
+  return have;
+}
+// An Electron download of exactly `want`: the main checkout's, else another worktree's (realpath, so a junction back to this one is skipped).
+function electronSource(wt, main, want) {
+  const self = (() => { try { return fs.realpathSync(path.join(wt, 'node_modules')); } catch { return null; } })();
+  const dirs = [main, ...(() => { try { return listWorktrees(main).map((w) => w.dir); } catch { return []; } })()];
+  for (const d of dirs) {
+    const nm = path.join(d, 'node_modules');
+    let real; try { real = fs.realpathSync(nm); } catch { continue; }
+    if (real === self) continue;
+    const e = path.join(real, 'electron');
+    if (distVersion(e) === want && fs.existsSync(path.join(e, 'path.txt'))) return e;
+  }
+  return null;
+}
+
 // node_modules for the worktree: a junction to the main checkout's when what npm installed there matches this lockfile (saves the npm ci and
 // the Electron copy), else npm ci. Never run npm ci through the junction: it would delete the main checkout's packages.
 function installDeps(wt, main, opts) {
   const src = path.join(main, 'node_modules', 'electron');
-  const mainHasElectron = fs.existsSync(path.join(src, 'dist')) && fs.existsSync(path.join(src, 'path.txt'));
+  const want = lockedElectron(wt);
+  const mainHasElectron = fs.existsSync(path.join(src, 'dist')) && fs.existsSync(path.join(src, 'path.txt')) && (!want || distVersion(src) === want);
   const target = path.join(wt, 'node_modules');
   if (!opts.freshInstall && mainHasElectron && !fs.existsSync(target)) {
     let verdict = { ok: false, reason: 'no readable lockfile' };
@@ -344,12 +375,18 @@ function installDeps(wt, main, opts) {
   }
   say('install', 'npm ci --ignore-scripts');
   must(run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: wt }), 'npm ci');
-  if (!mainHasElectron) throw new Stop(`the main checkout has no Electron download (${src}); run npm install there once`);
   const dst = path.join(wt, 'node_modules', 'electron');
-  fs.mkdirSync(dst, { recursive: true });
-  fs.cpSync(path.join(src, 'dist'), path.join(dst, 'dist'), { recursive: true });
-  fs.copyFileSync(path.join(src, 'path.txt'), path.join(dst, 'path.txt'));
-  say('install', 'copied electron/dist and path.txt from the main checkout');
+  const from = want ? electronSource(wt, main, want) : (mainHasElectron ? src : null);
+  if (from) {
+    fs.mkdirSync(dst, { recursive: true });
+    fs.cpSync(path.join(from, 'dist'), path.join(dst, 'dist'), { recursive: true });
+    fs.copyFileSync(path.join(from, 'path.txt'), path.join(dst, 'path.txt'));
+    say('install', `copied electron/dist (${want || distVersion(from)}) and path.txt from ${from}`);
+  } else {
+    say('install', `no Electron ${want} download to copy; downloading it (node node_modules/electron/install.js)`);
+    must(run(process.execPath, [path.join(dst, 'install.js')], { cwd: dst }), 'electron install.js');
+  }
+  checkElectron(wt);
 }
 
 // Removes the node_modules junction (the link only, never what it points at).
@@ -451,27 +488,10 @@ async function cancelPreflight(wt, st) {
   say('preflight', r.status === 0 ? `cancelled the build preflight ${st.preflight.url}` : 'the build preflight was not cancelled (already finished?)');
 }
 
-// Can the CI wait on the release PR be skipped? See ciSkipVerdict (release-lib.js): only when the commit is mechanically the release and its base passed CI.
-async function decideCiSkip(wt, st, version, opts, head = st.head) {
-  if (opts.noSkipCi) return { skip: false, reasons: ['--no-skip-ci'] };
-  const base = must(git(wt, 'merge-base', 'origin/main', head), 'git merge-base');
-  const files = must(git(wt, 'diff', '--name-only', base, head), 'git diff').split('\n').filter(Boolean);
-  const show = (rev, f) => { const r = git(wt, 'show', `${rev}:${f}`); return r.status === 0 ? r.out : null; };
-  const texts = (rev) => ({ changelog: show(rev, 'CHANGELOG.md'), package: show(rev, 'package.json'), lock: show(rev, 'package-lock.json') });
-  const runs = await ghJsonRetry(wt, ['run', 'list', '--workflow', 'ci.yml', '--commit', base, '--json', 'status,conclusion'], { tries: NET_TRIES, log: (m) => say('ci', m) });
-  const baseCi = runs.some((r) => r.status === 'completed' && r.conclusion === 'success') ? 'success' : (runs[0] ? runs[0].conclusion || runs[0].status : '');
-  const v = ciSkipVerdict({ files, version, base: texts(base), head: texts(head), baseCi });
-  st.ciBase = base;
-  return v;
-}
-
-// The gate before the merge: CI on the PR (unless verified skippable) and the build preflight, polled together.
+// The gate before the merge: CI on the PR and the build preflight, polled together. CI is always awaited: the ruleset on main
+// requires the CI checks before any merge, so a merge that skipped the wait would be refused.
 async function waitGates(wt, st, version, opts, head = st.head) {
-  const verdict = await decideCiSkip(wt, st, version, opts, head);
-  st.skipCi = verdict.skip;
-  saveState(wt, st);
-  if (verdict.skip) say('ci', `not waiting for the PR's CI: ${verdict.reasons.join('; ')}`);
-  else say('ci', `waiting for CI on ${head.slice(0, 8)}${opts.noSkipCi ? '' : ` (cannot skip: ${verdict.reasons.join('; ')})`}`);
+  say('ci', `waiting for CI on ${head.slice(0, 8)}`);
   const t0 = Date.now();
   let last = '';
   let blind = 0;
@@ -482,13 +502,11 @@ async function waitGates(wt, st, version, opts, head = st.head) {
     let pfOk = true;
     let line = '';
     try {
-      if (!verdict.skip) {
-        const s = await ciState(wt, head, { log: (m) => say('ci', m) });
-        if (s.state === 'failed') throw new Stop(`CI failed on ${head.slice(0, 8)}: ${s.bad.workflowName} (${s.bad.conclusion}) ${s.bad.url}`);
-        if (s.state === 'none' && Date.now() - t0 > 10 * 60000) throw new Stop(`no CI run appeared for ${head.slice(0, 8)} after 10 min`);
-        ciOk = s.state === 'success';
-        line += ciOk ? 'CI passed' : s.state === 'none' ? 'CI not started' : 'CI running';
-      }
+      const s = await ciState(wt, head, { log: (m) => say('ci', m) });
+      if (s.state === 'failed') throw new Stop(`CI failed on ${head.slice(0, 8)}: ${s.bad.workflowName} (${s.bad.conclusion}) ${s.bad.url}`);
+      if (s.state === 'none' && Date.now() - t0 > 10 * 60000) throw new Stop(`no CI run appeared for ${head.slice(0, 8)} after 10 min`);
+      ciOk = s.state === 'success';
+      line += ciOk ? 'CI passed' : s.state === 'none' ? 'CI not started' : 'CI running';
       if (st.preflight) {
         if (!st.preflight.runId) await findPreflightRun(wt, st);
         if (!st.preflight.runId) {
@@ -625,10 +643,37 @@ async function ship(wt, st, version, opts) {
 
 // ------------------------------------------------------------------------------------------------------------- dry run
 
+// { path: its text } for every file under `paths` at `ref`, read by one `git cat-file --batch` (sizes are bytes: the output is parsed
+// as a Buffer). Empty when git can't (the caller then falls back to `git show` per file).
+function blobsAt(cwd, ref, paths) {
+  const out = new Map();
+  const tree = git(cwd, 'ls-tree', '-r', ref, '--', ...paths);
+  if (tree.status !== 0) return out;
+  const files = [];
+  for (const line of tree.stdout.split('\n')) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(line); if (m) files.push([m[1], m[2]]); }
+  if (!files.length) return out;
+  const r = spawnSync('git', ['cat-file', '--batch'], { cwd, input: files.map(([sha]) => sha).join('\n') + '\n', maxBuffer: 512 * 1024 * 1024 });
+  if (r.status !== 0 || !r.stdout) return out;
+  const buf = r.stdout;
+  let at = 0;
+  for (const [, file] of files) {
+    const eol = buf.indexOf(10, at);
+    if (eol < 0) return new Map();
+    const head = buf.toString('utf8', at, eol).split(' ');
+    if (head[1] !== 'blob') return new Map();
+    const size = Number(head[2]);
+    out.set(file, buf.toString('utf8', eol + 1, eol + 1 + size));
+    at = eol + 1 + size + 1;
+  }
+  return out;
+}
+
 function dryRun(main, spec, opts) {
   const have = git(main, 'rev-parse', '-q', '--verify', 'origin/main').status === 0;
   if (!have) throw new Stop('no origin/main here (git fetch first)');
-  const show = (f) => must(git(main, 'show', `origin/main:${f}`), `git show origin/main:${f}`);
+  // Every file planChecks reads, at origin/main, in one `git cat-file --batch` (one `git show` per suite took ~17 s of a ~32 s dry run).
+  const blobs = blobsAt(main, 'origin/main', ['package.json', 'scripts/test', 'test']);
+  const show = (f) => (blobs.has(f) ? blobs.get(f) : must(git(main, 'show', `origin/main:${f}`), `git show origin/main:${f}`));
   const current = JSON.parse(show('package.json')).version;
   const resumable = opts.resume ? releaseWorktrees(main).filter((w) => w.state.stage !== 'publish') : [];
   const version = opts.resume && resumable.length ? resumable[resumable.length - 1].state.version : bumpVersion(current, spec);
@@ -672,7 +717,7 @@ function dryRun(main, spec, opts) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const opts = { dryRun: false, checksOnly: false, resume: false, killStale: false, holdLock: true, suiteMinutes: 15, ciMinutes: 40, preflightMinutes: 45, assets: 13, only: null, noPreflight: false, noSkipCi: false, serialChecks: false, freshInstall: false, electronJobs: 0, full: false, lockWaitMinutes: 240 };
+  const opts = { dryRun: false, checksOnly: false, resume: false, killStale: false, holdLock: true, suiteMinutes: 15, ciMinutes: 40, preflightMinutes: 45, assets: 13, only: null, noPreflight: false, serialChecks: false, freshInstall: false, electronJobs: 0, full: false, lockWaitMinutes: 240 };
   let spec = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -683,7 +728,6 @@ async function main() {
     else if (a === '--hold-lock') opts.holdLock = true;
     else if (a === '--share-machine') opts.holdLock = false;
     else if (a === '--no-preflight') opts.noPreflight = true;
-    else if (a === '--no-skip-ci') opts.noSkipCi = true;
     else if (a === '--serial-checks') opts.serialChecks = true;
     else if (a === '--fresh-install') opts.freshInstall = true;
     else if (a === '--full') opts.full = true;
@@ -697,7 +741,7 @@ async function main() {
     else if (!a.startsWith('-') && !spec) spec = a;
     else { console.error(`unknown argument: ${a}`); process.exit(2); }
   }
-  if (!spec && !opts.resume) { console.error('usage: node scripts/release/release.js <X.Y.Z|patch|minor|major> [--dry-run] [--checks-only] [--resume] [--kill-stale] [--lock-wait min] [--hold-lock|--share-machine] [--only suite,suite] [--no-preflight] [--no-skip-ci] [--serial-checks] [--electron-jobs n] [--full] [--fresh-install]'); process.exit(2); }
+  if (!spec && !opts.resume) { console.error('usage: node scripts/release/release.js <X.Y.Z|patch|minor|major> [--dry-run] [--checks-only] [--resume] [--kill-stale] [--lock-wait min] [--hold-lock|--share-machine] [--only suite,suite] [--no-preflight] [--serial-checks] [--electron-jobs n] [--full] [--fresh-install]'); process.exit(2); }
   const main = mainCheckout(process.cwd());
   if (opts.dryRun) return dryRun(main, spec || 'patch', opts);
 

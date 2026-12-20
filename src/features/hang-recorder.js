@@ -10,7 +10,7 @@
 //     a SharedArrayBuffer. A slot is four numbers (sequence, label id, begin, end); end 0 means "not finished". The label strings live
 //     in the same buffer (a table of 1024 fixed slots, filled when a label is first met, never per call), so the watchdog thread can
 //     name an id while main is stuck. No allocation per call: an int lookup and four stores.
-//   - Watchdog. A worker thread (hang-recorder-worker.js) watches a heartbeat that main bumps every 100 ms. Once it has not moved for
+//   - Watchdog. A worker thread (hang-recorder-worker.js) watches a heartbeat that main bumps every 250 ms. Once it has not moved for
 //     1 s, the freeze is under way: the worker reads the ring, and the breadcrumbs that have begun and not ended name the culprit (an
 //     outer one and the inner one it was inside). At 3 s it writes a provisional line, so a freeze that ends in a kill still leaves
 //     one; when main answers again, the final line (same id) replaces it. The worker writes with fs itself: it works while main is stuck.
@@ -18,6 +18,10 @@
 //     open during the freeze, the 15 breadcrumbs before it and any that took 500 ms or more. The file keeps its last 200 lines.
 //
 // The watchdog ignores a stretch in which its own thread did not run on time (a sleeping laptop, a stepped clock): that is not a hang.
+// Quiet: while the scheduler says no window is seen, the screen is locked or the machine sleeps, main stops the beat and tells the worker
+// to stop looking (pause), and starts both again on wake (resume). The worker forgets what it saw (reset), so the time spent stopped is
+// never read as a freeze.
+//
 // This file loads no Electron module and the worker uses its pure parts, so tests can drive all of it without an app.
 
 const RING = 64; // slots (a power of two: slot = seq & 63)
@@ -28,7 +32,7 @@ const RING_AT = 16; // index (Float64) where the ring starts: the 128-byte heade
 const LABEL_AT = RING_AT * 8 + RING * SLOT * 8; // byte offset of the label table
 const SIZE = LABEL_AT + LABELS * LABEL_BYTES;
 const F_BEAT_AT = 8; // header: wall time of main's last beat (Float64 index; the beat count is Int32 index 0)
-const BEAT_MS = 100;
+const BEAT_MS = 250; // main beats this often. The watchdog counts a stall from when the next beat was due (last beat + BEAT_MS), so a block under HANG_MS is never recorded, whatever the phase; a 1.0 to 1.4 s block is caught in some phases only (the cost of beating slower than every 100 ms).
 const POLL_MS = 200;
 const HANG_MS = 1000;
 const PROVISIONAL_MS = 3000;
@@ -171,7 +175,7 @@ function install({ app, ipcMain, BrowserWindow, file, version }) {
   wrapIpc(ipcMain, rec);
   if (app) wrapEvents(app, APP_EVENTS, 'app:', rec);
   if (BrowserWindow) wrapEvents(BrowserWindow.prototype, WINDOW_EVENTS, 'win:', rec);
-  let started = null;
+  let started = null; let pulse = null; let quiet = false;
   rec.start = () => {
     if (started) return started;
     started = { stop() {} };
@@ -180,19 +184,20 @@ function install({ app, ipcMain, BrowserWindow, file, version }) {
       const { Worker } = require('worker_threads');
       const where = file || (() => path.join(app.getPath('userData'), 'diagnostics', 'hangs.jsonl'));
       const worker = new Worker(path.join(__dirname, 'hang-recorder-worker.js'), {
-        workerData: { sab: rec.sab, file: typeof where === 'function' ? where() : where, version: version || (app && app.getVersion()) || '' },
+        workerData: { sab: rec.sab, file: typeof where === 'function' ? where() : where, version: version || (app && app.getVersion()) || '', paused: quiet },
         resourceLimits: { maxOldGenerationSizeMb: 24 },
       });
       worker.unref();
       worker.on('error', () => {}); // a recorder that fails is a recorder that is off, never a crash
-      rec.beat();
-      const timer = setInterval(rec.beat, BEAT_MS);
-      timer.unref();
-      started = { worker, stop() { clearInterval(timer); worker.terminate(); } };
+      pulse = createPulse({ beat: rec.beat, post: (m) => { try { worker.postMessage(m); } catch { /* the worker is gone */ } } });
+      if (quiet) pulse.pause(); else pulse.start(); // (quiet before the start: the pulse must know it is paused, or the resume later would do nothing)
+      started = { worker, stop() { pulse.stop(); worker.terminate(); } };
     } catch { /* no recorder */ }
     return started;
   };
   rec.stop = () => started?.stop();
+  rec.pause = () => { quiet = true; pulse?.pause(); };
+  rec.resume = () => { quiet = false; pulse?.resume(); };
   if (app) {
     app.once('browser-window-created', (_e, w) => w.webContents.once('did-finish-load', rec.start));
     setTimeout(rec.start, 5000).unref(); // (a window that never finishes loading is the freeze to catch)
@@ -200,8 +205,35 @@ function install({ app, ipcMain, BrowserWindow, file, version }) {
   return rec;
 }
 
+// Main's side of quiet: the beat timer and the worker's look, stopped and started together. post(msg) reaches the worker.
+// start() beats at once and every BEAT_MS; pause() stops both; resume() beats first (so the worker's new baseline is a fresh count), tells
+// the worker, and restarts the timer. All three are idempotent (a resume while beating does nothing).
+function createPulse({ beat, post, ms = BEAT_MS, setTimer = setInterval, clearTimer = clearInterval }) {
+  let timer = null; let paused = false;
+  const run = (first = true) => { if (timer) return; if (first) beat(); timer = setTimer(beat, ms); timer?.unref?.(); };
+  return {
+    start() { paused = false; run(); },
+    pause() { if (paused) return; paused = true; clearTimer(timer); timer = null; post({ pause: true }); },
+    resume() { paused = false; if (timer) return; beat(); post({ pause: false }); run(false); }, // (also starts a pulse that was never started or paused)
+    stop() { clearTimer(timer); timer = null; },
+    state: () => ({ running: Boolean(timer), paused }),
+  };
+}
+
+// The worker's side: the poll timer under pause and resume. Each resume starts the watchdog from nothing, so the quiet stretch is no gap.
+function createPoll({ dog, mono, wall, ms = POLL_MS, setTimer = setInterval, clearTimer = clearInterval }) {
+  let timer = null;
+  const go = () => { if (!timer) timer = setTimer(() => dog.tick(mono(), wall()), ms); };
+  return {
+    start: go,
+    pause() { clearTimer(timer); timer = null; dog.reset(); },
+    resume() { dog.reset(); go(); },
+    running: () => Boolean(timer),
+  };
+}
+
 // The watchdog, as a pure state machine the worker calls every POLL_MS with its two clocks: tick(mono, wall). sink(entry) writes a line.
-function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisionalMs = PROVISIONAL_MS, stallMs = STALL_MS, slowMs = SLOW_MS }) {
+function createWatchdog({ sab, sink, version = '', beatMs = BEAT_MS, hangMs = HANG_MS, provisionalMs = PROVISIONAL_MS, stallMs = STALL_MS, slowMs = SLOW_MS }) {
   const { i32, f64, u8 } = view(sab);
   const nameOf = (id) => labelOf(u8, id);
   let lastMono = null; let lastWall = 0; let count = 0; let changedAt = 0;
@@ -212,6 +244,12 @@ function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisional
     if (provisional) e.provisional = true; else if (ep.slow) e.slow = ep.slow;
     return e;
   };
+  // How long main has been silent beyond what a beat allows: from when the next beat was due (main's last beat time plus one beat), so the
+  // gap between two beats is never part of it and a block shorter than hangMs is never a hang. Before the first beat time: from what the worker saw.
+  const stallOf = (mono, wall) => { const b = f64[F_BEAT_AT]; return b > 0 ? wall - b - beatMs : mono - changedAt; };
+  // The same measure when main answers: the new beat's time against the old one's, minus one beat.
+  let beatBefore = 0;
+  const stallAtAnswer = (mono) => { const b = f64[F_BEAT_AT]; return beatBefore > 0 && b > 0 ? b - beatBefore - beatMs : mono - changedAt; };
   function capture() {
     const a = analyze(readRing(f64), nameOf);
     for (const l of a.open) if (!ep.open.includes(l)) ep.open.push(l);
@@ -223,26 +261,29 @@ function createWatchdog({ sab, sink, version = '', hangMs = HANG_MS, provisional
     lastMono = mono; lastWall = wall;
     if (gap > stallMs || Math.abs(wallGap - gap) > 1000) voided = true; // slept, starved or the clock stepped
     const c = Atomics.load(i32, 0);
+    if (c === count) beatBefore = f64[F_BEAT_AT];
     if (c !== count) { // main answered
       count = c;
       if (ep && !voided) {
         ep.slow = slowOf(readRing(f64), nameOf, ep.wall - 500, slowMs);
-        sink(line(mono - changedAt, false));
+        sink(line(stallAtAnswer(mono), false));
       }
       ep = null; voided = false; changedAt = mono;
       return;
     }
     if (voided) return;
-    const stalled = mono - changedAt;
+    const stalled = stallOf(mono, wall);
     if (stalled <= hangMs) return;
     if (!ep) { const w = wall - stalled; ep = { id: Math.round(w), wall: w, open: [], recent: null, provisional: false }; }
     capture();
     if (!ep.provisional && stalled > provisionalMs) { ep.provisional = true; sink(line(stalled, true)); }
   }
-  return { tick, state: () => ({ ep, voided }) };
+  // Forget everything (after a stretch in which nobody looked): the next tick is a new baseline, and no freeze is under way.
+  function reset() { lastMono = null; ep = null; voided = false; }
+  return { tick, reset, state: () => ({ ep, voided }) };
 }
 
 module.exports = {
   RING, LABELS, SIZE, BEAT_MS, POLL_MS, HANG_MS, MAX_LINES,
-  safeLabel, labelOf, readRing, analyze, slowOf, nextFile, countHangs, create, wrapIpc, wrapEvents, install, createWatchdog, view,
+  safeLabel, labelOf, readRing, analyze, slowOf, nextFile, countHangs, create, wrapIpc, wrapEvents, install, createWatchdog, createPulse, createPoll, view,
 };

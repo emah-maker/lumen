@@ -43,7 +43,7 @@
     usageLine.hidden = !text;
     usageLine.title = text ? t('chats.usage.title') : '';
   }
-  window.chatList = { refreshUsage, open: () => $('cp-items').querySelector('.chat-open')?.focus(), close() {} };
+  window.chatList = { refreshUsage, open: () => $('cp-items').querySelector('.chat-open')?.focus(), close() {}, openChat: (id) => (id ? openChat(id) : false) }; // (openChat: /assistant)
   api.onUsage(refreshUsage);
 
   // ---- the rail (the sidebar of chats and projects): always there on a wide window, hidden with its button, Ctrl+B / ⌘B or
@@ -57,7 +57,8 @@
   let drawerOpen = false; // the narrow window's drawer
   let canvasOpen = false;
   let fullFolded = false; // folded for full screen, and opened again when it ends
-  const railHidden = () => (narrowQuery.matches ? !drawerOpen : collapsed || autoCollapsed || fullFolded);
+  let assistantFolded = false; // [assistant view] folded while a project's Assistant chat is shown alone, and opened again when another chat is
+  const railHidden = () => (narrowQuery.matches ? !drawerOpen : collapsed || autoCollapsed || fullFolded || assistantFolded);
   function applyRail() {
     const hidden = railHidden();
     body.classList.toggle('cp-narrow', narrowQuery.matches);
@@ -76,8 +77,8 @@
   function toggleRail(force) {
     const show = typeof force === 'boolean' ? force : railHidden();
     if (narrowQuery.matches) drawerOpen = show;
-    else if (fullFolded && show) { fullFolded = false; collapsed = false; autoCollapsed = false; } // (opened while full screen: for now, not saved as the choice)
-    else { collapsed = !show; autoCollapsed = false; fullFolded = false; store.set(collapsed ? 'collapsed' : 'open'); }
+    else if ((fullFolded || assistantFolded) && show) { fullFolded = false; assistantFolded = false; collapsed = false; autoCollapsed = false; } // (opened while full screen or beside the Assistant: for now, not saved as the choice)
+    else { collapsed = !show; autoCollapsed = false; fullFolded = false; assistantFolded = false; store.set(collapsed ? 'collapsed' : 'open'); }
     applyRail();
     if (show) (items.querySelector('.chat-item.current .chat-open') || $('new-chat')).focus();
     else prompt.focus();
@@ -275,8 +276,22 @@
       tools.undoToast(trv('projectws.list.archivedToast', 'Archived “{name}”. Its chats, files and memory are kept.', { name: p.name }), 8000, async () => { await api.projectFlag(p.id, 'archived', false).catch(() => false); if (p.pinned) await api.projectFlag(p.id, 'pinned', true).catch(() => false); await renderList(); });
     }
   }
-  async function newChatInProject(p, text = '', { model = '', files = [] } = {}) {
-    const next = await api.newInProject(p.id).catch(() => null);
+  // [project assistant] A project's page box talks to the project's main chat (a job project's: the Job assistant): opened when there is one
+  // (the new one still open counts), else a new chat that becomes it. The text and files then go there, as from the box.
+  async function jobAssistant(p, text = '', opts = {}) {
+    const id = await api.jobAssistant?.(p.id).catch(() => null);
+    if (!id) return newChatInProject(p, text, { ...opts, jobMain: true });
+    if (id === shownChatId) closeProjectPage();
+    else if (!await openChat(id)) return newChatInProject(p, text, { ...opts, jobMain: true });
+    return sendFromPage(text, opts);
+  }
+  async function sendFromPage(text = '', { model = '', files = [] } = {}) {
+    if (model && $('model').value !== model && await window.assistant.setModel(model).catch(() => false)) { $('model').value = model; $('model').pickerSync?.(); $('model').dispatchEvent(new Event('change')); }
+    if (files.length) await addFiles(files);
+    if (text.trim() || files.length) { prompt.value = text; prompt.dispatchEvent(new Event('input')); $('composer').requestSubmit(); } // (typed in the project page's box)
+  }
+  async function newChatInProject(p, text = '', { model = '', files = [], jobMain = false } = {}) {
+    const next = await api.newInProject(p.id, jobMain ? { jobMain: true } : undefined).catch(() => null);
     if (!next) return;
     closeProjectPage();
     clearChatView();
@@ -289,9 +304,7 @@
     if (narrowQuery.matches && drawerOpen) toggleRail(false);
     prompt.focus();
     // (the project page's box: a model picked there is for this chat only, files attached there go with its first message)
-    if (model && $('model').value !== model && await window.assistant.setModel(model).catch(() => false)) { $('model').value = model; $('model').pickerSync?.(); $('model').dispatchEvent(new Event('change')); }
-    if (files.length) await addFiles(files);
-    if (text.trim() || files.length) { prompt.value = text; prompt.dispatchEvent(new Event('input')); $('composer').requestSubmit(); } // (typed in the project page's box)
+    await sendFromPage(text, { model, files });
   }
   // ---- [project workspace] a project's own page (chat-project-page.js, loaded the first time), the name chip in a project chat's header, and
   // "Add this tab to the project" in the + menu
@@ -343,7 +356,7 @@
       api, id, focus,
       host: {
         chats: () => lastChats, projects: () => lastProjects,
-        openChat: (cid) => openChat(cid), newChat: (p, text, opts) => newChatInProject(p, text, opts), currentModel: () => $('model').value, editFolder: (p) => editProject(p), moveChats: (ids, pid) => moveChats(ids, pid),
+        openChat: (cid) => openChat(cid), newChat: (p, text, opts) => newChatInProject(p, text, opts), jobAssistant: (p, text, opts) => jobAssistant(p, text, opts), currentModel: () => $('model').value, editFolder: (p) => editProject(p), moveChats: (ids, pid) => moveChats(ids, pid),
         moveToNewProject: (chat) => editProject(null, async (saved) => { await moveChats([chat.id], saved.id); }),
         undoToast: (text, ms, undo) => tools.undoToast(text, ms, undo), toast: (text) => toast(text),
         models: () => [...document.querySelectorAll('#model option')].map((o) => ({ value: o.value, label: o.textContent })),
@@ -370,8 +383,47 @@
     projectChip.setAttribute('aria-label', projectChip.title);
     addTabItem.hidden = !chipProject;
     document.body.classList.toggle('cp-in-project', Boolean(chipProject));
+    const open = shownChatId || lastCurrent;
+    setAssistantView(chipProject?.mainChat && chipProject.mainChat === open && chipProject.defaults?.assistant !== false ? open : '');
   }
   projectChip.onclick = () => { if (chipProject) openProjectPage(chipProject.id); };
+  // ---- [assistant view] A project's Assistant (its main chat) is one ongoing conversation, shown alone: the chat list folds (Show sidebar
+  // brings it back; nothing is saved), the title gets the Assistant's mark, and Side chats lists the project's other chats, a new one and its page.
+  const assistantMark = Object.assign(document.createElement('span'), { className: 'cp-assistant-mark', hidden: true, innerHTML: "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 2.5l1.3 3.7 3.7 1.3-3.7 1.3L8 12.5l-1.3-3.7L3 7.5l3.7-1.3z\"/></svg>" });
+  assistantMark.setAttribute('role', 'img');
+  assistantMark.setAttribute('aria-label', tr('projectws.assistant.mark', 'Project assistant'));
+  $('cp-title').before(assistantMark);
+  const sideChats = Object.assign(document.createElement('button'), { type: 'button', className: 'cp-side-chats', id: 'cp-side-chats', hidden: true });
+  sideChats.setAttribute('aria-haspopup', 'menu');
+  projectChip.after(sideChats);
+  let assistantShown = '';
+  const sideList = () => (chipProject ? lastChats.filter((c) => c.project === chipProject.id && c.id !== assistantShown && !c.archived).sort((a, b) => (b.updated || 0) - (a.updated || 0)) : []);
+  function setAssistantView(id) {
+    const n = id ? sideList().length : 0;
+    sideChats.textContent = n ? trv('projectws.side.titleN', 'Side chats ({n})', { n }) : tr('projectws.side.title', 'Side chats');
+    sideChats.title = tr('projectws.side.tip', 'This project’s other chats, a new one, and its page');
+    if (id === assistantShown) return;
+    assistantShown = id;
+    document.body.classList.toggle('cp-assistant-view', Boolean(id));
+    assistantMark.hidden = sideChats.hidden = !id;
+    const fold = Boolean(id) && !narrowQuery.matches && !collapsed;
+    if (fold !== assistantFolded) { assistantFolded = fold; applyRail(); }
+  }
+  sideChats.onclick = () => {
+    const p = chipProject;
+    if (!p) return;
+    const icon = (d) => `<svg viewBox="0 0 16 16"><path d="${d}"/></svg>`;
+    sideChats.setAttribute('aria-expanded', 'true');
+    window.chatProjects.menu({
+      anchor: sideChats, label: tr('projectws.side.title', 'Side chats'),
+      items: [
+        { label: tr('projectws.side.new', 'New side chat'), icon: icon('M8 3.5v9M3.5 8h9'), run: () => newChatInProject(p) },
+        ...sideList().slice(0, 8).map((c) => ({ label: c.title || tr('chats.untitled', 'Chat'), icon: icon('M3 4.5h10v6H7l-3 2.5v-2.5H3z'), run: () => openChat(c.id) })),
+        { label: tr('projectws.side.page', 'Project page'), icon: icon('M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z'), run: () => openProjectPage(p.id) },
+      ],
+      onClose: () => { sideChats.setAttribute('aria-expanded', 'false'); if (!document.activeElement || document.activeElement === document.body) sideChats.focus(); },
+    });
+  };
   addTabItem.onclick = async () => {
     if (!chipProject) return;
     const out = await api.projectAddTab(chipProject.id).catch(() => null);

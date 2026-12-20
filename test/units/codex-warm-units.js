@@ -33,6 +33,15 @@ function fakeCodex() {
   const threads = new Set(['thread-known-0001']);
   let newIds = 0;
   const script = { turn: null, ignoreInterrupt: false, mcp: 'ready', appServer: true, resumeError: null, request: null };
+  // [one writer] Codex's thread store: one live process at a time may hold a thread (a second one fails with Codex's own words).
+  const writers = new Map();
+  const conflicts = [];
+  const holdOrConflict = (thread, rec) => {
+    const holder = writers.get(thread);
+    if (holder && holder !== rec && holder.child.exitCode === null) { conflicts.push({ thread, app: rec.app }); return `thread-store conflict: thread ${thread} already has an active writer`; }
+    writers.set(thread, rec);
+    return null;
+  };
   const spawn = (bin, argv, opts) => {
     const child = new EventEmitter();
     child.stdout = new PassThrough();
@@ -48,6 +57,8 @@ function fakeCodex() {
     if (!app) {
       // headless: one message on stdin, then exit
       rec.thread = argv.includes('resume') ? argv[argv.indexOf('resume') + 1] : 'thread-cold-0001';
+      const held = argv.includes('resume') ? holdOrConflict(rec.thread, rec) : null;
+      if (held) { child.stdin = new Writable({ write(_c, _e, cb) { cb(); } }); setImmediate(() => { child.stderr.write(`ERROR codex_core::session::session: failed to initialize thread persistence: ${held}\n`); rec.exit(1); }); return child; }
       child.stdin = new Writable({ write(c, _e, cb) { rec.stdin.push(String(c)); cb(); }, final(cb) { rec.prompts.push(rec.stdin.join('')); setTimeout(() => { out({ type: 'thread.started', thread_id: rec.thread }); out({ type: 'turn.started' }); out({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'cold reply' } }); out({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2 } }); setTimeout(() => rec.exit(0), EXIT_MS); }, STARTUP_MS); cb(); } });
       return child;
     }
@@ -75,6 +86,7 @@ function fakeCodex() {
         case 'thread/start': {
           const id = `thread-new-${String(++newIds).padStart(4, '0')}`;
           threads.add(id);
+          holdOrConflict(id, rec);
           rec.thread = id;
           rec.startParams = p;
           reply(m.id, { thread: { id } });
@@ -83,6 +95,7 @@ function fakeCodex() {
         }
         case 'thread/resume': {
           if (script.resumeError || !threads.has(p.threadId)) return fail(m.id, script.resumeError || `no rollout found for thread id ${p.threadId}`);
+          { const held = holdOrConflict(p.threadId, rec); if (held) return fail(m.id, held); }
           rec.thread = p.threadId;
           rec.resumeParams = p;
           reply(m.id, { thread: { id: p.threadId } });
@@ -135,7 +148,7 @@ function fakeCodex() {
     });
     return child;
   };
-  return { spawn, spawned, threads, script, apps: () => spawned.filter((r) => r.app), headless: () => spawned.filter((r) => !r.app) };
+  return { spawn, spawned, threads, script, conflicts, apps: () => spawned.filter((r) => r.app), headless: () => spawned.filter((r) => !r.app) };
 }
 
 // A stand-in for Lumen's HTTP gate (mcp-http.js startHttp's API).
@@ -181,11 +194,11 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
     engine.keepWarm = warmLib.createCodexWarm({ engine, enabled: () => state.on, idleMs: () => state.idleMs, maxProcs, cancelWaitMs, readyWaitMs, quitGraceMs: 100, toolsMissing });
     return { fake, engine, state, pool: engine.keepWarm, userData, fakeGate };
   };
-  const send = async (engine, { prompt = 'hi', sessionId = null, chatId = 'chat-a', chat = undefined, systemPrompt = 'SYS', model = 'default', effort = '', fullAccess = false, images = [], signal = new AbortController().signal, quietExpired = false, steers = null } = {}) => {
+  const send = async (engine, { prompt = 'hi', sessionId = null, chatId = 'chat-a', chat = undefined, systemPrompt = 'SYS', model = 'default', effort = '', fullAccess = false, images = [], signal = new AbortController().signal, quietExpired = false, steers = null, workDir = '' } = {}) => {
     const events = [];
     const t0 = Date.now();
     let ttft = null;
-    const out = await engine.run({ prompt, images, sessionId, systemPrompt, model, effort, fullAccess, signal, quietExpired, steers, scope: { chatId, ...(chat ? { chat } : {}) }, emit: (e) => { events.push(e); if (ttft === null && e.type === 'text') ttft = Date.now() - t0; } });
+    const out = await engine.run({ prompt, images, sessionId, systemPrompt, model, effort, fullAccess, signal, quietExpired, steers, workDir, scope: { chatId, ...(chat ? { chat } : {}) }, emit: (e) => { events.push(e); if (ttft === null && e.type === 'text') ttft = Date.now() - t0; } });
     return { out, events, ttft, ms: Date.now() - t0 };
   };
 
@@ -243,7 +256,7 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
       check('on: the first message starts one `codex app-server` and answers through it', one.out.text === 'warm reply 1' && /^thread-new-/.test(one.out.sessionId) && fake.apps().length === 1 && fake.headless().length === 0 && !one.out.failed, J({ out: one.out, argv: fake.spawned.map((r) => r.argv) }));
       const rec = fake.apps()[0];
       check('on: the reply streams as deltas (two text events before the whole message), a new thread is started', one.events.filter((e) => e.type === 'text').map((e) => e.text).join('|') === 'warm |reply 1' && rec.requests.some((m) => m.method === 'thread/start'), J(one.events));
-      check('on: argv is only `app-server`; never a bypass, full-auto or writable sandbox', J(rec.argv) === '["app-server"]');
+      check('on: argv is only `app-server` and the 100k compact limit; never a bypass, full-auto or writable sandbox', J(rec.argv) === '["app-server","-c","model_auto_compact_token_limit=100000"]', J(rec.argv));
       const home = cx.chatHomeFor(userData, 'chat-a');
       check('on: Lumen\'s per-chat CODEX_HOME, its own token, the short environment and an empty working folder', path.resolve(rec.opts.env.CODEX_HOME) === path.resolve(home) && /^m-/.test(rec.opts.env.LUMEN_MCP_TOKEN) && !('GITHUB_TOKEN' in rec.opts.env) && /lumen-cx-/.test(rec.opts.cwd) && fs.readdirSync(rec.opts.cwd).length === 0 && rec.opts.shell === false);
       const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
@@ -352,6 +365,48 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
       ac3.abort();
       const early = await send(pre.engine, { signal: ac3.signal });
       check('stop: aborted before it starts: nothing is sent, stopped result', early.out.stopped === true && early.out.text === '' && pre.fake.apps().every((r) => r.prompts.length === 0));
+    }
+
+    // ---- [one writer] Codex lets one process hold a thread: no second one may resume it while another still does
+    {
+      // A work-folder chat: its messages run headless, and a prewarm (composer focus) had started a kept process on its thread.
+      const { fake, engine, pool } = setup();
+      const one = await send(engine, { chatId: 'chat-w' });
+      const folder = fs.mkdtempSync(path.join(tmp, 'work-'));
+      const two = await send(engine, { chatId: 'chat-w', sessionId: one.out.sessionId, workDir: folder });
+      check('one writer: a work-folder chat\'s headless run ends the chat\'s kept process first, so it resumes the thread', two.out.text === 'cold reply' && !two.out.failed && fake.conflicts.length === 0 && fake.apps()[0].child.exitCode !== null && pool.count() === 0, J({ out: two.out, conflicts: fake.conflicts, err: two.events.filter((e) => e.type === 'error') }));
+      const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'ai', 'agent.js'), 'utf8');
+      check('one writer: a work-folder chat is not prewarmed (its messages never use a kept process)', /codexWarmSpec\(\) \{[\s\S]{0,300}if \(projectFolders\.workFolderOf\(settings\)\) return null;/.test(src));
+    }
+    {
+      // Stop, then a new message at once: the stopped turn's process still holds the thread while its interrupt is answered.
+      const { fake, engine, pool } = setup({ cancelWaitMs: 400 });
+      const one = await send(engine);
+      fake.script.turn = ({ tid, id, note }) => note('turn/started', { threadId: tid, turn: { id } }); // never ends by itself
+      fake.script.ignoreInterrupt = true; // (and slow to stop: killed after cancelWaitMs)
+      const ac = new AbortController();
+      const stoppedP = send(engine, { sessionId: one.out.sessionId, signal: ac.signal });
+      await until(() => fake.apps()[0].turn, 3000);
+      ac.abort();
+      fake.script.turn = null;
+      fake.script.ignoreInterrupt = false;
+      const next = await send(engine, { sessionId: one.out.sessionId });
+      const stopped = await stoppedP;
+      check('one writer: a message sent right after Stop waits for the stopped turn, then answers on the same thread', stopped.out.stopped === true && !next.out.failed && /reply/.test(next.out.text) && next.out.sessionId === one.out.sessionId && fake.conflicts.length === 0, J({ next: next.out, conflicts: fake.conflicts, err: next.events.filter((e) => e.type === 'error') }));
+      check('one writer: the stopped turn\'s process was ended before another took the thread', fake.apps()[0].child.exitCode !== null && pool.count() <= 1, J({ apps: fake.apps().length, count: pool.count() }));
+      // A headless run (no kept process can take the message) after Stop: it too waits for the stopped turn's process.
+      const h = setup({ cancelWaitMs: 400 });
+      const h1 = await send(h.engine, { chatId: 'chat-h' });
+      h.fake.script.turn = ({ tid, id, note }) => note('turn/started', { threadId: tid, turn: { id } });
+      h.fake.script.ignoreInterrupt = true;
+      const ac2 = new AbortController();
+      const hStopP = send(h.engine, { chatId: 'chat-h', sessionId: h1.out.sessionId, signal: ac2.signal });
+      await until(() => h.fake.apps()[0].turn, 3000);
+      ac2.abort();
+      const folder = fs.mkdtempSync(path.join(tmp, 'work-'));
+      const h2 = await send(h.engine, { chatId: 'chat-h', sessionId: h1.out.sessionId, workDir: folder });
+      await hStopP;
+      check('one writer: a headless run right after Stop waits for the stopped turn\'s process too', h2.out.text === 'cold reply' && !h2.out.failed && h.fake.conflicts.length === 0, J({ out: h2.out, conflicts: h.fake.conflicts }));
     }
 
     // ---- Lumen's checks on what Codex does
@@ -540,7 +595,7 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
       const home = cx.chatHomeFor(userData, 'chat-a');
       const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
       check('full: config.toml has the sandbox off, approval never, web search live, the shell tools back on, the rest off, Code Mode host on, one MCP server', /sandbox_mode = "danger-full-access"/.test(config) && /approval_policy = "never"/.test(config) && /web_search = "live"/.test(config) && !/shell_tool = false/.test(config) && !/unified_exec = false/.test(config) && !/view_image = false/.test(config) && /plugins = false/.test(config) && /apps = false/.test(config) && !/^multi_agent = false/m.test(config) && /memories = false/.test(config) && !/code_mode_host = false/.test(config) && (config.match(/^\[mcp_servers\./gm) || []).length === 1, config);
-      check('full: the thread and every turn say danger-full-access, never a bypass flag; argv is only app-server', pf.startParams === undefined && pf.requests.some((m) => m.method === 'thread/resume' && m.params.sandbox === 'danger-full-access' && m.params.approvalPolicy === 'never') && pf.inputs[0].sandboxPolicy.type === 'dangerFullAccess' && pf.inputs[0].approvalPolicy === 'never' && J(pf.argv) === '["app-server"]', J(pf.requests.map((m) => m.method)));
+      check('full: the thread and every turn say danger-full-access, never a bypass flag; argv is only app-server and the compact limit', pf.startParams === undefined && pf.requests.some((m) => m.method === 'thread/resume' && m.params.sandbox === 'danger-full-access' && m.params.approvalPolicy === 'never') && pf.inputs[0].sandboxPolicy.type === 'dangerFullAccess' && pf.inputs[0].approvalPolicy === 'never' && J(pf.argv) === '["app-server","-c","model_auto_compact_token_limit=100000"]', J(pf.requests.map((m) => m.method)));
       check('full: the user\'s whole environment (not Electron\'s switch), the same token and Codex home, an empty working folder', pf.opts.env.LUMEN_TEST_SECRET === 'visible-only-with-full-access' && !('ELECTRON_RUN_AS_NODE' in pf.opts.env) && /^m-/.test(pf.opts.env.LUMEN_MCP_TOKEN) && path.resolve(pf.opts.env.CODEX_HOME) === path.resolve(home) && /lumen-cx-/.test(pf.opts.cwd) && fs.readdirSync(pf.opts.cwd).length === 0 && !('LUMEN_TEST_SECRET' in pl.opts.env));
       const again = await send(engine, { sessionId: full.out.sessionId, fullAccess: true });
       check('full: the next full-access message reuses its process', fake.apps().length === 2 && again.out.text === 'warm reply 2' && pool.stats.reused === 1);

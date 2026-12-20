@@ -67,6 +67,19 @@ function hiddenOptions(options, ctx = {}) {
   return o;
 }
 
+// [AI sign-in] A sidebar engine's environment, and so every shell command it runs: no password manager is reachable from it. 1Password's
+// CLI would ask the user, in its desktop app, to give the engine's shell every vault (a user saw "Allow Lumen to get CLI access"); a token
+// or session in the user's own environment would give it without asking. Lumen's own manager calls (features/password-managers.js) set
+// their variables per call, so they are not touched. -> a copy of env.
+const PASSWORD_MANAGER_ENV = /^(OP_SERVICE_ACCOUNT_TOKEN|OP_CONNECT_TOKEN|OP_CONNECT_HOST|OP_SESSION(_\w+)?|BW_SESSION|BW_CLIENTID|BW_CLIENTSECRET|BW_PASSWORD|PROTON_PASS_\w+|KEEPASSXC_\w+)$/i;
+function withoutPasswordManagers(env) {
+  const out = Object.fromEntries(Object.entries(env || {}).filter(([k]) => !PASSWORD_MANAGER_ENV.test(k) && k.toUpperCase() !== 'OP_BIOMETRIC_UNLOCK_ENABLED'));
+  out.OP_BIOMETRIC_UNLOCK_ENABLED = 'false'; // (op then never turns to the desktop app: it fails instead of asking the user)
+  return out;
+}
+// [AI sign-in] The same, told to the engines with a shell (full access): the run fails rather than asks, but the AI should not try.
+const NO_PASSWORD_CLI = 'Never run a password manager’s tool (op, bw, pass-cli, keepassxc-cli): Lumen holds the token. At a sign-in or create-account page, call sign_in.';
+
 function spawn(file, args, options) { return real().spawn(file, args || [], hiddenOptions(options)); }
 function spawnSync(file, args, options) { return real().spawnSync(file, args || [], hiddenOptions(options)); }
 // A hidden test copy of Lumen (electron . with CLAUDE_BROWSER_TEST) must not run the user's real claude / codex / grok / agy / ant for its
@@ -191,6 +204,13 @@ async function startChild({ spawn: spawnFn, file, args, options, again = null, o
     try { next = await again?.(); } catch { /* keep the last path */ }
     if (next?.file) { file = next.file; if (next.args) args = next.args; }
   }
+}
+
+// A throw out of a handler that runs inside a child's stdout 'data' event: recorded in main-errors.log (the file main.js logMainError writes; lazy, best effort).
+let handlerLog = null; // one log object for the process (it keeps its own file state)
+const HANDLER_BROKE = 'lumen-handler-broke'; // put in a run's stderr text when this killed its child: the engines' describeFailure says it in words
+function reportHandlerError(kind, err) {
+  try { handlerLog ||= require('../features/error-log').create({ dir: () => require('path').join(require('electron').app.getPath('userData'), 'diagnostics') }); handlerLog.log(kind, err); } catch { /* not in the app, or the log failed */ }
 }
 
 // What a spawn failure's text says. null: not a failed start. { blocked }: Windows / the security software really refused (a virus or Smart App
@@ -345,4 +365,11 @@ function chatHomes(dirName) {
   return { chatsDirFor, chatKey, chatHomeFor, removeChatHome, pruneChatHomes };
 }
 
-module.exports = { installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+// [compact window] The context, in tokens, past which every AI's chat compacts its history: Claude Code (claude-code.js COMPACT_WINDOW,
+// the CLI's own minimum), Codex (codex.js model_auto_compact_token_limit), Grok Build (grok-build.js auto_compact_threshold_percent of
+// the window) and the API models (agent.js autoCompact). Their own defaults ran to ~205k (Grok), ~240k (API) and ~400k (Claude Code)
+// tokens, and re-reading that history on every model call was most of a long chat's cost. Measured on 126 real Claude Code chats:
+// with Claude Code's lean full access, ~50% fewer cost-weighted tokens, and recall of early facts unchanged (12/12, old and new).
+const COMPACT_TOKENS = 100000;
+
+module.exports = { withoutPasswordManagers, NO_PASSWORD_CLI, COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };

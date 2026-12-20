@@ -102,3 +102,11 @@ body.cp-dragging, body.cp-dragging * { cursor: grabbing; user-select: none; }
 .cp-project-chip:hover { background: var(--hover); color: var(--text); }
 .cp-project-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cp-project-chip[hidden] { display: none; }
+/* [assistant view] a project's Assistant shown alone: its mark before the title, and Side chats beside the project chip */
+.cp-assistant-mark { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: var(--accent-deep, var(--accent)); color: var(--on-accent, #fff); }
+.cp-assistant-mark[hidden] { display: none; }
+.cp-assistant-mark svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.cp-side-chats { flex: none; padding: var(--sp-1) var(--sp-5); border: none; border-radius: 999px; font: inherit; font-size: 11.5px; font-weight: 500; color: var(--text-2, var(--muted)); background: var(--field); cursor: pointer; white-space: nowrap; }
+.cp-side-chats:hover, .cp-side-chats[aria-expanded="true"] { color: var(--text); background: var(--hover); }
+.cp-side-chats:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cp-side-chats[hidden] { display: none; }

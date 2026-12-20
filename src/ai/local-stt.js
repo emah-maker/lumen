@@ -27,8 +27,11 @@ const crypto = require('crypto');
 
 const BUILD_TAG = 'b5454'; // github.com/ggml-org/whisper.cpp/releases/tag/b5454
 const RELEASE = `https://github.com/ggml-org/whisper.cpp/releases/download/${BUILD_TAG}/`;
+const MAC_RELEASE = `https://github.com/emah-maker/lumen/releases/download/speech-engine-${BUILD_TAG}/`; // Lumen's own macOS build of the same commit
 const BUILDS = {
   'win32-x64': { name: 'whisper-bin-x64.zip', size: 8928640, sha256: '6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb' },
+  'darwin-arm64': { name: 'whisper-darwin-arm64.tar.gz', url: MAC_RELEASE + 'whisper-darwin-arm64.tar.gz', size: 4300902, sha256: 'baaf5a3c98110a5ae8f767866bc8283f729f24487e8f98fe96234acbebdd99b1' },
+  'darwin-x64': { name: 'whisper-darwin-x64.tar.gz', url: MAC_RELEASE + 'whisper-darwin-x64.tar.gz', size: 2816489, sha256: '67c08f1e2d4f64a843e2b01801044547fa390d05d6cf852d3f6bceec3e4fb0d1' },
   'win32-arm64': { name: 'whisper-bin-win-cpu-arm64.zip', size: 4371193, sha256: '28c37e7b598c3d9bbfef94f3bd67f2ee6f12b7c86f3da5edcf5e4308d615ff6d' },
 };
 const MODEL_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/';
@@ -40,6 +43,11 @@ const CLI = 'whisper-cli';
 const SERVER = 'whisper-server'; // the same download holds it: ai/stt-server.js keeps it running while the user dictates
 const exeName = (base, platform = process.platform) => (platform === 'win32' ? `${base}.exe` : base);
 const RUN_TIMEOUT_MS = 90000; // two minutes of speech takes ~10 s on a laptop CPU
+// The first run of a newly downloaded program sets the engine up first: about two minutes on a busy Mac (ai/stt-server.js says more). A file
+// next to each program records that it got through once; until then it gets this long.
+const FIRST_RUN_TIMEOUT_MS = 300000;
+const CLI_WARM_FILE = 'lumen-cli-warm';
+const SERVER_WARM_FILE = 'lumen-server-warm'; // (written by ai/stt-server.js)
 const STALL_MS = 30000; // a download with no new bytes for this long is abandoned
 // Whisper invents words for silence ("you", "Thank you."), so a recording this quiet throughout is not transcribed: the
 // loudest 30 ms of it must reach about -46 dBFS. The chat box's recorder has auto gain on, so speech is far above this.
@@ -104,7 +112,7 @@ const short = (err) => String(err?.message || err || '').slice(0, 120);
 // deps: { dir, platform?, arch?, fetchImpl, spawnImpl?, tmpdir?, extract?(zip, into) -> Promise, cpus?, builds?, models? (tests: small files) }
 function createLocalStt({
   dir, platform = process.platform, arch = process.arch, fetchImpl, spawnImpl = (...a) => require('./cli-utils').spawn(...a), // (the hidden-spawn helper: no console window, no shell)
-  tmpdir = os.tmpdir(), extract = (archive, into) => extractArchive(archive, into, platform), cpus = () => os.cpus().length, stallMs = STALL_MS, runTimeoutMs = RUN_TIMEOUT_MS,
+  tmpdir = os.tmpdir(), extract = (archive, into) => extractArchive(archive, into, platform), cpus = () => os.cpus().length, stallMs = STALL_MS, runTimeoutMs = RUN_TIMEOUT_MS, firstRunTimeoutMs = FIRST_RUN_TIMEOUT_MS,
   builds = BUILDS, models = MODELS,
 }) {
   const build = builds[platformKey(platform, arch)] || null;
@@ -220,7 +228,7 @@ function createLocalStt({
     } catch { /* nothing to sweep */ }
   }
 
-  function run(exe, args) {
+  function run(exe, args, timeoutMs = runTimeoutMs) {
     return new Promise((resolve) => {
       let out = '';
       let errOut = '';
@@ -228,7 +236,7 @@ function createLocalStt({
       try {
         child = spawnImpl(exe, args, { cwd: path.dirname(exe), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) { resolve({ code: -1, out: '', err: short(err) }); return; }
-      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve({ code: -1, timedOut: true, out, err: errOut }); }, runTimeoutMs);
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve({ code: -1, timedOut: true, out, err: errOut }); }, timeoutMs);
       child.stdout?.on('data', (d) => { out += d; });
       child.stderr?.on('data', (d) => { if (errOut.length < 4000) errOut += d; });
       child.on('error', (err) => { clearTimeout(timer); resolve({ code: -1, out, err: short(err) }); });
@@ -254,8 +262,10 @@ function createLocalStt({
       const file = path.join(tmp, 'speech.wav');
       fs.writeFileSync(file, audio, { mode: 0o600 });
       const threads = Math.max(2, Math.min(8, Math.floor(cpus() / 2)));
-      const r = await run(exe, runArgs({ model: modelPath(model), file, lang, threads }));
+      const warmFile = path.join(path.dirname(exe), CLI_WARM_FILE);
+      const r = await run(exe, runArgs({ model: modelPath(model), file, lang, threads }), fs.existsSync(warmFile) ? runTimeoutMs : Math.max(runTimeoutMs, firstRunTimeoutMs));
       if (r.timedOut) return fail('dictation.error.localTimeout');
+      if (r.code === 0) { try { fs.writeFileSync(warmFile, ''); } catch { /* the next run waits the longer time again */ } }
       if (r.code !== 0) return fail('dictation.error.localRun', { detail: short(String(r.err || '').trim().split(/\r?\n/).pop() || `exit ${r.code}`) });
       return { text: cleanText(r.out) };
     } catch (err) {
@@ -283,7 +293,9 @@ function createLocalStt({
   const onProgress = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const status = (locale) => {
     const m = languageFor(locale).model;
-    return { supported: Boolean(build), ready: installed(m), bytesNeeded: bytesNeeded(m), downloading: jobs.size > 0, progress };
+    const exe = exePath();
+    // warm: the resident server has started once since this download (its first start is slow on a Mac: the page says so meanwhile)
+    return { supported: Boolean(build), ready: installed(m), warm: Boolean(exe && fs.existsSync(path.join(path.dirname(exe), SERVER_WARM_FILE))), bytesNeeded: bytesNeeded(m), downloading: jobs.size > 0, progress };
   };
 
   return { status, install: (locale) => install(languageFor(locale).model), prepare, transcribe, serverFiles, onProgress, dir };
@@ -314,4 +326,4 @@ function extractArchive(zip, into, platform = process.platform) {
   });
 }
 
-module.exports = { createLocalStt, supported, platformKey, languageFor, wavLevel, cleanText, runArgs, findFile, exeName, extractArchive, BUILDS, MODELS, BUILD_TAG, RELEASE, MODEL_BASE, SILENCE_RMS };
+module.exports = { createLocalStt, supported, platformKey, languageFor, wavLevel, cleanText, runArgs, findFile, exeName, extractArchive, BUILDS, MODELS, BUILD_TAG, RELEASE, MODEL_BASE, SILENCE_RMS, CLI_WARM_FILE, SERVER_WARM_FILE, FIRST_RUN_TIMEOUT_MS };

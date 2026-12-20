@@ -113,7 +113,7 @@ async function showWelcome() {
         browser: r.label,
         bookmarks: t(r.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', { count: r.bookmarks.toLocaleString() }),
         history: t(r.history === 1 ? 'import.history.one' : 'import.history.other', { count: r.history.toLocaleString() }),
-      }) : t('welcome.import.failed', { error: r.error });
+      }) + (r.warning ? ` ${t(r.warning.endsWith('access') ? 'import.warning.access' : r.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', { part: t(r.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks') })}` : '') : t('welcome.import.failed', { error: r.error });
       note.classList.toggle('err', !r.ok);
       if (r.ok) $('welcome-step-import').classList.add('done');
     };
@@ -311,6 +311,14 @@ function followChatEffort(level) {
   $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
+// [long memory] The chat's Long memory (settings:set-long-memory): off, its long chats compact at ~100k tokens; on, at its AI's own point.
+let chatLongMemory = false;
+function followChatLongMemory(on) {
+  if (typeof on !== 'boolean' || on === chatLongMemory) return;
+  chatLongMemory = on;
+  $('model').pickerSync?.();
+}
+window.followChatLongMemory = followChatLongMemory;
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
   recentKey: 'model',
@@ -324,6 +332,11 @@ const modelPicker = window.lumenPicker($('model'), {
       return levels.reduce((best, l) => (Math.abs(EFFORT_ORDER.indexOf(l) - at) < Math.abs(EFFORT_ORDER.indexOf(best) - at) ? l : best), levels[0]);
     },
     set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
+  },
+  memory: {
+    available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''), // (Antigravity has no compact setting)
+    value: () => chatLongMemory,
+    set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
   },
   onMore: () => openModelSearch(), // "More models…" opens the catalog; it is never the select's value, even for a frame
   // (The OpenRouter group has its own "More models…" row; a search adds a way to look the words up there too.)
@@ -342,6 +355,7 @@ async function loadModels() {
   const picker = select.closest('.model-picker');
   modelReady = Boolean(s.model);
   chatEffort = s.effort || '';
+  chatLongMemory = s.longMemory === true;
   if (picker) picker.hidden = !modelReady; // nothing connected: no picker, not an empty one
   const groups = new Map();
   for (const m of s.models) {
@@ -479,6 +493,24 @@ function loadAskCard() {
   askCardLoad = (window.askUser ? Promise.resolve() : script('../ai/ask-user.js')).then(() => script('ask-card.js'));
   return askCardLoad;
 }
+// [job run cards] A background job run's posting cards (renderer/job-run-cards.js and .css): loaded with the first one, not with the window.
+let jobCardsLoad = null;
+function loadJobCards() {
+  if (window.jobRunCards) return Promise.resolve();
+  if (jobCardsLoad) return jobCardsLoad;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+  jobCardsLoad = new Promise((resolve) => { document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: resolve, onerror: resolve })); });
+  return jobCardsLoad;
+}
+// One run's cards, in a box placed now (so they stay where the message put them), filled once the code is in. head: the line above them.
+function jobCardsBox(run, head, place) {
+  const box = place(Object.assign(document.createElement('div'), { className: 'msg assistant job-cards' }));
+  loadJobCards().then(() => {
+    if (!window.jobRunCards || !window.assistant?.jobCards) { if (head) box.replaceWith(Object.assign(document.createElement('div'), { className: 'notice', textContent: head })); else box.remove(); return; }
+    window.jobRunCards.mount(box, { req: { runs: [{ runId: run.runId, items: run.items || [] }] }, head });
+  });
+  return box;
+}
 function askDone(event) {
   const box = askCards.get(event.askId);
   if (!box) return;
@@ -495,6 +527,18 @@ function loadStepUI() {
   stepUILoad = script('step-labels.js').then(() => script('review-track.js')).then(() => script('step-ui.js')).then(() => script('card-items.js')).then(() => script('agents-card.js')).then(() => window.stepUI?.init(messages)).finally(() => { stepUILoading = false; }); // ([agents card] with them)
   return stepUILoad;
 }
+// [read aloud] The voice code (renderer/read-aloud.js, with the text prep, the command words and the audio player) loads on the first press of a reply's
+// Read aloud button, or the first message that mentions reading: it is not in the startup bundle. Resolves to window.readAloud (null if it did not load).
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+  if (window.readAloud) return Promise.resolve(window.readAloud);
+  if (readAloudLoad) return readAloudLoad;
+  const head = document.head;
+  head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+  const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+  readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+  return readAloudLoad;
+};
 // The events that draw into a card. The first of a run that comes while the card code is still loading holds it and all that follow (turn.held,
 // see onAgentEvent) until the code is in; then they are drawn in the order they came.
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
@@ -809,7 +853,17 @@ const noteReading = () => {
   reading.el = el && el.id !== 'empty' ? el : null;
   if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
+// Where the chat is read, for stashView once the sidebar is hidden. Noted on a scroll AND when something resizes: a stand-in taking its real size
+// (content-visibility) grows scrollHeight without moving scrollTop, which leaves the last scroll's distance from the bottom stale (10 px off, so a
+// closed and reopened sidebar came back that far from where it was; test/e2e/sidebar-reopen-chat.js).
+const notePlace = () => {
+  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+};
 const keepReading = () => {
+  keepReadingNow();
+  notePlace();
+};
+const keepReadingNow = () => {
   if (holdingView() && !restoring && !document.hidden) { // (a place just given back: the stand-ins around it took their size)
     const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
     if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
@@ -829,7 +883,7 @@ messages.addEventListener('scroll', () => {
   stuck = atBottom();
   jump.hidden = stuck || !messages.querySelector('.msg');
   noteReading();
-  if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 }; // [sidebar keeps its chat]
+  notePlace(); // [sidebar keeps its chat]
 }, { passive: true });
 let lazyItems = null; // a chat handed over while the sidebar was hidden, drawn when it is shown (applySync)
 let historyTarget = null; // while an older slice is built: where append() puts what it makes (a fragment, put above the chat in one go)
@@ -1282,7 +1336,7 @@ sidebarEl.addEventListener('drop', async (e) => {
 // what is typed in the box: Enter) wait their turn instead of disappearing. Each shows under the reply as your own bubble, dimmed, with a clock
 // and "Queued · 2nd"; Send now, Edit and × sit on it. The line itself (order, owner chat, merging) is renderer/chat-queue.js (`line`, above).
 function queueUp(entry) {
-  const bubble = userBubble(entry.text, entry.images, entry.tabs);
+  const bubble = userBubble(entry.text, entry.images, entry.tabs, entry.opts?.reply || null);
   bubble.className = 'queued-bubble queued';
   entry.label = Object.assign(document.createElement('span'), { className: 'queue-label' });
   entry.meta = Object.assign(document.createElement('div'), { className: 'queue-meta' });
@@ -1402,6 +1456,14 @@ async function sendAllNow() {
   const { text, images, tabs, screen, chatId } = merged;
   sendNow(queueUp({ text, images, tabs, screen, opts: null, chatId, now: true }));
 }
+// [ask options] A question card's pick that no waiting call took. `opts.turn` is the reply the card belongs to. When the reply running now is
+// that one, the pick is the answer to what it is stuck on (its call was given up on, or its wait ran out), so it never queues behind it: it
+// goes like Send now (the reply is stopped, the pick is the next message). A card of an earlier reply (its run ended, Stop, a reopened chat) is
+// an ordinary message, whatever main said: it queues or steers as any typed one. With no reply running it is simply sent.
+window.askFromCard = (text, opts = {}) => {
+  if (!running || !(opts.turn && opts.turn === turn)) { ask(text); return; }
+  sendNow(queueUp({ text, images: [], tabs: null, screen: undefined, opts: null, chatId: queueOwner(), now: true }));
+};
 function sendQueued() {
   if (running) return; // (a message typed in the meantime started its own turn: the line goes on when that one ends)
   // No AI connected (signed out, or its key gone while the reply ran): ask() would only park the text where nothing shows it. It is unsent text in the box instead.
@@ -1465,13 +1527,15 @@ function ask(text, images = [], tabs = null, screen, opts = null, forChat = null
     return;
   }
   if (tabs?.gone?.length) append(Object.assign(document.createElement('div'), { className: 'notice', textContent: t('tabs.gone', { names: tabs.gone.join(', ') }) }));
-  lastAsk = { text, images, tabs, screen };
-  startTurn(text, images, tabs);
+  const reply = opts?.reply || null; // [reply] the message this one replies to (chat-reply.js): its quote goes with it to main
+  lastAsk = { text, images, tabs, screen, ...(reply ? { reply } : {}) };
+  startTurn(text, images, tabs, reply);
   // Run ids stay unique across chats: a chat left running still sends events under its own id.
   runId = Math.max(runId + 1, Date.now());
   runOwner = shownChatId; // (the chat this run continues: what is typed before its first event names the chat belongs to it)
   shownChatId = null; // (main may switch to this window's tab's chat as the message arrives: the first event names the chat)
-  const planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined; // [plan mode] (/plan sends opts.plan)
+  let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined; // [plan mode] (/plan sends opts.plan)
+  if (reply) planOpts = { ...planOpts, reply };
   window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -1547,7 +1611,7 @@ async function askAgain(version = false) {
   const users = messages.querySelectorAll('.msg.user');
   const from = users[users.length - 1];
   if (from) { while (from.nextSibling) from.nextSibling.remove(); from.remove(); }
-  ask(again.text, again.images, again.tabs, again.screen);
+  ask(again.text, again.images, again.tabs, again.screen, again.reply ? { reply: again.reply } : null); // ([reply] asked again, it is still a reply)
   return true;
 }
 
@@ -1609,7 +1673,7 @@ function editBubble(bubble) {
     }
     while (bubble.nextSibling) bubble.nextSibling.remove();
     bubble.remove();
-    ask(text, again.images || [], again.tabs);
+    ask(text, again.images || [], again.tabs, undefined, again.reply ? { reply: again.reply } : null); // ([reply] an edited reply keeps its quote)
     prompt.focus();
   };
   box.addEventListener('keydown', (e) => {
@@ -1658,9 +1722,10 @@ function setMark(bubble, status) {
   mark.setAttribute('aria-label', label);
 }
 // Your message as a bubble: the one being sent, or one waiting in the line.
-function userBubble(text, images, tabs = null) {
+function userBubble(text, images, tabs = null, reply = null) {
   const bubble = document.createElement('div');
   bubble.className = 'msg user';
+  if (reply) withReply((lib) => lib.quote(bubble, reply)); // [reply] the message it replies to, quoted at its top
   const pictures = imageItems(images);
   if (pictures.length) {
     const row = document.createElement('div');
@@ -1678,12 +1743,12 @@ function userBubble(text, images, tabs = null) {
   if (files.length) bubble.append(fileChips(files));
   if (text) bubble.append(document.createTextNode(text));
   if (tabs?.ids?.length) window.tabsAsk?.describeSent(bubble, tabs.names || []); // "3 tabs attached: …"
-  bubbleAsks.set(bubble, { text, images, tabs });
+  bubbleAsks.set(bubble, { text, images, tabs, ...(reply ? { reply } : {}) });
   return bubble;
 }
-function startTurn(text, images, tabs = null) {
+function startTurn(text, images, tabs = null, reply = null) {
   loadStepUI();
-  const bubble = userBubble(text, images, tabs);
+  const bubble = userBubble(text, images, tabs, reply);
   dropReplyActions(); // only the latest reply can be regenerated
   for (const b of messages.querySelectorAll('.notice-continue')) b.remove(); // (a Continue left under an earlier reply)
   for (const b of messages.querySelectorAll('.msg.user.editing')) b.cancelEdit?.(); // (an edit left open)
@@ -2178,9 +2243,11 @@ function onAgentEvent(event) {
       chatHost.needSidebar?.();
       announce(event.questions?.[0]?.question || t('chat.approvalWaiting'));
       const slot = appendToTurn(Object.assign(document.createElement('div'), { className: 'ask-slot' }));
+      const askTurn = turn; // (the reply this card belongs to: askFromCard)
       loadAskCard().then(() => {
         const box = window.askCard?.card({ askId: event.askId, questions: event.questions, live: true });
         if (!box) { slot.remove(); return; }
+        box.askTurn = askTurn;
         slot.replaceWith(box);
         askCards.set(event.askId, box);
         scrollToBottom();
@@ -2255,6 +2322,10 @@ function onAgentEvent(event) {
         };
         note.append(' ', button);
       }
+      break;
+    }
+    case 'job_runs': { // [job run cards] the postings the Job assistant just handed out: one live card each
+      if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn); // (runId is the chat run's, as on every event)
       break;
     }
     case 'notice': {
@@ -2691,6 +2762,55 @@ function announce(text) {
   setTimeout(() => { liveNote.textContent = text; }, 50); // (a repeat of the same words is still read)
 }
 
+// ---------- [reply] reply to one message, as in a messaging app ----------
+// The Reply button on every message (chat-actions.js), the message's right-click menu and R on a focused message start one: a quote of it waits
+// above the box (Esc or × lets go) and goes with the next message. chat-reply.js and .css load on first use, or for a chat that has a quote
+// (data-later: not part of startup). main tells the model (ai/reply-quote.js) and keeps the quote with the message.
+let replyLoad = null;
+function withReply(fn) {
+  if (window.chatReply) return Promise.resolve(fn(window.chatReply));
+  replyLoad ||= new Promise((done) => {
+    const mark = (node) => { node.dataset.later = ''; return node; };
+    const css = new Promise((ok) => document.head.append(mark(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'chat-reply.css', onload: ok, onerror: ok }))));
+    const js = new Promise((ok) => document.body.append(mark(Object.assign(document.createElement('script'), { src: 'chat-reply.js', onload: () => ok(true), onerror: () => ok(false) }))));
+    Promise.all([js, css]).then(([ok]) => { if (!ok) replyLoad = null; done(ok); });
+  });
+  return replyLoad.then((ok) => (ok && window.chatReply ? fn(window.chatReply) : null));
+}
+// The text selected inside `bubble`, if any (the part to quote).
+function replySelection(bubble) {
+  const sel = window.getSelection?.();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !bubble.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
+  return sel.toString().trim();
+}
+function startReply(bubble, selection = '') {
+  if (!bubble?.isConnected) return;
+  withReply((lib) => lib.start(bubble, { selection }));
+}
+// The message a key or a right-click is on: a bubble of yours or of the AI's (not one waiting in the line or being edited).
+function replyTarget(node) {
+  const row = node?.closest?.('.msg-user-actions');
+  const bubble = row ? row.previousElementSibling : node?.closest?.('.msg.user, .msg.assistant');
+  if (!bubble || !messages.contains(bubble) || !bubble.matches('.msg.user, .msg.assistant') || bubble.matches('.queued, .editing, .streaming, .reply-actions-only, .gen-pics, .ai-files')) return null;
+  return bubble;
+}
+messages.addEventListener('contextmenu', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.closest?.('a[href], .gen-img')) return; // (a link, a picture and a box keep their own menus)
+  const bubble = replyTarget(e.target);
+  if (!bubble) return;
+  e.preventDefault();
+  const selection = replySelection(bubble);
+  const point = e.button === -1 || (!e.clientX && !e.clientY) ? (() => { const r = bubble.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 12 }; })() : { x: e.clientX, y: e.clientY }; // (the menu key: at the message)
+  withReply((lib) => lib.menu(bubble, { selection, ...point }));
+});
+messages.addEventListener('keydown', (e) => {
+  if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+  const bubble = replyTarget(e.target);
+  if (!bubble) return;
+  e.preventDefault();
+  startReply(bubble, replySelection(bubble)); // R on a focused message (or one of its buttons): reply to it
+});
+
 // ---------- copy a reply ----------
 
 const COPY_ICON = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>';
@@ -2760,6 +2880,7 @@ function finishReply(bubble, source, { latest = false } = {}) {
   bubble.append(button);
   window.chatActions?.noteButton(bubble, source); // "Add to notes" (renderer/chat-actions.js)
   window.chatActions?.humanizeButton?.(bubble, source); // [humanize] "Humanize" (renderer/chat-actions.js, humanize.js)
+  window.chatActions?.replyAction?.(bubble); // [reply] "Reply" (renderer/chat-actions.js, chat-reply.js)
 }
 
 // ---------- permissions: how much the sidebar's AI asks (the bolt in the sidebar head) ----------
@@ -3473,6 +3594,7 @@ function drawItems(items, userEntries, replyEntries) {
     }
     if (narration.has(item)) continue;
     const bubble = document.createElement('div');
+    if (typeof item.id === 'string') bubble.dataset.mid = item.id; // [reply] a quote finds its original by this
     if (item.role === 'user') {
       bubble.className = 'msg user';
       const images = (item.images || []).filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
@@ -3485,8 +3607,9 @@ function drawItems(items, userEntries, replyEntries) {
       const files = restoredFiles(item.files);
       if (files.length) bubble.append(fileChips(files));
       if (item.text) bubble.append(document.createTextNode(item.text));
+      if (item.reply) withReply((lib) => lib.quote(bubble, item.reply)); // [reply] the message it replied to (its saved words, whatever became of it)
       if (item.screen) screenChip(bubble, { id: item.screen.id, kind: item.screen.kind, title: item.screen.title, thumb: typeof item.screen.image === 'string' && item.screen.image.startsWith('data:image/') ? item.screen.image : '' });
-      bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null });
+      bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null, ...(item.reply ? { reply: item.reply } : {}) });
       if (item.read) setMark(bubble, 'read'); // (a chat saved before the marks existed shows none)
       if (item.steered) { bubble.classList.add('steered'); bubble.append(Object.assign(document.createElement('div'), { className: 'queue-meta', textContent: t('chat.queued.steered') })); bubble.classList.add('restored'); append(bubble); continue; } // [mid-run messages] (no Edit: it went into a reply)
       userEntries.push({ bubble, item });
@@ -3514,7 +3637,8 @@ function drawItems(items, userEntries, replyEntries) {
         summary.firstChild.textContent = t(item.steps === 1 ? 'chat.usedActions.one' : 'chat.usedActions.other', { count: item.steps });
         append(summary);
       }
-      if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
+      if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } } // [ask options] its question cards, answered (or, on the chat's last reply, still open)
+      if (Array.isArray(item.jobRuns)) for (const r of item.jobRuns) if (r && typeof r.runId === 'string') jobCardsBox(r, '', (box) => { box.classList.add('restored'); append(box); return box; }); // [job run cards] the postings it handed out, as they stand now
       // [quiet run] A turn that ended while its run went on: what it said was the card's line then, so no bubble now (unless it asked something).
       if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
       bubble.className = 'msg assistant';
@@ -3559,7 +3683,7 @@ function renderLatest(items) {
       const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/);
       return { media_type, data, url: src };
     });
-    lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null };
+    lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null, ...(lastUser.reply ? { reply: lastUser.reply } : {}) };
     if (items[lastIndex].acted) { const step = document.createElement('div'); step.className = 'step done restored'; step.dataset.acts = '1'; step.hidden = true; lastReply.before(step); }
     lastReply.querySelector('.reply-copy')?.remove();
     { const last = items[items.length - 1]; finishReply(lastReply, last.cards && last.tools?.length && window.runQuiet ? window.runQuiet.finalReply(last.text) : last.text, { latest: true }); }
@@ -3663,6 +3787,7 @@ function applySync(view) {
   if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.(); // (an open chat list marks the chat of this tab now)
   window.chatFolders?.refresh(view?.workFolder); // [work folder] the composer's folder chip follows the chat
   followChatEffort(view?.effort); // the chat's own reasoning effort follows the chat
+  followChatLongMemory(view ? view.longMemory === true : undefined); // [long memory] and its Long memory
   chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -3702,13 +3827,16 @@ function takeView(view, { late = false } = {}) {
 }
 window.chatTakeView = takeView; // app.js: the sidebar opens on this tab's chat that is working / waiting / unread (assistant.sidebarTarget)
 
-// Links in replies open in a new tab.
+// Links in replies open in a peek over the tab ([link peek]; a new tab with Ctrl/Cmd or Shift held, or when Link Peek is off).
 messages.addEventListener('click', (e) => {
   const link = e.target.closest('a[href]');
   if (!link) return;
   e.preventDefault();
   if (window.assistant.openLink) window.assistant.openLink(link.href); // the chat page has no browser bridge
-  else window.browser.newTab(link.href);
+  else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+    const r = link.getBoundingClientRect();
+    window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 }); // (the card opens from the link)
+  } else window.browser.newTab(link.href);
 });
 
 // The height is read once, before anything is written (a write restyles every message, and a read after it forces that at once), and the
@@ -3771,6 +3899,10 @@ prompt.addEventListener('keydown', (e) => {
       return;
     }
     $('composer').requestSubmit();
+  } else if (e.key === 'Escape' && window.chatReply?.pending()) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.chatReply.cancel(); // [reply] Esc lets go of the message being replied to first
   } else if (e.key === 'Escape' && running && !prompt.value) {
     e.preventDefault();
     e.stopPropagation(); // (and doesn't also leave the full-page chat)
@@ -3801,6 +3933,11 @@ async function sendComposer({ now = false } = {}) {
     await window.focusUi.tryStart(typed);
     return;
   }
+  if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) { // [read aloud] "read it aloud", "stop reading": handled here, never sent; "...and read it to me" is sent and its reply is read (renderer/read-aloud.js)
+    const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+    if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
+  }
+  if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {}); // [read aloud] loaded while the reply is written, so the first press of Read aloud needs no wait
   const text = window.chatDrafts.withPastes(typed, pastes);
   const hadPastes = pastes.length > 0; // (a pasted block is the message's subject, not the words of a new topic)
   const images = attachments;
@@ -3812,8 +3949,10 @@ async function sendComposer({ now = false } = {}) {
   autosize();
   const tabs = window.tabsAsk ? await window.tabsAsk.take() : null; // the "@" chips, resolved against the tabs open now
   const screen = takeScreenMode(); // [screen context] the camera button's choice for this message
-  if (running) { const entry = ask(text, images, tabs, screen); if (now && entry) sendNow(entry); } // (queued for after the reply, or Send now)
-  else if (hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen);
+  const reply = window.chatReply?.take() || null; // [reply] the quote above the box goes with this message (and never starts a new chat)
+  const replyOpts = reply ? { reply } : null;
+  if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); } // (queued for after the reply, or Send now)
+  else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
   updateSend();
 }
 
@@ -3861,6 +4000,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
   const staying = line.drain((q) => keepBox || Boolean(incomingChatId && q.chatId === incomingChatId) || (ownRun && q.chatId == null));
   // Leaving a chat: its own waiting messages go back to ITS box, saved with its draft just below (they used to land in the box of the next chat).
   if (!keepBox) queuedToDraft();
+  if (!keepBox) window.chatReply?.cancel(); // [reply] a quote belongs to the chat it was taken from
   if (!keepBox) {
     if (!lazyItems && !messages.querySelector('.msg') && prompt.value.trim()) emptyOwner = shownChatId; // (kept while other chats are shown in between)
     saveDraft(); // (this chat's unsent text stays with it; the next chat gets its own, shown after the callers name it)
@@ -3902,6 +4042,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
 $('new-chat').onclick = () => {
   window.assistant.reset();
   followChatEffort(''); // a new chat starts on Auto
+  followChatLongMemory(false); // [long memory] and with Long memory off
   clearChatView();
   window.planModeUI?.chatShown(null, false); // [plan mode] a new chat starts as Settings says
   window.chatList?.refreshUsage('');

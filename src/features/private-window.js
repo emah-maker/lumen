@@ -31,7 +31,7 @@ const PROMPTABLE = new Set(['media', 'geolocation', 'notifications', 'clipboard-
 const SITE_PERMISSIONS = require('../browser/site-permissions');
 const DEVICE_PERMISSIONS = require('../browser/device-permissions'); // hid, usb, serial
 const { createBurstLimit } = require('./popup-guard'); // a page opening windows or tabs in a loop
-const { RISKY_TYPES } = require('./downloads'); // programs and scripts: never saved without the user choosing to
+const { RISKY_TYPES, typeOf } = require('./downloads'); // programs and scripts: never saved without the user choosing to
 const FAVICON_MAX = 256 * 1024;
 const CLOSED_KEEP = 25; // closed tabs Ctrl+Shift+T can bring back, per window (memory only)
 const STRING_PREFIX = 'private.';
@@ -178,7 +178,7 @@ function createPrivateWindows(deps) {
       target = freePath(dir, base);
       // A program or script, or "Ask where to save": the save dialog (with a warning for a program), so nothing that
       // can run code lands in Downloads without the user choosing it. Otherwise straight into the folder.
-      if (RISKY_TYPES.test(path.extname(base))) {
+      if (RISKY_TYPES.test(typeOf(base))) {
         let host = '';
         try { host = new URL(item.getURL()).host; } catch {}
         item.setSaveDialogOptions({ defaultPath: target, title: t('private.download.riskyTitle'), message: t('private.download.risky', { name: base, host: host || t('private.download.theSite') }) });

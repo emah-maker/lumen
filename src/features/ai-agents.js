@@ -204,7 +204,10 @@ function setupAiAgents(deps) {
     preconnect ||= require('../ai/api-preconnect').createPreconnect({ session: require('electron').session?.defaultSession, hasKey: (p) => Boolean(agent.getKey?.(p)) });
     preconnect.warm(agent.messages?.settings?.model);
   };
-  ipcMain.on('agent:prewarm', (_e, text) => { try { agent.prewarm(text); } catch {} try { warmApi(); } catch {} try { pokeGrokWarmup(); } catch {} try { warmGrokChat(); } catch {} try { warmCodexChat(); } catch {} });
+  // [warm ahead] Every engine's head start at once: also what main.js calls when the sidebar opens and when a model is picked, so a
+  // chat on Codex or Grok Build starts its process then too, not only Claude Code's (each part is a no-op for a chat not on it).
+  const warmAhead = (text = '') => { try { agent.prewarm(text); } catch {} try { warmApi(); } catch {} try { pokeGrokWarmup(); } catch {} try { warmGrokChat(); } catch {} try { warmCodexChat(); } catch {} };
+  ipcMain.on('agent:prewarm', (_e, text) => warmAhead(text));
   // Every Claude Code engine: the sidebar's, each chat's own, the background and side ones.
   const ccEngines = () => [claudeCode, codex, ...warmChats.engines(), ...bgEngines, ...sideEngines].filter((e) => e && typeof e.purgeDirs === 'function');
   app.on?.('will-quit', () => {
@@ -481,6 +484,15 @@ function setupAiAgents(deps) {
     // [warm per chat] The chat's own engine outside a message (agent.js prewarm), and whether a message of that chat holds it.
     warmFor: (kind, key) => (kind === 'claudecode' && key != null && !oneShotClaude() ? chatClaudeCode(warmChats.peek(key)) : null),
     warmed: () => warmChats.warmed(),
+    // [compact ahead] A one-message Claude Code engine for a chat's background /compact (agent.js compactAhead): its own process, no
+    // Lumen tools (a background engine), so it runs beside the chat's own kept process and any message. -> { engine, release } | null
+    compactEngine: (kind) => {
+      if (kind !== 'claudecode' || !claudeCodeEngine()?.bin) return null;
+      const engine = newClaudeCode({ keepAlive: false });
+      engine.bin = claudeCodeEngine().bin;
+      bgEngines.add(engine);
+      return { engine, release: () => { bgEngines.delete(engine); try { engine.dispose?.(); } catch { /* already gone */ } } };
+    },
     busyFor: (kind, key) => kind === 'claudecode' && key != null && warmChats.busy(key),
     warmChats };
   if (require('../test-mode').isTest()) {
@@ -634,6 +646,7 @@ function setupAiAgents(deps) {
       parks.delete(parkKey);
       clearTimeout(parked.timer);
       finished = true;
+      aw.rejoin(parked);
       const out = await settle(parked, Date.now());
       toUi({ type: 'tool_done', id: stepId, ok: !out.isError, ...(out.isError ? { error: String(out.content?.[0]?.text || '').split('\n')[0] } : {}) });
       return out;
@@ -981,6 +994,7 @@ function setupAiAgents(deps) {
   let detecting = true;
 
   return {
+    warmAhead, // [warm ahead] main.js: sidebar opened, model picked
     automationClients: () => automationProxy?.clients() || 0, // [passwords] CDP clients connected now (no filling while one is)
     start({ after = null } = {}) {
       // Always listening (token-authenticated, profile-local), so an agent run while the setting is off
@@ -1060,7 +1074,10 @@ function setupAiAgents(deps) {
         const engine = new (grokBuildModule().GrokBuildEngine)({ userData, gate: startGrokGate, background: true, home: path.join(root, 'home'), dir: path.join(root, 'dir'), spawn: cliSpawn() });
         engine.bin = await grokBuildEngine().detect();
         bgEngines.add(engine);
-        return { engine, release: () => { bgEngines.delete(engine); fs.rm(root, { recursive: true, force: true }, () => {}); } };
+        return { engine, release: () => { // (Grok's process is still going down when the run ends and holds the folder, which Windows will not delete: wait for it first)
+          bgEngines.delete(engine);
+          Promise.all([...engine.exits]).catch(() => {}).then(() => fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }, () => {}));
+        } };
       }
       return null;
     },

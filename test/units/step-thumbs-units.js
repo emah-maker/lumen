@@ -250,7 +250,8 @@ function rig(opts = {}) {
   {
     const r = streamRig({ stream: async () => null });
     r.thumbs.activity();
-    await sleep(80);
+    // Until the captured frame is sent (it was a fixed 80 ms: on a busy machine the capture had run and its frame was still on its way).
+    for (let t = 0; t < 3000 && !(r.st.captures >= 1 && r.sent.length >= 1); t += 20) await sleep(20);
     check('a page that cannot be streamed is captured instead (the old path)', r.st.captures >= 1 && r.sent.length >= 1 && r.sent[0].data.startsWith('captured'), JSON.stringify(r.st));
     r.thumbs.stop();
   }

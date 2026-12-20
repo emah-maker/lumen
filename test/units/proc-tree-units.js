@@ -9,7 +9,7 @@ require('../helpers/_tmp-cleanup');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const tree = require('../../scripts/test/proc-tree');
 
 let failures = 0;
@@ -30,6 +30,19 @@ const readPids = async (f, count, ms = 15000) => {
 // Waits up to ms for every pid to be gone: true when they all are.
 const allGone = async (pids, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (pids.every((p) => !tree.alive(p))) return true; await sleep(100); } return pids.every((p) => !tree.alive(p)); };
 const leftovers = new Set();
+// A pid this test recorded may belong to someone else by the time it is cleaned up: Windows hands a freed pid to the next process that starts,
+// and this suite runs next to hundreds of others, so a kill by a remembered pid ended another suite's process (it died with exit 1 and no
+// output). A recorded pid is only ended while the process on it is still one of this test's own (its command line names the fake tree or
+// this test's temp folder).
+const ours = (pid) => {
+  if (!tree.alive(pid)) return false;
+  const r = process.platform === 'win32'
+    ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"; if ($p) { $p.CommandLine + ' ' + $p.ExecutablePath }`], { encoding: 'utf8', windowsHide: true, timeout: 30000 })
+    : spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 15000 });
+  const line = String(r.stdout || '').replace(/\\/g, '/').toLowerCase();
+  return line.includes('_fake-tree.js') || line.includes(base.replace(/\\/g, '/').toLowerCase());
+};
+const killOurs = (pid) => { if (ours(pid)) tree.killTree(pid); };
 const keep = (pids) => { for (const p of pids) leftovers.add(p); return pids; };
 const exitOf = (child) => new Promise((r) => child.on('exit', (code, sig) => r({ code, sig })));
 
@@ -179,12 +192,12 @@ const exitOf = (child) => new Promise((r) => child.on('exit', (code, sig) => r({
     else {
       await sleep(4000);
       check('reaper off (control): what the app started detached outlives the hard-killed test process', tree.alive(escaped), String(escaped));
-      for (const p of [app, escaped]) tree.killTree(p);
+      for (const p of [app, escaped]) killOurs(p);
     }
   }
 
-  for (const p of leftovers) if (tree.alive(p)) { console.log(`NOTE  cleaning up pid ${p}`); tree.killTree(p); }
+  for (const p of leftovers) if (ours(p)) { console.log(`NOTE  cleaning up pid ${p}`); tree.killTree(p); }
   try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* the exit sweep */ }
   console.log(failures ? `\n${failures} proc-tree check(s) failed` : '\nall proc-tree checks passed');
   process.exit(failures ? 1 : 0);
-})().catch((err) => { console.error(err); for (const p of leftovers) tree.killTree(p); process.exit(1); });
+})().catch((err) => { console.error(err); for (const p of leftovers) killOurs(p); process.exit(1); });

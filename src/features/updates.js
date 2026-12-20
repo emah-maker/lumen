@@ -28,7 +28,7 @@
 //              to a temp folder, so there is no install to replace), or Linux. They show "Lumen vX is
 //              available" with a Download button (the Setup exe, the zip or the releases page).
 //              Lumen never runs an installer.
-// electron-updater is only the release checker now: it reads latest*.yml and reports the version;
+// features/release-feed.js is only the release checker: it reads latest*.yml and reports the version;
 // it downloads and installs nothing.
 // Never in test mode (unless a test asks for it), a development run, or the `--mcp` bridge.
 // main.js hooks in with createUpdates(...).start(); the IPC is settings:updates-* (privileged).
@@ -391,10 +391,8 @@ function createUpdates(deps) {
 
   function getUpdater() {
     if (updater) return updater;
-    ({ autoUpdater: updater } = require('electron-updater'));
-    updater.setFeedURL({ provider: 'github', owner: OWNER, repo: REPO }); // pinned, not inferred
-    updater.logger = null;
-    updater.disableWebInstaller = true;
+    // features/release-feed.js reads latest*.yml from this repo's newest release (pinned, not inferred).
+    updater = require('./release-feed').createFeed({ getNet: () => updateNet().get(), current: () => app.getVersion(), platform: process.platform, isNewer });
     return lookOnly(updater);
   }
   // It only looks: the zip in startStage() is what gets downloaded and installed.

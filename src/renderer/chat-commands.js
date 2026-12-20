@@ -14,6 +14,7 @@
 //   /shortcuts opens the sheet of chat keyboard shortcuts (chat-extras.js).
 //   /fractions on|off  [prefer fractions] the Settings → AI switch: exact fractions, stacked, instead of decimals (new chats).
 //   /memory    [memory] what the AI has saved about you (ai/memory.js), with a link to Settings → AI → Instructions and memory.
+//   /assistant [schedule] opens the Assistant, one ongoing chat that keeps your schedule (ai/schedule.js); the first time, a new chat becomes it.
 //   /help      lists every command.
 /* global shownChatId */ // renderer/chat-core.js: the chat the view shows
 (() => {
@@ -151,12 +152,7 @@
     card.text = r.text || card.text;
     if (typeof window.renderMarkdown === 'function') card.body.innerHTML = window.renderMarkdown(card.text); else card.body.textContent = card.text;
     const model = r.name || r.model || '';
-    const engine = r.engineName || r.engine || '';
-    card.foot.textContent = !model ? ''
-      : engine ? (r.viaDefault
-        ? tr('btw.via.engineDefault', 'Answered by {model} (your default API model), not {engine}: it can’t take a side question mid-task.', { model, engine })
-        : tr('btw.via.engine', 'Answered by {model}, not {engine}: it can’t take a side question mid-task.', { model, engine }))
-        : tr('btw.via', 'Answered by {model}', { model });
+    card.foot.textContent = model ? tr('btw.via', 'Answered by {model}', { model }) : '';
     card.foot.hidden = !card.foot.textContent;
   }
   // One call for a card (also the Retry button): the card goes back to its spinner and asks main again.
@@ -309,6 +305,26 @@
       open.onclick = () => window.lumenPrefs?.openSettingsPage('memory');
       box.append(' ', open);
       note(box);
+      return { ok: true };
+    },
+  });
+  // [schedule] /assistant: the one ongoing chat that keeps the user's schedule (main.js assistant:open / assistant:claim). Opened when it is
+  // there; otherwise a new chat starts and becomes it (named and pinned once its first message is saved).
+  slash.register({
+    name: 'assistant',
+    label: tr('slash.assistant', 'Assistant'),
+    description: tr('slash.assistant.description', 'Your Assistant: one ongoing chat that keeps your schedule and reminds you.'),
+    takesInput: false,
+    async run() {
+      const api = window.assistant?.personal;
+      if (!api) return { ok: false, message: tr('slash.assistant.none', 'The Assistant is in the sidebar chat.') };
+      const r = await api.open().catch(() => null);
+      if (!r || r.off) return { ok: false, message: tr('slash.assistant.off', 'The Assistant is off: turn on Schedule in Settings → AI → Instructions and memory.') };
+      if (r.shown) { notice(tr('slash.assistant.here', 'This is your Assistant.')); return { ok: true }; }
+      if (r.id && await window.chatList?.openChat?.(r.id)) return { ok: true };
+      newChat.click();
+      await api.claim().catch(() => null);
+      notice(tr('slash.assistant.new', 'This is your Assistant. Tell it your classes, deadlines and routines: it keeps them in your schedule, answers “what’s on today?”, and reminds you when you ask it to.'));
       return { ok: true };
     },
   });

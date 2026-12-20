@@ -106,6 +106,7 @@ module.exports = async function githubSigninUnits(check) {
   const realConsole = { log: console.log, error: console.error, warn: console.warn, info: console.info };
   const srvLog = []; // every request the stand-in saw
   const polls = []; // times of access_token requests
+  const pollWaits = []; // the waits the device flow asked for between them
   let pollScript = []; // queued answers for POST /login/oauth/access_token
   let valid = new Set(); // tokens the API accepts
   let scopesOf = {}; // token -> x-oauth-scopes header (undefined: none sent)
@@ -173,6 +174,7 @@ module.exports = async function githubSigninUnits(check) {
     onUpdate() {}, now: () => nowMs, rateMax: () => 5000,
     endpoints: () => ({ github: `${base}/api`, githubLogin: base }),
     githubClientId: () => clientIdNow, githubPollScale: () => 0.01, // a one-second interval waits 10 ms
+    githubSleep: (ms) => { pollWaits.push(ms); return wait(Math.min(ms, 10)); }, // (recorded: how long the flow asked to wait is checked from this, not from the clock)
     openGithubSignIn: (url) => { opened.push(url); },
     onGithubChange: () => connectors.syncShared('github'),
     githubInUse: () => connectors.usesShared('github'),
@@ -209,10 +211,10 @@ module.exports = async function githubSigninUnits(check) {
     const startReq = srvLog.find((l) => l.path === '/login/device/code');
     check('github sign-in: GitHub is sent the public client id and only read:user + notifications; no secret, no cookies', startReq.body.includes(`client_id=${encodeURIComponent(CLIENT)}`) && /scope=read%3Auser\+notifications$/.test(startReq.body) && !/secret/.test(startReq.body) && !startReq.cookie && !startReq.auth, startReq.body);
     // ---- pending, slow_down, then approved ----
-    polls.length = 0;
+    polls.length = 0; pollWaits.length = 0;
     pollScript = [{ error: 'authorization_pending' }, { error: 'slow_down' }, { error: 'authorization_pending' }, { access_token: DEVICE_TOKEN, scope: 'read:user,notifications', token_type: 'bearer' }];
     check('github sign-in: signed in once approved', await until(() => ghStatus().signedIn), JSON.stringify(ghStatus()));
-    check('github sign-in: polled four times, and after slow_down it waited longer (six intervals of 10 ms, not one)', polls.length === 4 && polls[2] - polls[1] >= 45 && polls[1] - polls[0] < polls[2] - polls[1], JSON.stringify(polls.map((t, i) => (i ? t - polls[i - 1] : 0))));
+    check('github sign-in: polled four times, and after slow_down it waited longer (six intervals of 10 ms, not one)', polls.length === 4 && pollWaits.join() === '10,60,60', JSON.stringify(pollWaits));
     check('github sign-in: Settings shows who, how and the permissions, and nothing is pending', ghStatus().login === 'octocat' && ghStatus().via === 'device' && ghStatus().notifications === true && ghStatus().privateRepos === false && !ghStatus().pending && everyTokenGone(), JSON.stringify(ghStatus()));
     check('github sign-in: the token is stored once, in the encrypted slot, and not in settings', GA.unpack(secrets.github)?.token === DEVICE_TOKEN && !JSON.stringify(settings).includes(DEVICE_TOKEN), '');
     // ---- the widget populates ----

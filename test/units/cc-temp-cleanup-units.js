@@ -150,9 +150,12 @@ const optsFor = (id) => ({ sessionId: id, resume: false, systemPrompt: 'SYS', mo
     const bare = mk('lumen-cc-'); // no suffix
     const asFile = mk('lumen-cc-File01', { file: true });
     const userDir = mk('my-lumen-cc-AbC123');
-    const removed = await sweepStale({ live: new Set([live]) });
     const gone = (p) => !fs.existsSync(p);
-    check('sweep: old lumen-cc-* / lumen-cc1-* folders removed', gone(oldCc) && gone(oldCc1) && removed.length === 2, J(removed));
+    const oldCx1 = mk('lumen-cx1-Ab12Cd'); // [btw] the Codex one-shot's working folder and its Codex home (it holds a copy of the sign-in)
+    const oldCx1h = mk('lumen-cx1h-Ab12Cd');
+    const removed = await sweepStale({ live: new Set([live]) });
+    check('sweep: a crashed Codex /btw one-shot lumen-cx1-* and lumen-cx1h-* folders are removed too', gone(oldCx1) && gone(oldCx1h), J(removed));
+    check('sweep: old lumen-cc-* / lumen-cc1-* folders removed', gone(oldCc) && gone(oldCc1) && removed.length === 4, J(removed));
     check('sweep: fresh, live, differently named or non-directory entries stay', !gone(fresh) && !gone(live) && !gone(other) && !gone(longer) && !gone(bare) && !gone(asFile) && !gone(userDir), '');
     for (const p of [fresh, live, other, longer, bare, asFile, userDir]) fs.rmSync(p, { recursive: true, force: true });
     check('sweep of a missing temp folder is harmless', (await sweepStale({ tmp: path.join(base, 'nope') })).length === 0);

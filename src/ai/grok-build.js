@@ -186,7 +186,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart } = require('./cli-utils');
+const { exists, lookup, killTree, validModel, usageOf, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { turnLimitHit } = require('./loop-guard');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -409,9 +409,10 @@ const FULL_WATCHDOG_MS = 15 * 60 * 1000;
 // "Red"). The system prompt (~2-3 KB) stays on the command line: there is no file form of it.
 // model: one of `grok models`' ids, or 'default' (no -m: the CLI's own default model).
 // fullAccess: [full access] ARGS_FULL instead of the lockdown (never for a background task).
-function buildArgs({ promptFile, sessionId, resume, systemPrompt, cwd, model = 'default', maxTurns = 0, background = false, fullAccess = false, effort = '' }) {
+// plan: [plan mode] the background lockdown (no run_terminal_command either), whatever the access.
+function buildArgs({ promptFile, sessionId, resume, systemPrompt, cwd, model = 'default', maxTurns = 0, background = false, fullAccess = false, effort = '', plan = false }) {
   return [
-    ...(background ? argsBase(true) : fullAccess ? ARGS_FULL : ARGS_BASE),
+    ...(background || plan ? argsBase(true) : fullAccess ? ARGS_FULL : ARGS_BASE),
     '--max-turns', String(maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS), // hitting it ends in a "continue" notice (turnLimitHit), not an error
     ...(model !== 'default' && validModel(model) ? ['--model', model] : []),
     ...effortLib.cliArgs('grokbuild', effort), // Settings → AI → AI providers: --reasoning-effort (none: Grok's own default)
@@ -470,6 +471,23 @@ function notPrefixed({ prefixes = [], exact = [] }) {
 }
 const PRE_TOOL_MATCHER = notPrefixed({ prefixes: ['lumen__'], exact: ['search_tool'] });
 
+// [compact window] Grok compacts at a share of the model's window (auto_compact_threshold_percent, 80% of grok-4.7's 256k in its
+// catalog: ~205k tokens). The share that is COMPACT_TOKENS (cli-utils: every AI's chats compact at ~100k) of the largest window the
+// catalog lists (so none goes past it, up to a 1M window); an unknown window: 256k. Never above Grok's own default (85), never below 10.
+// It goes in each process's environment (compactEnv, GROK_AUTO_COMPACT_THRESHOLD_PERCENT; a 2% run compacted 4 times in a real 2026-12-10
+// test), not the config.toml every chat shares: a [long memory] chat's process gets none, so Grok's own point.
+function compactPercent(windows = []) {
+  const biggest = Math.max(0, ...windows.map(Number).filter((n) => n > 0)) || 256000;
+  return Math.min(85, Math.max(10, Math.floor((COMPACT_TOKENS / biggest) * 100)));
+}
+function catalogWindows(home) {
+  try { return Object.values(JSON.parse(fs.readFileSync(path.join(home, 'models_cache.json'), 'utf8')).models || {}).map((m) => m?.info?.context_window); } catch { return []; }
+}
+const COMPACT_ENV = 'GROK_AUTO_COMPACT_THRESHOLD_PERCENT';
+// What a chat process adds to its environment (`env`: buildEnv's): the compact share, unless the chat has Long memory or the variable is
+// already there (full access keeps the user's whole environment, and their own value wins).
+const compactEnv = (env, home, longMemory = false) => (longMemory === true || env[COMPACT_ENV] ? {} : { [COMPACT_ENV]: String(compactPercent(catalogWindows(home))) });
+
 function grokConfig({ gate, fullAccess = false }) {
   const str = (s) => JSON.stringify(String(s));
   const off = COMPAT_SURFACES.map((s) => `${s} = false`);
@@ -513,7 +531,7 @@ function buildEnv({ userData, base = process.env, run = null, home: grokHome = g
   const home = fullAccess ? os.homedir() : workDir;
   const kept = fullAccess ? Object.fromEntries(Object.entries(base).filter(([k, v]) => k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string')) : Object.fromEntries(Object.entries(base).filter(([k]) => ENV_KEEP.test(k)));
   const gate = run ? { LUMEN_MCP_URL: run.mcpUrl, LUMEN_MCP_TOKEN: run.mcpToken, LUMEN_HOOK_URL: run.hookUrl } : {};
-  return { ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...COMPAT_ENV, ...gate, GROK_HOME: grokHome, USERPROFILE: home, HOME: home, GROK_DISABLE_AUTOUPDATER: '1', RUST_LOG: GROK_LOG, NO_COLOR: '1' }); // [AI sign-in]
 }
 
 // The hook command Grok runs for UserPromptSubmit and PreToolUse: hands the event (stdin) to
@@ -921,8 +939,14 @@ class GrokBuildEngine {
     try { this.kill(child); } catch { /* already gone */ }
   }
 
-  async run({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false }) {
+  async run({ prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false, longMemory = false }) {
     fullAccess = fullAccess === true && !this.background;
+    // [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs Grok locked down whatever the access: its
+    // dontAsk lockdown with run_terminal_command denied too (buildArgs plan), so none of its own tools runs, in Lumen's empty folder and
+    // never on a kept process (that one has the chat's own access). Lumen's own gate (agent.js planCheck) refuses its acting browser
+    // tools; propose_plan shows the plan. (Grok's --permission-mode plan is not used: what it does to MCP tools is not documented.)
+    const plan = scope?.planMode === true;
+    if (plan) { fullAccess = false; workFolder = ''; routeSubagents = false; }
     routeSubagents = routeSubagents === true && !this.background;
     // (routeSubagents: agent.js runs a spawn_subagent job with Lumen's helpers and sends the answer back; never for a background task) // [full access] never for a background task
     // [keep connected] Settings → AI → Keep Grok Build connected (features/grok-warm.js, off by default): the chat's own
@@ -930,7 +954,7 @@ class GrokBuildEngine {
     // grok-warm.js). It returns null when it can't take this message (setting off, images, a start that failed before
     // anything was sent): then the one-process-per-message run below does.
     if (this.keepWarm) {
-      const warm = this.background || workFolder ? null : await this.keepWarm.run({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, quietExpired, fullAccess, effort, routeSubagents });
+      const warm = this.background || workFolder || plan ? null : await this.keepWarm.run({ prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, quietExpired, fullAccess, effort, routeSubagents, longMemory });
       if (warm) return warm;
       this.keepWarm.drop(sessionId); // a kept process must not hold a stale copy of a session this run is about to extend
     }
@@ -941,7 +965,7 @@ class GrokBuildEngine {
     // ends; the last run there to end copies a refreshed token back.
     const releaseAuth = holdAuth(userGrokHome(), this.home);
     try {
-      return await this.runReady(ready, { prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, fullAccess, quietExpired, effort, workFolder, routeSubagents });
+      return await this.runReady(ready, { prompt, images, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, fullAccess, quietExpired, effort, workFolder, routeSubagents, longMemory });
     } finally {
       // Not awaited: the reply doesn't wait on it (the next link does). A process still going down (the turn was answered on its
       // `result` line, see attempt) may refresh the token as it ends, so the copy-back comes only after it has gone.
@@ -950,7 +974,7 @@ class GrokBuildEngine {
     }
   }
 
-  async runReady({ bin, gate }, { prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false }) {
+  async runReady({ bin, gate }, { prompt, images = [], sessionId, resume, systemPrompt, model = 'default', maxTurns = 0, signal, emit, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false, longMemory = false }) {
     if (!bin) {
       emit({ type: 'error', text: `Grok Build isn't installed. ${INSTALL_HINT}` });
       return { text: '', sessionId: null, failed: true };
@@ -961,7 +985,7 @@ class GrokBuildEngine {
     const promptFile = path.join(dir, `prompt-${crypto.randomBytes(9).toString('hex')}.json`);
     await fs.promises.writeFile(promptFile, promptBlocks(prompt, capImages(images, emit)), { mode: 0o600 });
     if (workFolder) { try { if (!(await fs.promises.stat(workFolder)).isDirectory()) workFolder = ''; } catch { workFolder = ''; } }
-    const args = { bin, gate, home, dir, promptFile, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, fullAccess, quietExpired, effort, workFolder, routeSubagents };
+    const args = { bin, gate, home, dir, promptFile, resume, systemPrompt, model, maxTurns, signal, emit, runAgent, scope, shownModel, fullAccess, quietExpired, effort, workFolder, routeSubagents, longMemory };
     try {
       // A chat's first message waits for Lumen's tools (see "LUMEN'S TOOLS ON THE FIRST MESSAGE" in
       // the file header): if the model starts answering before Lumen's tools are connected, that
@@ -980,7 +1004,7 @@ class GrokBuildEngine {
   // says lumen was connected for the model call (or, lacking that line, until lumenReady); if it
   // wasn't, or the model starts a reply or a tool call first, the process is stopped and
   // { retry: true } comes back instead.
-  async attempt({ bin, gate, home, dir, promptFile, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, waitForLumen, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false }) {
+  async attempt({ bin, gate, home, dir, promptFile, sessionId, resume, systemPrompt, model, maxTurns, signal, emit, waitForLumen, runAgent = null, scope = null, shownModel = null, fullAccess = false, quietExpired = false, effort = '', workFolder = '', routeSubagents = false, longMemory = false }) {
     if (signal.aborted) return { text: '', sessionId, stopped: true }; // Stop came before the spawn: Grok never runs
     // The last message's process is still going down (see exitLater): it may hold the session's files, so it is gone before this one starts.
     if (this.exits.size) { await Promise.all([...this.exits]); if (signal.aborted) return { text: '', sessionId, stopped: true }; }
@@ -996,11 +1020,18 @@ class GrokBuildEngine {
     // working folder instead (it must be there). The lockdown above is unchanged: Grok's own file tools stay off, and Lumen's list_files
     // reads that folder, so nothing outside it becomes reachable.
     const workDir = workFolder || dir;
-    const argv = this.argsFor({ promptFile, sessionId, resume, systemPrompt, cwd: workDir, model, maxTurns, background: this.background, fullAccess, effort });
+    const argv = this.argsFor({ promptFile, sessionId, resume, systemPrompt, cwd: workDir, model, maxTurns, background: this.background, fullAccess, effort, plan: scope?.planMode === true });
     // stdio: no stdin, and nothing of Lumen's is inherited beyond the two pipes (Node opens its own
     // handles non-inheritable). The environment is buildEnv's short list, not Lumen's own.
     emit({ type: 'status', text: 'Starting Grok Build…' }); // the working line says why it waits (the renderer clears it on the first output)
-    const { child } = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: buildEnv({ userData: this.userData, run: gateRun, home, dir, fullAccess }), cwd: workDir }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Grok Build is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }); // [start retry] an exe being replaced by an update is waited for and looked up again (cli-utils startChild)
+    const spawned = await startChild({ spawn: this.spawn, file: bin, args: argv, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: (() => { const env = buildEnv({ userData: this.userData, run: gateRun, home, dir, fullAccess }); return this.background ? env : { ...env, ...compactEnv(env, home, longMemory) }; })(), cwd: workDir }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Grok Build is updating, waiting a moment…' }), again: async () => { const found = await this.detect(true); return found ? { file: found } : null; } }).catch((err) => ({ err })); // [start retry] an exe being replaced by an update is waited for and looked up again (cli-utils startChild)
+    if (spawned.err && signal.aborted) { gate.close(tag); return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
+    if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
+      gate.close(tag);
+      emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
+      return { text: '', sessionId, failed: true };
+    }
+    const { child } = spawned;
     // tools / inflight / dog / arm: the inactivity watchdog, as in claude-code.js (callBegin / callEnd pause it).
     const active = { tag, emit, signal, child, agent: runAgent, scope, tools: 0, inflight: 0, dog: null, arm: null };
     this.active = active;
@@ -1201,4 +1232,4 @@ GrokBuildEngine.prototype.imageRoots = function imageRoots() { return this.dir ?
 // [full access] Grok saves a picture its image tools make in its own session folder (<GROK_HOME>/sessions/...): Lumen's grok-home, or the user's ~/.grok. (agent.js enginePictures also requires it to be written during the run.)
 GrokBuildEngine.prototype.freshRoots = function freshRoots() { return [os.homedir(), this.home, userGrokHome()].filter(Boolean); };
 
-module.exports = { imageToolPaths, notPrefixed, PRE_TOOL_MATCHER, grokAccountOf, shareAuth, holdAuth, authStats, GrokBuildEngine, findGrok, buildArgs, argsBase, buildEnv, gateScript, GATE_FILE, ARGS_BASE, BUILTIN_TOOLS, DENIED, DEFAULT_MAX_TURNS, userGrokHome, ARGS_FULL, FULL_WATCHDOG_MS, isLumenTool, toolWatch, spawnJobs, offToolText, mcpWait, grokConfig, grokHomeFor, linkAuth, settleAuth, linkAuthAsync, settleAuthAsync, writeIfChanged, promptBlocks, describeFailure, killTree, INSTALL_HINT, parseGrokModels, FALLBACK_MODELS, modelsFallback, servedModel, modelNotice, capImages, modelInfoFrom, readModelInfo, grokUsage };
+module.exports = { compactPercent, compactEnv, COMPACT_ENV, imageToolPaths, notPrefixed, PRE_TOOL_MATCHER, grokAccountOf, shareAuth, holdAuth, authStats, GrokBuildEngine, findGrok, buildArgs, argsBase, buildEnv, gateScript, GATE_FILE, ARGS_BASE, BUILTIN_TOOLS, DENIED, DEFAULT_MAX_TURNS, userGrokHome, ARGS_FULL, FULL_WATCHDOG_MS, isLumenTool, toolWatch, spawnJobs, offToolText, mcpWait, grokConfig, grokHomeFor, linkAuth, settleAuth, linkAuthAsync, settleAuthAsync, writeIfChanged, promptBlocks, describeFailure, killTree, INSTALL_HINT, parseGrokModels, FALLBACK_MODELS, modelsFallback, servedModel, modelNotice, capImages, modelInfoFrom, readModelInfo, grokUsage };

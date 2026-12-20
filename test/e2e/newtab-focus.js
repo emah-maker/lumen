@@ -229,6 +229,49 @@ const os = require('os');
     }
   }
 
+  // ---- how the address bar got its focus (omnibox data-focus): a new tab's own autofocus draws no accent ring, a shortcut does and
+  // selects everything, and Settings opened from a new tab hands the keyboard to the page (test/e2e: the real app, not source text)
+  {
+    const probe = () => ui.evaluate(() => {
+      const o = document.getElementById('omnibox'); const a = document.getElementById('address');
+      const t = document.createElement('i'); t.style.color = 'var(--accent)'; document.body.append(t); const accent = getComputedStyle(t).color; t.remove();
+      const cs = getComputedStyle(o);
+      return { how: o.dataset.focus || null, active: document.activeElement?.id || document.activeElement?.tagName, shadow: cs.boxShadow, accent, ring: cs.boxShadow.includes(accent) || cs.outlineStyle !== 'none', sel: [a.selectionStart, a.selectionEnd, a.value.length], value: a.value, focusWithin: o.matches(':focus-within') };
+    });
+    await reset();
+    await app.evaluate(() => { global.__agent.browser.openTab(undefined); });
+    await sleep(1800);
+    let p = await probe();
+    check('a new tab (Ctrl+T path): the address bar has the cursor, marked auto, with no accent ring', p.active === 'address' && p.how === 'auto' && !p.ring, JSON.stringify(p));
+    // a lumen:// tab, then Ctrl+L at once: the whole address is selected and typing replaces it
+    const sid = await app.evaluate(() => global.__settings.open('appearance'));
+    await sleep(2500);
+    await app.evaluate(({ BrowserWindow }) => { const w = global.__ntWin(BrowserWindow); w.webContents.focus(); });
+    p = await probe();
+    check('Settings opened from a new tab: the address bar no longer has focus (the page has the keyboard)', !p.focusWithin && p.how === null, JSON.stringify(p));
+    await app.evaluate(({ BrowserWindow }) => { const w = global.__ntWin(BrowserWindow); w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] }); w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers: ['control'] }); });
+    await sleep(300);
+    p = await probe();
+    check('Ctrl+L on an internal page selects the whole address', p.active === 'address' && p.sel[0] === 0 && p.sel[1] === p.sel[2] && p.sel[2] > 0, JSON.stringify(p));
+    await ui.keyboard.type('x');
+    p = await probe();
+    check('and typing then replaces it', p.value === 'x', JSON.stringify(p));
+    await app.evaluate(({ BrowserWindow }) => { const w = global.__ntWin(BrowserWindow); w.webContents.focus(); w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] }); w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers: ['control'] }); });
+    await sleep(500);
+    p = await probe();
+    check('Ctrl+L on a page is a keyboard route: marked key, with the accent ring', p.active === 'address' && p.how === 'key' && p.ring, JSON.stringify(p));
+    // switching to the lumen:// tab and pressing Ctrl+L at once (it used to do nothing within 1.5 s)
+    await ui.keyboard.press('Escape').catch(() => {});
+    await app.evaluate(({ BrowserWindow }, id) => { global.__agent.browser.openTab(global.__ntBase + '/start'); }, sid);
+    await sleep(1200);
+    await app.evaluate((_e, id) => { global.__agent.browser.switchTab?.(id); }, sid);
+    await app.evaluate(({ BrowserWindow }) => { const w = global.__ntWin(BrowserWindow); w.webContents.focus(); w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] }); w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers: ['control'] }); });
+    await sleep(500);
+    p = await probe();
+    check('Ctrl+L right after switching to a lumen:// tab selects the whole address', p.active === 'address' && p.how === 'key' && p.sel[0] === 0 && p.sel[1] === p.sel[2], JSON.stringify(p));
+    await reset();
+  }
+
   check('no UI errors', errors.length === 0, errors.join('; '));
   await app.close();
   server.close();

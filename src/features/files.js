@@ -36,9 +36,9 @@ const LIST_WAIT_MS = 150; // list() waits this long for the existence checks, th
 // What opens in a tab (Lumen's own viewers, or Chromium's): the same set as File > Open and the AI's file cards.
 const TAB_EXTS = new Set(['html', 'htm', 'xhtml', 'shtml', 'mhtml', 'svg', 'pdf', 'pptx', 'eml', 'txt', 'md', 'markdown', 'json', 'xml', 'csv', 'tsv', 'log', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a', 'flac', 'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'yaml', 'yml', 'toml']);
 // Never handed to the system's "open": it would run them (the same list as ai-files.js).
-const RUNS_CODE = new Set(['exe', 'bat', 'cmd', 'com', 'msi', 'msp', 'scr', 'pif', 'lnk', 'url', 'ps1', 'psm1', 'psd1', 'vbs', 'vbe', 'wsf', 'wsh', 'js', 'jse', 'hta', 'jar', 'reg', 'cpl', 'dll', 'sh', 'bash', 'command', 'app', 'dmg', 'appimage', 'deb', 'rpm', 'apk', 'inf', 'gadget', 'application', 'chm']);
+const { RUNS_CODE } = require('./downloads'); // one list of code-running types, shared with the download guard
 const MIME = { pdf: 'application/pdf', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', eml: 'message/rfc822', html: 'text/html' };
-const extOf = (p) => path.extname(String(p)).slice(1).toLowerCase();
+const extOf = (p) => path.extname(String(p).replace(/[. ]+$/, '')).slice(1).toLowerCase(); // ("x.exe." is x.exe to Windows)
 const isAbs = (p) => typeof p === 'string' && p.length < 4096 && path.isAbsolute(p) && !p.includes('\0') && !/^\\\\|^\/\/[^/]/.test(p); // (network paths are not used)
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 

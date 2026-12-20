@@ -60,6 +60,25 @@ const FILTER_DOCUMENTS = { urls: REQUEST_URLS, types: ['mainFrame', 'subFrame'] 
 // Web apps that rebuild thousands of nodes while scrolling and have no DOM-driven (generic class/id) ad rules worth the cost.
 const CHURNY_APPS = /^https:\/\/open\.spotify\.com(?:[/?#]|$)/i;
 
+// [cname] Does this request go to a name under the page's own site, other than the page's host? Only such a name can be a first-party
+// alias of a tracker (another site's host is matched as it is, and an apex name can't be a CNAME). Plain string work, no lookup: the
+// page's host and site are worked out once per page URL. { host, start, end } (where the host sits in the address), or null.
+const REQUEST_HOST = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@:[\]]+)(?=[:/?#]|$)/;
+const pageSite = pageMemo((page) => {
+  try { const host = new URL(page).hostname; const site = parseSite(host).domain; return site ? { host, tail: `.${site}` } : null; } catch { return null; }
+}, 32);
+// What a cloaked tracker is loaded as: a request of these kinds waits for the lookup (the others do not).
+const CNAME_WAITS = new Set(['script', 'xhr', 'ping', 'image', 'subFrame', 'webSocket']);
+function cnameCandidate(url, page) {
+  if (!page) return null;
+  const p = pageSite(page);
+  if (!p) return null;
+  const m = REQUEST_HOST.exec(url);
+  if (!m || m[1] === p.host || !m[1].endsWith(p.tail)) return null;
+  const start = m[0].length - m[1].length;
+  return { host: m[1], page: p.host, start, end: m[0].length };
+}
+
 const hostOf = (url) => {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 };
@@ -110,6 +129,30 @@ function createAdblock(deps) {
     return pageDecisions(page);
   }
 
+  // [cname] Looked up when a request goes to a first-party subdomain (features/cname-uncloak.js): not loaded until then.
+  let cnameLookup = null;
+  const cnameResolver = () => cnameLookup || (cnameLookup = require('./cname-uncloak').createForApp({
+    file: path.join(deps.app.getPath('userData'), 'adblock-cname.json'),
+    exceptionsFile: path.join(deps.app.getPath('userData'), 'adblock-engine.bin.cname.json'),
+    readSettings: deps.peekSettings || deps.readSettings,
+  }));
+
+  // Why each recent request was blocked, by request id, for the AI's network log (ai/page-debug.js): a stand-in redirect ends the original
+  // request as net::ERR_ABORTED, which reads like the page canceling it. Only blocked requests, and the newest few hundred.
+  const reasons = new Map(); // request id -> { how: 'cancel' | 'stand-in' | 'ping', filter } (the filter's text is made only when asked for)
+  const remember = (details, how, filter) => {
+    if (details?.id === undefined) return;
+    reasons.set(details.id, { how, filter });
+    if (reasons.size > 500) reasons.delete(reasons.keys().next().value);
+  };
+  const reasonFor = (requestId) => {
+    const r = reasons.get(requestId);
+    if (!r) return null;
+    let rule = '';
+    try { rule = r.filter ? String(r.filter.toString()).slice(0, 160) : ''; } catch { /* a filter without its text */ }
+    return { how: r.how, rule };
+  };
+
   // Stand-in bodies by key: a few dozen at most (one per resource used).
   const stubs = new Map();
   function stubUrl(resource) {
@@ -151,7 +194,8 @@ function createAdblock(deps) {
   const ENGINE_PATCH = [...SIGN_IN_EXCEPTIONS, ...lists.HUMAN_CHECK_EXCEPTIONS, ...lists.SITE_FIXES, ...youtube.YOUTUBE_FILTERS];
   const LISTS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   async function setup() {
-    const { ElectronBlocker, fromElectronDetails } = require('@ghostery/adblocker-electron');
+    startConsent(); // (main.js wires it before the first window; this covers a caller that only runs setup)
+    const { ElectronBlocker, fromElectronDetails } = require('../vendor/ghostery-electron.bundle').electron; // (one packed file instead of ~87: scripts/build/bundle-main-deps.js)
     const base = path.join(deps.app.getPath('userData'), 'adblock-engine.bin');
     const patched = path.join(deps.app.getPath('userData'), 'adblock-engine-signin.bin');
     const PATCH = `2|${ENGINE_PATCH.join('|')}`;
@@ -186,6 +230,7 @@ function createAdblock(deps) {
       // The wired-in instance keeps only its handlers and config: its lists now point at the new engine's, so
       // the old engine's ~18 MB is freed instead of kept for the session.
       for (const key of Object.keys(blocker)) if (typeof blocker[key] !== 'function' && key !== 'config' && key !== 'contexts' && key in fresh) blocker[key] = fresh[key];
+      cnameLookup?.reloadExceptions(); // (the worker wrote the new lists' $cname exceptions beside the engine)
       if (isTest) global.__adblockEngine = fresh;
     };
     // The slow jobs run in a worker thread (features/adblock-worker.js); `refresh` fetches new lists first.
@@ -217,6 +262,7 @@ function createAdblock(deps) {
           const built = await lists.buildEngineOrFallback(ElectronBlocker, fetch);
           blocker = built.engine;
           fs.promises.writeFile(base, blocker.serialize()).then(() => fs.promises.writeFile(sourceFile, built.source)).catch(() => {});
+          if (blocker.lumenCnameExceptions) fs.promises.writeFile(`${base}.cname.json`, JSON.stringify(blocker.lumenCnameExceptions)).then(() => cnameLookup?.reloadExceptions()).catch(() => {});
         }
       }
       // Patched after the window is up (the network check below lets sign-in through meanwhile), then kept. Off the
@@ -251,7 +297,7 @@ function createAdblock(deps) {
       }
       if (details.resourceType === 'mainFrame' && deps.mainFrameGate) return deps.mainFrameGate(details, callback); // Safe Browsing
       // [tracking] <a ping> and sendBeacon reports (type 'ping'), on every site, the allowed ones too.
-      if (details.resourceType === 'ping' && prefs.blockTrackingPings !== false) return callback({ cancel: true });
+      if (details.resourceType === 'ping' && prefs.blockTrackingPings !== false) { remember(details, 'ping'); return callback({ cancel: true }); }
       const page = details.webContents?.getURL() || details.referrer || '';
       // Google's own sign-in pages (accounts.google.com…) load everything they ask for: their risk check reads the
       // logging and script traffic a blocked list entry (play.google.com/log) would have removed.
@@ -262,16 +308,54 @@ function createAdblock(deps) {
       if (details.resourceType === 'subFrame' && details.method === 'POST') return callback({});
       const request = fromElectronDetails(details);
       if (request.type === 'other') request.guessTypeOfRequest();
-      const { redirect, match } = engine.match(request);
-      if (!redirect && !match) return callback({});
-      // Whatever a captcha or sign-in frame itself loads (its worker, its proof script, its POSTs) goes through too.
-      if (fromProviderFrame(details, page)) return callback({});
+      const hit = engine.match(request);
+      if (!hit.redirect && !hit.match) {
+        // [cname] A name under the page's own site may be a CNAME for a tracker: not asked for the usual request (another site's host,
+        // the page's own host), and answered at once for a host already looked up.
+        const alias = prefs.adblockCname === false ? null : cnameCandidate(details.url, page);
+        if (!alias) return callback({});
+        const cname = cnameResolver();
+        // Off where the lists' own `@@||host^$cname` lines say so (on the page or on the request's name), and while those are not known.
+        if (!cname.enabled() || cname.skips(alias.host) || cname.skips(alias.page)) return callback({});
+        const known = cname.peek(alias.host);
+        if (known === null) return callback({});
+        // uBlock Origin's cnameIgnoreExceptions: a request an exception filter already lets through is not uncloaked.
+        if (engine.exceptions?.match(request, engine.isFilterExcluded.bind(engine))) return callback({});
+        if (known !== undefined) return callback(uncloakedVerdict(details, page, alias, known));
+        const persist = details.webContents?.session === deps.session.defaultSession; // (a private window's lookups are not kept on disk)
+        const pending = cname.lookup(alias.host, { persist });
+        // Only the kinds of request a cloaked tracker is served as wait for the lookup; a style sheet, font or media file goes through, and
+        // the answer (kept) is there for the next one.
+        if (!CNAME_WAITS.has(details.resourceType)) { pending.catch(() => {}); return callback({}); }
+        return pending.then(
+          (canonical) => { try { callback(uncloakedVerdict(details, page, alias, canonical)); } catch { callback({}); } },
+          () => callback({}),
+        );
+      }
+      callback(verdict(details, page, hit));
+    };
+    // What a request that matched is answered with: through (a captcha or sign-in frame's own loads: its worker, its proof script, its POSTs),
+    // or blocked and counted: the list's stand-in, or a cancel.
+    const verdict = (details, page, { redirect, match, filter }) => {
+      if (!redirect && !match) return {};
+      if (fromProviderFrame(details, page)) return {};
       const id = details.webContents?.id;
       if (id !== undefined) blockedCount.set(id, (blockedCount.get(id) || 0) + 1);
-      if (redirect) return callback({ redirectURL: stubUrl(redirect) });
+      if (redirect) { remember(details, 'stand-in', filter); return { redirectURL: stubUrl(redirect) }; }
       const library = details.resourceType === 'script' && LIBRARIES.find(([re]) => re.test(details.url));
       const name = library ? library[1] : STAND_IN[details.resourceType];
-      callback(name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true });
+      remember(details, name ? 'stand-in' : 'cancel', filter);
+      return name ? { redirectURL: stubUrl(engine.resources.getResource(name)) } : { cancel: true };
+    };
+    // [cname] The lists asked about the real host behind a first-party name, as uBlock Origin does with its defaults: the canonical name alone
+    // (scheme, host and "/": cnameReplayFullURL is off, so a path rule meant for the tracker's own address does not hit a CDN's), and a
+    // CNAME to the page's own site is left alone. Exceptions in the lists apply as for any request.
+    const uncloakedVerdict = (details, page, alias, canonical) => {
+      if (!canonical || sameSite(page, `https://${canonical}/`)) return {};
+      const swapped = `${details.url.slice(0, alias.start)}${canonical}/`;
+      const request = fromElectronDetails({ id: details.id, url: swapped, resourceType: details.resourceType, referrer: details.referrer, webContentsId: details.webContentsId });
+      if (request.type === 'other') request.guessTypeOfRequest();
+      return verdict(details, page, engine.match(request));
     };
     // Scriptlets for a frame, asked for synchronously by adblock-preload.js at document start.
     const { parse } = require('tldts-experimental');
@@ -365,7 +449,28 @@ function createAdblock(deps) {
   function attachSession(ses) {
     if (extraSessions.has(ses)) return;
     extraSessions.add(ses);
+    ses.registerPreloadScript({ type: 'frame', filePath: CONSENT_PRELOAD }); // [cookie pop-ups] at once, not once the engine has loaded
     if (blocker) enableIn(ses);
+  }
+
+  // [cookie pop-ups] The script that refuses a page's consent pop-up, asked for by autoconsent-preload.js (features/autoconsent.js: not
+  // loaded until a page asks). It doesn't need the filter engine, so it is wired as the app starts (main.js, before the first window):
+  // wired at the end of setup() instead, the pages that load before the engine (a first run's, tabs restored behind a chat page) were missed.
+  const CONSENT_PRELOAD = path.join(__dirname, 'autoconsent-preload.js');
+  let consent = null;
+  let consentWired = false;
+  function startConsent() {
+    if (consentWired) return;
+    consentWired = true;
+    electron.ipcMain.on('lumen-autoconsent:script', (event, url, mainFrame) => {
+      let script = null;
+      try {
+        consent = consent || require('./autoconsent').createAutoconsent({ readSettings: deps.peekSettings || deps.readSettings, skipUrl: (u) => isProviderUrl(u, true) });
+        script = consent.scriptFor(url, mainFrame === true);
+      } catch { /* the page keeps its pop-up */ }
+      event.returnValue = script;
+    });
+    deps.session.defaultSession.registerPreloadScript({ type: 'frame', filePath: CONSENT_PRELOAD });
   }
   // A private window's session, as that window closes: no longer kept in the list.
   function detachSession(ses) {
@@ -403,13 +508,18 @@ function createAdblock(deps) {
 
   return {
     setup,
+    startConsent,
     attachSession,
     detachSession,
     sync,
     menu,
     ready: () => blocker !== null,
+    flushCname: () => cnameLookup?.flush(), // before-quit, and tests
+    // Clear browsing data: the host -> CNAME answers go too, in memory and on disk (the file is removed even when nothing used it this run).
+    forgetCname: () => (cnameLookup ? cnameLookup.forget() : fs.promises.rm(path.join(deps.app.getPath('userData'), 'adblock-cname.json'), { force: true }).catch(() => {})),
     probe: (details) => new Promise((resolve) => blocker.onBeforeRequest(details, resolve)), // (tests: what the request hook says about a request: {}, { cancel } or { redirectURL })
     blocked: (id) => blockedCount.get(id) || 0,
+    reasonFor, // why the blocker stopped that request (ai/page-debug.js), or null when it did not
     resetCount: (id) => blockedCount.set(id, 0), // a new page starts at zero
     forget: (id) => blockedCount.delete(id), // the tab closed: its count leaves the total
     total: () => [...blockedCount.values()].reduce((sum, n) => sum + n, 0), // on open tabs
@@ -451,4 +561,4 @@ const fromProviderFrame = (details, page) => {
   try { const frameUrl = details.frame?.url; return Boolean(frameUrl) && (PROVIDER_URL.test(frameUrl) || (SIGN_IN_HOST.test(frameUrl) && sameSite(page, frameUrl))); } catch { return false; }
 };
 
-module.exports = { createAdblock, CHURNY_APPS, hostOf, pageMemo, challengeFor, isProviderUrl, spotifyOwn };
+module.exports = { createAdblock, cnameCandidate, CHURNY_APPS, hostOf, pageMemo, challengeFor, isProviderUrl, spotifyOwn };
