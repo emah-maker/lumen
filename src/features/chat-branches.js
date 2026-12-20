@@ -69,6 +69,7 @@ function cleanMeta(raw) {
     const rounds = raw.review.rounds.filter((x) => x && Number.isInteger(x.round) && x.round > 0 && x.round <= 50 && okNum(x.score)).slice(0, 20).map((x) => ({ round: x.round, score: Math.round(x.score * 10) / 10, met: x.met === true }));
     if (rounds.length && okNum(raw.review.bar)) out.review = { bar: Math.round(raw.review.bar * 10) / 10, title: typeof raw.review.title === 'string' ? raw.review.title.slice(0, 80) : '', rounds };
   }
+  if (Array.isArray(raw.jobRuns)) { const runs = raw.jobRuns.filter((r) => r && typeof r.runId === 'string' && /^[\w-]{1,64}$/.test(r.runId)).slice(0, 6).map((r) => ({ runId: r.runId, items: (Array.isArray(r.items) ? r.items : []).filter((i) => typeof i === 'string' && /^[\w-]{1,64}$/.test(i)).slice(0, 20) })); if (runs.length) out.jobRuns = runs; } // [job run cards] the postings a Job assistant reply handed out: their cards, drawn again
   if (Array.isArray(raw.asks)) { const asks = require('../ai/ask-user').savedAsks(raw.asks); if (asks) out.asks = asks; } // [ask options] the reply's question cards, answered or not
   if (Array.isArray(raw.written)) { const paths = [...new Set(raw.written.filter((p) => typeof p === 'string' && p && p.length <= 500 && !p.includes('\0')))].slice(0, MAX_WRITTEN); if (paths.length) out.written = paths; } // [activity cards] the files the AI wrote in the turn (paths only; main checks them again when the chat is opened and when one is clicked)
   if (typeof raw.task === 'string' && raw.task) out.task = raw.task.slice(0, 120);
@@ -76,6 +77,7 @@ function cleanMeta(raw) {
   if (raw.auto && typeof raw.auto === 'object' && typeof raw.auto.label === 'string') out.auto = { label: raw.auto.label.slice(0, 120), ...(typeof raw.auto.reason === 'string' ? { reason: raw.auto.reason.slice(0, 300) } : {}) };
   if (raw.feedback === 'up' || raw.feedback === 'down') out.feedback = raw.feedback;
   if (raw.read === true) out.read = true; // a user message the AI answered (the chat's two-check mark)
+  if (raw.reply && typeof raw.reply === 'object') { const reply = require('../ai/reply-quote').clean(raw.reply); if (reply) out.reply = reply; } // [reply] the message it replied to (ai/reply-quote.js)
   return Object.keys(out).length ? out : null;
 }
 

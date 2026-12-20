@@ -66,7 +66,7 @@ const editMenu = require('./browser/edit-menu'); // Cut / Copy / Paste (and Past
 const installExtension = (...args) => require('electron-chrome-web-store').installExtension(...args);
 const uninstallExtension = (...args) => require('electron-chrome-web-store').uninstallExtension(...args).then((out) => { afterUninstall(args[0]); return out; });
 const extensionSites = () => require('./browser/extension-sites'); // Settings → Extensions → Site access (loaded when an extension is loaded with sites saved, or one is changed)
-const { replyOnThrow } = require('./ai/page-debug');
+const { replyOnThrow, setBlockReasons } = require('./ai/page-debug');
 const { Agent, pageDebugShared, MODELS, DEFAULT_MODEL, EXTERNAL_TOOLS, PAGE_BLOCK, validateInput: validateToolInput, transcriptFor } = require('./ai/agent');
 const { createChatStore, toMarkdown, cleanTitle, autoTitle } = require('./features/chat-store');
 const { describeUsage, contextView } = require('./features/chat-usage');
@@ -185,6 +185,7 @@ const pageTools = require('./features/page-tools').createPageTools({
   showSaveDialog: (options) => (TEST && global.__pageToolsSaveDialog ? global.__pageToolsSaveDialog(options) : dialog.showSaveDialog(win, options)),
   readerPrefs: () => settingsBackend.prefs().readerPrefs, // [reader] the Aa choices, shown when the page opens and saved when the user changes one
   setReaderPrefs: (value) => settingsBackend.set('readerPrefs', value),
+  readAloud: () => readAloudFeature, // [read aloud] Reader's Listen with the natural voice (built on first use: features/read-aloud.js)
   summarize: (text) => { // [reader] Summarize: the same sidebar run as Run skill on selected text; a deleted Summarize skill falls back to Ask AI about selection
     const has = skillsFeature.store.list().some((s) => s.id === 'builtin:summarize');
     ui()?.send(has ? 'skill:run' : 'ask-selection', has ? { id: 'builtin:summarize', selection: text } : text);
@@ -244,12 +245,7 @@ app.userAgentFallback = require('./browser/chrome-identity').userAgent(process.p
 // HardwareMediaKeyHandling: the media keys are Lumen's own while a tab plays, for the last-played tab (features/media-hub.js); Chromium's
 // handling of them as well would act on each press twice.
 app.commandLine.appendSwitch('disable-features', 'FedCm,HardwareMediaKeyHandling');
-// Windows hands a playing video to a hardware overlay plane, which sits above everything else and ignores the page's clipping.
-// With Lumen's stacked page views (and a laptop's two GPUs) it came out as a gray rectangle over the page, in the wrong
-// place and bigger than the video (Muse's animated avatar). Videos are drawn by the compositor instead, as with any other content.
-// Chromium has no switch for the video overlays alone any more (--disable-direct-composition-video-overlays is gone: it did nothing,
-// overlays stayed on), so DirectComposition, which the overlays need, is off. (test/units/chromium-switches-units.js)
-if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-composition');
+// (Windows: DirectComposition stays on by default. The switch that turns it off is set after settings load, next to perfMode.applyLaunchSwitches: see disableDirectComposition.)
 // Test runs are silent: no sound from pages (a YouTube test, a video on a test page) while someone works nearby.
 if (TEST && !process.env.LUMEN_TEST_ALLOW_AUDIO) app.commandLine.appendSwitch('mute-audio'); // (LUMEN_TEST_ALLOW_AUDIO=1: a test that needs Chromium to report a tab as playing sound, e.g. NTUI_AUDIO=1 test/e2e/tabui.js)
 
@@ -358,10 +354,11 @@ const UI_ONLY_IPC = new Set([
   'settings-page:open', 'prefs:ui',
   'focus:state', 'focus:start', 'focus:menu', // [focus] the toolbar's focus button (features/focus.js)
   'agent:thumbs-visible', 'agent:open-preview', 'chips:info', 'chips:watch', 'chips:open', 'agent:ask', 'agent:stop', 'agent:steer', 'agent:unsteer', 'agent:prewarm', 'agent:reset', 'agent:rewind', 'agent:rewind-user', 'agent:version', 'agent:feedback', 'agent:screen-drop', 'agent:btw', 'agent:btw-cancel', 'agent:autocomplete', 'agent:autocomplete-cancel', 'agent:reply-suggest', 'agent:humanize', 'agent:humanize-cancel', 'agent:approve', 'agent:ask-answer', 'agent:send-undo', 'agent:send-stop', 'agents:focus-pending', 'agent:auto-allow', 'agent:permission-mode', 'agent:undo', 'agent:undo-edits', 'agent:annotate', 'agent:ai-tabs-close', 'agent:ai-tabs-undo', 'chat:ai-tabs', 'agent:show-target', 'tabs:ask-list',
-  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
+  'uploads:stash', 'uploads:discard', 'uploads:thumb', 'agent:upload-choose', 'jobcards', // files attached to a message, and the "Choose file…" card (features/upload-files.js)
   'chat:sidebar-state', 'sidebar:set', 'chat:resync', 'chat:sidebar-target', // the sidebar asking which chat its window's front tab shows
+  'assistant:open', 'assistant:claim', // [schedule] /assistant
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // [ai preferences] the chat's Changed row and the project page's list // [memory] the chat's "Remembered" row and /memory (ai/memory.js)
-  'chats:list', 'chats:open', 'chats:share', 'chats:show-tab', 'chats:stop', 'chats:rename', 'chats:delete', 'chats:undo-delete', 'chats:pin', 'chats:archive', 'chats:search', 'chats:export', 'chats:markdown', 'chats:temporary', 'chats:project-save', 'chats:project-permissions', 'chats:project-delete', 'chats:project-set', 'chats:project-move', 'chats:project-restore', 'chats:new-in-project', 'chats:project-pick-folder', 'chats:project-folder', 'chats:work-folder', 'chats:run-now', 'chats:close-tabs', 'chats:project-get', 'chats:project-files-add', 'chats:project-file-remove', 'chats:project-search', 'chats:project-link', 'chats:project-add-tab', 'chats:project-import', 'chats:project-tabs', 'chats:project-file-rename', 'chats:project-memory-forget', 'chats:project-memory', 'chats:project-places', 'chats:project-defaults', 'chats:project-flag', 'chats:project-drive', 'chats:drive-list', 'chats:drive-import', 'chats:project-temp-new', 'chats:projects-overview', 'chats:project-undo', 'chats:current-project', 'chats:project-templates', 'chats:project-applications', 'chats:project-tools', 'chats:project-connect', 'chats:project-about', 'chats:project-folders',
+  'chats:list', 'chats:open', 'chats:share', 'chats:show-tab', 'chats:stop', 'chats:rename', 'chats:delete', 'chats:undo-delete', 'chats:pin', 'chats:archive', 'chats:search', 'chats:export', 'chats:markdown', 'chats:temporary', 'chats:project-save', 'chats:project-permissions', 'chats:project-delete', 'chats:project-set', 'chats:project-move', 'chats:project-restore', 'chats:new-in-project', 'chats:job-assistant', 'chats:project-pick-folder', 'chats:project-folder', 'chats:work-folder', 'chats:run-now', 'chats:close-tabs', 'chats:project-get', 'chats:project-files-add', 'chats:project-file-remove', 'chats:project-search', 'chats:project-link', 'chats:project-add-tab', 'chats:project-import', 'chats:project-tabs', 'chats:project-file-rename', 'chats:project-memory-forget', 'chats:project-memory', 'chats:project-places', 'chats:project-defaults', 'chats:project-flag', 'chats:project-drive', 'chats:drive-list', 'chats:drive-import', 'chats:project-temp-new', 'chats:projects-overview', 'chats:project-undo', 'chats:current-project', 'chats:project-templates', 'chats:project-applications', 'chats:project-tools', 'chats:project-connect', 'chats:project-about', 'chats:project-folders',
   'images:data', 'images:save', 'images:copy', 'images:remote', 'images:open-tab', // pictures the AI made (features/gen-images.js)
   'aifiles:preview', 'aifiles:open', // files the AI made: the file card's preview and Open / Show in folder (features/ai-files.js)
   'chat:open-page', 'chatpage:state', 'chatpage:back', 'chatpage:link',
@@ -383,9 +380,11 @@ const UI_ONLY_IPC = new Set([
   ...require('./features/background-runner').CHANNELS, // background tasks
   'mission:open', // lumen://tasks from the Tasks panel and the More menu (the page itself is checked in its handlers)
   'dictation:status', 'dictation:transcribe', 'dictation:live-start', 'dictation:live-audio', 'dictation:live-stop', 'dictation:live-cancel', // [dictation] voice input in the chat box (the chat page has them too: CHAT_IPC)
+  'tts:status', 'tts:choose', 'tts:speak', 'tts:cancel', 'tts:page-text', // [read aloud] the natural voice for a reply's Read aloud (features/read-aloud.js; the chat page has them too: CHAT_IPC)
   'offers:get', 'offers:act', // the "New in Lumen" card in the empty chat (the chat page has them too: CHAT_IPC)
   'meeting:state', 'meeting:context-get', 'meeting:context-save', 'meeting:prompt', 'meeting:live-start', 'meeting:live-stop', 'meeting:transcript-chunk', 'meeting:stealth', 'meeting:summarize', 'meeting:save-chat', // meeting helper (features/meeting.js CHANNELS; it loads on first use)
   'profile:info', 'profile:menu', // [profiles] the toolbar's profile button (features/profiles-ui.js)
+  'peek:open', // [link peek] a link in an AI reply opens in a peek (features/link-peek.js)
 ]);
 // [ipc gate] Every ipcMain channel answers only the frames its rule in browser/ipc-gate.js names: Lumen's own UI, the
 // Settings tab, a chat page, one of Lumen's renderer/ pages or views, or (for the in-page preloads' few calls) any frame.
@@ -570,6 +569,11 @@ const perfMode = require('./features/performance').create({
   app, readSettings, powerMonitor: () => (TEST ? (global.__fakePower ||= new (require('events'))()) : require('electron').powerMonitor), // (a test emits speed-limit and thermal events on a fake: a real laptop sends its own)
   onChange: () => { try { settingsBackend.pushUiPrefs(); } catch { /* the UI isn't up yet */ } },
 });
+// Windows: DirectComposition is Chromium's flip-model present path, the one that keeps video, scrolling and full screen smooth, above all on an integrated GPU.
+// It was turned off for everyone (0.5.88) to stop a hardware video overlay from drawing a gray rectangle over the page on some hybrid-GPU laptops (Muse's avatar);
+// that cost every other machine smooth video (YouTube), clean slides in full screen and a light GPU load. So it is on by default, and the old behaviour is a choice:
+// settings.json `disableDirectComposition: true` (docs/settings.md), or --lumen-no-dcomp. (test/units/chromium-switches-units.js)
+if (process.platform === 'win32' && (readSettings().disableDirectComposition === true || process.argv.includes('--lumen-no-dcomp'))) app.commandLine.appendSwitch('disable-direct-composition');
 perfMode.applyLaunchSwitches();
 // [gpu health] Chromium blocks WebGL for a site after a few GPU resets; with this off, maps and canvases keep working after one.
 app.disableDomainBlockingFor3DAPIs();
@@ -582,7 +586,7 @@ const graphicsMode = settingsPage.graphics.create({
   onChange: () => { try { settingsBackend.pushUiPrefs(); refreshNewTabs(); } catch { /* the UI isn't up yet */ } },
 });
 if (TEST) global.__graphics = graphicsMode;
-app.whenReady().then(() => graphicsMode.detect()); // which GPU draws: asked once, as soon as the GPU process is up
+app.whenReady().then(() => { graphicsMode.watchPower(() => (TEST ? (global.__fakePower ||= new (require('events'))()) : require('electron').powerMonitor)); return graphicsMode.detect(); }); // which GPU draws: asked once, as soon as the GPU process is up; Automatic also follows the power source (unplugged: Light)
 
 // Favicons out of settings.json and into their own debounced/async store (see favicon-store.js) —
 // settings.json is rewritten fully and synchronously, which a new favicon shouldn't have to pay for.
@@ -1237,6 +1241,16 @@ const pageFirstKeys = lazy(() => require('./features/page-first-keys').create({ 
 ipcMain.on('page-first-keys:ready', (event) => { if (event.senderFrame) { if (pageFirstReady.size > 4000) pageFirstReady.clear(); pageFirstReady.add(frameKey(event.senderFrame)); } });
 ipcMain.on('page-first-keys:done', (event, report) => pageFirstKeys.done(event.sender, report));
 const PAGE_FIRST_PRELOAD = path.join(__dirname, 'preload', 'page-first-keys-preload.js');
+// [link hints] features/link-hints.js: a label on every visible link and button, typed to click it. Loaded on first use.
+const linkHints = lazy(() => require('./features/link-hints').create({
+  eligible: (wc) => { const u = wc.getURL(); return isWebUrl(u) || isNewTab(u); }, // (not the PDF viewer, Settings, History, the chat page: they have their own keys)
+  colors: () => { const TC = require('./features/theme-colors'); const a = settingsBackend.uiPrefs().accent; const dark = nativeTheme.shouldUseDarkColors; const t = TC.tokensFor(dark ? a.dark : a.light, dark ? 'dark' : 'light'); return { bg: t.accentDeep, fg: t.onAccent }; }, // the accent button's fill and its readable text
+  openBackground: (wc, url) => { const t = tabs.find((x) => x.view?.webContents === wc); openTab(url, { background: true, openerId: t?.id ?? null }); },
+}));
+if (TEST) global.__linkHints = linkHints;
+const startLinkHints = (wc) => { if (wc && !wc.isDestroyed()) { wc.focus(); linkHints.start(wc).catch(() => {}); } };
+// The page-first-keys preload reports an F typed outside any field and left alone by the page.
+ipcMain.on('page-first-keys:f', (event) => { const wc = event.sender; if (settingsBackend.prefs().linkHintsKey === true && activeTab()?.webContents === wc && isWebUrl(wc.getURL()) && !(linkHints[LOADED] && linkHints.active(wc))) startLinkHints(wc); });
 if (TEST) global.__pageFirst = { ready: () => [...pageFirstReady], keys: pageFirstKeys, frameKey };
 
 // ---------- page dialogs: window.alert/confirm/prompt (page-dialogs-preload.js) ----------
@@ -1705,6 +1719,7 @@ const adblock = createAdblock({
   mainFrameGate: (details, callback) => mainFrameGate(details, callback), // pages, before they load (Focus mode, then Safe Browsing)
   stepsAside: (ses) => mainStepsAside(ses), // [uBlock mode] no listener and no filtering on the main session
 });
+setBlockReasons((requestId) => adblock.reasonFor(requestId)); // the AI's network log says which requests the blocker stopped, and by which filter (ai/page-debug.js endCause)
 
 // ---------- uBlock mode (features/ublock-mode.js) ----------
 // Settings → Privacy and security → Ad blocker → uBlock Origin Lite or uBlock Origin: the user's own extension blocks on the main session. Electron applies
@@ -2212,7 +2227,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.openChatPage'), accelerator: 'CmdOrCtrl+Shift+L', click: toggleChatPage },
         ...bgTasks.menuItems(wc?.getURL()), // Run in the background, Watch this page, Background tasks
         { label: t('menu.missionControl'), accelerator: 'CmdOrCtrl+Shift+X', click: () => managers.open('tasks') }, // [mission control] lumen://tasks
-        { label: t('menu.automations'), click: () => managers.open('automations') }, // [automations] lumen://automations
+        ...(jobsOn() ? [{ label: t('menu.automations'), click: () => managers.open('automations') }] : []), // [automations] lumen://automations ([job add-on] only with the job features on)
         { label: t('menu.macros'), submenu: macrosFeature.menuTemplate({ t }) }, // run, record and manage macros
       ], 'ai', t('menu.aiAndTasks'), 5),
     ],
@@ -2229,6 +2244,7 @@ function showAppMenu({ x, y, right }) {
         { label: t('menu.printSystem'), accelerator: 'CmdOrCtrl+Shift+P', enabled: Boolean(wc), click: () => printSystem(wc) },
         { label: t('menu.savePageAs'), accelerator: 'CmdOrCtrl+S', enabled: web, click: () => pageTools.savePage(wc).catch(() => {}) },
         { label: t('menu.viewSource'), accelerator: 'CmdOrCtrl+U', enabled: web, click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: activeId }) },
+        { label: t('menu.linkHints'), accelerator: 'CmdOrCtrl+Shift+.', enabled: web, click: () => startLinkHints(wc) }, // [link hints]
         { label: t('menu.screenshot'), accelerator: 'CmdOrCtrl+Shift+S', enabled: web, click: () => takeScreenshot(wc) },
         { label: t('menu.record'), submenu: recordMenu(wc) }, // [screen recording]
         { label: t('menu.qrCode'), enabled: web, click: () => showQrCode(wc) },
@@ -2427,6 +2443,84 @@ function linkHover(tab, url) {
 }
 ipcMain.on('linkstatus:dodge', (e) => linkStatusRt?.dodge(e.sender));
 
+// [link peek] A link opened in a floating card over the tab (features/link-peek.js, loaded with the first peek, never at start-up): Shift+click,
+// "Peek" in the link menu, links in AI replies and in the reading list. Settings → Tabs and browsing → "Peek at links" (linkPeek) off: those
+// open tabs as before. The peeked page runs in the session of the page the link came from (an account tab's, a research tab's); "Open in tab"
+// moves the same view into the tab list. Never in an agent window, and never from a tab the AI works in.
+const peekOn = () => readSettings().linkPeek !== false;
+const recOfWin = (w) => (w ? [...winRecs].find((r) => (r === curRec ? win : r.win) === w) || null : null);
+const peekRt = lazy(() => require('./features/link-peek').createLinkPeek({
+  WebContentsView, hardenOwnView, preloadPath: path.join(__dirname, 'preload', 'link-peek-preload.js'),
+  webPreferences: (partition) => ({ sandbox: true, contextIsolation: true, nodeIntegration: false, ...settingsBackend.tabWebPreferences(false), ...(partition ? { partition } : {}) }),
+  area: (w) => withWindow(recOfWin(w), () => (w === win && contentBounds.width > 0 && contentBounds.height > 0 ? { ...contentBounds } : null)),
+  reducedMotion: () => motionReducedMain(),
+  labels: () => ({ openTab: t('peek.openTab'), openSplit: t('peek.openSplit'), ask: t('peek.ask'), close: t('peek.close'), toolbar: t('peek.toolbar') }),
+  raise: (w) => withWindow(recOfWin(w), () => { if (w === win) raiseOverlays(); }),
+  // A link in the peeked page that opens a tab or window: a tab of the same session, behind the peek unless the page asked for the front.
+  onWindowOpen: (w, s, { url, disposition }) => { if (isWebUrl(url)) withWindow(recOfWin(w), () => openTab(url, { background: disposition !== 'foreground-tab', openerId: s.sourceId, partition: s.partition })); },
+  onKey: (w, _s, event, input) => peekKey(w, event, input),
+  contextMenu: (wc, params) => withWindow(recOfWin(peekRt.winOf(wc)), () => showContextMenu(wc, params)),
+  visit: (s, url, title) => { if (!isolatedPartition(s.partition) && isWebUrl(url)) recordVisit(url, title, accountOfPartition(s.partition)); }, // (research pages stay out of History, as in a research tab)
+  act: (w, _s, action) => withWindow(recOfWin(w), () => promotePeek(w, action)),
+  giveBack: (w, view, kept) => { const home = kept?.home; if (home && home !== recOfWin(w) && rcAlive(home) && !view.webContents.isDestroyed()) { home.win.contentView.addChildView(view); view.setVisible(false); } }, // [job run cards] a run's tab shown from another window goes home
+  focusBack: (w) => withWindow(recOfWin(w), () => {
+    if (w !== win || !win.isFocused()) return;
+    const front = tabs.find((t) => t.id === activeId);
+    (alive(front) ? front.view.webContents : ui())?.focus();
+  }),
+}));
+// Opens `url` in a peek over the tab in front (or `source`). Returns the peeked page's webContents, or null when it can't peek (the setting is
+// off, an agent window, a tab the AI works in, not a web address): the caller then opens a tab as before.
+function peekLink(url, { source = null, origin = null, partition, webContents = null } = {}) {
+  if (!peekOn() || !win || win.isDestroyed() || curRec?.agent || !isWebUrl(url)) return null;
+  const tab = source || tabs.find((t) => t.id === activeId) || null;
+  if (tab && (manners.isAiTab(tab) || tab.aiActing || agentContents.has(tab.view?.webContents))) return null;
+  if (tab && tab.id !== activeId) return null; // (a peek covers the tab in front)
+  return peekRt.open(win, { url, partition: partition !== undefined ? partition : tabPartition(tab), sourceId: tab?.id ?? null, origin, canSplit: Boolean(tab), webContents });
+}
+// Keys in the peek (its page or its frame): Esc and Ctrl/Cmd+W close it; the rest are Lumen's shortcuts, as in a tab.
+function peekKey(w, event, input) {
+  const mod = shortcutMod(input);
+  if (input.key === 'Escape' && !mod && !input.alt && !input.shift) { peekRt.close(w); return true; }
+  if (mod && !input.alt && !input.shift && shortcutKey(input) === 'w') { if (!input.isAutoRepeat) peekRt.close(w); return true; }
+  withWindow(recOfWin(w), () => handleShortcut(event, input));
+  return false;
+}
+// The peek's buttons: "Open in tab" (in front), "Open in split view" (beside the tab it was opened over) and "Ask AI about it" (in a tab, with
+// the sidebar open on it and a question ready in the box). The same view becomes the tab: nothing reloads.
+function promotePeek(w, how) {
+  if (w !== win) return;
+  const d = peekRt.detach(w);
+  if (!d || d.view.webContents.isDestroyed()) return;
+  const source = tabs.find((t) => t.id === d.sourceId && alive(t) && !t.closing) || null;
+  const split = how === 'split' && Boolean(source) && source.id === activeId;
+  const { id } = openTab(d.url, { view: d.view, partition: d.partition, openerId: source?.id ?? null, background: split });
+  if (split) openSplit(id, { withId: source.id });
+  if (how === 'ask') ui()?.send('peek:ask', { title: d.title, url: d.url });
+}
+// "Peek" in the link menu: over the tab the menu came from, or (from inside a peek) the peek goes to that link.
+function peekFromMenu(wc, p) {
+  const tab = tabByContents(wc);
+  if (tab) {
+    let at = null;
+    try { at = tab.view.getBounds(); } catch { /* gone */ }
+    return withWindow(tab.rec, () => peekLink(p.linkURL, { source: tab, origin: at ? { x: at.x + p.x, y: at.y + p.y } : null }));
+  }
+  const w = peekRt[LOADED] ? peekRt.winOf(wc) : null;
+  const st = w ? peekRt.state(w) : null;
+  return st ? withWindow(recOfWin(w), () => peekRt.open(w, { url: p.linkURL, partition: st.partition, sourceId: st.sourceId })) : null;
+}
+const peekableMenu = (wc) => peekOn() && !curRec?.agent && ((tabByContents(wc) && !manners.isAiTab(tabByContents(wc))) || (peekRt[LOADED] && peekRt.isPeek(wc)));
+ipcMain.on('peek:act', (event, action) => { if (peekRt[LOADED]) peekRt.act(event.sender, String(action)); });
+// A link in an AI reply (the sidebar): a peek over the tab in front, in the main session as its tab would have been; a tab when it can't peek.
+ipcMain.on('peek:open', (_e, url, origin) => {
+  const href = typeof url === 'string' ? url : '';
+  if (!isWebUrl(href)) return;
+  const o = origin && Number.isFinite(origin.x) && Number.isFinite(origin.y) ? { x: Math.round(origin.x), y: Math.round(origin.y) } : null;
+  if (!peekLink(href, { origin: o, partition: null })) openTab(href);
+});
+if (TEST) global.__peek = { open: (url, opts) => Boolean(peekLink(url, opts)), state: () => (peekRt[LOADED] ? peekRt.state(win) : null), act: (action) => (peekRt[LOADED] && peekRt.frameContents(win) ? peekRt.act(peekRt.frameContents(win), action) : false), frame: () => (peekRt[LOADED] ? peekRt.frameContents(win) : null), close: () => (peekRt[LOADED] ? peekRt.close(win) : false), loaded: () => Boolean(peekRt[LOADED]), order: () => win.contentView.children.map((v) => (peekRt[LOADED] && peekRt.views(win).includes(v) ? (peekRt.views(win)[0] === v ? 'frame' : 'page') : tabs.some((x) => x.view === v) ? 'tab' : 'other')), front: () => { const f = tabs.find((x) => x.id === activeId && alive(x)); return f ? { id: f.id, contentsId: f.view.webContents.id, split: Boolean(f.split), url: f.view.webContents.getURL() } : null; } };
+
 // The downloads panel, drawn over the page under the toolbar button (renderer/downloads.html).
 // Unlike the suggestions dropdown it takes focus while open (for Escape and the keyboard) and
 // closes as soon as it loses it: a click anywhere else, switching apps.
@@ -2578,6 +2672,7 @@ function tabState() {
           // [ai manners] the AI opened this tab (aiForUser: because the user asked for it, so it shows with theirs; aiShown: see aiTabShown)
           openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window: the strip says whose
           aiKeepOff: manners.isKeptOff(t), // [ai off-tab]
+          runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
           ...splitMark(t),
           ...tabTools.state(t, false),
         };
@@ -2617,6 +2712,7 @@ function tabState() {
         aiOpened: manners.isAiTab(t), aiForUser: manners.forUser(t), aiShown: aiTabShown(t), aiChat: t.fromChat != null ? aiChatTitle(t.fromChat) : null, // [ai tab finder] the chat that opened it ('' while it has no title; kept after the user takes the tab over)
           // [ai manners] the AI opened this tab (a mark in the strip, "Opened by the AI" in its card; aiShown: see aiTabShown)
         openedByApp: t.rec?.agent?.label || null, // [external apps] a tab in an outside app's own window ("Opened by Claude Desktop")
+        runTab: runTabOff(t), // [job runs] an automation's tab the user hasn't opened: off the strip (runTabHidden)
         aiKeepOff: manners.isKeptOff(t), // [ai off-tab] the user keeps the AI from acting on this tab (the address bar's button, a mark in the strip)
         ...splitMark(t), // [split view]
         ...tabTools.state(t, true), // audible, muted
@@ -2907,6 +3003,7 @@ function layoutBody() {
     m.spotifyWeb.sync(); // [widgets] the Spotify card's view follows the new-tab page (or hides, still playing)
     m.appleMusicWeb.sync(); // [widgets] and so does the Apple Music card's
   }
+  if (peekRt[LOADED]) peekRt.layout(win); // [link peek] the card follows the page area (the sidebar opened, the window resized)
   raiseOverlays();
 }
 const { overlaysToRaise } = require('./features/overlay-order');
@@ -2914,13 +3011,14 @@ const { overlaysToRaise } = require('./features/overlay-order');
 // (a new tab, a woken one) lands above an overlay that is showing and would hide it; put those back on top, in order.
 function raiseOverlays() {
   if (!win || win.isDestroyed()) return;
-  // Fixed order, bottom to top: spotify, apple music, suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
+  // Fixed order, bottom to top: spotify, apple music, Link Peek (its frame, then its page), suggestions, downloads, tool overlay (dialogs: dialogs.raise below).
   // (a music player's view shown in a window of its own, the sign-in window, is not this window's: re-adding it here would pull it out of that window and
   // lay it over the browser's toolbar)
   const here = (v) => !v || win.contentView.children.includes(v);
-  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
+  const order = [here(musicMade?.spotifyWeb.view()) ? musicMade?.spotifyWeb.view() : null, here(musicMade?.appleMusicWeb.view()) ? musicMade?.appleMusicWeb.view() : null, ...(peekRt[LOADED] ? peekRt.views(win) : []), suggestView, downloadsView, toolOverlay[LOADED] ? toolOverlay.viewFor(win) : null].filter((v) => v && !v.webContents.isDestroyed() && v.getVisible());
   // Only when one is under a tab (or they are out of order): then all are re-added in order, so two never swap.
-  for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view).map((t) => t.view), order)) win.contentView.addChildView(v);
+  const kept = peekRt[LOADED] ? peekRt.keptView(win) : null; // [job run cards] a run's tab shown in the peek's card is an overlay there, not a tab under it
+  for (const v of overlaysToRaise(win.contentView.children, tabs.filter((t) => t.view && t.view !== kept).map((t) => t.view), order)) win.contentView.addChildView(v);
   dialogs.raise();
   if (printSheetOpen) printPreview.raise(); // (a tab added while the print preview is up)
 }
@@ -2970,7 +3068,7 @@ const isolatedOf = (wc) => tabByContents(wc)?.isolated || null;
 const ACCOUNT_PARTITION = /^persist:lumen-account-(\d{1,3})$/;
 const accountOfPartition = (p) => { const id = Number(ACCOUNT_PARTITION.exec(String(p || ''))?.[1]); return id >= 2 ? id : null; };
 const tabPartition = (t) => t?.isolated || (t?.account ? `persist:lumen-account-${t.account}` : null);
-const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? null; // where a link opened from this page goes
+const partitionOf = (wc) => tabPartition(tabByContents(wc)) ?? popupPartition.get(wc) ?? (peekRt[LOADED] ? peekRt.partitionOf(wc) : null) ?? null; // where a link opened from this page goes ([link peek] a peeked page's: its own session)
 // The extensions instance for a page's session: the main one's, or its account's (none for research tabs and private windows).
 const extOf = (wc) => (!wc || wc.isDestroyed() || wc.session === session.defaultSession ? extensions : accountsRt?.extensionsFor(wc.session) || null);
 let accountsRt = null;
@@ -3317,7 +3415,7 @@ function prepareAgentTab(wc) {
   try { wc.setBackgroundThrottling(false); } catch {}
   try { wc.setAudioMuted(true); } catch {}
 }
-function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null } = {}) {
+function openTab(url = newTabUrl(), { background = false, openerId = null, groupId = null, settings = false, historyPage = false, managerPage = null, history = null, partition = null, view: adopted = null, openedBy = null, runTab = false } = {}) {
   const isolated = settings || historyPage || managerPage ? null : isolatedPartition(partition);
   if (isolated) researchSession();
   const account = settings || historyPage || managerPage || isolated ? null : accountOfPartition(partition); // [account tabs]
@@ -3346,7 +3444,7 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
     try { view.setBackgroundColor(pageBackground()); } catch {} }
   if (plainNewTab) { try { view.setBackgroundColor(pageBackground()); } catch { /* gone */ } } // (a spare or adopted one too: made before the theme may have changed)
   const id = nextTabId++;
-  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}) };
+  const tab = { id, view, rec: curRec, favicon: null, groupId: null, userRemoved: false, settings, lastActiveAt: Date.now(), ...(managerPage ? { managerPage } : {}), ...(isolated ? { isolated } : {}), ...(account ? { account } : {}), ...(runTab ? { runTab: true } : {}) }; // runTab: [job runs] runTabHidden
   if (openedBy && !curRec?.agent) manners.markOpened(tab, openedBy); // [ai manners] a tab the AI opened (an agent's own window is not marked: nothing there is the user's, so nothing is hidden or closed for them)
   if (curRec?.agent) tab.muted = true; // [agent window] no sound from the agent's window unless the user unmutes a tab
   tabs.push(tab);
@@ -3415,7 +3513,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   // [ai manners] a page the AI opened that opens another (target=_blank, window.open) opens it behind and as the AI's own: it can be closed again and, in hands-off mode, worked in
   const fromAiTab = () => (manners.isAiTab(tab) ? { openedBy: { chatId: tab.openedBy.chatId, runId: tab.openedBy.runId } } : {});
   const popupLimit = createBurstLimit(); // a page opening windows or tabs in a loop (features/popup-guard.js)
-  wc.setWindowOpenHandler(({ url: target, disposition }) => {
+  wc.setWindowOpenHandler(({ url: target, disposition, features }) => {
     if (!popupLimit.allow()) return { action: 'deny' };
     if (tab.aiLock) return { action: 'deny' }; // [signed-in sites] no popups while the AI reads it as the user
     // [browser control] A popup window a page opens while the AI works in it (a picker, a payment or sign-in step) becomes a background tab of the
@@ -3436,8 +3534,15 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
         action: 'allow',
         overrideBrowserWindowOptions: popupWindowOptions(),
         outlivesOpener: true,
-        // No page yet means a person's Shift+click on a link, not a page's sign-in popup: it opens as a normal tab.
-        createWindow: (options) => (options?.webContents ? popupWindow(options, settings, tabPartition(tab), target, tab) : withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents),
+        // A new window with no features asked for is a person's Shift+click on a link (a script's sign-in popup names its size or
+        // "popup"): it opens in a peek over this tab ([link peek], features/link-peek.js), with the page Chromium made for it when there is
+        // one. When it can't peek (Link Peek off, the AI's side), a popup with a page stays a window and one without opens as a normal tab.
+        createWindow: (options) => {
+          const peeked = !aiSide && !features && isWebUrl(target) ? withWindow(tab.rec, () => peekLink(target, { source: tab, webContents: options?.webContents || null })) : null;
+          if (peeked) return peeked;
+          if (options?.webContents) return popupWindow(options, settings, tabPartition(tab), target, tab);
+          return withWindow(tab.rec, () => openTab(target, { background: manners.isAiTab(tab), openerId: id, partition: tabPartition(tab), ...fromAiTab() })).webContents;
+        },
       };
     }
     // A tab. When a page's script asked for it (window.open), the page gets that new window back and it keeps
@@ -3474,6 +3579,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
       try { wc.disableDeviceEmulation(); } catch { /* the page is going away */ }
       tab.overlay = null;
     }
+    if (tab.id === activeId && peekRt[LOADED] && peekRt.state(win)?.sourceId === tab.id) peekRt.close(win, { quiet: true }); // [link peek] the page under the peek went elsewhere
     if (tab.id === activeId) layout();
   });
   wc.on('zoom-changed', (_e, direction) => {
@@ -3597,7 +3703,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   wc.on('found-in-page', (_e, result) => {
     if (tab.id === activeId) ui()?.send('find:result', result);
   });
-  wc.on('update-target-url', (_e, url) => linkHover(tab, url)); // the hovered link's address, bottom-left over the page (features/link-status.js)
+  wc.on('update-target-url', (_e, url) => { linkHover(tab, url); warmLink(tab, url); }); // the hovered link's address, bottom-left over the page (features/link-status.js), and its site's connection opened early ([warm connections])
   wc.on('did-start-navigation', (_e, _u, inPlace, isMain) => { if (isMain && !inPlace) linkHover(tab, ''); });
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params));
   for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) {
@@ -3605,10 +3711,12 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
     wc.on(event, () => sendTabsSoon(event === 'did-start-loading' || event === 'did-stop-loading' || (event === 'page-title-updated' && tab.id !== activeId)));
   }
   wc.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && runViewKey(tab, input)) { event.preventDefault(); return; } // [job run cards] Esc or Ctrl/Cmd+W in a job run's view closes the view (the run's tab goes on), never the tab in front
     if (input.type === 'keyDown' && !manners.isAgentInput(wc)) { manners.userInput.key(wc); if (!(input.control || input.meta || input.alt)) userTookOver(tab); } // (a shortcut such as Ctrl+Tab, Ctrl+W or Ctrl+L is not typing in the page) // [ai manners] the user typed here: the tab is theirs, and the AI waits for them
     // The AI's own key (press_key) is for the page, never for the browser: Ctrl+F, Ctrl+H and Ctrl+Alt+1-6 are Google Docs' Find, Find and replace
     // and heading styles, and here they would open Lumen's find bar, History, or switch to tab 3.
     if (input.type === 'keyDown' && manners.isAgentInput(wc)) return;
+    if (linkHints[LOADED] && linkHints.active(wc) && linkHints.key(wc, input)) { event.preventDefault(); return; } // [link hints] typing a label
     // Esc while the page itself is still loading stops it, as in Chrome (the reload button shows Stop meanwhile).
     // Only the main frame counts: a loaded page whose iframes are still busy gets its Esc (closing its own dialogs).
     if (input.type === 'keyDown' && input.key === 'Escape' && !input.control && !input.meta && !input.alt && !input.shift && wc.isLoadingMainFrame() && isWebUrl(wc.getURL())) { wc.stop(); event.preventDefault(); return; }
@@ -3625,6 +3733,7 @@ function wireView(tab, url, history = null, { loaded = false } = {}) {
   tab.keepKeyboard = keepKeyboardFromBackgroundTab(tab);
   // A real click in the page is the user choosing it: the guard above must not take focus back.
   wc.on('before-mouse-event', (_e, mouse) => {
+    if (linkHints[LOADED] && (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel')) linkHints.cancel(wc); // [link hints] a click or the wheel puts the labels away
     if (mouse.type !== 'mouseDown') return;
     if (!manners.isAgentInput(wc)) { manners.userInput.click(wc); userTookOver(tab); if (tab.split) activateSplitSide(tab); } // [ai manners] a click of the AI's own tool is not the user's // [split view] the side clicked is the one the toolbar, the AI and the shortcuts follow
     tab.showGuardUntil = 0;
@@ -3916,8 +4025,11 @@ async function pageHold(wc, sampleMs = 1200) {
     return 'unknown';
   }
 }
-async function unsavedInputState(wc, sampleMs = 1200) {
+// `closing`: asked before the page is CLOSED (not slept). A playing video or an aria-busy region (YouTube has both, on every watch page) loses
+// nothing when the tab goes, so they are not "unsaved" there; typed text, a chosen upload and a reply still arriving are.
+async function unsavedInputState(wc, sampleMs = 1200, { closing = false } = {}) {
   const hold = await pageHold(wc, sampleMs);
+  if (closing && !tabSleep.holdKeepsOnClose(hold)) return 'no';
   return hold === 'unknown' ? 'unknown' : hold ? 'yes' : 'no';
 }
 // Does the page listen for "beforeunload" (it asks "Leave site?")? Read from the page's own event listeners over the debugger (the session
@@ -4154,10 +4266,26 @@ function wakeAhead(tab, why) {
   sendTabs();
   return true;
 }
+// [warm connections] features/warm-connections.js (loaded on the first hover or typed address, never at startup): the connection to a
+// hovered link's site, or the address bar's top suggestion, is opened a moment before the click (DNS, TCP, TLS: no request, no page).
+// It goes through the tab's own session (an account tab's cookies and connections stay its own). Research tabs are left out.
+let warmer = null;
+const warmOn = () => readSettings().warmConnections !== false;
+const getWarmer = () => (warmer ||= require('./features/warm-connections').createWarmer({ isOn: warmOn }));
+const tabSession = (tab) => {
+  const part = tabPartition(tab);
+  return part ? session.fromPartition(part) : session.defaultSession;
+};
+function warmLink(tab, url) {
+  if (!url && !warmer) return;
+  if (!tab || tab.isolated || tab.settings || tab.managerPage || !alive(tab) || !warmOn()) { if (warmer) warmer.forget(tab?.id); return; }
+  const wc = tab.view.webContents;
+  getWarmer().hover(tab.id, wc.session, wc.getURL(), url);
+}
 function preconnectTo(tab) {
   const url = tab?.sleepUrl || '';
   if (!tab?.sleeping || !isWebUrl(url) || tab.isolated) return;
-  try { session.defaultSession.preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ }
+  try { tabSession(tab).preconnect({ url: new URL(url).origin, numSockets: 1 }); } catch { /* an address that is not one */ } // (a sleeping account tab wakes in its own session: that is the one to warm)
 }
 const hoverIntents = new WeakMap(); // window record -> hover intent
 function hoverIntentFor(rec) {
@@ -4552,11 +4680,14 @@ function switchTab(id, { wake = true } = {}) {
   if (input) lastSwitchAt = Date.now();
   if (id !== activeId) {
     linkStatusRt?.hide(win); // (the old page's hovered link)
+    if (peekRt[LOADED]) peekRt.close(win, { quiet: true }); // [link peek] a peek belongs to the tab it was opened over
     tab.fillDue = true;
     if (input && manners.isAiTab(tab)) tab.userSeen = true; // [ai tabs] the user went to it: it stays in sight (aiTabShown)
+    if (input && tab.runTab) tab.runShown = true; // [job runs] likewise an automation's tab
     const leaving = tabs.find((t) => t.id === activeId);
     if (leaving) leaving.lastActiveAt = Date.now(); // starts its idle clock for tab sleeping (sweepSleep)
     activeTab()?.webContents.stopFindInPage('clearSelection');
+    if (linkHints[LOADED]) linkHints.cancelAll(); // [link hints]
     leaving?.endFocusGuard?.(); // a new tab left before it was used no longer holds the cursor in the address bar
   }
   // Shown in the strip only. Waking a sleeping tab reloads it, and a drag that is then cancelled
@@ -4813,6 +4944,7 @@ function closeTab(id, { destroyed = false, user = false, ai = false } = {}) {
   if (index === -1) return;
   const tabsBefore = { all: tabs.length, closing: tabs.filter((x) => x.closing).length, asleep: tabs.filter((x) => x.sleeping).length, hiddenAi: tabs.filter((x) => aiTabHidden(x)).length, aiClosing: Boolean(tabs[index].aiClosing) };
   if (chatFullTab === id) chatFullTab = null;
+  warmer?.forget(id); // [warm connections] nothing pending for a closed tab
   const mate = tabs[index].split ? splitPartner(tabs[index]) : null; // [split view] the other side of its pair stays, and takes the page area
   if (tabs[index].split) splitLayout.unlink(tabs, id);
   const [tab] = tabs.splice(index, 1);
@@ -5041,7 +5173,15 @@ function listTabs() {
 
 // Omnibox input: URLs load directly, everything else becomes a search (search.js).
 function resolveInput(text) {
-  return resolveAddressInput(text, readSettings().searchEngine);
+  const s = readSettings();
+  return resolveAddressInput(text, s.searchEngine, s.searchKeywords); // (bangs and the user's keywords: browser/bangs.js)
+}
+// "!yt cats" counts one use of !yt (local; a private window never gets here), which ranks the bangs offered as you type "!y".
+function noteBangUse(id) {
+  const s = readSettings();
+  const use = { ...(s.bangUsage || {}) };
+  use[id] = (Number(use[id]) || 0) + 1;
+  writeSettings({ ...s, bangUsage: require('./browser/bangs').cleanUsage(use) });
 }
 
 function zoomBy(wc, step) {
@@ -6242,6 +6382,7 @@ const managers = createManagers({
   alive,
   openTab: (url, opts) => openTab(url, opts),
   switchTab: (id) => switchTab(id),
+  peek: (url, sender) => { const tab = tabByContents(sender); return Boolean(tab && withWindow(tab.rec, () => peekLink(url, { source: tab, partition: null }))); }, // [link peek] the reading list's links
   bookmarks: () => bookmarks(),
   saveBookmarks: (list, layout) => writeSettings({ ...readSettings(), bookmarks: list, ...(layout ? { bookmarkLayout: layout } : {}) }),
   bookmarkLayout: () => readSettings().bookmarkLayout,
@@ -6520,6 +6661,16 @@ function applyChromeIdentity(wc) {
 
 // ---------- context menu ----------
 
+// [read aloud] Right-click → Read aloud (the selected text) or Read page aloud (the tab's article): read by the sidebar (renderer/read-aloud.js),
+// which opens for it, as for Ask AI: the first-time voice question, the download, the "Reading aloud" line and its Stop show there. The
+// natural voice reads English; other text (by the page's language) is read with the computer's own voices.
+async function readAloudFromMenu(wc, selection) {
+  if (!selection) { ui()?.send('read-aloud', { kind: 'page' }); return; }
+  let lang = '';
+  try { lang = String(await wc.executeJavaScript('document.documentElement.lang || ""')); } catch { /* the page went */ }
+  ui()?.send('read-aloud', { kind: 'text', text: selection.slice(0, 100000), english: readAloudFeature.english(lang) });
+}
+
 // "Run skill ▸" for selected text: the skills that read a selection, run in the sidebar.
 function skillMenuItems(selection) {
   const items = skillsFeature.menuTemplate(selection, (id, text) => ui()?.send('skill:run', { id, selection: text }));
@@ -6534,6 +6685,7 @@ function showContextMenu(wc, p) {
     const link = linkMenu.linkItems(p, linkMenuDeps(wc));
     items.push(
       { label: t('menu.openLinkNewTab'), click: () => openTab(p.linkURL, { background: true, openerId: tabByContents(wc)?.id, partition: partitionOf(wc) }) },
+      ...(peekableMenu(wc) ? [{ label: t('menu.peekLink'), click: () => peekFromMenu(wc, p) }] : []), // [link peek]
       ...link.open, // Open Link in New Window, … in Private Window
       ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openLinkWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), p.linkURL, aid)) }] : []), // [account tabs]
       { type: 'separator' },
@@ -6565,7 +6717,8 @@ function showContextMenu(wc, p) {
       { role: 'copy' },
       { label: t('menu.searchFor', { engine: engineFor(readSettings().searchEngine).label, text: short }), click: () => openTab(searchUrlFor(readSettings().searchEngine, selection)) },
       { label: t('menu.askAboutSelection'), click: () => ui()?.send('ask-selection', selection) },
-      ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy
+      ...(isolatedOf(wc) ? [] : [{ label: t('menu.humanize'), click: () => humanizeRt.fromMenu(wc, p).catch(() => {}) }]), // [humanize] a card with the rewrite and Copy (right after Ask AI: the two AI actions on the selection stay together)
+      { label: t('menu.readAloud'), click: () => readAloudFromMenu(wc, selection) }, // [read aloud]
       { label: t('menu.addToNotes'), click: () => addSelectionToNotes(wc, selection) },
       { label: t('menu.qrSelection'), enabled: selection.length <= 500, click: () => showQrCode(wc, selection, 'text') },
       ...skillMenuItems(selection),
@@ -6584,6 +6737,7 @@ function showContextMenu(wc, p) {
         { label: t('menu.savePageAs'), ...shortcutHint('CmdOrCtrl+S'), click: () => pageTools.savePage(wc).catch(() => {}) },
         ...(isolatedOf(wc) ? [] : [{ label: t('menu.saveForLater'), ...shortcutHint('CmdOrCtrl+Shift+Y'), click: () => saveForLater(tabByContents(wc)) }]),
         ...(tabByContents(wc) && !isolatedOf(wc) ? [{ label: t('accounts.openWith'), submenu: accountMenuItems(tabByContents(wc).account || null, (aid) => openTabWithAccount(tabByContents(wc), wc.getURL(), aid)) }] : []), // [account tabs]
+        { label: t('menu.readPageAloud'), click: () => readAloudFromMenu(wc, null) }, // [read aloud]
         { label: t('menu.print'), ...shortcutHint('CmdOrCtrl+P'), click: () => printTab(wc) },
         { label: t('menu.viewSource'), ...shortcutHint('CmdOrCtrl+U'), click: () => pageTools.viewSource(wc.getURL(), { session: wc.session, openerId: tabByContents(wc)?.id }) },
         { label: t('menu.screenshot'), ...shortcutHint('CmdOrCtrl+Shift+S'), click: () => takeScreenshot(wc) },
@@ -6640,6 +6794,7 @@ function handleShortcut(event, input) {
   else if (mod && key === 'w') closeFrontTabByKey(input);
   else if (mod && key === 'l') focusAddress();
   else if (mod && !input.shift && !input.alt && key === 'k') openCommandBar(); // the command bar (a page that uses Ctrl+K itself keeps it: page-first-keys.js)
+  else if (mod && input.shift && !input.alt && (input.code === 'Period' || key === '.' || key === '>')) startLinkHints(wc); // [link hints] Ctrl+Shift+. / Cmd+Shift+.: a label on every link and button
   else if (mod && !input.shift && !input.alt && key === 'e') focusAddress(); // Chrome's "search from the address bar"
   else if (mod && key === 'f' && pdfViewer.isViewerUrl(wc?.getURL())) pdfRt.command(wc, 'find'); // the PDF viewer's own find bar searches every page
   else if (mod && key === 'f' && tabs.find((t) => t.id === activeId)?.settings) { wc.focus(); wc.executeJavaScript("{ const s = document.getElementById('search'); s?.focus(); s?.select(); }").catch(() => {}); } // [settings] Ctrl+F searches settings
@@ -6746,7 +6901,11 @@ function focusAddress(opts) {
 }
 
 // [ai manners] with "hide tabs the AI opened" on, the tabs it leaves out of the strip are skipped (the one in front, and one playing sound, stay)
-const aiTabHidden = (t) => readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+// [job runs] An automation's tabs (a job application each) stay off the strip, whatever the AI-tabs toggle says: the run's page and the
+// job dashboard (Applying now) list them. One shows while it is in front or playing sound, and for good once the user opens it.
+const runTabOff = (t) => Boolean(t?.runTab && !t.runShown);
+const runTabHidden = (t) => runTabOff(t) && t.id !== activeId && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
+const aiTabHidden = (t) => runTabHidden(t) || readSettings().hideAiTabs === true && manners.isAiTab(t) && !manners.forUser(t) && t.id !== activeId && !aiTabShown(t) && !(alive(t) && t.view.webContents.isCurrentlyAudible?.());
 function cycleTab(direction) {
   const list = tabs.filter((t) => !aiTabHidden(t));
   const index = list.findIndex((t) => t.id === activeId);
@@ -6813,32 +6972,53 @@ const projectAllows = (messages, what) => {
 const projectOnlyApps = (messages) => { const d = projectForChat(chatIdOfMessages(messages))?.defaults; return d ? projectToolsLib.onlyApps(d) : null; }; // [project tools] the apps the connector tool lists (null: every connected one)
 const projectBlockFor = (id) => {
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: a job project's rules and About you are left out)
     if (!project) return '';
     const files = projectFiles().list(project.id);
     const index = files.length || project.links?.length ? require('./ai/project-context').block({ files, links: project.links || [] }) : '';
     const about = project.profileId ? aboutFor(project) : ''; // [about you] what the user told Lumen about themselves (the project's profile)
     const folders = project.folders?.length ? require('./features/project-linked-folders').index(project.folders) : ''; // [linked folders]
-    return [require('./ai/project-instructions').block(project), about, index, folders].filter(Boolean).join('\n\n');
+    const main = isJobMain(project, id) ? JOB_ASSISTANT_BLOCK : isProjectMain(project, id) ? PROJECT_ASSISTANT_BLOCK : ''; // [project assistant]
+    return [require('./ai/project-instructions').block(project), about, index, folders, main].filter(Boolean).join('\n\n');
   } catch { return ''; }
 };
+// [job assistant] A job project's main chat (chat-store.js setMainChat): the chat its page's box talks to. It hands applications out to the
+// project's background runs with job_runs (agent.js) and is told where they stand at each message (agent.js jobRunsNote). Only with the add-on
+// on (shownProject drops mainChat when it is off) and a profile to fill forms from.
+const isJobMain = (project, id) => Boolean(project && id && project.mainChat === id && project.template === JOB_TEMPLATE && project.profileId);
+const JOB_ASSISTANT_BLOCK = `<job_assistant>
+You are this project's Job assistant: the one chat where the user runs their job search. Hand work out instead of doing it step by step here, and keep talking while it runs:
+- Postings to apply to: job_runs apply with their addresses. Each is opened in a background tab, checked against the profile, the résumé tailored, the form filled; it then waits at Submit, or for answers.
+- Questions a run could not answer: answer those the project's instructions or saved answers settle; ask the user the rest in one message. Save each answer with applications remember, then job_runs continue that item. Runs answer what applying already answers (willing to interview, privacy notice) themselves: say what they answered for the user. Submit (approve) only when the user says to.
+- A saved automation (a search page): job_runs list, then start. Pause, resume or stop a run when asked.
+- Finding postings: applications search; reading pages: delegate or parallel_tasks.
+Where the runs stand comes at the end of each user message (job_runs_now). Say what you handed out and what needs the user in a line or two.
+</job_assistant>`;
+// [project assistant] Every project's page box talks to one ongoing chat, its main chat (a job project's is the Job assistant above), unless
+// the project's Defaults turn it off (defaults.assistant false: the box starts a new chat each time).
+const isProjectMain = (project, id) => Boolean(project && id && project.mainChat === id && project.defaults?.assistant !== false);
+const PROJECT_ASSISTANT_BLOCK = `<project_assistant>
+You are this project's Assistant: the one ongoing chat the user comes back to from the project's page. Each message continues the last: pick up from what was said and done before, and keep track of what is still open. Use the project's instructions, sources and memory; save what should last with memory. Hand bigger pieces of work out with delegate or parallel_tasks and say what you started. Say what needs the user.
+</project_assistant>`;
 // The chat's project as its settings carry it: the context block, the id (memory saved in the chat belongs to the project), whether the
 // project_files tool is offered (the project has files or pinned pages), and the folder the chat works in.
 function projectSettingsFor(id) {
   const out = {};
+  try { if (id && id === assistantChatId() && scheduleOn()) out.personalAssistant = true; } catch { /* not set up yet */ } // [schedule] the Assistant chat
   try {
-    const project = projectForChat(id);
+    const project = shownProject(projectForChat(id)); // ([job add-on] off: no applications tool)
     const block = projectBlockFor(id);
     if (block) out.projectInstructions = block;
     if (project) { out.projectId = project.id; if (project.links?.length || project.folders?.length || projectFiles().list(project.id).length) out.projectTools = true; } // ([linked folders] read with the same tool)
     if (project?.template && require('./features/project-templates').byId(project.template)?.tracker) out.projectApplications = true; // [project templates] the applications tool
+    if (isJobMain(project, id)) out.projectJobMain = true; // [job assistant] the job_runs tool
     if (Array.isArray(project?.defaults?.skills)) { out.skillsList = skillsListNow({ only: project.defaults.skills }); out.projectSkills = true; } // [project tools] only the project's skills are listed to the AI
     const work = projectWorkFolderFor(id); // [work folder] the project's folder the chat works in (a folder picked for the chat itself wins, agent.js)
     if (work) out.projectWorkFolder = work;
   } catch { /* no project settings: the chat goes on as any other */ }
   return out;
 }
-const PROJECT_SETTING_KEYS = ['projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectSkills'];
+const PROJECT_SETTING_KEYS = ['personalAssistant', 'projectInstructions', 'projectId', 'projectTools', 'projectWorkFolder', 'projectApplications', 'projectJobMain', 'projectSkills'];
 // The open chat's settings follow its project (a chat opened, moved into a project, or its project edited).
 function syncProjectInstructions() {
   const follow = (messages, id) => {
@@ -6853,8 +7033,14 @@ function syncProjectInstructions() {
   try { for (const run of chatRuns.values()) if (run.messages !== agent.messages && !run.deleted) follow(run.messages, run.chatId); } catch { /* not set up yet */ }
 }
 function keepPendingProject(id) {
+  keepAssistant(id); // [schedule] the Assistant chat, named once it is saved
   const pid = pendingProject.get(id);
-  if (pid && chats().has(id)) { chats().setProject(id, pid); pendingProject.delete(id); }
+  if (pid && chats().has(id)) {
+    chats().setProject(id, pid);
+    pendingProject.delete(id);
+    const p = projectById(pid);
+    if (p?.mainChat === id) chats().rename(id, p.template === JOB_TEMPLATE && jobsOn() ? t('jobs.assistant.title') : t('projectws.assistant.chatName', { name: p.name })); // [job assistant] [project assistant] named once, when it is first saved (the user can rename it)
+  }
 }
 // ---------- [project folders] (features/project-folders.js)
 // A project can have a real folder; its chats are mirrored there as Markdown files (plain text, NOT encrypted: the project's settings say
@@ -6912,7 +7098,24 @@ function lookAtProjectFolders() {
 // A project as the project page shows it: its folder state, and each pinned page's icon when Lumen already has one (from a tab or a visit; never fetched here).
 const withLinkIcons = (p) => (p.links?.length ? { ...p, links: p.links.map((l) => { const icon = faviconStore.get(hostOf(l.url)); return icon ? { ...l, icon } : l; }) } : p);
 const withFolderState = (p) => { const st = folderState.get(p.id); return p.folder && st && st.folder === p.folder && !st.ok ? { ...p, folderMissing: true } : p; };
-const projectPage = (p) => withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))); // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
+// [job add-on] Settings → AI → Projects → Job applications (jobAddon): the job features as an add-on. Off (a new profile's default), the
+// Job applications template, its dashboard, About you and applications tool, the Automations page and its schedules are hidden; a job
+// project made before shows as a standard one (project-templates.js shownAs) and nothing in it is changed. A profile from before the
+// setting has it decided once, at its first use (settings-backend.js decideJobAddon): on when it has a job project or automations.
+// (No module is loaded for it on the way up: project-templates.js only when a job project is shown with the add-on off.)
+const JOB_TEMPLATE = 'job-applications';
+function jobsOn() {
+  const s = readSettings();
+  if (s.jobAddonDecided !== true) {
+    let jobProject = false;
+    try { jobProject = chats().projects().some((p) => p.template === JOB_TEMPLATE); } catch { /* no projects yet */ }
+    const next = settingsPage.decideJobAddon(s, { jobProject, automations: fs.existsSync(AUTOMATIONS_FILE) });
+    if (next) { writeSettings(next); return next.jobAddon === true; }
+  }
+  return s.jobAddon === true;
+}
+const shownProject = (p) => (p?.template === JOB_TEMPLATE && !jobsOn() ? require('./features/project-templates').shownAs(p, false) : p);
+const projectPage = (p) => { const id = p.id; p = shownProject(p); return { ...withDrive(withLinkIcons(withFolderState(p.temporary && !p.expires ? withExpiry(p) : p))), assistant: Boolean(assistantProject(id)) }; }; // ([project assistant] `assistant`: the page box talks to its main chat) // ([project drive] `drive`) // ([temp projects] `expires`, the date a temporary one goes)
 // What a project's chats work in: its working folder, else its own folder.
 const projectWorkFolderFor = (id) => { try { const pid = pendingProject.get(id); const p = pid ? projectById(pid) : chats().projectOf(id); return p ? (p.workFolder || p.folder || '') : ''; } catch { return ''; } };
 // The open chat's working folder as the composer shows it: { path, shown, source: 'chat' | 'project' } or null.
@@ -7049,7 +7252,7 @@ function chatView() {
   const run = chatRuns.get(chatId);
   const live = run && run.queued ? { runId: run.runId, approvals: [], queued: { text: run.text, status: waitingText(run), runNow: true } }
     : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: run.log.events() } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
-  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
+  return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), longMemory: agent.openLongMemory(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
 }
 
 // ---------- [background chats] the sidebar AI working on its own (features/chat-runs.js)
@@ -7061,7 +7264,7 @@ const chatWorkTab = new Map(); // [chat per tab] chat id -> the tab its last run
 const sidebarShown = new WeakMap(); // a window's UI -> is its sidebar open (chat:sidebar-state)
 ipcMain.on('chat:sidebar-state', (event, open) => {
   sidebarShown.set(event.sender, Boolean(open));
-  if (open) { unreadChats.delete(chatId); pushAttention(); try { agent.prewarm(''); } catch { /* not set up yet */ } } // (Claude Code starts while the user reaches for the box; a no-op for other engines)
+  if (open) { unreadChats.delete(chatId); pushAttention(); try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } } // (the chat's CLI process, Claude Code, Codex or Grok Build, starts while the user reaches for the box)
 });
 // Saves a chat left running into its own file (the open chat goes through saveChat).
 function saveChatOf(id, messages) {
@@ -7693,7 +7896,7 @@ async function aiPopupsClose({ runId = null, chatId = null } = {}) {
     if ((runId != null && mark.runId !== runId) || (chatId != null && mark.chatId !== chatId) || mark.touched) continue;
     const wc = child.webContents;
     if (downloads.list.some((d) => d.state === 'progressing' && d.contents === wc)) continue;
-    if ((await unsavedInputState(wc)) === 'yes') continue;
+    if ((await unsavedInputState(wc, 1200, { closing: true })) === 'yes') continue;
     if (child.isDestroyed() || mark.touched) continue;
     aiPopups.delete(child);
     try { child.close(); } catch { /* gone */ }
@@ -7705,7 +7908,7 @@ async function aiTabsClose(selector = {}, { auto = false } = {}) {
   const busyBefore = aiTabSelect({ ...selector, auto, busy: true }).length; // [ai manners] tabs a run is still working in: kept, and the toast says "Kept 1 tab the AI is still using"
   const results = await Promise.all(picked.map(async ({ rec, tab }) => {
     if (alive(tab) && downloads.list.some((d) => d.state === 'progressing' && d.contents === tab.view.webContents)) return keepTab(rec, tab); // (a download in progress is the user's: closing the tab could cancel it)
-    if (alive(tab) && (await unsavedInputState(tab.view.webContents)) === 'yes') return keepTab(rec, tab); // (no answer from a hung or crashed page is not "holds text": it closes by the normal path, which force-closes a frozen page)
+    if (alive(tab) && (await unsavedInputState(tab.view.webContents, 1200, { closing: true })) === 'yes') return keepTab(rec, tab); // (no answer from a hung or crashed page is not "holds text": it closes by the normal path, which force-closes a frozen page)
     // The page answered after a round trip: the user may have taken the tab, a run may have moved in, a chat may have bound it.
     if (!manners.isAiTab(tab) || tab.closing || !tabAnywhere(tab.id) || !aiTabSelect({ ...selector, auto, rec }).some((x) => x.tab === tab)) return { kept: false, skipped: true };
     const item = { url: tabUrl(tab), partition: tabPartition(tab), rec, groupId: tab.groupId || null };
@@ -9948,6 +10151,8 @@ const agentActiveTab = () => {
 // worked in); Undo reopening a tab it closed is not that.
 // [ai manners] Settings → AI → "Never switch away from my tab": open_tab / switch_tab with show:true still work, behind the user's tab.
 const stayOnUsersTab = () => readSettings().aiStayOnMyTab === true;
+// [job runs stay behind] the Job assistant chat's run, or a job run's tab the user hasn't opened (manners.showsTab jobWork): never in front
+const jobWork = (id = null) => { const t = id != null ? tabAnywhere(id)?.t : null; return Boolean(agent.currentScope()?.chat?.settings?.projectJobMain === true || (t?.runTab && !t.runShown)); };
 // [ai manners] the run's latest user message asked to see or go to a tab (manners.showsTab): only then may its open_tab / switch_tab come to the front
 const userAskedToSee = () => { try { const m = agent.currentScope()?.chat; for (let i = (m?.length || 0) - 1; i >= 0; i--) { const x = m[i]; if (x?.role !== 'user') continue; const text = typeof x.content === 'string' ? x.content : Array.isArray(x.content) ? x.content.filter((b) => b?.type === 'text').map((b) => b.text).join(' ') : ''; if (!text.trim()) continue; return manners.userAskedToSee(text); } } catch { /* no run */ } return false; };
 // [ai tabs] the run's chat asked for the tab itself ("open the quiz notes in Lumen", or a short follow-up to that: manners.userAskedToOpen).
@@ -9975,7 +10180,7 @@ const agentOpenTab = (url, opts = {}) => {
   // opening a tab, the test hooks) gets a plain openTab: in front unless it asked for the background.
   const governed = ai || (opts && 'show' in opts);
   // (An outside agent's tab opens in front of ITS OWN window, which is nobody else's.)
-  const show = mcp || (!fromPage && (governed ? manners.showsTab({ show: wantShow === true && !stayOnUsersTab(), asked: userAskedToSee(), runTabId: runOwnTabId(), activeId }) : !rest.background));
+  const show = mcp || (!fromPage && (governed ? manners.showsTab({ show: wantShow === true && !stayOnUsersTab(), asked: userAskedToSee(), runTabId: runOwnTabId(), activeId, jobWork: jobWork() }) : !rest.background));
   const forUser = ai && !mcp && userAskedToOpen(); // [ai tabs] the user asked for this tab: shown with their tabs, kept after the run
   if (ai && !mcp) aiTabsMakeRoom(); // [ai tab tidy] about 8 tabs per chat
   const open = () => openTab(url, { ...rest, background: !show, ...(ai && !mcp ? { openedBy: { ...runOf(), keep: keep === true, forUser } } : {}) }); // (keep: left open when the run ends)
@@ -9987,7 +10192,7 @@ const agentOpenTab = (url, opts = {}) => {
 const agentSwitchTab = (id, opts = {}) => {
   if (mcpCall()) { const t = tabs.find((x) => x.id === id); return Boolean(t && !agentOffLimits(t) && switchTab(id)); } // (its own window's tab: really in front there)
   const fromPage = chatPageRt?.runTarget() != null && pageRunHere(); // ([parallel chats] the page's own run only)
-  if (!fromPage && (opts && 'show' in opts ? manners.showsTab({ show: opts.show === true && !stayOnUsersTab(), asked: userAskedToSee(), runTabId: runOwnTabId(), activeId }) : true)) { // (no `show`: a plain switch, not the AI's tool)
+  if (!fromPage && (opts && 'show' in opts ? manners.showsTab({ show: opts.show === true && !stayOnUsersTab(), asked: userAskedToSee(), runTabId: runOwnTabId(), activeId, jobWork: jobWork(id) }) : true)) { // (no `show`: a plain switch, not the AI's tool)
     const aiCall = Boolean(opts && 'show' in opts && agent.currentScope()); // only a run's switch_tab passes `show`
     const ok = aiCall ? asAiSwitch(() => switchTab(id)) : switchTab(id);
     if (ok && aiCall) bindRunChatTo(id);
@@ -10053,7 +10258,7 @@ const agentSaveState = async (id) => {
 // Stop button or busy mark, which are seen at once) for AI_CLOSE_SAMPLE_MS, not the 1.2 s a tab going to sleep gets: a stream adds text
 // every few tens of ms, and the AI's close waited 1.2 s on every tab.
 const AI_CLOSE_SAMPLE_MS = 400;
-const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents, AI_CLOSE_SAMPLE_MS) : Promise.resolve('no'); };
+const agentUnsavedState = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? unsavedInputState(t.view.webContents, AI_CLOSE_SAMPLE_MS, { closing: true }) : Promise.resolve('no'); };
 const agentHasUnsavedInput = (id) => { const t = tabs.find((x) => x.id === id); return alive(t) ? hasUnsavedInput(t.view.webContents) : false; };
 // How Claude is reached, so an expired sign-in isn't reported as a bad API key.
 const anthropicAuth = () => (anthropicKeyOn() ? (storedApiKey() ? 'key' : 'env') : cliAuth.profileState().signedIn ? 'cli' : null);
@@ -10144,6 +10349,8 @@ const connectorsSvc = () => (connectorsLive ||= require('./features/connectors/s
     return [...hosts].filter(Boolean);
   },
   google: connectorsGoogle,
+  // [email codes] Email (IMAP) (features/imap-mail.js): a test stands in for the mail server (global.__imapConnect: a plain socket to its fake) and DNS.
+  imap: TEST ? { get connect() { return global.__imapConnect; }, get resolveMx() { return global.__imapMx; } } : {},
   // Google Drive and Sheets: one Google sign-in in the user's own browser (features/connectors/google-auth.js). Lumen's built-in Google
   // client, unless the user typed their own for the Gmail widget (that one wins, as it does there). Tests point it at 127.0.0.1.
   workspace: {
@@ -10199,6 +10406,8 @@ const connectorsFacade = {
   sendingOn: () => (anyConnected() ? connectorsSvc().sendingOn() : false), // [gmail] Settings' "send without the card" switch (typed permission)
   describeWrite: (input, opts) => connectorsSvc().describeWrite(input, opts),
   call: (input, opts) => connectorsSvc().call(input, opts),
+  codeMailboxes: () => (connectorsLive || anyConnected() ? connectorsSvc().codeMailboxes() : []), // (not hasAny: that counts only what the AI may use) // [email codes] Gmail or Email (IMAP), for main.js aiEmailStep
+  codeMail: (q) => connectorsSvc().codeMail(q),
   pageTarget: (input) => connectorsSvc().pageTarget(input), // [canvas pages] Canvas is read from its pages in a tab (agent.js runCanvasPages): where, that the sign-in is good, or that it ended
   pageOk: (id) => connectorsSvc().pageOk(id),
   pageSignedOut: (id) => connectorsSvc().pageSignedOut(id),
@@ -10418,9 +10627,34 @@ const passwordDeps = () => ({
   },
   outsideDriver: () => Boolean(aiAgents?.automationClients?.()), // a CDP client could read the page: no filling then
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event),
+  passwordManager: () => passwordManager(), // [password managers] the connected 1Password / Bitwarden / Proton Pass / KeePassXC
+  openPage: (url) => openTab(url), // (a password manager's help pages, in a tab)
+  pickFile: async (kind) => { // (KeePassXC's database or key file, from the settings card)
+    if (TEST) return global.__pmPickFile?.(kind) || null;
+    const { canceled, filePaths } = await electronDialog.showOpenDialog(win, { properties: ['openFile'], ...(kind === 'database' ? { filters: [{ name: 'KeePass', extensions: ['kdbx'] }] } : {}) });
+    return canceled ? null : filePaths[0] || null;
+  },
 });
+// [password managers] Saved passwords → Password manager: the vault job-site sign-ins use (1Password, Bitwarden, Proton Pass or
+// KeePassXC). Loaded when the settings page or a sign-in asks; the manager's CLI is looked for, installed only on the user's press,
+// and run only with the connection's secret, never at start-up.
+let passwordManagerRt = null;
+function passwordManager() {
+  if (passwordManagerRt) return passwordManagerRt;
+  const lib = require('./features/password-managers');
+  // (tests: LUMEN_PM_SCRIPT is a stand-in for every manager's CLI, told which one it is; LUMEN_PM_BIN set means no real CLI is looked for)
+  const fake = (id) => (TEST && process.env.LUMEN_PM_SCRIPT ? { file: process.env.LUMEN_PM_NODE || process.execPath, pre: [process.env.LUMEN_PM_SCRIPT, id] } : null);
+  passwordManagerRt = lib.createPasswordManagers({
+    file: path.join(app.getPath('userData'), lib.FILE_NAME),
+    cipher: { available: () => secretBox.available(), encrypt: (text) => secretBox.encryptBuffer(text), decrypt: (buf) => secretBox.decrypt(buf) },
+    bin: (id) => fake(id) || (TEST && process.env.LUMEN_PM_BIN !== undefined ? null : (() => { const p = lib.findBin(id); return p ? { file: p, pre: [] } : null; })()),
+    ...(TEST ? { installer: (id) => (global.__pmInstaller ? global.__pmInstaller(id) : null) } : {}), // (tests never install anything)
+  });
+  return passwordManagerRt;
+}
+if (TEST) Object.defineProperty(global, '__passwordManager', { get: passwordManager, configurable: true });
 // The settings page's calls (features/passwords.js checks each one again and knows the same list).
-const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated'].map((c) => `settings:passwords-${c}`);
+const PASSWORD_CHANNELS = ['state', 'set-enabled', 'list', 'reveal', 'copy', 'update', 'delete', 'delete-all', 'import', 'never-remove', 'generate', 'copy-generated', 'pm-state', 'pm-install', 'pm-connect', 'pm-vault', 'pm-unlock', 'pm-disconnect', 'pm-pick', 'pm-help'].map((c) => `settings:passwords-${c}`);
 for (const channel of PASSWORD_CHANNELS) ipcMain.handle(channel, (event, ...args) => passwords().invoke(channel, event, ...args));
 ipcMain.on('passwords:act', (_e, action) => {
   if (!passwordsRt || !['menu', 'save', 'never', 'not-now'].includes(action)) return;
@@ -10475,6 +10709,10 @@ const agent = new Agent({
   grokBuildFullAccess: () => readSettings().grokBuildFullAccess === true, // [full access] ai/grok-build.js ARGS_FULL
   antigravityFullAccess: () => readSettings().antigravityFullAccess === true, // [full access] ai/antigravity.js FULL_FLAGS
   codexFullAccess: () => readSettings().codexFullAccess === true, // [full access] ai/codex.js FULL_ON
+  // [AI sign-in] The sign_in tool (agent.js signInTool): Lumen signs in on the chat's tab itself (features/passwords.js signInFor), with the user's
+  // saved login or their password manager's. Offered while Save passwords works; the AI gets what happened, never a password or username.
+  signInOn: () => { try { return passwords().signInEnabled() === true; } catch { return false; } }, // (Save passwords on, or a password manager connected)
+  signIn: (wc, messages, input) => aiSignIn(wc, messages, input),
   autoFallback: fallbackOn, fallbackOptions: () => modelOptions(), onFallback: () => modelsChanged(), // [model fallback] the picker shows the stand-in
   autoRoute, autoEscalate, autoDeny: (id) => autoDenied.add(id), onAuto: () => modelsChanged(), // [auto model] ai/auto-model.js
   chatAutocomplete: () => readSettings().chatAutocomplete !== false, // [autocomplete] Settings → AI → Tab to finish what I'm typing (agent.js autocomplete)
@@ -10489,6 +10727,7 @@ const agent = new Agent({
   preferences: { forChat: (messages) => aiPrefsFor(projectForChat(chatIdOfMessages(messages))) }, // [ai preferences] the preferences tool (ai/preferences.js)
   projectPlaces: (project, call) => recordPlaces(project, call), // [project places] a tool call in a project's chat touched these
   notes: { store: () => notesStore(), changed: () => pushNotes() }, // [notes] the notes tool (ai/notes.js)
+  schedule: { on: () => scheduleOn(), store: () => scheduleStore(), agenda: (days) => scheduleAgenda(days), isTemporary: (messages) => temporaryChats.has(chatIdOfMessages(messages)), changed: () => scheduleChanged() }, // [schedule] the schedule tool (ai/schedule.js)
   projects: { // [project workspace] the project_files tool's data for a chat, and which tools its project allows
     files: async (messages) => {
       const project = projectForChat(chatIdOfMessages(messages));
@@ -10516,6 +10755,22 @@ const agent = new Agent({
       const rt = automations();
       const after = (r) => { if (r?.ok) kickJobSheet(p.id); return r; }; // [project templates] the linked tracker sheet follows
       return { list: () => rt.applications(p.id), add: (input) => after(rt.logApplication(p.id, { ...input, from: '' })), update: (input) => after(rt.updateApplication(p.id, input)), about: () => aboutFor(projectById(p.id) || p), remember: (input) => rememberAbout(projectById(p.id) || p, input), ...(jobSearchReady() ? { search: (input) => runJobSearch(input) } : {}) };
+    },
+    // [job assistant] The job_runs tool's runs, for a job project's main chat only (isJobMain), or null. Every call is checked against the
+    // project again: a run or an automation of another project is never touched.
+    jobRuns: (messages) => {
+      const cid = chatIdOfMessages(messages);
+      const p = shownProject(projectForChat(cid));
+      if (!isJobMain(p, cid)) return null;
+      const rt = automations();
+      return {
+        digest: (since) => rt.projectDigest(p.id, since),
+        automations: () => rt.projectAutomations(p.id),
+        apply: async (input) => { const r = await rt.assistantApply(p.id, { ...input, profileId: p.profileId }); return r?.ok && r.runId ? { ...r, items: rt.itemIdsFor(r.runId, r.added) } : r; }, // ([job run cards] the postings' ids: one card each)
+        start: (automationId) => rt.projectStart(p.id, automationId),
+        runAct: (input) => rt.projectRunAct(p.id, input),
+        itemAct: (input) => rt.projectItemAct(p.id, input), // (approve, continue, skip, done, open: the dashboard's own buttons)
+      };
     },
   },
 }, getClient, () => ({ adhdMode: readSettings().adhdMode !== false, handsOff: readSettings().aiHandsOff === true, preferFractions: readSettings().aiPreferFractions === true, customInstructions: require('./ai/custom-instructions').block(readSettings()), skillsList: skillsListNow(), ...projectSettingsFor(chatId), model: effectiveModel() || DEFAULT_MODEL, ...(temporaryChats.has(chatId) ? { noMemory: true } : {}) }), providerKey); // ([memory] a temporary chat never reads or writes memory)
@@ -10912,7 +11167,18 @@ const skillSurfaces = () => [ui(), ...chatPageRt.chatTabs().map((t) => t.view.we
 async function completeSkillJson(args) {
   return withFallback(String(cheapTopicModel()), (m) => completeSkillJsonOn(m, args));
 }
-async function completeSkillJsonOn(model, { system, user, schema }) {
+// [job fit] The fit check and résumé tailoring (features/job-fit.js) are written work: the model the user chose for chats (auto: a strong
+// one), not the cheap one, with room for the reworded bullets.
+function workModel() {
+  let chosen = agent.messages.settings?.model || readSettings().model || DEFAULT_MODEL;
+  if (autoModel.isAuto(chosen)) chosen = autoConcrete(chosen, 'reasoning') || DEFAULT_MODEL;
+  if (/^codex:/.test(chosen)) return cheapTopicModel(); // (Codex answers chats only)
+  return standInOf(chosen);
+}
+async function completeWorkJson(args) {
+  return withFallback(String(workModel()), (m) => completeSkillJsonOn(m, { ...args, maxTokens: 4000 }));
+}
+async function completeSkillJsonOn(model, { system, user, schema, maxTokens }) {
   const route = await groupingRoute(model);
   if (route.engine) {
     const bin = await agent.engines[route.engine].detect();
@@ -10921,13 +11187,13 @@ async function completeSkillJsonOn(model, { system, user, schema }) {
   }
   const { provider, model: id } = providers.splitModel(model);
   if (provider === 'anthropic') {
-    const res = await agent.getClient().messages.create({ model: id, max_tokens: 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
+    const res = await agent.getClient().messages.create({ model: id, max_tokens: maxTokens || 2000, system, output_config: { format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: user }] });
     if (res.stop_reason === 'refusal') throw new Error('The model declined.');
     return JSON.parse(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
   }
   const apiKey = providerKey(provider);
   if (!apiKey) throw new Error(`Add your ${providers.PROVIDERS[provider].label} API key in Settings first.`);
-  return providers.completeJSON({ provider, model: id, apiKey, system, user });
+  return providers.completeJSON({ provider, model: id, apiKey, system, user, maxTokens });
 }
 // [skills] The skills the AI may use on its own, as the system prompt lists them (fixed when a chat starts). '' before
 // skillsFeature exists (a chat begun during start-up) or when there are none.
@@ -11001,6 +11267,12 @@ function localStt() {
   }
   return localSttInstance;
 }
+// macOS's own answer for the microphone (System Settings → Privacy & Security → Microphone): 'denied' or 'restricted' means every request
+// fails until the user allows Lumen there. 'not-determined' is left to the first request, which shows macOS's prompt.
+function macMicDenied() {
+  if (process.platform !== 'darwin') return false;
+  try { return ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('microphone')); } catch { return false; }
+}
 const localSttSupported = () => require('./ai/local-stt').supported(process.platform, process.arch);
 function dictationState() {
   const s = readSettings();
@@ -11011,7 +11283,8 @@ function dictationState() {
   return {
     provider: choice.provider, engines: choice.engines, label: lib.LABELS[choice.provider], format: lib.formatFor(choice.engines),
     live: lib.isLive(choice.engines), maxSeconds: lib.isLive(choice.engines) ? 0 : lib.MAX_SECONDS, maxBytes: lib.MAX_BYTES, autoSend: s.dictationAutoSend === true, // (live: the words appear as they are spoken, with no limit on the length: ai/live-stt.js)
-    local: local && { ready: local.ready, bytesNeeded: local.bytesNeeded }, // (the first use downloads; the page says so)
+    local: local && { ready: local.ready, warm: local.warm, bytesNeeded: local.bytesNeeded }, // (the first use downloads, then the first start sets the engine up; the page says so)
+    micDenied: macMicDenied(), // (macOS refused the microphone to Lumen: the page says where to allow it)
   };
 }
 ipcMain.handle('dictation:status', () => {
@@ -11118,6 +11391,31 @@ ipcMain.handle('dictation:live-stop', async (event) => {
 });
 ipcMain.on('dictation:live-cancel', (event) => { endLive(event.sender.id)?.session.cancel(); });
 
+// [read aloud] A natural on-device voice for a reply's Read aloud and Reader's Listen (features/read-aloud.js: ai/local-tts.js downloads Kokoro
+// into <userData>/text-to-speech on first use, ai/tts-engine.js runs it in its own process and stops it when idle). The chat pages use these
+// channels (UI_ONLY_IPC, chat-page.js CHAT_IPC); Reader mode has no preload and talks through page-tools.js. Nothing here loads before the first press.
+const readAloudFeature = lazy(() => {
+  const feature = require('./features/read-aloud').create({
+    dir: path.join(app.getPath('userData'), 'text-to-speech'), test: TEST,
+    setting: () => readSettings().readAloudVoices,
+    setSetting: (value) => settingsBackend.set('readAloudVoices', value),
+    locale: () => app.getLocale(),
+    readerPrefs: () => settingsBackend.prefs().readerPrefs,
+    // (tests never download: a stand-in hook serves the network, or the download fails at once)
+    fetchImpl: (url, init) => (TEST ? (global.__ttsNetHook ? global.__ttsNetHook(url, init) : Promise.reject(new Error('no network in tests'))) : net.fetch(url, { ...init, headers: { ...(init?.headers || {}), 'user-agent': `Lumen/${app.getVersion()}` } })),
+    pageContents: (event) => { const tab = tabs.find((t) => t.id === (chatPageRt.isChatSender(event) ? chatPageRt.pick() : activeId)); return alive(tab) ? tab.view.webContents : null; },
+    extractArticle: (wc) => pageTools.extractArticle(wc),
+    pageKind: (url) => pageTools.page(url),
+  });
+  app.once('will-quit', () => feature.stopAll());
+  return feature;
+});
+ipcMain.handle('tts:status', () => readAloudFeature.status());
+ipcMain.handle('tts:choose', (_e, answer) => readAloudFeature.choose(answer));
+ipcMain.handle('tts:speak', (event, req) => readAloudFeature.speak(event, req));
+ipcMain.on('tts:cancel', (event, id) => readAloudFeature.cancel(event, id));
+ipcMain.handle('tts:page-text', (event) => readAloudFeature.pageText(event));
+
 ipcMain.handle('meeting:state', () => meetingHelper.getState());
 ipcMain.handle('meeting:context-get', () => meetingHelper.loadContext());
 ipcMain.handle('meeting:context-save', (_e, patch) => meetingHelper.saveContext(patch));
@@ -11191,12 +11489,11 @@ agent.browser.readingList = (input, tab, hidden) => require('./features/reading-
 if (TEST) global.__macros = macrosFeature;
 
 // ---------- [automations] lumen://automations: a repeating job on a list of pages (features/automations-runtime.js) ----------
-// Each item runs in a background tab of its own, in a group named after the automation; the recorded steps run like a user's
+// Each item runs in a background tab of its own, off the tab strip (runTabHidden); the recorded steps run like a user's
 // macro (agent.inTask with userRun: the AI's primitives, no AI limits, since the user made the steps); forms are filled from the
 // saved profile and every item stops at Submit for the user to approve, unless the automation submits alone in Bypass permissions.
 // Loaded on first use: when the page opens, or (for its schedules) a while after start-up when there are automations saved.
 const AUTOMATIONS_FILE = path.join(app.getPath('userData'), 'automations.json');
-const automationGroups = new Map(); // a run's key -> its tab group's id
 let automationsRt = null;
 const automations = () => automationsRt || (automationsRt = require('./features/automations-runtime').create({
   file: AUTOMATIONS_FILE,
@@ -11204,15 +11501,16 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   decrypt: (b64) => secretBox.decrypt(b64),
   available: () => secretBox.available(),
   t,
-  openTab: (url, { group, key } = {}) => {
-    const known = key && automationGroups.get(key);
-    const groupId = known && tabGroups.groups.has(known) ? known : null;
-    const tab = openTab(url, { background: true, ...(groupId ? { groupId } : {}) });
-    if (group && !groupId) { try { automationGroups.set(key, tabGroups.create(String(group).slice(0, 40), [tab.id]).id); sendTabs(); } catch { /* a group is a nicety */ } }
+  openTab: (url) => { // [job runs] a background tab off the strip (runTabHidden), listed on the run's page and the job dashboard
+    const tab = openTab(url, { background: true, runTab: true });
     return { id: tab.id, webContents: tab.webContents };
   },
-  closeTab: (id) => { if (tabs.some((x) => x.id === id)) closeTab(id); },
-  switchTab: (id) => switchTab(id),
+  closeTab: (id) => {
+    if (!jobCardsRt) { if (tabs.some((x) => x.id === id)) closeTab(id); return; }
+    // [job run cards] the posting's card keeps the page it ended on: one last small picture, then the tab closes (at most 0.8 s later)
+    jobCardsRt.finalFrame(id).catch(() => {}).finally(() => { const hit = tabAnywhere(id); if (hit && !hit.t.closing) withWindow(hit.rec, () => closeTab(id)); });
+  },
+  switchTab: (id) => { const tab = tabs.find((x) => x.id === id); if (tab?.runTab) tab.runShown = true; switchTab(id); }, // (the user opened it: it stays on the strip)
   tabById: (id) => macroTab(tabs.find((x) => x.id === id)),
   tabLoaded: (tab) => new Promise((resolve) => {
     const wc = tab.webContents;
@@ -11237,7 +11535,25 @@ const automations = () => automationsRt || (automationsRt = require('./features/
     },
   }), null, null, { userRun: true }).catch((err) => ({ ok: false, text: String(err?.message || err) })),
   permissionMode: () => require('./features/permission-mode').modeOf(readSettings()),
+  signIn: (tab, who) => passwords().signInFor(tab.webContents, who), // [job site accounts] answers with a word: no password leaves features/passwords.js
   keepTabs: () => readSettings().automationsKeepTabs === true,
+  enabled: () => jobsOn(), // [job add-on] off: no scheduled run starts
+  tracked: (projectId) => kickJobSheet(projectId), // [job runs] a run submitted one: the linked tracker sheet follows now, not at the next sync
+  // [job fit] the fit check and the tailored résumé: the chat model (a test run has none unless the test sets a stand-in)
+  get assess() { if (!TEST) return completeWorkJson; return global.__automationsAssess ? (args) => global.__automationsAssess(args) : null; },
+  instructions: (projectId) => { // [standing notes] what the project's chats were told to follow, for the run's AI call: its instructions with what the user said since (preferences project.note), and its saved memory
+    try {
+      const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
+      if (!p) return '';
+      const kept = memoryOn() ? memory().list().filter((e) => e.project === p.id).slice(0, 40).map((e) => `- ${e.text}`) : [];
+      return [require('./ai/project-instructions').block(p), kept.length ? `Saved in the project's memory (what the user told its chats):\n${kept.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    } catch { return ''; }
+  },
+  tailoredDir: (projectId, profile) => { // [job fit] where tailored copies go: the project's "Tailored résumés" folder, else one beside the base résumé
+    const p = projectId ? (chats().projects() || []).find((x) => x.id === projectId) : null;
+    if (p?.folder) return path.join(p.folder, 'Tailored résumés');
+    return profile?.resumePath ? path.join(path.dirname(profile.resumePath), 'Tailored résumés') : '';
+  },
   complete: (args) => (TEST && global.__automationsComplete ? global.__automationsComplete(args) : completeSkillJson(args)),
   record: { start: () => macrosFeature.startRecording(), stop: () => macrosFeature.stopRecording({ keep: true }) },
   pickFile: async (kind) => {
@@ -11262,7 +11578,8 @@ const automations = () => automationsRt || (automationsRt = require('./features/
 {
   const fromPage = (event) => managers.fromPage(event, 'automations');
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => (fromPage(event) ? fn(...args) : null));
-  handle('automations:state', () => automations().state());
+  handle('automations:state', () => (jobsOn() ? automations().state() : { off: true })); // [job add-on] off: the page says so and offers to turn it on
+  handle('automations:addon-on', async () => { await settingsBackend.set('jobAddon', true); return true; }); // (the page's Turn on button: the user's click)
   handle('automations:save', (a) => automations().saveAutomation(a));
   handle('automations:delete', (id) => automations().removeAutomation(id));
   handle('automations:run', (id) => automations().start(String(id)));
@@ -11278,7 +11595,7 @@ const automations = () => automationsRt || (automationsRt = require('./features/
   handle('automations:clear-log', () => automations().clearLog());
 }
 // Scheduled automations: the runtime (and its one timer) starts a while after start-up, only when something is saved.
-setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
+setTimeout(() => { if (fs.existsSync(AUTOMATIONS_FILE) && jobsOn()) { try { automations().init(); } catch (err) { console.error('[lumen] automations did not start:', err.message); } } }, TEST ? 0 : 20000).unref?.();
 app.on('will-quit', () => { try { automationsRt?.shutdown(); } catch { /* nothing running */ } });
 if (TEST) global.__automations = { rt: () => automations(), file: AUTOMATIONS_FILE, open: () => managers.open('automations') };
 
@@ -11731,6 +12048,12 @@ const settingsBackend = settingsPage.create({
   onTelegramChange: () => telegram.refresh(), // [telegram] start or stop listening to the bot
   onKeysOffChange: () => { client = null; for (const p of Object.keys(providers.PROVIDERS)) if (p !== 'local') refreshModels(p).catch(() => {}); modelsChanged(); }, // [key switches] the picker drops or regains that provider's models
   onTabSleepChange: () => tabSleepSettingChanged(),
+  onJobAddonChange: () => { // [job add-on]
+    pushAttention(); // (the chat lists and project pages ask again)
+    if (automationsRt) automationsRt.armSchedule(); // (off: armSchedule leaves the timer off)
+    else if (jobsOn() && fs.existsSync(AUTOMATIONS_FILE)) { try { automations().init(); } catch { /* starts at the next launch */ } }
+    for (const x of allTabsEverywhere()) if (x.managerPage === 'automations' && alive(x)) x.view.webContents.send('automations:changed');
+  },
   onBookmarksBarChange: () => { for (const r of [...winRecs].filter(rcAlive)) withWindow(r, () => { layout(); sendTabs(); }); bookmarkBarRt.push(); }, // [bookmarks bar]
   onScreenReaderChange: () => a11yMode?.settingChanged(), // [a11y mode]
   onRoutineWebhooksChange: () => bgTasks.syncWebhooks(), // [routines] Settings → Routines → web links: the 127.0.0.1 listener follows the switch and the port
@@ -12232,6 +12555,7 @@ const commandBar = lazy(() => require('./features/command-bar').create({
     themeSystem: () => settingsBackend.set('theme', 'system'),
     settings: (section) => openSettingsPage(section || ''),
     shortcuts: () => shortcutsHelp.open(),
+    linkHints: () => startLinkHints(activeTab()?.webContents),
     recordTab: () => { const wc = activeTab()?.webContents; if (wc) startRecording('tab', wc); }, // [screen recording]
     recordScreen: () => { startRecording('screen'); },
     stopRecording: () => { screenRec?.stop(); },
@@ -12283,7 +12607,9 @@ function goFromAddress(text) {
   const source = /^\s*view-source:(https?:\/\/\S+)\s*$/i.exec(String(text)); // typed view-source:<url>
   if (source) { pageTools.viewSource(source[1], { wc }); wc.focus(); return; }
   const target = resolveInput(text);
-  if (omnibox.classify(text, readSettings().searchEngine).kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  const top = omnibox.classify(text, readSettings().searchEngine, readSettings().searchKeywords);
+  if (top.kind === 'url') noteTypedNav(target); // (a search is not a typed visit to the engine's site)
+  else if (top.kind === 'bang') noteBangUse(top.id);
   if (leaveNewTabFor(current, target)) { activeTab()?.webContents.focus(); return; } // (a new-tab page: the page loads in the warm view)
   wc.loadURL(target).catch(() => {});
   wc.focus();
@@ -12346,12 +12672,29 @@ ipcMain.on('nav:reload', reloadActive);
 
 // The address bar's list for what is typed: History rows, the top row (where Enter goes: the URL, or a search for the text exactly
 // as typed) and the inline completion, only ever from a site typed before (browser/omnibox.js).
-ipcMain.handle('suggest:query', async (_e, query) => {
+ipcMain.handle('suggest:query', async (e, query) => {
   const typed = String(query ?? '');
   if (/^\s*(lumen:\/\/)?settings\b/i.test(typed)) prepareSettings(); // [settings intent]
   await historyReady; // (a query in the first moments waits for the past pages)
-  return { rows: suggestions(typed), top: omnibox.classify(typed, readSettings().searchEngine), inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  const s = readSettings();
+  const bangs = typed.includes('!') ? require('./browser/bangs').candidates(typed, s.searchKeywords, s.bangUsage).map((c) => ({ id: c.id, bang: c.bang, site: c.label, query: c.query, text: c.text, url: c.target })) : [];
+  const out = { rows: suggestions(typed), top: omnibox.classify(typed, s.searchEngine, s.searchKeywords), bangs, inline: omnibox.inlineCompletion(typed, [...history.values()]) };
+  warmAddress(e, typed, out);
+  return out;
 });
+// [warm connections] The address bar warms the site Enter would most likely open: the inline completion or the first History row (a
+// site visited before), and for a search the search engine's own site. A typed address that is not in History is not contacted
+// until it is opened (half-typed text must not reach a server).
+function warmAddress(e, typed, out) {
+  const rec = recOfSender(e.sender);
+  if (!rec || !warmOn()) return;
+  const tab = withWindow(rec, () => tabs.find((t) => t.id === activeId));
+  if (!tab || !alive(tab) || tab.isolated || tab.settings || tab.managerPage) return;
+  let target = out.top?.kind === 'bang' ? out.top.url : out.inline?.url || (out.rows[0] && !out.rows[0].seed ? out.rows[0].url : ''); // (a bang goes to its site's search: that is the site to warm)
+  if (!target && out.top?.kind === 'search') { try { target = new URL(out.top.url).origin; } catch { target = ''; } }
+  if (!typed.trim()) return;
+  getWarmer().address(tab.id, tab.view.webContents.session, target);
+}
 // Shift+Delete on a History row in the address bar's list: that page leaves History.
 ipcMain.handle('suggest:remove', async (_e, url) => {
   await historyReady;
@@ -12421,6 +12764,7 @@ function trackRunDetails(run, msg) {
   if (msg.type === 'tool') { try { for (const id of tabMarker.stepTabs(msg.name, msg.input)) touch(id); } catch { /* none */ } } else if (msg.type === 'thumb' || msg.type === 'tool_done') touch(msg.tabId);
   if (msg.type === 'skill' && typeof msg.name === 'string') { const list = (d.skills ||= []); if (!list.some((x) => x.name === msg.name) && list.length < 4) list.push({ name: msg.name, title: String(msg.title || msg.name) }); return; } // [skills] which skill the reply used, kept with it
   if (msg.type === 'ask' || (msg.type === 'ask_done' && msg.answers)) { d.asks = require('./ai/ask-user').merge(d.asks, msg); return; } // [ask options] the reply's question cards and what was picked (a reopened chat draws them answered)
+  if (msg.type === 'job_runs' && typeof msg.jobRunId === 'string' && msg.jobRunId) { const list = (d.jobRuns ||= []); if (list.length < 6) list.push({ runId: msg.jobRunId, items: (Array.isArray(msg.items) ? msg.items : []).map(String).slice(0, 20) }); return; } // [job run cards] the postings this reply handed out (a reopened chat draws their cards again)
   if (msg.type === 'review') { d.review = reviewTrackLib.merge(d.review, msg); return; } // [review loop] the score track, kept with the reply (renderer/review-track.js: what the card shows)
   if (msg.type === 'agent' && typeof msg.id === 'string') { // [agents card] each subagent's latest state, kept with the reply (a reopened chat shows the card as it ended)
     const list = (d.agents ||= []);
@@ -12666,6 +13010,61 @@ ipcMain.handle('agent:open-preview', (event, target) => {
   const tab = rec ? withWindow(rec, () => openTab(url)) : openTab(url);
   return { ok: Boolean(tab), tabId: tab?.id ?? null, reopened: true };
 });
+// [job run cards] The live cards of a background job run, one per posting: in the Job assistant's chat under the message that handed them out,
+// and on the project's Applications page (renderer/job-run-cards.js). Their small pictures come from the Browser card's capture path
+// (tab-capture.js captureThumb, small) and are taken only while a card is asked for (features/job-run-cards.js). Loaded with the first card.
+let jobCardsRt = null;
+const jobCards = () => jobCardsRt ||= require('./features/job-run-cards').create({
+  run: (id) => automations().runCards(id),
+  projectRunIds: (pid) => automations().projectRunIds(pid),
+  tab: (id) => { const hit = tabAnywhere(id); return hit && alive(hit.t) && !hit.t.closing ? hit.t.view.webContents : null; },
+  capture: (wc) => require('./features/tab-capture').captureThumb(wc, { lowRes: true }),
+  probeStep: (wc) => wc.executeJavaScript(require('./features/job-run-cards').STEP_PROBE, false),
+  light: () => graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false,
+});
+if (TEST) global.__jobCards = { rt: () => jobCardsRt, get: () => jobCards() };
+const cleanCardsReq = (req) => {
+  const id = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : '');
+  if (req && typeof req.projectId === 'string') return { projectId: id(req.projectId) };
+  return { runs: (Array.isArray(req?.runs) ? req.runs : []).slice(0, 8).map((r) => ({ runId: id(r?.runId), items: (Array.isArray(r?.items) ? r.items : []).map(id).filter(Boolean).slice(0, 20) })).filter((r) => r.runId) };
+};
+// One channel (the preload bundle's budget): { open: { runId, itemId } } opens a posting's tab (jobCardsOpen), anything else asks for cards.
+ipcMain.handle('jobcards', (event, req, have) => {
+  if (req && typeof req.open === 'object' && req.open) return jobCardsOpen(event, req.open);
+  if (!jobsOn()) return { runs: [], off: true };
+  const seen = {};
+  if (have && typeof have === 'object') for (const [k, v] of Object.entries(have).slice(0, 200)) if (Number.isFinite(v)) seen[String(k).slice(0, 140)] = v;
+  return jobCards().state(cleanCardsReq(req), seen);
+});
+// A card clicked: the posting's tab in a card over the page area of this window (link-peek.js openRun), where the user watches it or takes
+// over; Close or Esc puts it back and the run goes on. A posting whose tab is closed (it ended): its page, in a plain peek.
+function jobCardsOpen(event, target) {
+  if (!jobsOn()) return { ok: false };
+  const card = automations().runCards(String(target?.runId ?? ''));
+  const item = card?.items.find((i) => i.id === String(target?.itemId ?? ''));
+  if (!item) return { ok: false, reason: 'gone' };
+  const rec = recOfSender(event.sender) || curRec;
+  const hit = Number.isInteger(item.tabId) ? tabAnywhere(item.tabId) : null;
+  return withWindow(rec, () => {
+    if (!win || win.isDestroyed() || curRec?.agent) return { ok: false };
+    if (!hit || !alive(hit.t) || hit.t.closing) {
+      if (!isWebUrl(item.url)) return { ok: false, reason: 'gone' };
+      return { ok: Boolean(peekRt.open(win, { url: item.url, partition: null, canSplit: false })), ended: true };
+    }
+    const name = [item.company, item.role || item.title].filter(Boolean).join(' · ') || hostOf(item.url);
+    const wc = peekRt.openRun(win, { view: hit.t.view, run: { name, note: t('jobCards.view.note') }, home: hit.rec });
+    return { ok: Boolean(wc), tabId: item.tabId };
+  });
+}
+// Esc or Ctrl/Cmd+W while a job run's tab is shown in the card: the card closes (the tab's own key handling would close the tab in front).
+function runViewKey(tab, input) {
+  if (!peekRt[LOADED] || !tab.runTab) return false;
+  const w = [...winRecs].map((r) => (r === curRec ? win : r.win)).find((x) => x && !x.isDestroyed() && peekRt.keptView(x) === tab.view);
+  if (!w) return false;
+  const mod = shortcutMod(input);
+  if ((input.key === 'Escape' && !mod && !input.alt && !input.shift) || (mod && !input.alt && !input.shift && shortcutKey(input) === 'w')) { if (!input.isAutoRepeat) peekRt.close(w); return true; }
+  return false;
+}
 // [tab chips] A tab the chat names, as a chip: its title and icon live, "closed" once it is gone (features/tab-chips.js).
 function tabChips() {
   return tabChipsRt ||= require('./features/tab-chips').create({
@@ -12731,7 +13130,7 @@ function stampRun(run, done = null) {
       if (run.tabSnaps) info.tabs = run.tabSnaps;
     } catch { /* none */ }
     if (done) info.interim = !run.error && !run.stopped && runGoesOnAfter(run); // [quiet run] its words were the card's line, not the answer
-    if (done) Object.assign(info, { thinking: d.thinking, thinkingMs: d.thinkingMs, tools: d.tools.map(({ id, ...t }) => t), cards: true, task: stepLabelsLib.defaults.taskName(run.text) || undefined, thumb: savedThumb(d.thumb), touched: d.touched.length ? d.touched : undefined, written: d.written.length ? d.written : undefined, agents: d.agents?.length ? d.agents : undefined, skills: d.skills?.length ? d.skills : undefined, review: (d.review && reviewTrackLib.saved(d.review)) || undefined, asks: d.asks?.length ? d.asks : undefined, auto: done.auto || d.auto });
+    if (done) Object.assign(info, { thinking: d.thinking, thinkingMs: d.thinkingMs, tools: d.tools.map(({ id, ...t }) => t), cards: true, task: stepLabelsLib.defaults.taskName(run.text) || undefined, thumb: savedThumb(d.thumb), touched: d.touched.length ? d.touched : undefined, written: d.written.length ? d.written : undefined, agents: d.agents?.length ? d.agents : undefined, skills: d.skills?.length ? d.skills : undefined, review: (d.review && reviewTrackLib.saved(d.review)) || undefined, asks: d.asks?.length ? d.asks : undefined, jobRuns: d.jobRuns?.length ? d.jobRuns : undefined, auto: done.auto || d.auto });
     agent.stampMessages(run.messages, run.startLen, info);
   } catch (err) { console.error('Could not stamp chat messages:', err.message); }
 }
@@ -12919,6 +13318,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
     const planOpts = askOpts && typeof askOpts === 'object' ? askOpts : {};
     if (planOpts.approvedPlan) for (const key of planModeLib.approvedKeys(planOpts.approvedPlan)) hosts.add(key);
     else if (planOpts.plan === true) askExtra.plan = true;
+    if (planOpts.reply) askExtra.reply = require('./ai/reply-quote').clean(planOpts.reply); // [reply] the message this one replies to (renderer/chat-reply.js)
     // [working-on chip] A chat-page run takes a tab at once only when the request is about the page the user is looking at; any other
     // request (a downloaded file, a search) takes one when its tools first need it (agentActiveTab).
     if (fromChatPage && agent.aboutCurrentPage(askText, askExtra)) { const cand = chatPageRt.pick(); if (cand != null) chatPageRt.retarget(cand); }
@@ -13292,7 +13692,7 @@ ipcMain.handle('chats:list', (event) => readForSender(event, () => {
     currentUsage: describeUsage(agent.messages.settings?.usage),
     currentContext: contextView(agent.messages.settings?.context), // [context]
     maxRuns: runSlots.limit,
-    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(p), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
+    projects: (() => { lookAtProjectFolders(); const list = chats().list(); return chats().projects().map((p) => withDrive(withExpiry(withFolderState(shownProject(p)), list))); })(), // ([temp projects] `expires`, [project drive] `drive`) // [projects] (+ [project folders] whether the folder is there)
     chats: (() => {
       const badges = chatBadges();
       const saved = chats().list().filter((c) => !c.missing); // (a chat whose file is gone is not shown: it would open empty)
@@ -13367,7 +13767,15 @@ async function pickFolder(event, title, defaultPath) {
 ipcMain.handle('chats:project-save', async (_e, project) => {
   const fields = projectFields(project);
   // [project templates] A new project made from a template (features/project-templates.js): its name, goal line and instructions unless typed.
-  const template = !fields.id && project?.template ? require('./features/project-templates').byId(project.template) : null;
+  // [job add-on] Off: no new Job applications project and no switch to that type; a job project's instructions edited on its page (shown
+  // without the job rules) keep them, so turning the add-on back on finds them as they were (when they still fit the 4000 kept).
+  const jobsShown = jobsOn();
+  if (!jobsShown && fields.id && fields.instructions !== undefined && projectById(fields.id)?.template === JOB_TEMPLATE) {
+    const lib = require('./features/project-templates');
+    const kept = lib.withInstructions(fields.instructions, lib.byId(JOB_TEMPLATE));
+    if (kept.length <= 4000) fields.instructions = kept;
+  }
+  const template = !fields.id && project?.template && (jobsShown || project.template !== JOB_TEMPLATE) ? require('./features/project-templates').byId(project.template) : null;
   if (template) Object.assign(fields, require('./features/project-templates').fieldsFor(template.id, fields));
   // [project tools] A new project's tools: the template's (its apps, plan first), with what was ticked in the dialog on top.
   if (!fields.id && (template?.tools || (project?.tools && typeof project.tools === 'object'))) fields.defaults = projectToolsLib.mergeChosen(projectToolsLib.templateDefaults(template), project?.tools);
@@ -13394,7 +13802,7 @@ ipcMain.handle('chats:project-save', async (_e, project) => {
   if (!out) { if (made) fs.promises.rmdir(made).catch(() => {}); return null; }
   if (template) out = (await applyProjectTemplate(out, template)) || out;
   let typed = null;
-  if (fields.id && project?.type !== undefined) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
+  if (fields.id && project?.type !== undefined && (jobsShown || project.type !== JOB_TEMPLATE)) { typed = await setProjectType(out, project.type); out = typed?.project || out; } // [project templates] Settings → Type
   syncProjectInstructions();
   pushAttention();
   if (out.portable && out.folder) portableSoon(out.id);
@@ -13553,16 +13961,33 @@ ipcMain.handle('chats:project-restore', (event, moves) => {
 });
 // The sidebar's project strip: the open chat's project ({ id, name } or null), and how many projects there are.
 ipcMain.handle('chats:current-project', () => ({ id: chatId, project: projectChipFor(chatId).project || null, count: chats().projects().length }));
-ipcMain.handle('chats:new-in-project', (event, projectId) => {
+ipcMain.handle('chats:new-in-project', (event, projectId, opts) => {
   if (!chats().projects().some((p) => p.id === String(projectId))) return null;
   startNewChat(event);
   pendingProject.set(chatId, String(projectId));
+  if ((opts?.main === true || opts?.jobMain === true) && assistantProject(projectId)) chats().setMainChat(String(projectId), chatId); // [project assistant] the project's main chat, from now on
   // [project workspace] The project's default model starts this chat (only this chat: the saved pick of every other chat is not changed).
   const want = projectById(String(projectId))?.defaults?.model;
   if (want) { try { if (effectiveModel(want) === want) { agent.setModel(want); shownPick = want; announceModelIfChanged(); } } catch { /* the saved pick stays */ } }
   syncProjectInstructions();
   chatPageRt.broadcast('chat:sync', { view: chatView() }, event.sender); // (the other views now know the chat's project)
   return chatView();
+});
+// [project assistant] A project's page box talks to the project's main chat (a job project's: the Job assistant). -> its id while it is there
+// (a saved chat, or the new one still open and not yet saved), or null: the page then starts a new chat with { main: true }, which becomes the
+// main chat. Not when the project's Defaults turn the assistant off, nor for a job project with the job add-on off (its main chat is hidden).
+const assistantProject = (projectId) => {
+  const raw = projectById(String(projectId ?? ''));
+  if (!raw || raw.defaults?.assistant === false || (raw.template === JOB_TEMPLATE && !jobsOn())) return null;
+  return shownProject(raw);
+};
+ipcMain.handle('chats:job-assistant', (_e, projectId) => { // (the channel keeps its first name: every project has one now)
+  const p = assistantProject(projectId);
+  const id = p?.mainChat || '';
+  if (!id) return null;
+  if (chats().has(id) ? chats().projectOf(id)?.id === p.id : (id === chatId && pendingProject.get(id) === p.id)) return id;
+  chats().setMainChat(p.id, ''); // (deleted, or moved to another project: the next message starts a new one)
+  return null;
 });
 // [project folders] The folder picker of the project editor ("Use an existing folder…").
 ipcMain.handle('chats:project-pick-folder', (event) => pickFolder(event, 'Choose a folder for this project', documentsDir()));
@@ -13836,7 +14261,7 @@ if (TEST) global.__projectDrive = { fake: (client) => { driveClientOverride = cl
 // Everything the project page shows about one project.
 // [project templates] The New project dialog's templates, and a project's applications tracker (its page's Applications card): the newest
 // entries with a count per stage and its automation profile in short; Export CSV; Edit profile / Make an automation open lumen://automations.
-ipcMain.handle('chats:project-templates', () => require('./features/project-templates').list());
+ipcMain.handle('chats:project-templates', () => { const all = require('./features/project-templates').list(); return jobsOn() ? all : all.filter((t) => t.id !== JOB_TEMPLATE); }); // ([job add-on] off: no Job applications)
 // The dashboard (renderer/chat-job-board.js) also moves one to a stage (its drag: 'stage', { key, stage }), adds a posting ('add', { company,
 // role, url, stage }: Saved unless said) and opens the tailored résumé a row used ('resume', { key }: a file in the project's "Tailored
 // résumés" folder, never anywhere else). 'get' answers the rows, the stat tiles, the follow-ups due and the timeline.
@@ -14023,6 +14448,9 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
   const lib = require('./features/project-templates');
   if (action === 'export') return automations().exportProjectCsv(p.id);
   if (action === 'open') { managers.open('automations'); return { ok: true }; }
+  // [job runs] Applying now: the project's live automation runs, and its buttons (Open tab, Submit, Continue, Mark as done, Skip)
+  if (action === 'runs') return { ok: true, runs: automations().projectRuns(p.id) };
+  if (action === 'run-item') return automations().projectItemAct(p.id, { op: String(arg?.op ?? ''), runId: String(arg?.runId ?? ''), itemId: String(arg?.itemId ?? '') });
   if (action === 'stage') { const r = automations().moveApplication(p.id, String(arg?.key ?? ''), String(arg?.stage ?? '')); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   if (action === 'add') { const r = automations().logApplication(p.id, { company: arg?.company, role: arg?.role, url: arg?.url, stage: lib.STAGES.includes(arg?.stage) ? arg.stage : 'saved', from: 'page' }); if (r.ok) kickJobSheet(p.id); return { ok: r.ok, error: r.error }; }
   // [project templates] the user's own tracker sheet and Gmail (job-sync.js, above)
@@ -14095,8 +14523,73 @@ ipcMain.handle('chats:project-applications', async (_e, id, action, arg) => {
     timeline: lib.timeline(entries, 80),
     folder: Boolean(p.folder),
     profile: prof ? { name: prof.name, resume: base(prof.resumePath), cover: base(prof.coverLetterPath), filled: Object.values(prof.fields || {}).filter(Boolean).length } : null,
+    runs: automations().projectRuns(p.id), // [job runs] Applying now
   };
 });
+// [AI sign-in] signInFor for a chat's sign_in call: signs in with the site's saved login, else makes the account. The email is the AI's, else
+// the chat's Job applications profile's (it also picks the login when there are several).
+// -> signInFor's answer, with `said` (why not, as an automation tells the user) and `manager` (the connected password manager's name, or '').
+async function aiSignIn(wc, messages, input = {}) {
+  const p = shownProject(projectForChat(chatIdOfMessages(messages)));
+  const prof = p?.profileId ? automations().profile(p.profileId) : null;
+  const fields = prof?.fields || {};
+  const [first, ...rest] = String(fields.fullName || '').trim().split(/\s+/);
+  const manager = (() => { try { const op = passwordManager(); return op?.connected() ? op.name() : ''; } catch { return ''; } })();
+  let r;
+  // The user asked the AI to get them in: with no login for the site it makes the account (a strong new password, saved in the password
+  // manager first, else in Lumen), and a manager that doesn't answer doesn't stop it (withoutManager). The email: the AI's (the one the
+  // user gave it), else the Job profile's.
+  const email = String(input?.email || '').trim().slice(0, 254) || fields.email || '';
+  const startedAt = Date.now();
+  try { r = await passwords().signInFor(wc, { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true, passwordItem: String(input?.passwordItem || '').slice(0, 200) }); } catch { r = { ok: false, reason: 'none', site: '' }; }
+  // [email codes] Lumen's own sign-in on the tab starts the time window for its email (an earlier one on the same site, within 15 minutes, stays).
+  const prev = signInStarts.get(wc.id);
+  if (r?.site && (r.ok || r.acted) && !(prev?.site === r.site && startedAt - prev.at < 15 * 60000)) signInStarts.set(wc.id, { site: r.site, at: startedAt });
+  // [AI sign-in] The site has an account for this email but turned the saved password down: with a mailbox Lumen reads, its own "Forgot your
+  // password?" (passwords.js resetFor), the reset email opened (aiEmailStep), the saved password set there, and the sign-in again. Without
+  // one, or when no email comes, the answer says so (r.reset) and the AI is told the one way on.
+  if ((r?.reason === 'account-exists' || r?.reason === 'rejected') && email && readSettings().signInEmailCodes !== false && connectorsFacade.codeMailboxes().length) {
+    const who = { email, firstName: fields.firstName || first || '', lastName: fields.lastName || rest.join(' '), makeAccounts: true, withoutManager: true };
+    const askedAt = Date.now();
+    const sent = await passwords().resetFor(wc, { email, stage: 'request' }).catch(() => null);
+    if (sent?.ok) {
+      signInStarts.set(wc.id, { site: sent.site, at: askedAt }); // (the reset email is the one sent after this)
+      const mail = await aiEmailStep(wc, { ok: true }).catch(() => null);
+      if (mail?.ok && mail.did === 'link') {
+        const set = await passwords().resetFor(wc, { email, stage: 'set' }).catch(() => null);
+        if (set?.ok) {
+          let again;
+          try { again = await passwords().signInFor(wc, who); } catch { again = null; }
+          return { ...(again || { ok: false, reason: 'none', site: set.site }), reset: { ok: true, from: mail.from || '' }, manager: again?.manager || manager, said: '' };
+        }
+        r = { ...r, reset: { ok: false, step: 'set', why: set?.reason || 'none', ...(set?.pageSaid ? { pageSaid: set.pageSaid } : {}) } };
+      } else r = { ...r, reset: { ok: false, step: 'mail', email: mail || null } };
+    } else r = { ...r, reset: { ok: false, step: 'request', why: sent?.reason || 'none' } };
+  }
+  const step = await aiEmailStep(wc, r).catch(() => null);
+  const reason = require('./features/automations').SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none';
+  if (step && r?.ok !== true && (reason === 'none' || (reason === 'unverified' && step.ok))) return { ok: step.ok === true, did: step.ok ? 'verified' : 'email-step', site: r?.site || '', email: step, manager }; // (a page at its email step: that is the news)
+  return { ...r, ...(step ? { email: step } : {}), manager: r?.manager || manager, said: r?.ok ? '' : t(`automations.signIn.reason.${reason}`, { site: r?.site || '', name: r?.manager || manager }) };
+}
+// [email codes] After a chat's sign_in (or on a page already at that step): a site waiting on a code or link it emailed. With a mailbox connected
+// (Gmail or Email (IMAP)) and Settings → Passwords → "Enter email codes for me" on, Lumen reads that one email and finishes the step itself
+// (features/email-codes.js finish); the answer never holds the code or the link. -> null (no email step) | finish's answer | { ok: false, reason }.
+const signInStarts = new Map(); // webContents id -> { site, at }: when Lumen's own sign-in began on the tab
+async function aiEmailStep(wc, r) {
+  if (!wc || wc.isDestroyed() || (r?.ok === false && r.reason !== 'none' && r.reason !== 'unverified')) return null; // (a failure of its own: that is said instead)
+  const step = passwords().emailStep(wc);
+  if (!step.site) return null;
+  let page;
+  try { page = await step.scan(); } catch { page = null; }
+  if (!page || (!page.code && page.step !== 'email')) return null;
+  const want = page.code ? 'code' : 'link';
+  if (readSettings().signInEmailCodes === false) return { ok: false, reason: 'off', want };
+  if (!connectorsFacade.codeMailboxes().length) return { ok: false, reason: 'no-mailbox', want };
+  const EC = require('./features/email-codes');
+  const since = EC.windowStart(signInStarts.get(wc.id), step.site, Date.now());
+  return EC.finish({ scan: step.scan, enter: step.enter, clear: step.clear, settle: step.settle, open: (u) => wc.loadURL(u), mail: (q) => connectorsFacade.codeMail(q), ...(TEST && global.__emailCodeWait ? global.__emailCodeWait : {}) }, { site: step.site, since });
+}
+
 // [about you] The project's profile (features/project-about.js): one store with Automations' profile, so the project page, Edit profile and the
 // AI change the same thing. aboutFor: the block each chat of the project gets; rememberAbout: the AI's save (applications tool, remember).
 const aboutLib = () => require('./features/project-about');
@@ -14142,6 +14635,12 @@ ipcMain.handle('chats:project-about', async (event, id, change) => {
   } else if (c.clear === 'resume' || c.clear === 'cover') {
     saveAbout(p, c.clear === 'resume' ? { resumePath: '' } : { coverLetterPath: '' });
   } else {
+    // [job site accounts] "Sign in and make accounts for me" keeps the passwords in Saved passwords: it is turned on with it (refused
+    // where this computer can't encrypt them).
+    if (c.accounts === 'auto' && !passwords().enabled()) {
+      const on = await passwords().setEnabled(true);
+      if (on?.refused) return { ok: false, error: t('about.accounts.needsVault') };
+    }
     const patch = aboutLib().pageChange(prof, c);
     if (patch) { const r = saveAbout(p, patch); if (!r?.ok) return { ok: false, error: r?.error || 'Could not save it.' }; } else if (Object.keys(c).some((k) => k !== 'create')) return { ok: false, error: 'That could not be saved. Check what you typed.' };
   }
@@ -14189,7 +14688,7 @@ ipcMain.handle('chats:project-get', async (_e, id) => {
   const snippets = {};
   const recent = chats().list().filter((c) => !c.missing && !c.archived && c.project === p.id).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6);
   await Promise.all(recent.map(async (c) => { snippets[c.id] = await chats().lastWords(c.id); }));
-  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available() };
+  return { project: projectPage(p), snippets, files: store.list(p.id), totals: store.totals(p.id), ...projectMemoryOf(p.id), ...projectPlacesOf(p.id), memoryOn: memoryOn(), limits: projectLimits(), keychain: secretBox.available(), jobs: jobsOn() }; // (jobs: [job add-on] the Job applications type is offered)
 });
 // Files chosen in the page (its file picker or a drop): [{ name, bytes }]. Each is read with Lumen's own readers (PDF, Word, PowerPoint, email,
 // text, pictures) and kept as text in the profile. Answers { results: [{ ok, name, file | error }], files }.
@@ -14503,6 +15002,7 @@ ipcMain.handle('chats:project-defaults', (_e, id, defaults) => {
   const next = { ...(p.defaults || {}) };
   if ('model' in d) next.model = String(d.model || '').slice(0, 120);
   if ('plan' in d) next.plan = d.plan === true;
+  if ('assistant' in d) { if (d.assistant === false) next.assistant = false; else delete next.assistant; } // [project assistant] off: the page box starts a new chat each time
   if ('connectors' in d) next.connectors = d.connectors !== false;
   if ('mcp' in d) next.mcp = d.mcp !== false;
   for (const k of ['apps', 'servers', 'skills']) if (k in d) { if (Array.isArray(d[k])) next[k] = d[k]; else delete next[k]; } // [project tools] null: every one
@@ -14801,6 +15301,112 @@ ipcMain.handle('settings:memory-update', (_e, id, text) => { memory().update(Str
 ipcMain.handle('settings:memory-delete', (_e, id) => { memory().forget(String(id ?? '').slice(0, 20)); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-delete-all', () => { memory().clear(); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-start-over', () => { memory().reset({ discard: true }); memoryEdited(); return memoryView(); }); // the file can't be read: set aside as memory.json.bad, start empty
+// ---- [schedule] The user's schedule (ai/schedule.js; docs/schedule.md): classes, deadlines, events, routines and reminders the user tells the
+// AI. On by default (aiSchedule); never in temporary chats or background tasks (agent.js scheduleOn). One encrypted file in the profile,
+// schedule.json, loaded on first use: nothing of it at startup (test/e2e/perf-budget.js counts modules), and the reminders' first look waits
+// 20 s after launch, and only when the file is there. The Assistant: one ongoing chat (settings.assistantChat, a chat id) whose prompt says it
+// keeps the schedule (agent.js PERSONAL_ASSISTANT_BLOCK), with the schedule tool always and what's on at each message. /assistant opens it.
+let scheduleObj = null;
+const scheduleFile = () => path.join(app.getPath('userData'), 'schedule.json');
+function scheduleStore() {
+  return (scheduleObj ||= require('./ai/schedule').createScheduleStore({
+    file: scheduleFile(),
+    encrypt: (text) => secretBox.encrypt(text),
+    decrypt: (b64) => secretBox.decrypt(b64),
+    available: () => secretBox.available(),
+  }));
+}
+const scheduleOn = () => readSettings().aiSchedule !== false;
+const scheduleThere = () => Boolean(scheduleObj) || fs.existsSync(scheduleFile());
+function scheduleAgenda(days = 7) {
+  const lib = require('./ai/schedule');
+  const now = Date.now();
+  return `${lib.nowLine(now)}\n${scheduleThere() ? scheduleStore().agenda({ days }) : 'Nothing saved in the schedule yet.'}`;
+}
+function scheduleChanged() { require('./ai/agent').scheduleEdited(); armReminders(); }
+require('./ai/agent').setScheduleSource({ on: scheduleOn, text: () => (scheduleThere() ? scheduleStore().block() : '') });
+const scheduleView = () => ({ on: scheduleOn(), readOnly: scheduleThere() ? scheduleStore().readOnly : false, items: scheduleThere() ? scheduleStore().list().map((i) => ({ ...i, when: require('./ai/schedule').whenLabel(i) })) : [] });
+ipcMain.handle('settings:schedule-list', () => scheduleView());
+ipcMain.handle('settings:schedule-update', (_e, id, fields) => { const f = fields && typeof fields === 'object' ? fields : {}; scheduleStore().update(String(id ?? '').slice(0, 20), { title: f.title, date: f.date, time: f.time, end: f.time === '' ? '' : f.end, where: f.where, remind: f.remind === '' || f.remind === undefined ? undefined : Number(f.remind) }); scheduleChanged(); return scheduleView(); });
+ipcMain.handle('settings:schedule-delete', (_e, id) => { scheduleStore().remove(String(id ?? '').slice(0, 20)); scheduleChanged(); return scheduleView(); });
+ipcMain.handle('settings:schedule-delete-all', () => { if (scheduleThere()) scheduleStore().clear(); scheduleChanged(); return scheduleView(); });
+// Reminders: a timer set for the next one (at most an hour away, so a changed clock is noticed); at each look the reminders due since the last
+// look are shown as notifications (one missed while Lumen was closed only if it was due in the last half hour). A click opens the Assistant.
+let reminderTimer = null;
+const reminderNotes = []; // (Electron drops a Notification's click handler once it is garbage collected: the last few are kept)
+function armReminders(wait) {
+  clearTimeout(reminderTimer);
+  reminderTimer = null;
+  if (!scheduleOn() || !scheduleThere()) return;
+  if (wait === undefined) {
+    let next = null;
+    try { next = scheduleStore().nextReminderAt(Date.now()); } catch { next = null; }
+    wait = next === null ? 3600000 : Math.min(Math.max(next - Date.now(), 1000), 3600000);
+  }
+  reminderTimer = setTimeout(remindNow, wait);
+  reminderTimer.unref?.();
+}
+function remindNow(until = Date.now()) { // (until: a test looks at a later time)
+  reminderTimer = null;
+  try { if (scheduleOn() && scheduleThere()) for (const due of scheduleStore().takeDue(until).slice(-3)) showReminder(due); } catch { /* the keychain is away: the next look tries again */ }
+  armReminders();
+}
+function showReminder({ item, occurrence }) {
+  const today = new Date().toDateString() === new Date(occurrence.start).toDateString();
+  const time = `${item.time}${item.end ? `–${item.end}` : ''}`;
+  const when = today ? (occurrence.allDay ? t('schedule.notify.todayAllDay') : t('schedule.notify.today', { time })) : (occurrence.allDay ? t('schedule.notify.onAllDay', { date: occurrence.day }) : t('schedule.notify.on', { date: occurrence.day, time }));
+  const title = item.kind === 'deadline' ? t('schedule.notify.due', { title: item.title }) : item.title;
+  const body = [when, item.where].filter(Boolean).join(' · ');
+  if (TEST) { (global.__scheduleReminders ||= []).push({ id: item.id, title, body }); return; }
+  try {
+    const n = new Notification({ title, body, silent: false });
+    n.on('click', () => openAssistantChat({ fallback: item.source }));
+    reminderNotes.push(n);
+    while (reminderNotes.length > 10) reminderNotes.shift();
+    n.show();
+  } catch { /* no notifications here */ }
+}
+app.whenReady().then(() => { const first = setTimeout(() => armReminders(0), TEST ? 1000 : 20000); first.unref?.(); }).catch(() => {});
+// The Assistant chat's id ('' when there is none yet, or it was deleted).
+function assistantChatId() {
+  const id = readSettings().assistantChat;
+  return typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? id : '';
+}
+// A reminder's click: the window raised, its sidebar on the Assistant (else on the chat the item was saved in).
+function openAssistantChat({ fallback = null } = {}) {
+  const id = assistantChatId();
+  const target = id && chats().has(id) ? id : fallback && chats().has(fallback) ? fallback : null;
+  const rec = focusedRec() || curRec;
+  const w = rec === curRec ? win : rec?.win;
+  if (!w || w.isDestroyed()) return;
+  raiseWindow(w);
+  if (target) w.webContents.send('agent:open-chat', { id: target });
+}
+// /assistant: { id } of the Assistant (saved, or the open chat that is about to be), { id: null } when there is none (the view starts a new chat
+// and claims it), { off: true } while the schedule is off.
+ipcMain.handle('assistant:open', (event) => {
+  if (!scheduleOn()) return { off: true };
+  const id = assistantChatId();
+  const shown = (event.sender && shownChat.get(event.sender)) || chatId;
+  return { id: id && (chats().has(id) || id === shown) ? id : null, shown: id && id === shown };
+});
+ipcMain.handle('assistant:claim', (event) => {
+  if (!scheduleOn()) return null;
+  const id = (event.sender && shownChat.get(event.sender)) || chatId;
+  if (!id || temporaryChats.has(id) || chats().has(id)) return null; // (only a new, empty chat becomes the Assistant)
+  writeSettings({ ...readSettings(), assistantChat: id, assistantNamed: '' });
+  syncProjectInstructions();
+  return id;
+});
+// Named and pinned once, when it is first saved (the user can rename or unpin it).
+function keepAssistant(id) {
+  if (!id || id !== assistantChatId() || readSettings().assistantNamed === id || !chats().has(id)) return;
+  chats().rename(id, t('assistant.chatName'));
+  chats().setPinned(id, true);
+  writeSettings({ ...readSettings(), assistantNamed: id });
+  pushAttention();
+}
+if (TEST) global.__schedule = { store: () => scheduleStore(), remindNow: (until) => remindNow(until), reminders: () => global.__scheduleReminders || [], assistant: () => assistantChatId(), agenda: (days) => scheduleAgenda(days), loaded: () => Object.keys(require.cache).some((k) => /[\\/]ai[\\/]schedule\.js$/.test(k)) };
 // ---- [sync] Sync through a folder (features/sync-folder.js; docs/sync.md). Settings → General → Sync. Off by default; the module is loaded
 // only when the setting is on (after the window is up) or when the person turns it on. The passphrase is kept on this computer only,
 // encrypted with the keychain; the folder gets only files encrypted with a key made from it.
@@ -15263,6 +15869,7 @@ ipcMain.handle('settings:get', () => {
     searchEngines: Object.entries(SEARCH_ENGINES).map(([id, e]) => ({ id, label: e.label, url: e.url })),
     model: standIn.from ? standIn.model : model,
     effort: agent.openEffort(), // the open chat's own reasoning effort ('' = Auto), see settings:set-effort
+    longMemory: agent.openLongMemory(), // [long memory] see settings:set-long-memory
     fallback: standIn.from ? { from: aiFallback.nameOf(standIn.from, options), to: aiFallback.nameOf(standIn.model, options), until: standIn.until } : null,
     autoFallback: fallbackOn(),
     models: pickerOptions(options),
@@ -15333,7 +15940,7 @@ ipcMain.handle('settings:set-model', (_e, id) => {
   shownPick = id; // (every picker shows it, and the next message, wherever it is sent from, uses it)
   aiFallback.shared.clear(id); // [model fallback] picking a model by hand (the original, after a switch) means try it now: no cooldown
   modelsChanged(); // every sidebar, chat page and Settings shows the new pick
-  try { setTimeout(() => { try { agent.prewarm(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message)
+  try { setTimeout(() => { try { aiAgents.warmAhead(''); } catch { /* not set up yet */ } }, 0); } catch { /* quitting */ } // (the new pick's process starts now, not at the first message: Claude Code, Codex or Grok Build)
   // Mid-reply the switch waits for the next message (agent.setModel); the sidebar says so.
   return agent.setModel(id) ? 'next-message' : true;
 });
@@ -15344,6 +15951,13 @@ ipcMain.handle('settings:set-effort', (_e, level) => {
   const waits = agent.setEffort(next, ownPickOfOpenChat() || undefined);
   modelsChanged(); // every sidebar and chat page showing this chat follows
   return waits ? 'next-message' : true;
+});
+// [long memory] The open chat compacts at each AI's own, later point (agent.js setLongMemory). Saved with the chat; the next message uses it.
+ipcMain.handle('settings:set-long-memory', (_e, on) => {
+  agent.setLongMemory(on === true, ownPickOfOpenChat() || undefined);
+  if (agent.messages.length) saveChatSoon(chatGeneration);
+  modelsChanged(); // every sidebar and chat page showing this chat follows
+  return true;
 });
 ipcMain.handle('settings:set-auto-group', (_e, on) => setAutoGroup(on));
 ipcMain.handle('settings:set-tab-grouping', (_e, mode) => setTabGrouping(mode));
@@ -15384,12 +15998,12 @@ const aiAgents = setupAiAgents({
   tools: EXTERNAL_TOOLS,
   secrets: secretBox, // [external apps] the tokens other apps are given are kept with it (features/secret-box.js)
   connectorTools: (chat) => (!chat || projectAllows(chat, 'connectors') ? connectorsFacade.defs(chat ? { only: projectOnlyApps(chat) } : undefined) : []), // [connectors] offered only to runs Lumen owns (features/ai-agents.js runTools); [project workspace] a project can turn them off
-  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : [])], // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
+  projectTools: (chat) => [...(chat?.settings?.projectTools === true ? [require('./ai/agent').PROJECT_TOOL_DEF] : []), ...(chat?.settings?.projectApplications === true ? [require('./ai/agent').APPLICATIONS_TOOL_DEF] : []), ...(chat?.settings?.projectJobMain === true ? [require('./ai/agent').JOB_RUNS_TOOL_DEF] : []), ...agent.cliPreferencesToolDefs(chat)], // [standing notes] preferences, in a project's chat // [job assistant] job_runs, in a job project's main chat // [project templates] applications, in a project made from a template with a tracker; // [project workspace] project_files, to a run in a project chat that has files or pinned pages
   desktopTools: (chat) => agent.cliDesktopToolDefs(chat), // [desktop apps] the desktop tool, to a run whose chat may use other apps (agent.js cliDesktopNote)
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
   skillTools: (chat) => agent.cliSkillToolDefs(chat), // [engine parity] use_skill, to a run whose chat lists the user's skills
-  askTools: () => agent.cliAskToolDefs(), // [ask options] ask_user, to every sidebar CLI run
+  askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat), ...agent.cliPlanToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works; [plan mode] propose_plan to a message sent in plan mode
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them
   validateToolInput,
   isSettingsSender: (event) => syntheticTestEvent(event) || isSettingsSender(event), // Antigravity's install button answers only the settings page
@@ -15514,11 +16128,16 @@ app.on('will-quit', () => updates.applyOnQuit()); // a downloaded update install
 
 // A second launch (or a link from another app) brings a window forward, whatever state the last one is in: minimized, hidden, or
 // closed (macOS keeps running with no window; an instance whose window is gone gets a new one rather than a silent no-op).
+// [two windows] Start-up makes its first window only after a few awaits (the secret box, the chats). A second launch in that gap
+// (a second click while a slow start after a crash took the lock over, a link from another app) or the Dock made a window of its own,
+// and then start-up made another: two identical windows, each restoring the same session. Until start-up's window is made, nothing
+// else makes one (it comes in front by itself; a link waits in pendingLinks).
+let startupWindowMade = false;
 const focusWindow = () => {
   if (!win || win.isDestroyed()) {
     const other = [...winRecs].find(rcAlive);
     if (other) raiseWindow(other.win);
-    else if (app.isReady() && !quitting) { dropDeadWindowViews(); createWindow(); }
+    else if (app.isReady() && !quitting && startupWindowMade) { dropDeadWindowViews(); createWindow(); }
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -15610,6 +16229,7 @@ app.whenReady().then(async () => {
   setAboutPanel();
   wireSchedulerPower();
   adblock.startConsent(); // [cookie pop-ups] before any page loads: a handler and a preload, nothing required until a page asks
+  startupWindowMade = true; // [two windows] start-up's window comes next (nothing below awaits): from then on a second launch or the Dock may make one when none is left
   startMemoryLog();
   createWindow(); // (first: the ad blocker's and extensions' code loads while the window's UI does)
   const extending = setupExtensions().catch((err) => console.error('Extension support failed to start:', err));
@@ -15653,7 +16273,7 @@ function dropDeadWindowViews() {
   activeId = null;
 }
 app.on('activate', () => {
-  if (app.isReady() && singleInstance && (!win || win.isDestroyed())) {
+  if (app.isReady() && singleInstance && startupWindowMade && (!win || win.isDestroyed())) { // [two windows] (not before start-up's own window)
     dropDeadWindowViews();
     createWindow();
   }

@@ -10,7 +10,7 @@ const path = require('path');
 const health = require('./page-health');
 const { htmlToMarkdown } = require('./page-markdown');
 const { outlineDom, formatOutline } = require('./page-outline');
-const { PAGE_TEXT } = require('./page-scripts');
+const { PAGE_TEXT, captchaKind } = require('./page-scripts');
 
 const READER_WORLD = 1002; // the isolated world Readability runs in (features/page-tools.js); 1001 is the AI's page scripts
 const vendor = (name) => fs.readFileSync(path.join(__dirname, '..', 'vendor', 'readability', name), 'utf8');
@@ -56,7 +56,7 @@ const MAX_ISLAND_TEXT = 600000; // a bigger island is counted but not sent over 
 
 // Runs in the page: health signals, and with withData the raw structured data. Self-contained (serialized with
 // extractAssignedJson, which it receives as `extract`).
-function pageProbe(opts, extract) {
+function pageProbe(opts, extract, captchaShown) {
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const scripts = [...document.scripts];
   const jsonTypes = /json/i;
@@ -72,7 +72,7 @@ function pageProbe(opts, extract) {
     scriptBytes,
     rootEmpty,
     hasPassword: visible(document.querySelector('input[type=password]')),
-    hasCaptcha: Boolean(document.querySelector('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],.g-recaptcha,.h-captcha,.cf-turnstile,#challenge-form,#cf-challenge-running')),
+    hasCaptcha: Boolean(document.querySelector('#challenge-form,#cf-challenge-running') || (captchaShown && captchaShown())), // [no false CAPTCHA] a widget a person sees (page-scripts.js captchaKind)
   };
   // Candidate data islands, biggest first: JSON script tags over 2 KB, and inline scripts assigning a state global.
   const found = [];
@@ -107,7 +107,7 @@ function pageProbe(opts, extract) {
 
 // -> JS source: the probe for this page. withData false: signals only (cheap).
 function probeScript(withData) {
-  return `(() => { ${health.extractAssignedJson.toString()}; return (${pageProbe.toString()})(${JSON.stringify({ withData: Boolean(withData), globals: ISLAND_GLOBALS, maxText: MAX_ISLAND_TEXT })}, extractAssignedJson); })()`;
+  return `(() => { ${health.extractAssignedJson.toString()}; return (${pageProbe.toString()})(${JSON.stringify({ withData: Boolean(withData), globals: ISLAND_GLOBALS, maxText: MAX_ISLAND_TEXT })}, extractAssignedJson, ${captchaKind.toString()}); })()`;
 }
 
 // -> JS source for a background read: the whole visible text, the probe's raw data, and (when the page looks like an

@@ -22,6 +22,7 @@ Cards are grouped as Mail and calendar, School, Files and docs, Work and Tasks, 
 | Google Calendar | The same Google sign-in. | Your events (a window of days, or a search), one event with its notes. **Add an event** and **Change an event** ask you first; no guests, no invitation emails, never a delete. |
 | Google Tasks | The same Google sign-in. | Task lists and their tasks. **Add a task** and **Mark a task done** ask you first. |
 | Google Contacts | The same Google sign-in, read only. | Find a person's email, phone number or company. |
+| Email (IMAP) | Your email address and an app password from your provider (the IMAP server is found from the address, or you type it). Any provider with IMAP: Gmail and Google Workspace, iCloud, Yahoo, Fastmail, Zoho and others. See [Email codes after the AI signs in](#email-codes-after-the-ai-signs-in). | Nothing: the AI never gets it. Lumen alone reads it, for the code or link a site emails after the AI's **sign in** step. |
 | Zotero | An API key. See [Zotero](#zotero). | Search your library, list collections, read an item's details and abstract. Read only. |
 | Outlook | Sign in with Microsoft in your own browser (one sign-in for the next two). See [Microsoft](#microsoft-outlook-onedrive-and-outlook-calendar). | Unread mail, search, read a message. **Make a draft** asks you first; it never sends, moves or deletes mail. |
 | OneDrive | The same Microsoft sign-in, read only. | Find files, list a folder, read a Word, Excel or PowerPoint file or a text file. |
@@ -139,6 +140,21 @@ The three Microsoft cards share **one Microsoft sign-in** in your own browser (k
 - **The sign-in app.** A release build may include Lumen's own Microsoft Entra app (its Application (client) ID from the `LUMEN_MS_CLIENT_ID` build secret, a GUID, not a secret). A build without one asks on each Microsoft card for **Advanced: your own app's client ID**: register an app in the Microsoft Entra admin center (accounts in any organizational directory and personal Microsoft accounts; the **Mobile and desktop applications** platform with the redirect address `http://localhost`; delegated permissions `Mail.ReadWrite`, `Files.Read`, `Calendars.ReadWrite.Shared`; public client flows allowed) and paste its client ID. An ID typed there is used instead of the built-in one, and later Microsoft connectors keep using it.
 - **Disconnect** forgets the sign-in on this computer when the last Microsoft card goes. Microsoft has no revoke call for a public client, so to take the permission back at Microsoft too, remove Lumen in your Microsoft account's app permissions (account.microsoft.com/privacy/app-access, or myapps.microsoft.com for a school account).
 - Times are shown and sent in this computer's time zone (`Prefer: outlook.timezone`). Dates are written as for Google Calendar above.
+
+## Email codes after the AI signs in
+
+When the sidebar AI signs you in or makes an account with its **sign in** step and the site then emails a one-time code ("enter the code we sent to you@example.com") or a link ("check your email"), Lumen finishes that step itself: it reads that one email from your mailbox, types the code into the page and presses its button, or opens the link. The AI is told only that it was verified, or why not. It never sees the code, the link or your mail. Settings → Privacy and security → Passwords → **Enter email codes for me** (on by default) turns it off.
+
+It needs a mailbox connected here: **Gmail** (with its full Google sign-in Lumen searches for the site's email and reads that message; with only the Google sign-in in Lumen it reads Gmail's unread list, so a code in the first line of the email works but a link does not), or **Email (IMAP)** for any other address, such as a school or work address on Google Workspace, iCloud or Fastmail. Email (IMAP) asks for your address and an **app password** (made in your email account's security settings; your usual password often won't work), and finds the server from your address. Outlook and Microsoft 365 no longer allow app passwords for IMAP. With no mailbox connected the AI asks you for the code, as before, and tells you where to connect one. A **paused** Gmail (Let the AI use it off) is not read.
+
+What Lumen reads, and only that:
+
+- Only mail from the site it is signing in to: the sender's domain is the site's (adp.com for an ADP sign-in page), the job platform's mail domain (Workday's sign-in pages mail from myworkday.com, Greenhouse's from greenhouse-mail.io), or the sender's name is the site's name.
+- Only mail that arrived after Lumen started that sign-in (or, on a code page Lumen didn't start, the last 5 minutes), and it waits at most 90 seconds.
+- Only the code or link is taken out of it, in memory. Nothing is saved, logged or sent anywhere; a message is never used twice. IMAP opens your inbox read-only, so nothing is marked read.
+- A link is opened only if it is on the site's own domain; a code the site refuses is taken back out of its field.
+
+Codes sent by text message and authenticator apps are not handled, and Lumen never answers a CAPTCHA.
 
 ## Zotero
 

@@ -533,6 +533,8 @@ function selectSuites({ changed, electron, sources, core = CORE_SUITES, diffs = 
   for (const c of core) add(c, 'core');
   const files = changed.filter((f) => !/^(CHANGELOG\.md|docs\/|README)/.test(f));
   const full = files.some((f) => /^(package(-lock)?\.json|scripts\/(build|bundle)|electron-builder|\.github\/)/.test(f));
+  // Every suite runs then: no need to match the change against each suite (~9 s on a release with 1,000 changed lines).
+  if (full) return { names: [...electron], reasons, full };
   const srcOf = (name) => sources[name] || '';
   const hubCut = Math.max(3, electron.length * HUB_SHARE);
   const hubs = new Map();

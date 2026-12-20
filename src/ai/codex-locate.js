@@ -197,12 +197,13 @@ function npmShimTarget(cmdPath, seams) {
   if (!pkgJson) return null;
   let pkg;
   try { pkg = JSON.parse(pkgJson); } catch { return null; }
-  // The native binary: vendor/<triple>/codex/codex[.exe] inside the package or its optional platform package.
+  // The native binary: vendor/<triple>/codex/codex[.exe] inside the package or its optional platform package
+  // (newer packages, 2026-12: vendor/<triple>/bin/codex.exe; without it Lumen ran `node codex.js`, one more process per start).
   const exe = platform === 'win32' ? 'codex.exe' : 'codex';
   const roots = [pkgDir, ...seams.readdir(j(pkgDir, 'node_modules', '@openai')).map((n) => j(pkgDir, 'node_modules', '@openai', n))];
   for (const root of roots) {
     for (const tri of seams.readdir(j(root, 'vendor'))) {
-      for (const sub of [j('codex', exe), exe]) {
+      for (const sub of [j('codex', exe), j('bin', exe), exe]) {
         const hit = j(root, 'vendor', tri, sub);
         if (seams.isFile(hit)) return { native: hit };
       }

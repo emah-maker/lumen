@@ -1,8 +1,8 @@
 // Automations: the part that connects automations.js (data, plans, queue) and ai/automation-page.js (the page scripts) to Lumen.
 // lumen://automations (renderer/automations.html) is its screen; main.js answers that page's calls through register().
 //
-// A run takes the automation's items one at a time, each in a tab of its own: an ordinary background tab in a tab group named
-// after the automation, so the user can open any of them and take over. For each item:
+// A run takes the automation's items one at a time, each in a tab of its own: a background tab kept off the tab strip (main.js
+// runTabHidden), listed on the run's page and the job dashboard, so the user can open any of them and take over. For each item:
 //   1. the page opens; the automation's steps (a recording or a draft: macro steps, run by macro-runner.js with the AI's own
 //      primitives, as a user's macro run is) lead to the form;
 //   2. the page script reads the form; a sign-in, a CAPTCHA, no form, or questions with no saved answer make the item
@@ -15,10 +15,11 @@
 // While items wait for the user the run goes on with the next ones; it stops starting new ones while LIMITS.waiting wait.
 // A scheduled automation starts on its routine-style schedule (routines.nextOccurrence), one timer for all of them.
 //
-// deps: { file, encrypt, decrypt, available, now, openTab(url, { group, key }) -> { id, webContents } (a background tab; tabs with one key share a group), closeTab(id), switchTab(id),
+// deps: { file, encrypt, decrypt, available, now, openTab(url) -> { id, webContents } (a background tab, kept off the tab strip: main.js runTabHidden), closeTab(id), switchTab(id),
 //   tabById(id) -> { id, webContents } | null, tabLoaded(tab), runSteps(tab, steps, signal) -> { ok, text }, permissionMode() -> 'ask'|'auto'|'bypass',
 //   keepTabs() -> boolean, complete({ system, user, schema }), record: { start(), stop() -> { ok, steps } }, pickFile(kind) -> path|'',
-//   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params) }
+//   saveCsv(text) -> { ok, filePath }, projects() -> [{ id, name }], notify({ title, body }), changed() (the page looks again), t(key, params),
+//   tracked(projectId) (a run submitted a posting of the project: its linked sheet follows), instructions(projectId) -> the project's instructions block ('' for none) }
 const fs = require('fs');
 const path = require('path');
 const auto = require('./automations');
@@ -104,12 +105,19 @@ function create(deps) {
     if (!profile) return { ok: false, error: t('automations.error.noProfile') };
     let items;
     const done = automation.inputs.skipDone ? auto.doneKeys(store.log()) : new Set();
+    // [job runs] A project's automation reads the project's tracker first: a posting it has past Saved (from a run, a chat, the dashboard,
+    // the linked sheet or an email) is never applied to again (project-templates.js trackedKeys).
+    const tracked = automation.projectId ? templates().trackedKeys(applications(automation.projectId)) : new Set();
+    for (const k of tracked) done.add(k);
     if (automation.inputs.kind === 'search') {
       if (!automation.inputs.searchUrl) return { ok: false, error: t('automations.error.noSearch') };
       let links;
       try { links = await searchLinks(automation); } catch (err) { return { ok: false, error: errText(err) }; }
-      items = auto.itemsFor(automation, { links: auto.pickLinks(links, { base: automation.inputs.searchUrl, match: automation.inputs.match, limit: automation.inputs.limit, done }), done });
+      // [job fit] A posting the fit check skipped before is not picked again (each look costs an AI call); Apply anyway is on its run.
+      const seen = new Set([...done, ...auto.fitSkippedKeys(store.log())]);
+      items = auto.itemsFor(automation, { links: auto.pickLinks(links, { base: automation.inputs.searchUrl, match: automation.inputs.match, limit: automation.inputs.limit, done: seen }), done });
     } else items = auto.itemsFor(automation, { done });
+    if (tracked.size) items = items.filter((i) => !tracked.has(auto.urlKey(i.url))); // (even with Skip postings already done off)
     const run = auto.newRun(automation, items, { now: now(), trigger });
     automation.lastRunAt = now();
     store.addRun(run);
@@ -165,7 +173,12 @@ function create(deps) {
 
   // An item is over: into the tracker, and its tab closed (unless the user keeps them, or it still has something to look at).
   function end(ctx, item) {
-    store.addLog(auto.logEntry(ctx.run, item, ctx.automation, { now: now() }));
+    const logged = auto.logEntry(ctx.run, item, ctx.automation, { now: now() });
+    const pid = ctx.automation.projectId || '';
+    // [job runs] A posting the project's tracker has as Saved moves on to Applied (one row, not two); the linked sheet then follows.
+    const saved = pid && item.status === 'done' ? savedEntry(pid, item.url) : null;
+    if (saved) templates().takeSubmit(saved, logged); else store.addLog(logged);
+    if (pid && item.status === 'done') { try { deps.tracked?.(pid); } catch { /* the sheet catches up at its next sync */ } }
     ctx.work.delete(item.id);
     const tabId = ctx.tabs.get(item.id);
     if (tabId != null && !(deps.keepTabs?.() || item.status === 'failed')) { try { deps.closeTab(tabId); } catch { /* gone */ } ctx.tabs.delete(item.id); }
@@ -181,12 +194,21 @@ function create(deps) {
 
   async function processItem(ctx, item, signal) {
     auto.moveItem(ctx.run, item.id, 'running', { note: '' }, now());
+    item.phase = 'open'; // [job run cards] the step the posting's card shows (features/job-run-cards.js PHASES)
     changed();
-    const tab = deps.openTab(item.url, { group: ctx.automation.name, key: ctx.run.id }); // (the run's tabs share a group named after it)
+    const tab = deps.openTab(item.url);
     ctx.tabs.set(item.id, tab.id);
     await deps.tabLoaded(tab);
     if (signal.aborted) return;
+    await assess(ctx, item, tab, signal);
+    if (signal.aborted) return;
+    if (item.fit?.verdict === 'skip' && !item.fitOk) { // [job fit] a hard requirement the user doesn't meet: not applied to (Apply anyway puts it back)
+      auto.moveItem(ctx.run, item.id, 'skipped', { need: 'fit', note: item.fit.reasons[0] || '' }, now());
+      end(ctx, item);
+      return;
+    }
     if (ctx.automation.steps.length) {
+      item.phase = 'form'; // [job run cards]
       const r = await deps.runSteps(tab, ctx.automation.steps, signal);
       if (signal.aborted) return;
       if (!r?.ok) { wait(ctx, item, 'needs-you', { need: 'step', note: String(r?.text || '').slice(0, 300) }); return; }
@@ -195,8 +217,43 @@ function create(deps) {
     await examine(ctx, item, tab, signal);
   }
 
+  // [job fit] Once a posting, before its steps: the fit check and the tailored résumé (features/job-fit.js, one AI call). Not without
+  // deps.assess, nor for an automation with both turned off, nor again for a posting it already ran on. A failure only leaves a note:
+  // the base résumé goes in and the run goes on.
+  async function assess(ctx, item, tab, signal) {
+    const a = ctx.automation;
+    if (!deps.assess || item.assessed || (a.fit === false && a.tailor === false)) return;
+    const posting = await inPage(tab, page.postingSource()).catch(() => null);
+    if (signal?.aborted || !posting?.text) return;
+    const job = auto.jobOf({ ...posting.page, url: posting.url || item.url });
+    item.role = item.role || job.role;
+    item.company = item.company || job.company;
+    item.note = t('automations.fit.checking');
+    item.phase = 'fit'; // [job run cards]
+    changed();
+    try {
+      const r = await require('./job-fit').assess(
+        { posting, profile: ctx.profile, fit: a.fit !== false && !item.fitOk, tailor: a.tailor !== false, company: item.company, role: item.role, instructions: deps.instructions?.(a.projectId) || '' }, // [standing notes] what the user told the project's chats
+        { assess: deps.assess, tailoredDir: (profile) => deps.tailoredDir?.(a.projectId, profile) || '' },
+      );
+      if (signal?.aborted) return;
+      item.assessed = true;
+      item.fit = a.fit !== false && !item.fitOk ? { verdict: r.verdict, reasons: r.reasons } : null; // (none when the check was off or the user overrode it)
+      item.resume = r.resume || '';
+      item.tailored = r.reused ? -1 : r.edits;
+      item.note = r.note === 'not-docx' ? t('automations.fit.notDocx') : '';
+    } catch (err) {
+      if (signal?.aborted) return;
+      item.assessed = true;
+      item.fit = null;
+      item.note = t('automations.fit.failed', { error: errText(err) });
+    }
+    changed();
+  }
+
   // Reads the form, fills what has an answer, and moves the item to Review, Needs you, or (submitting alone) on to Submit.
   async function examine(ctx, item, tab, signal, { again = false } = {}) {
+    item.phase = 'fill'; // [job run cards]
     await sleep(SETTLE_MS);
     if (signal?.aborted) return;
     let scan = await inPage(tab, page.scanSource());
@@ -211,8 +268,11 @@ function create(deps) {
     const job = auto.jobOf({ ...scan?.page, url: scan?.url || item.url });
     item.role = item.role || job.role;
     item.company = item.company || job.company;
-    const plan = auto.planFill(scan?.fields || [], ctx.profile, { company: item.company, role: item.role, fileFields: scan?.fileFields || 0 });
+    const profile = item.resume ? { ...ctx.profile, resumePath: item.resume } : ctx.profile; // [job fit] the posting's tailored copy, when one was made
+    const plan = auto.planFill(scan?.fields || [], profile, { company: item.company, role: item.role, fileFields: scan?.fileFields || 0 });
     const blocker = auto.blockerOf(scan, plan);
+    if (blocker === 'login' && await signIn(ctx, item, tab, signal)) { await examine(ctx, item, tab, signal, { again }); return; }
+    if (blocker === 'noform' && ctx.made?.has(item.id)) { wait(ctx, item, 'needs-you', { need: 'verify', questions: [] }); return; } // (a new account's "check your email" page)
     if (blocker === 'login' || blocker === 'captcha' || blocker === 'noform') { wait(ctx, item, 'needs-you', { need: blocker, questions: [] }); return; }
     const text = plan.fills.filter((f) => f.kind !== 'file');
     const results = text.length ? await inPage(tab, page.fillSource(text)) : [];
@@ -229,6 +289,30 @@ function create(deps) {
     ctx.work.set(item.id, { plan, submitRef, submitText: scan.submit?.text || '' });
     if (auto.submitsAlone(ctx.automation, deps.permissionMode?.())) { await submit(ctx, item, tab); return; }
     wait(ctx, item, 'review', { need: '', questions: [] });
+  }
+  // [job site accounts] A sign-in page, with the profile set to "Sign in and make accounts for me" (automations.js ACCOUNTS): Lumen signs
+  // in with the saved password for the site, or makes the account (deps.signIn: features/passwords.js signInFor, which keeps every
+  // password to itself and answers with a word). At most two tries a page: a password the site refuses goes to the user. -> true when it
+  // signed in or made the account (the page is read again), false when the item waits for the user (item.note says why).
+  async function signIn(ctx, item, tab, signal) {
+    if (ctx.profile?.accounts !== 'auto' || !deps.signIn || signal?.aborted) return false;
+    const tries = ctx.signIns || (ctx.signIns = new Map());
+    const n = tries.get(item.id) || 0;
+    if (n >= 2) { item.note = t('automations.signIn.reason.again'); return false; }
+    tries.set(item.id, n + 1);
+    const f = ctx.profile.fields || {};
+    const [first, ...rest] = String(f.fullName || '').trim().split(/\s+/);
+    let r;
+    try { r = await deps.signIn(tab, { email: f.email || '', firstName: f.firstName || first || '', lastName: f.lastName || rest.join(' ') }); } catch { r = null; }
+    if (signal?.aborted) return false;
+    if (!r?.ok) { item.note = t(`automations.signIn.reason.${auto.SIGN_IN_REASONS.includes(r?.reason) ? r.reason : 'none'}`, { site: r?.site || '', name: r?.manager || '' }); return false; }
+    if (r.did === 'account-made') (ctx.made || (ctx.made = new Set())).add(item.id);
+    // [password managers] where the login came from, or where the new account's password went (the connected password manager, or
+    // here when it didn't take it)
+    const key = r.did === 'account-made' ? (r.fellBack ? 'made.fallback' : r.savedIn === 'manager' ? 'made.manager' : 'made') : (r.from === 'manager' ? 'done.manager' : 'done');
+    item.note = t(`automations.signIn.${key}`, { site: r.site, name: r.manager || '' });
+    changed();
+    return true;
   }
   const mergeFilled = (old, fresh) => { const by = new Map((old || []).map((r) => [r.label, r])); for (const r of fresh) by.set(r.label, r); return [...by.values()]; };
 
@@ -251,6 +335,7 @@ function create(deps) {
     const work = ctx.work.get(item.id);
     if (!work) return;
     auto.moveItem(ctx.run, item.id, 'running', {}, now());
+    item.phase = 'submit'; // [job run cards]
     changed();
     const before = await inPage(tab, page.checkSource()).catch(() => null);
     const wc = wcOf(tab);
@@ -273,6 +358,130 @@ function create(deps) {
     }
     if (result === 'rejected') { wait(ctx, item, 'needs-you', { need: 'rejected', questions: [...(after?.invalid || []), ...(after?.alerts || [])].slice(0, 10) }); return; }
     wait(ctx, item, 'needs-you', { need: 'check', questions: [] });
+  }
+
+  // [job runs] The job dashboard's Applying now: the live runs of the project's automations, in short. Only what the panel shows:
+  // the posting, where it stands, why it waits (need, with the questions' labels) and whether its tab is still open.
+  function projectRuns(projectId) {
+    const pid = String(projectId ?? '');
+    if (!pid) return [];
+    return [...active.values()].filter((x) => x.automation.projectId === pid).map(({ run, tabs }) => ({
+      id: run.id, name: run.name, state: run.state, counts: auto.counts(run),
+      items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', questions: (i.questions || []).slice(0, 6).map((q) => String(q?.label ?? q ?? '').slice(0, 120)), hasTab: tabs.has(i.id) })),
+    }));
+  }
+  // [job run cards] One run as its posting cards show it (features/job-run-cards.js): live or ended (from the store), each posting with its
+  // tab while the run has one open. Read only.
+  function runCards(runId) {
+    const ctx = active.get(String(runId ?? ''));
+    const run = ctx?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return null;
+    return {
+      id: run.id, name: run.name, state: run.state, live: Boolean(ctx), projectId: (ctx?.automation || store.automation(run.automationId))?.projectId || '',
+      items: run.items.map((i) => ({ id: i.id, status: i.status, url: i.url, company: i.company, role: i.role, title: i.title, need: i.need || '', note: i.note || '', phase: i.phase || '', questions: (i.questions || []).slice(0, 8), tabId: ctx?.tabs.get(i.id) ?? null })),
+    };
+  }
+  // The ids of a run's postings at these addresses (the ones the Job assistant just handed out), in that order.
+  function itemIdsFor(runId, urls) {
+    const run = active.get(String(runId ?? ''))?.run || store.runs().find((r) => r.id === String(runId ?? ''));
+    if (!run) return [];
+    const keys = (Array.isArray(urls) ? urls : []).map((u) => auto.urlKey(u));
+    return keys.map((k) => run.items.find((i) => auto.urlKey(i.url) === k)?.id).filter(Boolean);
+  }
+  const projectRunIds = (projectId) => [...active.values()].filter((x) => projectId && x.automation.projectId === String(projectId)).map((x) => x.run.id);
+  // The dashboard's buttons act on a run of the project's own automations only.
+  function projectItemAct(projectId, input = {}) {
+    const ctx = active.get(String(input.runId ?? ''));
+    if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
+    if (!['open', 'approve', 'continue', 'done', 'skip'].includes(input.op)) return { ok: false };
+    return itemAct({ op: input.op, runId: ctx.run.id, itemId: input.itemId });
+  }
+
+  // ---- [job assistant] what the project's Job assistant chat hands out (agent.js job_runs, through main.js projects.jobRuns)
+  // Postings the chat was asked to apply to go in one queue of the project's own: an automation marked `assistant` (made the first time, one per
+  // project), with no recorded steps, so each posting is opened, checked and filled like any run's. Postings added while its run is live join
+  // that run (one posting at a time, as always); the tracker is read first, so a posting past Saved is never applied to again.
+  // -> { ok, runId, added: [urls], skipped: [{ url, why }] } | { ok: false, error }
+  async function assistantApply(projectId, { profileId = '', urls = [], fit, tailor } = {}) {
+    const pid = String(projectId ?? '');
+    if (!pid) return { ok: false, error: t('automations.error.gone') };
+    if (!store.profile(String(profileId))) return { ok: false, error: t('automations.error.noProfile') };
+    const tracked = templates().trackedKeys(applications(pid));
+    const seen = new Set();
+    const want = [];
+    const skipped = [];
+    for (const raw of (Array.isArray(urls) ? urls : [urls]).slice(0, 20)) {
+      const url = auto.webUrl(raw);
+      if (!url) { skipped.push({ url: String(raw ?? '').slice(0, 200), why: 'not a web address' }); continue; }
+      const key = auto.urlKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (tracked.has(key)) { skipped.push({ url, why: 'already in the tracker past Saved' }); continue; }
+      want.push(url);
+    }
+    let automation = store.automations().find((a) => a.assistant && a.projectId === pid) || null;
+    const settings = { ...(typeof fit === 'boolean' ? { fit } : {}), ...(typeof tailor === 'boolean' ? { tailor } : {}) }; // (said once, kept for the next postings)
+    const live = automation ? [...active.values()].find((x) => x.automation.id === automation.id && (x.run.state === 'running' || x.run.state === 'paused')) : null;
+    if (live) { // (the queue is running: the postings join it)
+      const inRun = new Set(live.run.items.map((i) => auto.urlKey(i.url)));
+      const fresh = want.filter((u) => { if (!inRun.has(auto.urlKey(u))) return true; skipped.push({ url: u, why: 'already in the queue' }); return false; });
+      const room = Math.max(0, auto.LIMITS.items - live.run.items.length);
+      for (const u of fresh.slice(room)) skipped.push({ url: u, why: 'the queue is full' });
+      const items = auto.itemsFor({ inputs: { kind: 'urls', urls: fresh.slice(0, room), skipDone: false } });
+      live.run.items.push(...items);
+      if (live.run.state === 'running') setTimeout(() => pump(live.run.id), 0);
+      save();
+      changed();
+      return { ok: true, runId: live.run.id, added: items.map((i) => i.url), skipped };
+    }
+    if (!want.length) return { ok: true, runId: '', added: [], skipped };
+    const r = store.saveAutomation({ ...(automation || {}), id: automation?.id, name: automation?.name || t('automations.assistant.name'), assistant: true, projectId: pid, profileId: String(profileId), inputs: { kind: 'urls', urls: want, skipDone: false }, steps: [], ...settings });
+    if (!r.ok) return r;
+    automation = r.automation;
+    const started = await start(automation.id, { trigger: 'assistant' });
+    if (!started.ok) return started;
+    const run = store.runs().find((x) => x.id === started.runId);
+    return { ok: true, runId: started.runId, added: (run?.items || []).map((i) => i.url), skipped };
+  }
+  // The project's saved automations the chat may start (not its own queue), each with whether a run of it is live.
+  function projectAutomations(projectId) {
+    const pid = String(projectId ?? '');
+    if (!pid) return [];
+    return store.automations().filter((a) => a.projectId === pid && !a.assistant).map((a) => ({
+      id: a.id, name: a.name, kind: a.inputs.kind, live: [...active.values()].some((x) => x.automation.id === a.id), schedule: a.scheduleOn ? 'on a schedule' : '',
+    }));
+  }
+  // Start, pause, resume or stop: only a run or an automation of the project's own.
+  async function projectStart(projectId, automationId) {
+    const a = store.automation(String(automationId ?? ''));
+    if (!a || !projectId || a.projectId !== String(projectId) || a.assistant) return { ok: false, error: t('automations.error.gone') };
+    return start(a.id, { trigger: 'assistant' });
+  }
+  function projectRunAct(projectId, input = {}) {
+    const ctx = active.get(String(input.runId ?? ''));
+    if (!ctx || !projectId || ctx.automation.projectId !== String(projectId)) return { ok: false, error: t('automations.error.notLive') };
+    if (!['pause', 'resume', 'stop'].includes(input.op)) return { ok: false };
+    return runAct({ op: input.op, runId: ctx.run.id });
+  }
+  // What the chat is told at the start of each turn: the project's live runs (each posting that waits, and why) and what ended since `since`
+  // (the chat's last turn). Short on purpose: it goes into every request of that chat. '' when nothing ran.
+  function projectDigest(projectId, since = 0) {
+    const pid = String(projectId ?? '');
+    if (!pid) return '';
+    const name = (i) => [i.company, i.role || i.title].filter(Boolean).join(' — ') || i.url;
+    const lines = [];
+    for (const { run } of [...active.values()].filter((x) => x.automation.projectId === pid)) {
+      const c = auto.counts(run);
+      lines.push(`Run "${run.name}" (id ${run.id}, ${run.state}): ${c.done} applied, ${c.queued + c.running} to go, ${c.review} ready to submit, ${c['needs-you']} need the user, ${c.failed + c.skipped} failed or skipped.`);
+      for (const i of run.items.filter((x) => x.status === 'review' || x.status === 'needs-you').slice(0, 8)) {
+        const qs = (i.questions || []).slice(0, 4).map((q) => String(q?.label ?? q ?? '').slice(0, 60)).filter(Boolean);
+        const said = (i.filled || []).filter((r) => r.source === 'assumed' || r.source === 'decline').slice(0, 4).map((r) => `${String(r.label).slice(0, 50)}: ${String(r.value).slice(0, 20)}`); // [obvious answers] answered for the user, so the chat can say so
+        lines.push(`- item ${i.id} ${name(i)}: ${i.status === 'review' ? 'filled, waiting for approve' : `needs the user (${i.need || 'check'})${qs.length ? `: ${qs.join('; ')}` : ''}`}${said.length ? ` (answered for the user: ${said.join('; ')})` : ''}`);
+      }
+    }
+    const ended = store.runs().filter((r) => r.endedAt && r.endedAt > since && !active.has(r.id) && store.automation(r.automationId)?.projectId === pid).slice(-3);
+    for (const r of ended) { const c = auto.counts(r); lines.push(`Ended since the last message: "${r.name}" ${r.state}, ${c.done} applied, ${c.failed} failed, ${c.skipped} skipped${r.error ? ` (${String(r.error).slice(0, 80)})` : ''}.`); }
+    return lines.join('\n').slice(0, 1500);
   }
 
   // ---- what the user does on the run screen
@@ -314,7 +523,9 @@ function create(deps) {
       return { ok: true };
     }
     if (op === 'retry') {
+      const fitSkipped = item.status === 'skipped' && item.need === 'fit';
       if (!auto.moveItem(run, item.id, 'queued', {}, now())) return { ok: false };
+      if (fitSkipped) { item.fitOk = true; item.assessed = false; } // [job fit] Apply anyway: the user's call over the fit check (the copy is still made)
       if (ctx.tabs.has(item.id)) { try { deps.closeTab(ctx.tabs.get(item.id)); } catch { /* gone */ } ctx.tabs.delete(item.id); }
       after();
       return { ok: true };
@@ -389,6 +600,7 @@ function create(deps) {
   function armSchedule() {
     clearTimeout(scheduleTimer);
     scheduleTimer = null;
+    if (deps.enabled && !deps.enabled()) return; // [job add-on] off: no scheduled run starts (main.js arms it again when it is turned on)
     let soonest = Infinity;
     for (const a of store.automations()) {
       if (!a.schedule || !a.scheduleOn) continue;
@@ -434,6 +646,12 @@ function create(deps) {
   // ones the AI logs from a chat (the applications tool), a stage moved on, and the project's rows as CSV.
   const templates = () => require('./project-templates');
   const applications = (projectId) => templates().projectEntries(store.log(), store.automations(), projectId);
+  // [job runs] The project's Saved entry for a posting, the stored one (not a copy), or null.
+  function savedEntry(projectId, url) {
+    const lib = templates();
+    const hit = url ? lib.appliedBefore(applications(projectId).filter((e) => e.stage === 'saved'), url) : null;
+    return hit ? store.log().find((e) => lib.entryKey(e) === lib.entryKey(hit)) || null : null;
+  }
   function logApplication(projectId, input) {
     const r = templates().manualEntry(input, { projectId, now: now() });
     if (!r.ok) return r;
@@ -522,6 +740,9 @@ function create(deps) {
   return {
     init, shutdown, state, start, itemAct, runAct, describe, recordStart, recordStop, saveAutomation, removeAutomation, saveProfile, removeProfile, exportCsv, clearLog,
     applications, logApplication, updateApplication, moveApplication, applySheetPlan, applyEmail, exportProjectCsv, // [project templates]
+    projectRuns, projectItemAct, // [job runs] the job dashboard's Applying now
+    runCards, itemIdsFor, projectRunIds, // [job run cards] the live cards of each posting (features/job-run-cards.js)
+    assistantApply, projectAutomations, projectStart, projectRunAct, projectDigest, // [job assistant] the project's Job assistant chat (job_runs)
     profile: (id) => store.profile(String(id ?? '')),
     pickFile: (kind) => deps.pickFile(kind), runDue, armSchedule,
     // Test hooks (test/e2e/automations.js): nothing in the app itself uses these.
@@ -530,6 +751,6 @@ function create(deps) {
 }
 
 // The page's channels (main.js checks each call came from the lumen://automations tab).
-const CHANNELS = ['automations:state', 'automations:save', 'automations:delete', 'automations:run', 'automations:run-act', 'automations:item', 'automations:describe', 'automations:record-start', 'automations:record-stop', 'automations:profile-save', 'automations:profile-delete', 'automations:pick-file', 'automations:export', 'automations:clear-log'];
+const CHANNELS = ['automations:state', 'automations:save', 'automations:delete', 'automations:run', 'automations:run-act', 'automations:item', 'automations:describe', 'automations:record-start', 'automations:record-stop', 'automations:profile-save', 'automations:profile-delete', 'automations:pick-file', 'automations:export', 'automations:clear-log', 'automations:addon-on'];
 
 module.exports = { create, CHANNELS, DRAFT_SCHEMA };

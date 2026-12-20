@@ -1,6 +1,7 @@
 // The give-up detector end to end (ai/handoff.js, agent.js runTaskOnce), in a hidden window with a fake Claude client that
 // answers from a script: a first final reply that hands the work back gets exactly one automatic follow-up turn, shown as a
-// quiet "Trying another way…" step, and the second reply is the final one. A reply that stops for a CAPTCHA does not trigger it.
+// quiet "Trying another way…" step, and the second reply is the final one. A reply that stops for a CAPTCHA the page really shows does
+// not trigger it; one that stops for a CAPTCHA the page doesn't show (an invisible reCAPTCHA only) gets the "look again" follow-up.
 // A model that hands back twice is not asked a third time, and the capability-gap note (Settings → AI) gets one entry
 // with no words from the reply. No network, no key. Run alone: node test/e2e/handoff.js
 require('../helpers/_tmp-cleanup');
@@ -49,12 +50,44 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
     check('handoff: the follow-up is not shown as a user message', a.items.filter((i) => i.role === 'user').length === 1, JSON.stringify(a.items.map((i) => i.role)));
     check('handoff: a retry that worked leaves no gap note', gaps().length === 0, JSON.stringify(gaps()));
 
-    // 2. A legitimate stop (CAPTCHA): nothing is retried.
+    // 2. A legitimate stop (a CAPTCHA the page shows): nothing is retried.
+    let pageN = 0;
+    const show = async (html) => {
+      const file = path.join(profile, `page-${++pageN}.html`);
+      fs.writeFileSync(file, `<!doctype html><title>Test</title>${html}`);
+      const url = `file:///${file.replace(/\\/g, '/')}`;
+      // (a load that cuts off the new-tab page's own rejects with ERR_ABORTED: the page still opens, so wait for it)
+      await app.evaluate(async (_e, u) => {
+        const wc = global.__agent.browser.activeTab().webContents;
+        await wc.loadURL(u).catch(() => {});
+        for (let i = 0; i < 100 && (wc.getURL() !== u || wc.isLoading()); i++) await new Promise((r) => setTimeout(r, 50));
+      }, url);
+    };
+    await show('<h1>Book tickets</h1><div class="h-captcha" data-sitekey="k" style="width:303px;height:78px;border:1px solid #ccc"></div>');
     const c = await ask('open the ticket page and book it', ['The site shows a CAPTCHA that only you can solve. Please complete it and I will carry on.']);
     check('captcha: one model call, no retry step', c.calls === 1 && !c.events.some((e) => e.type === 'retry'), `${c.calls} ${JSON.stringify(c.events.map((e) => e.type))}`);
+    // [no false CAPTCHA] A CAPTCHA the page doesn't show (only an invisible reCAPTCHA on the submit button): one follow-up to look again.
+    await show('<h1>Create Profile</h1><label>Email <input type="email"></label><button class="g-recaptcha" data-sitekey="k" data-callback="go">Create</button>');
+    const f = await ask('make my account on the CHA careers site', ['CHA’s profile is blocked by a CAPTCHA. Complete it in Create Profile so I can continue with the password setup.', 'I called sign_in: Lumen made the account and saved its password in 1Password.']);
+    check('no false CAPTCHA: a CAPTCHA the page does not show is questioned once', f.calls === 2 && f.events.filter((e) => e.type === 'retry').length === 1 && f.events.some((e) => e.type === 'tool' && e.label === 'Checking the page again…'), `${f.calls} ${JSON.stringify(f.events.map((e) => e.label || e.type))}`);
+    check('no false CAPTCHA: the follow-up says to look again and call sign_in', /Read the page again/.test(f.prompts[1] || '') && /sign_in/.test(f.prompts[1] || ''), f.prompts[1]);
+    // [user authority] The user says there is none, on a page whose markup has one: the user's word stands, and the follow-up quotes them.
+    await show('<h1>Create Profile</h1><div class="h-captcha" data-sitekey="k" style="width:303px;height:78px;border:1px solid #ccc"></div>');
+    const u = await ask('THERE IS NO CAPTCHA', ['The page shows a CAPTCHA that only you can solve. Please complete it and I will carry on.', 'I filled the password field and clicked Create; the profile is made.']);
+    check('user authority: "THERE IS NO CAPTCHA" beats the page: one follow-up, shown as "Doing what you said…"', u.calls === 2 && u.events.filter((e) => e.type === 'retry').length === 1 && u.events.some((e) => e.type === 'tool' && e.label === 'Doing what you said…'), `${u.calls} ${JSON.stringify(u.events.map((e) => e.label || e.type))}`);
+    check('user authority: the follow-up quotes the user', /I said: \\"THERE IS NO CAPTCHA\\"/.test(u.prompts[1] || '') && /outranks what you read on the page/.test(u.prompts[1] || ''), u.prompts[1]);
+    await show('<h1>Inbox</h1>');
     // A sign-in and a question about a choice are legitimate stops too.
     const s = await ask('check my inbox', ['You need to sign in to Gmail first. I can\'t enter your password.']);
     check('sign-in: not retried', s.calls === 1, s.calls);
+    // [sign-in evidence] With sign_in offered and no call of it failing, "Click Sign in with Login" is a click the AI can make: one follow-up.
+    const signInWas = await app.evaluate(() => { const b = global.__agent.browser; const was = { on: b.signInOn, fn: b.signIn }; global.__signInWas = was; b.signInOn = () => true; b.signIn = b.signIn || (async () => ({ ok: true, site: 'x' })); return typeof was.on; });
+    const k = await ask('apply to the P&G job', ['1Password found the saved P&G login for evan@example.com. Click Sign in with Login in the tab to reopen the saved application.', 'I clicked Sign in with Login; the saved application is open at Step 2.']);
+    check('do it yourself: "Click Sign in with Login" with sign_in offered gets one follow-up, shown as "Doing it myself…"', k.calls === 2 && k.events.some((e) => e.type === 'tool' && e.label === 'Doing it myself…'), `${signInWas} ${k.calls} ${JSON.stringify(k.events.map((e) => e.label || e.type))}`);
+    check('do it yourself: the follow-up says to do it with the tools and call sign_in', /Do it yourself with your tools/.test(k.prompts[1] || '') && /sign_in/.test(k.prompts[1] || ''), k.prompts[1]);
+    const g = await ask('apply to the P&G job', ['The application is filled in. Want me to submit it? Please confirm before I submit.']);
+    check('do it yourself: the final Submit still waits for the user (no follow-up)', g.calls === 1, g.calls);
+    await app.evaluate(() => { const b = global.__agent.browser; b.signInOn = global.__signInWas.on; b.signIn = global.__signInWas.fn; });
 
     // 3. Handing back twice: asked once only, then the gap is noted (no words from the reply).
     const d = await ask('make the slides in the doc', ['You\'ll need to do this yourself: open it in a browser.', 'Please paste the text of the slides here so I can continue.']);

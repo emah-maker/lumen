@@ -141,6 +141,8 @@ const resolveDict = (objects, value) => {
 
 // ToUnicode CMap -> { map: Map(code -> string), twoByte }
 function parseCMap(text) {
+  // A hex string may hold white space (PDF 7.3.4.3): <22>< 0009 000a 000d > is one two-digit code and one three-character answer (PowerPoint for Mac writes these).
+  text = text.replace(/<([0-9a-fA-F\s]*)>/g, (all, hex) => `<${hex.replace(/\s+/g, '')}>`);
   const map = new Map();
   let twoByte = /<0000>\s*<FFFF>/i.test(text);
   const u16 = (hex) => { let out = ''; for (let i = 0; i + 3 < hex.length + 1 && i < hex.length; i += 4) out += String.fromCharCode(parseInt(hex.slice(i, i + 4).padEnd(4, '0'), 16)); return out; };
@@ -172,8 +174,11 @@ function fontsOf(objects, resources, cache) {
     if (!cache.has(num)) {
       const fdict = objects.get(num)?.dict || '';
       const tu = refsIn(valueOf(fdict, 'ToUnicode'))[0];
-      const cmap = tu !== undefined && objects.get(tu)?.data ? parseCMap(objects.get(tu).data.toString('latin1')) : null;
-      cache.set(num, cmap || { map: null, twoByte: /\/Subtype\s*\/Type0/.test(fdict) });
+      const cmapText = tu !== undefined && objects.get(tu)?.data ? objects.get(tu).data.toString('latin1') : null;
+      const cmap = cmapText ? parseCMap(cmapText) : null;
+      // A ToUnicode with no entries at all (PowerPoint's paragraph-end marker font: a glyph with no letter behind it) says the font carries no text; its codes are not Latin-1.
+      if (cmapText && !/beginbf(?:char|range)/.test(cmapText)) { cache.set(num, { map: null, twoByte: false, none: true }); fonts.set(m[1], cache.get(num)); continue; }
+      cache.set(num, cmap || { map: null, twoByte: /\/Subtype\s*\/Type0/.test(fdict), mac: /\/Encoding\s*\/MacRomanEncoding/.test(fdict) });
     }
     fonts.set(m[1], cache.get(num));
   }
@@ -198,7 +203,11 @@ function unescapeString(raw) {
   return bytes;
 }
 
+// A font that names MacRomanEncoding (a Mac's PowerPoint / Keynote export: Callister's slides, most lecture decks) has \u2022 at 0xA5, \u00ba at 0xBC and so on; read as Latin-1 they came out as \u00a5 and \u00bc.
+let macDecoder = null;
+function macRoman(code) { macDecoder ||= new TextDecoder('macintosh'); return macDecoder.decode(Uint8Array.of(code)); }
 function decodeBytes(bytes, font) {
+  if (font?.none) return '';
   if (font?.map?.size || font?.twoByte) {
     const step = font.twoByte ? 2 : 1;
     let out = '';
@@ -212,9 +221,28 @@ function decodeBytes(bytes, font) {
     return out;
   }
   let out = '';
-  for (const b of bytes) if (b >= 32 || b === 9) out += String.fromCharCode(b);
+  for (const b of bytes) if (b >= 32 || b === 9) out += b >= 0x80 && font?.mac ? macRoman(b) : String.fromCharCode(b);
   return out;
 }
+
+// [pdf symbols] Slides and homework made in Word / PowerPoint / MathType write Greek letters and math signs in the Symbol font, whose codes
+// come out of a PDF as private-use characters (U+F061 for α) or, from a reader that ignores the font, as the plain Latin letter. This maps
+// the private-use ones (U+F020 to U+F0FF = Adobe Symbol code 0x20 to 0xFF) to the real characters; the rest of a page is untouched.
+const SYMBOL_SET = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
+const SYMBOL_LOW = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
+const SYMBOL_HIGH = { 0x22: '∀', 0x24: '∃', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0xa2: '′', 0xa3: '≤', 0xa5: '∞', 0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xc4: '⊗', 0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√', 0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe5: '∑', 0xf2: '∫' };
+function symbolChar(code) {
+  if (code >= 0x41 && code <= 0x5a) return SYMBOL_SET[code - 0x41];
+  if (code >= 0x61 && code <= 0x7a) return SYMBOL_LOW[code - 0x61];
+  return SYMBOL_HIGH[code];
+}
+// Adobe's Symbol extension pieces (the tall parentheses, brackets and braces drawn around a fraction) sit at U+F8EB to U+F8FE.
+const SYMBOL_PIECES = { 0xf8eb: '\u239b', 0xf8ec: '\u239c', 0xf8ed: '\u239d', 0xf8ee: '\u23a1', 0xf8ef: '\u23a2', 0xf8f0: '\u23a3', 0xf8f1: '\u23a7', 0xf8f2: '\u23a8', 0xf8f3: '\u23a9', 0xf8f4: '\u23aa', 0xf8f5: '\u23ae', 0xf8f6: '\u239e', 0xf8f7: '\u239f', 0xf8f8: '\u23a0', 0xf8f9: '\u23a4', 0xf8fa: '\u23a5', 0xf8fb: '\u23a6', 0xf8fc: '\u23ab', 0xf8fd: '\u23ac', 0xf8fe: '\u23ad' };
+function symbolize(text) {
+  return String(text).replace(/[\uf8eb-\uf8fe]/g, (c) => SYMBOL_PIECES[c.charCodeAt(0)]).replace(/[\uf020-\uf0ff]/g, (c) => { const code = c.charCodeAt(0) - 0xf000; return symbolChar(code) ?? (code < 0x7f ? String.fromCharCode(code) : ''); });
+}
+// How much of a page is private-use or replacement characters (symbols nobody mapped): a reader that returns these has not read the page.
+const garbled = (pages) => (pages || []).reduce((n, p) => n + (String(p).match(/[\ue000-\uf8ff\ufffd]/g) || []).length, 0);
 
 function pageText(content, fonts) {
   const s = content.toString('latin1');
@@ -318,7 +346,7 @@ function extractPages(buf) {
   const cache = new Map();
   return list.map((page) => {
     const contents = refsIn(valueOf(page.dict, 'Contents')).map((num) => objects.get(num)?.data).filter(Boolean);
-    return contents.length ? pageText(Buffer.concat(contents.flatMap((c) => [c, Buffer.from('\n')])), fontsOf(objects, page.resources, cache)) : '';
+    return contents.length ? symbolize(pageText(Buffer.concat(contents.flatMap((c) => [c, Buffer.from('\n')])), fontsOf(objects, page.resources, cache))).replace(/[\n\r]*\r[\n\r]*/g, '\n') : '';
   });
 }
 
@@ -457,7 +485,7 @@ async function readPages(buf) {
   let first = null;
   let error = null;
   try { first = extractPages(buf); } catch (err) { error = err; }
-  if (first && first.some((p) => (String(p).match(/[\p{L}\p{N}]/gu) || []).length >= 40)) return first; // (the quick test: no module to load)
+  if (first && first.some((p) => (String(p).match(/[\p{L}\p{N}]/gu) || []).length >= 40) && garbled(first) < 3) return first; // (the quick test: no module to load)
   return require('./pdfjs-text').betterPages(buf, first, error);
 }
 
@@ -545,4 +573,4 @@ async function loadPdfBytes(session, url) {
   return Buffer.concat(chunks);
 }
 
-module.exports = { pagesArg, continuation, READ_PDF_DESCRIPTION, READ_PDF_PROPERTIES, extractPdfText, extractPages, readPages, formatPages, windowAround, pageFromAddress, wantsWholeDocument, WINDOW_CHARS, findInPage, loadPdfPages, pageBlock, PAGE_CACHE, loadPdfBytes, parsePageRange, pdfName, pdfKey, requirePdfPermission, PdfError, MAX_BYTES, MAX_CHARS };
+module.exports = { parseCMap, decodeBytes, symbolize, garbled, pagesArg, continuation, READ_PDF_DESCRIPTION, READ_PDF_PROPERTIES, extractPdfText, extractPages, readPages, formatPages, windowAround, pageFromAddress, wantsWholeDocument, WINDOW_CHARS, findInPage, loadPdfPages, pageBlock, PAGE_CACHE, loadPdfBytes, parsePageRange, pdfName, pdfKey, requirePdfPermission, PdfError, MAX_BYTES, MAX_CHARS };

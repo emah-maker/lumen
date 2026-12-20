@@ -50,6 +50,7 @@ const RULES = [
   ['suggest:pick', ['page:suggest']],
   ['tool-overlay:*', ['page:tool-overlay']],
   ['linkstatus:*', ['page:link-status']],
+  ['peek:act', ['page:link-peek']], // [link peek] the peek's buttons (features/link-peek.js checks the view too)
   ['private:strings', ['page:private', 'page:private-newtab']],
   ['private:*', ['page:private']], // the private window's own UI (features/private-window.js checks the window too)
   ['eml:*', ['page:eml']],

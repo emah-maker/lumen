@@ -459,6 +459,7 @@ contextBridge.exposeInMainWorld('browser', {
   setChatFull: (on) => ipcRenderer.send('chat:full', on),
   warmView: () => ipcRenderer.invoke('view:warm'),
   newTab: (url) => ipcRenderer.send('tab:new', url),
+  peekLink: (url, origin) => ipcRenderer.send('peek:open', url, origin),
 
   openFiles: (files) => ipcRenderer.send('files:open', [...files].map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
   closeTab: (id) => ipcRenderer.send('tab:close', id),
@@ -549,6 +550,8 @@ contextBridge.exposeInMainWorld('browser', {
   onToggleSidebar: on('toggle-sidebar'),
   onNewSidebarChat: on('new-sidebar-chat'),
   onAskSelection: on('ask-selection'),
+  onReadAloud: on('read-aloud'),
+  onPeekAsk: on('peek:ask'),
   onAttachImage: on('attach-image'),
   onAskFromHome: on('ask-from-home'),
   onWindowFocus: on('window-focus'),
@@ -661,7 +664,7 @@ contextBridge.exposeInMainWorld('assistant', {
     restoreProject: (id) => ipcRenderer.invoke('chats:project-undo', id),
     moveToProject: (ids, projectId) => ipcRenderer.invoke('chats:project-move', ids, projectId),
     restoreProjects: (moves) => ipcRenderer.invoke('chats:project-restore', moves),
-    newInProject: (projectId) => ipcRenderer.invoke('chats:new-in-project', projectId),
+    newInProject: (projectId, opts) => ipcRenderer.invoke('chats:new-in-project', projectId, opts), jobAssistant: (projectId) => ipcRenderer.invoke('chats:job-assistant', projectId),
     pickProjectFolder: () => ipcRenderer.invoke('chats:project-pick-folder'),
     projectFolder: (id, action, arg) => ipcRenderer.invoke('chats:project-folder', id, action, arg),
     projectTemplates: () => ipcRenderer.invoke('chats:project-templates'),
@@ -691,6 +694,11 @@ contextBridge.exposeInMainWorld('assistant', {
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
   },
 
+  personal: {
+    open: () => ipcRenderer.invoke('assistant:open'),
+    claim: () => ipcRenderer.invoke('assistant:claim'),
+  },
+
   preferences: {
     list: (projectId) => ipcRenderer.invoke('ai-changes:list', projectId),
     undo: (token) => ipcRenderer.invoke('ai-changes:undo', token),
@@ -714,6 +722,7 @@ contextBridge.exposeInMainWorld('assistant', {
     onChanged: on('research:changed'),
   },
   offers: { get: () => ipcRenderer.invoke('offers:get'), act: (action, arg) => ipcRenderer.invoke('offers:act', action, arg) },
+  tts: { status: () => ipcRenderer.invoke('tts:status'), choose: (answer) => ipcRenderer.invoke('tts:choose', answer), speak: (req) => ipcRenderer.invoke('tts:speak', req), cancel: (id) => ipcRenderer.send('tts:cancel', id), pageText: () => ipcRenderer.invoke('tts:page-text'), onEvent: (fn) => ipcRenderer.on('tts:event', (_e, p) => fn(p)) },
   dictation: { status: () => ipcRenderer.invoke('dictation:status'), transcribe: (bytes, format) => ipcRenderer.invoke('dictation:transcribe', bytes, format), onProgress: (fn) => ipcRenderer.on('dictation:progress', (_e, p) => fn(p)), live: { start: () => ipcRenderer.invoke('dictation:live-start'), audio: (pcm) => ipcRenderer.send('dictation:live-audio', pcm), stop: () => ipcRenderer.invoke('dictation:live-stop'), cancel: () => ipcRenderer.send('dictation:live-cancel'), onText: (fn) => ipcRenderer.on('dictation:live-text', (_e, p) => fn(p)) } },
 
   meeting: {
@@ -777,6 +786,7 @@ contextBridge.exposeInMainWorld('assistant', {
   tabChips: { info: (keys, snaps) => ipcRenderer.invoke('chips:info', keys, snaps), watch: (keys) => ipcRenderer.invoke('chips:watch', keys), open: (request) => ipcRenderer.invoke('chips:open', request), onUpdate: on('chips:update') },
   openPreview: (target) => ipcRenderer.invoke('agent:open-preview', target),
   thumbsVisible: (visible) => ipcRenderer.send('agent:thumbs-visible', Boolean(visible)),
+  jobCards: (req, have) => ipcRenderer.invoke('jobcards', req, have),
   onSidebar: on('chat:sidebar'),
   approve: (approvalId, ok) => ipcRenderer.send('agent:approve', approvalId, ok),
   askAnswer: (askId, answers) => ipcRenderer.invoke('agent:ask-answer', askId, answers),
@@ -799,6 +809,7 @@ contextBridge.exposeInMainWorld('assistant', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
   setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level),
+  setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true),
   useGrokBuild: () => ipcRenderer.invoke('settings:use-grok-build'),
   useCodex: () => ipcRenderer.invoke('settings:use-codex'),
   useAntigravity: () => ipcRenderer.invoke('settings:use-antigravity'),

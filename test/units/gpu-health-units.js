@@ -145,5 +145,24 @@ function rig() {
   check('perf: repeated throttled reports do not restart the 15 s hold', r.p.active(), '');
 }
 
-if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
-console.log('\nAll passed');
+// ---- the GPU query is not made while the first page paints (it costs the main process ~25 ms there)
+{
+  const os = require('os'); const fs = require('fs'); const path = require('path');
+  const timers = [];
+  let asked = 0;
+  const app = Object.assign(new EventEmitter(), { whenReady: () => Promise.resolve(), getGPUInfo: () => { asked++; return Promise.resolve({ gpuDevice: [{ active: true, vendorId: 1, deviceId: 2 }] }); } });
+  const screen = new EventEmitter();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-gpuh-'));
+  gh.install({ app, screen, hwOn: () => true, send() {}, readStatus: () => ({}), dir, setTimeoutFn: (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; } });
+  setImmediate(() => {
+    check('GPU info: not asked at startup', asked === 0, asked);
+    timers.find((t) => t.ms === 10000)?.fn();
+    check('GPU info: asked once the 10 s timer fires', asked === 1, asked);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+// (the checks above that wait one tick report before the verdict)
+setImmediate(() => setImmediate(() => {
+  if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
+  console.log('\nAll passed');
+}));

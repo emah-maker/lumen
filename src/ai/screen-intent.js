@@ -94,6 +94,11 @@ const ITEM_RULES = [
   [new RegExp(String.raw`(?<!\w)${ITEM}\b[^.?!]{0,12}\b(?:answer|solution|solve|asking|says?)\b`, 'i'), 5, 'an item and its answer'],
 ];
 
+// A question that points with "here" ("how did you find v2 here", "why is b = -a here", "what happens here?"): with a page or PDF open,
+// "here" is the place in front of the user. Without this a follow-up about the slide on screen sent no page and no screenshot, and the
+// AI guessed from earlier in the chat (2026-12-13: it answered from the wrong slide). Not "here is" / "here's" (the AI's own phrasing).
+const HERE_QUESTION = /\b(?:how|why|what|where|which|who|when)\b[^.!?]{0,60}\bhere\b(?!'s|’s| (?:is|are)\b)/i;
+
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function lastAssistant(lastTurns) {
@@ -115,6 +120,7 @@ function wantsScreen(text, { hasSelection = false, lastTurns = [], hasPage = fal
     for (const [re, weight, label] of ITEM_RULES) {
       if (re.test(t)) { score += weight; why.push(label); break; } // (the best one: they overlap)
     }
+    if (!score && HERE_QUESTION.test(t)) { score += THRESHOLD; why.push('a question about here'); }
   }
   // "this chart", "that error": a deictic with something visible after it (count the best, then a little for each more).
   let nouns = 0;

@@ -78,7 +78,8 @@ const fakeSpawn = (bin, argv, opts) => {
     check('the conversation\'s artifact folder is removed afterwards', !fs.existsSync(path.join(home0, '.gemini', 'antigravity-cli', 'brain')) || fs.readdirSync(path.join(home0, '.gemini', 'antigravity-cli', 'brain')).length === 0, '');
     check('the run: --sandbox, --mode accept-edits, --add-dir the temp folder, --print-timeout, stream-json, no slash commands', argv[0] === '--sandbox' && argv[argv.indexOf('--mode') + 1] === 'accept-edits' && argv.includes('--add-dir') && argv[argv.indexOf('--print-timeout') + 1] === imageAgy.PRINT_TIMEOUT && argv[argv.indexOf('--output-format') + 1] === 'stream-json' && argv.includes('--disable-slash-commands'), J(argv));
     const ask = argv[argv.indexOf('-p') + 1];
-    check('the prompt: generate_image once, the picture left where it is saved, no other tool, reply with its path', /^Use your generate_image tool once to make this picture: a red 'fox' in the snow\. Leave the image where generate_image saves it \(do not copy, move or convert it\) and use no other tool\. Then reply with only the image's full path\.$/.test(ask), ask);
+    check('the prompt: one picture through the image-generator subagent (or generate_image on an older agy), left where it is saved, nothing else, reply with its path', /^Generate one image to make this picture: a red 'fox' in the snow\. Hand it to your built-in image-generator subagent once \(invoke_subagent\), or call generate_image once if you have that tool\. Leave the image where it is saved \(do not copy, move or convert it\) and do nothing else\. Then reply with only the image's full path\.$/.test(ask), ask);
+    check('the prompt never says generate_image is the only tool allowed (agy 1.5.30 has none and refused)', !/use no other tool|Use your generate_image tool/.test(ask), ask);
     check('never auto-approve or skip permissions', !argv.some((a) => /always-approve|dangerously|skip-permissions/.test(a)), J(argv));
     const dir = argv[argv.indexOf('--add-dir') + 1];
     check('the output folder is a fresh temp folder, removed afterwards', path.basename(dir).startsWith('lumen-agy-image-') && path.dirname(dir) === tmp && !fs.existsSync(dir), dir);
@@ -99,7 +100,7 @@ const fakeSpawn = (bin, argv, opts) => {
     mode = 'edit';
     await imageAgy.generate({ bin, prompt: 'make it blue', source: { buffer: Buffer.from(PNG, 'base64'), mime: 'image/png' }, userData, spawn: fakeSpawn, tmpRoot: tmp }).catch(() => null);
     const editArgv = calls().at(-1);
-    check('an edit puts the picture in the folder and names it in the prompt (and it is never taken for the result)', /^Use your generate_image tool once to edit the image .+source\.png as follows: make it blue\./.test(editArgv[editArgv.indexOf('-p') + 1]), J(editArgv));
+    check('an edit puts the picture in the folder and names it in the prompt (and it is never taken for the result)', /^Generate one image to edit the image .+source\.png as follows: make it blue\./.test(editArgv[editArgv.indexOf('-p') + 1]), J(editArgv));
 
     for (const [m, label, test] of [
       ['none', 'agy saved nothing: an error, no picture', (e) => e && !e.policy && /Done\.|no picture/.test(e.message)],

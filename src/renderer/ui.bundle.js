@@ -1360,7 +1360,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1477,7 +1477,27 @@ e.stopPropagation();
 opts[to].focus();
 effChoose(opts[to].dataset.level);
 });
-menu.append(head, search, chips, list, live, effRow);
+
+
+const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
+const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
+memSwitch.setAttribute('role', 'switch');
+const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
+const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
+memSwitch.setAttribute('aria-describedby', memHint.id);
+memRow.append(memLabel, memSwitch, memHint);
+function renderMemory() {
+const shown = Boolean(memory) && memory.available() !== false;
+memRow.hidden = !shown;
+if (!shown) return;
+const on = memory.value() === true;
+memLabel.textContent = tr('picker.memory', 'Long memory');
+memSwitch.checked = on;
+memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+}
+memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
+menu.append(head, search, chips, list, live, effRow, memRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1502,6 +1522,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
+renderMemory();
 requestAnimationFrame(fitTag);
 };
 
@@ -1752,12 +1773,16 @@ return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
 }
 
 
+const TIGHT_MENU_PX = 320;
 function place() {
 const b = (anchor || button).getBoundingClientRect();
 const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
 menu.style.left = `${wantLeft}px`;
 menu.style.maxHeight = `${maxHeight}px`;
+
+
+menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
 menu.style.top = up ? '' : `${top}px`;
 menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
@@ -1825,6 +1850,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
+renderMemory();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1848,7 +1874,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1858,9 +1884,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && !effRow.hidden) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
 
-const stops = [owner(), seg.querySelector('[tabindex="0"]')];
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();
@@ -3264,6 +3290,11 @@ const ITEM_RULES = [
 [new RegExp(String.raw`(?<!\w)${ITEM}\b[^.?!]{0,12}\b(?:answer|solution|solve|asking|says?)\b`, 'i'), 5, 'an item and its answer'],
 ];
 
+
+
+
+const HERE_QUESTION = /\b(?:how|why|what|where|which|who|when)\b[^.!?]{0,60}\bhere\b(?!'s|’s| (?:is|are)\b)/i;
+
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function lastAssistant(lastTurns) {
@@ -3285,6 +3316,7 @@ if (hasPage) {
 for (const [re, weight, label] of ITEM_RULES) {
 if (re.test(t)) { score += weight; why.push(label); break; }
 }
+if (!score && HERE_QUESTION.test(t)) { score += THRESHOLD; why.push('a question about here'); }
 }
 
 let nouns = 0;
@@ -4159,6 +4191,14 @@ chatEffort = level;
 $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
+
+let chatLongMemory = false;
+function followChatLongMemory(on) {
+if (typeof on !== 'boolean' || on === chatLongMemory) return;
+chatLongMemory = on;
+$('model').pickerSync?.();
+}
+window.followChatLongMemory = followChatLongMemory;
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
 recentKey: 'model',
@@ -4172,6 +4212,11 @@ const at = EFFORT_ORDER.indexOf(chatEffort);
 return levels.reduce((best, l) => (Math.abs(EFFORT_ORDER.indexOf(l) - at) < Math.abs(EFFORT_ORDER.indexOf(best) - at) ? l : best), levels[0]);
 },
 set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
+},
+memory: {
+available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''),
+value: () => chatLongMemory,
+set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
 },
 onMore: () => openModelSearch(),
 
@@ -4190,6 +4235,7 @@ const select = $('model');
 const picker = select.closest('.model-picker');
 modelReady = Boolean(s.model);
 chatEffort = s.effort || '';
+chatLongMemory = s.longMemory === true;
 if (picker) picker.hidden = !modelReady;
 const groups = new Map();
 for (const m of s.models) {
@@ -4327,6 +4373,24 @@ const script = (src) => new Promise((resolve) => { head.append(Object.assign(doc
 askCardLoad = (window.askUser ? Promise.resolve() : script('../ai/ask-user.js')).then(() => script('ask-card.js'));
 return askCardLoad;
 }
+
+let jobCardsLoad = null;
+function loadJobCards() {
+if (window.jobRunCards) return Promise.resolve();
+if (jobCardsLoad) return jobCardsLoad;
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'job-run-cards.css' }));
+jobCardsLoad = new Promise((resolve) => { document.head.append(Object.assign(document.createElement('script'), { src: 'job-run-cards.js', onload: resolve, onerror: resolve })); });
+return jobCardsLoad;
+}
+
+function jobCardsBox(run, head, place) {
+const box = place(Object.assign(document.createElement('div'), { className: 'msg assistant job-cards' }));
+loadJobCards().then(() => {
+if (!window.jobRunCards || !window.assistant?.jobCards) { if (head) box.replaceWith(Object.assign(document.createElement('div'), { className: 'notice', textContent: head })); else box.remove(); return; }
+window.jobRunCards.mount(box, { req: { runs: [{ runId: run.runId, items: run.items || [] }] }, head });
+});
+return box;
+}
 function askDone(event) {
 const box = askCards.get(event.askId);
 if (!box) return;
@@ -4343,6 +4407,18 @@ stepUILoading = true;
 stepUILoad = script('step-labels.js').then(() => script('review-track.js')).then(() => script('step-ui.js')).then(() => script('card-items.js')).then(() => script('agents-card.js')).then(() => window.stepUI?.init(messages)).finally(() => { stepUILoading = false; });
 return stepUILoad;
 }
+
+
+let readAloudLoad = null;
+window.loadReadAloud = () => {
+if (window.readAloud) return Promise.resolve(window.readAloud);
+if (readAloudLoad) return readAloudLoad;
+const head = document.head;
+head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'read-aloud.css' }));
+const script = (src) => new Promise((resolve) => { head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: resolve })); });
+readAloudLoad = Promise.all([script('../ai/tts-text.js'), script('../ai/read-aloud-command.js'), script('tts-player.js')]).then(() => script('read-aloud.js')).then(() => window.readAloud || null);
+return readAloudLoad;
+};
 
 
 const CARD_EVENTS = new Set(['tool', 'tool_update', 'tool_done', 'thumb', 'desktop_card', 'card_files', 'helper', 'agent', 'skill', 'review']);
@@ -4657,7 +4733,17 @@ const el = firstShown();
 reading.el = el && el.id !== 'empty' ? el : null;
 if (reading.el) reading.offset = reading.el.getBoundingClientRect().top - viewTop();
 };
+
+
+
+const notePlace = () => {
+if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+};
 const keepReading = () => {
+keepReadingNow();
+notePlace();
+};
+const keepReadingNow = () => {
 if (holdingView() && !restoring && !document.hidden) {
 const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
 if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
@@ -4677,7 +4763,7 @@ if (Date.now() - jumping < 700) { stuck = true; return; }
 stuck = atBottom();
 jump.hidden = stuck || !messages.querySelector('.msg');
 noteReading();
-if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !viewHidden()) placeNow = { id: shownChatId, fromBottom: Math.round(messages.scrollHeight - messages.scrollTop - messages.clientHeight), atTop: messages.scrollTop <= 4 };
+notePlace();
 }, { passive: true });
 let lazyItems = null;
 let historyTarget = null;
@@ -5130,7 +5216,7 @@ prompt.focus();
 
 
 function queueUp(entry) {
-const bubble = userBubble(entry.text, entry.images, entry.tabs);
+const bubble = userBubble(entry.text, entry.images, entry.tabs, entry.opts?.reply || null);
 bubble.className = 'queued-bubble queued';
 entry.label = Object.assign(document.createElement('span'), { className: 'queue-label' });
 entry.meta = Object.assign(document.createElement('div'), { className: 'queue-meta' });
@@ -5321,13 +5407,15 @@ append(Object.assign(document.createElement('div'), { className: 'notice', textC
 return;
 }
 if (tabs?.gone?.length) append(Object.assign(document.createElement('div'), { className: 'notice', textContent: t('tabs.gone', { names: tabs.gone.join(', ') }) }));
-lastAsk = { text, images, tabs, screen };
-startTurn(text, images, tabs);
+const reply = opts?.reply || null;
+lastAsk = { text, images, tabs, screen, ...(reply ? { reply } : {}) };
+startTurn(text, images, tabs, reply);
 
 runId = Math.max(runId + 1, Date.now());
 runOwner = shownChatId;
 shownChatId = null;
-const planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined;
+let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined;
+if (reply) planOpts = { ...planOpts, reply };
 window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -5403,7 +5491,7 @@ return false;
 const users = messages.querySelectorAll('.msg.user');
 const from = users[users.length - 1];
 if (from) { while (from.nextSibling) from.nextSibling.remove(); from.remove(); }
-ask(again.text, again.images, again.tabs, again.screen);
+ask(again.text, again.images, again.tabs, again.screen, again.reply ? { reply: again.reply } : null);
 return true;
 }
 
@@ -5465,7 +5553,7 @@ return;
 }
 while (bubble.nextSibling) bubble.nextSibling.remove();
 bubble.remove();
-ask(text, again.images || [], again.tabs);
+ask(text, again.images || [], again.tabs, undefined, again.reply ? { reply: again.reply } : null);
 prompt.focus();
 };
 box.addEventListener('keydown', (e) => {
@@ -5514,9 +5602,10 @@ mark.setAttribute('role', 'img');
 mark.setAttribute('aria-label', label);
 }
 
-function userBubble(text, images, tabs = null) {
+function userBubble(text, images, tabs = null, reply = null) {
 const bubble = document.createElement('div');
 bubble.className = 'msg user';
+if (reply) withReply((lib) => lib.quote(bubble, reply));
 const pictures = imageItems(images);
 if (pictures.length) {
 const row = document.createElement('div');
@@ -5534,12 +5623,12 @@ const files = images.filter(isFileItem);
 if (files.length) bubble.append(fileChips(files));
 if (text) bubble.append(document.createTextNode(text));
 if (tabs?.ids?.length) window.tabsAsk?.describeSent(bubble, tabs.names || []);
-bubbleAsks.set(bubble, { text, images, tabs });
+bubbleAsks.set(bubble, { text, images, tabs, ...(reply ? { reply } : {}) });
 return bubble;
 }
-function startTurn(text, images, tabs = null) {
+function startTurn(text, images, tabs = null, reply = null) {
 loadStepUI();
-const bubble = userBubble(text, images, tabs);
+const bubble = userBubble(text, images, tabs, reply);
 dropReplyActions();
 for (const b of messages.querySelectorAll('.notice-continue')) b.remove();
 for (const b of messages.querySelectorAll('.msg.user.editing')) b.cancelEdit?.();
@@ -6115,6 +6204,10 @@ note.append(' ', button);
 }
 break;
 }
+case 'job_runs': {
+if (typeof event.jobRunId === 'string' && event.jobRunId) jobCardsBox({ runId: event.jobRunId, items: event.items }, event.text || '', appendToTurn);
+break;
+}
 case 'notice': {
 if (event.stopped) turn.stopped = true;
 
@@ -6551,6 +6644,55 @@ setTimeout(() => { liveNote.textContent = text; }, 50);
 
 
 
+
+
+let replyLoad = null;
+function withReply(fn) {
+if (window.chatReply) return Promise.resolve(fn(window.chatReply));
+replyLoad ||= new Promise((done) => {
+const mark = (node) => { node.dataset.later = ''; return node; };
+const css = new Promise((ok) => document.head.append(mark(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'chat-reply.css', onload: ok, onerror: ok }))));
+const js = new Promise((ok) => document.body.append(mark(Object.assign(document.createElement('script'), { src: 'chat-reply.js', onload: () => ok(true), onerror: () => ok(false) }))));
+Promise.all([js, css]).then(([ok]) => { if (!ok) replyLoad = null; done(ok); });
+});
+return replyLoad.then((ok) => (ok && window.chatReply ? fn(window.chatReply) : null));
+}
+
+function replySelection(bubble) {
+const sel = window.getSelection?.();
+if (!sel || sel.isCollapsed || !sel.rangeCount || !bubble.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
+return sel.toString().trim();
+}
+function startReply(bubble, selection = '') {
+if (!bubble?.isConnected) return;
+withReply((lib) => lib.start(bubble, { selection }));
+}
+
+function replyTarget(node) {
+const row = node?.closest?.('.msg-user-actions');
+const bubble = row ? row.previousElementSibling : node?.closest?.('.msg.user, .msg.assistant');
+if (!bubble || !messages.contains(bubble) || !bubble.matches('.msg.user, .msg.assistant') || bubble.matches('.queued, .editing, .streaming, .reply-actions-only, .gen-pics, .ai-files')) return null;
+return bubble;
+}
+messages.addEventListener('contextmenu', (e) => {
+if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.closest?.('a[href], .gen-img')) return;
+const bubble = replyTarget(e.target);
+if (!bubble) return;
+e.preventDefault();
+const selection = replySelection(bubble);
+const point = e.button === -1 || (!e.clientX && !e.clientY) ? (() => { const r = bubble.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 12 }; })() : { x: e.clientX, y: e.clientY };
+withReply((lib) => lib.menu(bubble, { selection, ...point }));
+});
+messages.addEventListener('keydown', (e) => {
+if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+const bubble = replyTarget(e.target);
+if (!bubble) return;
+e.preventDefault();
+startReply(bubble, replySelection(bubble));
+});
+
+
+
 const COPY_ICON = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>';
 const REGEN_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>';
@@ -6618,6 +6760,7 @@ button.title = t('chat.copyFailed');
 bubble.append(button);
 window.chatActions?.noteButton(bubble, source);
 window.chatActions?.humanizeButton?.(bubble, source);
+window.chatActions?.replyAction?.(bubble);
 }
 
 
@@ -7331,6 +7474,7 @@ continue;
 }
 if (narration.has(item)) continue;
 const bubble = document.createElement('div');
+if (typeof item.id === 'string') bubble.dataset.mid = item.id;
 if (item.role === 'user') {
 bubble.className = 'msg user';
 const images = (item.images || []).filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
@@ -7343,8 +7487,9 @@ bubble.append(row);
 const files = restoredFiles(item.files);
 if (files.length) bubble.append(fileChips(files));
 if (item.text) bubble.append(document.createTextNode(item.text));
+if (item.reply) withReply((lib) => lib.quote(bubble, item.reply));
 if (item.screen) screenChip(bubble, { id: item.screen.id, kind: item.screen.kind, title: item.screen.title, thumb: typeof item.screen.image === 'string' && item.screen.image.startsWith('data:image/') ? item.screen.image : '' });
-bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null });
+bubbleAsks.set(bubble, { text: item.text || '', images: [...images.map((src) => { const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/) || []; return { media_type, data, url: src }; }).filter((a) => a.data), ...files], tabs: null, ...(item.reply ? { reply: item.reply } : {}) });
 if (item.read) setMark(bubble, 'read');
 if (item.steered) { bubble.classList.add('steered'); bubble.append(Object.assign(document.createElement('div'), { className: 'queue-meta', textContent: t('chat.queued.steered') })); bubble.classList.add('restored'); append(bubble); continue; }
 userEntries.push({ bubble, item });
@@ -7373,6 +7518,7 @@ summary.firstChild.textContent = t(item.steps === 1 ? 'chat.usedActions.one' : '
 append(summary);
 }
 if (Array.isArray(item.asks) && window.askCard) for (const a of item.asks) { const box = window.askCard.card({ askId: a.id || '', questions: a.questions, answers: a.answers || null, live: raw === historyLast || item === historyLast }); if (box) { box.classList.add('restored'); append(box); } }
+if (Array.isArray(item.jobRuns)) for (const r of item.jobRuns) if (r && typeof r.runId === 'string') jobCardsBox(r, '', (box) => { box.classList.add('restored'); append(box); return box; });
 
 if (item.interim && !window.runQuiet?.asks(item.text) && !item.generated?.length && !item.outFiles?.length) continue;
 bubble.className = 'msg assistant';
@@ -7417,7 +7563,7 @@ const imgs = (lastUser.images || []).filter((src) => typeof src === 'string' && 
 const [, media_type, data] = src.match(/^data:(image\/[a-z+.-]+);base64,(.*)$/);
 return { media_type, data, url: src };
 });
-lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null };
+lastAsk = { text: lastUser.text || '', images: [...imgs, ...restoredFiles(lastUser.files)], tabs: null, ...(lastUser.reply ? { reply: lastUser.reply } : {}) };
 if (items[lastIndex].acted) { const step = document.createElement('div'); step.className = 'step done restored'; step.dataset.acts = '1'; step.hidden = true; lastReply.before(step); }
 lastReply.querySelector('.reply-copy')?.remove();
 { const last = items[items.length - 1]; finishReply(lastReply, last.cards && last.tools?.length && window.runQuiet ? window.runQuiet.finalReply(last.text) : last.text, { latest: true }); }
@@ -7521,6 +7667,7 @@ chatHost.synced?.(view);
 if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.();
 window.chatFolders?.refresh(view?.workFolder);
 followChatEffort(view?.effort);
+followChatLongMemory(view ? view.longMemory === true : undefined);
 chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -7566,7 +7713,10 @@ const link = e.target.closest('a[href]');
 if (!link) return;
 e.preventDefault();
 if (window.assistant.openLink) window.assistant.openLink(link.href);
-else window.browser.newTab(link.href);
+else if (window.browser.peekLink && /^https?:/i.test(link.href) && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+const r = link.getBoundingClientRect();
+window.browser.peekLink(link.href, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+} else window.browser.newTab(link.href);
 });
 
 
@@ -7629,6 +7779,10 @@ reconcile().then((settled) => { if (running) sendComposer({ now }); else if (!se
 return;
 }
 $('composer').requestSubmit();
+} else if (e.key === 'Escape' && window.chatReply?.pending()) {
+e.preventDefault();
+e.stopPropagation();
+window.chatReply.cancel();
 } else if (e.key === 'Escape' && running && !prompt.value) {
 e.preventDefault();
 e.stopPropagation();
@@ -7659,6 +7813,11 @@ autosize();
 await window.focusUi.tryStart(typed);
 return;
 }
+if (typed && typed.length < 4000 && attachments.length === 0 && pastes.length === 0 && /\b(?:read|reading|aloud|out loud|stop|quiet|shush)\b/i.test(typed)) {
+const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).catch(() => 'send');
+if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
+}
+if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {});
 const text = window.chatDrafts.withPastes(typed, pastes);
 const hadPastes = pastes.length > 0;
 const images = attachments;
@@ -7670,8 +7829,10 @@ showAttachNote([]);
 autosize();
 const tabs = window.tabsAsk ? await window.tabsAsk.take() : null;
 const screen = takeScreenMode();
-if (running) { const entry = ask(text, images, tabs, screen); if (now && entry) sendNow(entry); }
-else if (hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen);
+const reply = window.chatReply?.take() || null;
+const replyOpts = reply ? { reply } : null;
+if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); }
+else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
 updateSend();
 }
 
@@ -7719,6 +7880,7 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
 const staying = line.drain((q) => keepBox || Boolean(incomingChatId && q.chatId === incomingChatId) || (ownRun && q.chatId == null));
 
 if (!keepBox) queuedToDraft();
+if (!keepBox) window.chatReply?.cancel();
 if (!keepBox) {
 if (!lazyItems && !messages.querySelector('.msg') && prompt.value.trim()) emptyOwner = shownChatId;
 saveDraft();
@@ -7760,6 +7922,7 @@ if (staying.length) renderQueue();
 $('new-chat').onclick = () => {
 window.assistant.reset();
 followChatEffort('');
+followChatLongMemory(false);
 clearChatView();
 window.planModeUI?.chatShown(null, false);
 window.chatList?.refreshUsage('');
@@ -7789,6 +7952,7 @@ check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/>
 up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></svg>',
 note: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6.5L13 5v8.5H4zM10.5 2.5V5H13M6 8h5M6 10.5h3"/></svg>',
 humanize: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5 3 11l7.6-7.6a1.4 1.4 0 0 1 2 2L5 13zM9.5 4.5l2 2"/></svg>',
+reply: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 4 2.5 8l4 4M2.5 8h6.5a4.5 4.5 0 0 1 4.5 4.5v.5"/></svg>',
 down: '<svg viewBox="0 0 16 16" aria-hidden="true"><g transform="rotate(180 8 8)"><path d="M5.5 7.5v5.5h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h2Zm0 0 2.2-4.4a1.3 1.3 0 0 1 2.4.9L9.7 6.5h2.8a1.3 1.3 0 0 1 1.3 1.6l-.9 3.8a2 2 0 0 1-1.9 1.5H5.5"/></g></svg>',
 };
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -7885,6 +8049,7 @@ const time = info.at ? timeLabel(info.at) : null;
 if (time) hover.append(time);
 const ask = askOf(bubble);
 if (ask?.text) hover.append(button('msg-copy', t('chat.copyMessage'), ICONS.copy, (e) => copyText(ask.text, e.currentTarget)));
+if (ask && !bubble.dataset.skill) hover.append(replyButton('msg-copy msg-reply', bubble));
 if (ask && !bubble.dataset.skill) {
 const edit = el('button', { type: 'button', className: 'msg-edit', textContent: t('chat.editMessage'), title: t('chat.editMessage.title') });
 edit.onclick = () => editBubble(bubble);
@@ -7893,6 +8058,24 @@ hover.append(edit);
 tools.append(hover);
 row.append(tools);
 bubble.after(row);
+}
+
+
+
+function replyButton(className, bubble) {
+const b = button(className, t('chat.reply.title'), ICONS.reply, () => startReply(bubble, b._sel));
+b.onpointerdown = () => { b._sel = replySelection(bubble); };
+b.onkeydown = () => { b._sel = replySelection(bubble); };
+return b;
+}
+
+function replyAction(bubble) {
+if (!bubble || bubble.querySelector(':scope > .reply-meta .reply-reply')) return;
+let strip = bubble.querySelector(':scope > .reply-meta');
+if (!strip) { strip = el('div', { className: 'reply-meta' }); bubble.append(strip); }
+const b = replyButton('reply-thumb reply-reply', bubble);
+const after = strip.querySelector('.reply-humanize, .reply-note');
+if (after) after.before(b); else strip.append(b);
 }
 
 
@@ -8024,7 +8207,7 @@ e.preventDefault();
 copy.click();
 });
 
-window.chatActions = { noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
+window.chatActions = { replyAction, noteButton, humanizeButton, loadHumanize, userRow, replyMeta, details, clampLong, finalReplyOf, versionSwitch, timeLabel, ordinalOf };
 })();
 ;
 // ---- tabs-ask-core.js
@@ -8991,6 +9174,7 @@ let state = 'idle';
 let session = null;
 let pressAt = 0;
 let prep = '';
+let setup = false;
 
 
 const changed = () => box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertTranscription' }));
@@ -9014,7 +9198,7 @@ hintEl.textContent = prep || (state === 'sending' ? tr('dictation.sending') : tr
 }
 api.onProgress?.((p) => {
 if (!(p?.total > 0)) return;
-prep = p.done >= p.total ? '' : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
+prep = p.done >= p.total ? (setup ? tr('dictation.firstStart') : '') : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
 if (state === 'recording' || state === 'sending') render();
 });
 render();
@@ -9082,6 +9266,7 @@ changed();
 api.live?.onText?.((msg) => {
 if (!session?.live || (state !== 'recording' && state !== 'sending')) return;
 if (msg?.error) { const m = msg.error; cancel(); note(m, Boolean(msg.settings)); return; }
+if (setup && msg?.text) { setup = false; prep = ''; render(); }
 show(String(msg?.text || ''));
 });
 
@@ -9140,7 +9325,8 @@ note(status?.message || tr('dictation.error.other', { provider: '', status: '?' 
 return;
 }
 const live = Boolean(status.live && api.live);
-prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : '';
+setup = MAC && live && status.provider === 'local' && status.local?.warm === false;
+prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : setup ? tr('dictation.firstStart') : '';
 let stream;
 try {
 stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
@@ -9148,7 +9334,7 @@ stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: 
 if (!current()) return;
 state = 'idle';
 render();
-note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocked'));
+note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : status.micDenied ? 'dictation.micBlockedMac' : 'dictation.micBlocked'));
 return;
 }
 if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -11448,6 +11634,8 @@ return `${state.activeId}#${groups}#${tabs}`;
 
 
 function aiHiddenTab(tab, state) {
+
+if (tab.runTab && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id)) return true;
 return window.lumenHideAiTabs === true && Boolean(tab.aiOpened) && !tab.aiForUser && !tab.aiShown && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id);
 }
 const hideAiButton = $('hide-ai-tabs');
@@ -11815,7 +12003,7 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
 const seq = ++suggestSeq;
 const text = typed.trim();
 if (!text) return hideSuggestions();
-const { rows = [], top, inline: offered } = (await window.browser.suggest(typed)) || {};
+const { rows = [], top, bangs = [], inline: offered } = (await window.browser.suggest(typed)) || {};
 if (seq !== suggestSeq || document.activeElement !== address) return;
 
 let inline = null;
@@ -11829,14 +12017,17 @@ inline = suggest.inline;
 }
 
 const search = { kind: 'search', title: text, detail: t('address.searchWith', { engine: searchEngine.label }), go: top?.kind === 'search' ? top.url : searchUrl(text) };
+const bangTitle = (b) => (b.query ? t('address.bangSearch', { site: b.site || b.label, query: b.query }) : t('address.bangOpen', { site: b.site || b.label }));
 const first = inline ? { kind: 'site', title: prettyUrl(inline.url).replace(/\/$/, ''), detail: '', go: inline.url }
+: top?.kind === 'bang' ? { kind: 'bang', title: bangTitle(top), detail: `!${top.id}`, go: top.url }
 : top?.kind === 'url' ? { kind: 'site', title: text, detail: '', go: top.url } : search;
 const same = (url) => url.replace(/\/$/, '') === first.go.replace(/\/$/, '');
 const visited = rows.filter((h) => !same(h.url)).map((h) => ({ kind: h.seed ? 'site' : 'history', title: h.title || prettyUrl(h.url), detail: prettyUrl(h.url), go: h.url }));
 
 
 const tabRows = matchOpenTabs(text).slice(0, 2).map((tab) => ({ kind: 'tab', title: tab.title || prettyUrl(tab.url), detail: prettyUrl(tab.url), go: tab.url, tabId: tab.id, badge: t('address.switchToTab') }));
-suggest = { items: [first, ...(first === search ? [] : [search]), ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
+const bangRows = bangs.map((b) => ({ kind: 'bang', title: bangTitle(b), detail: b.bang, go: b.text }));
+suggest = { items: [first, ...(first === search ? [] : [search]), ...bangRows, ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
 renderSuggestions();
 }
 
@@ -12655,6 +12846,17 @@ showSidebar(true);
 askInFreshChat(t('ask.selection', { text }));
 });
 
+window.browser.onReadAloud?.((req) => {
+showSidebar(true);
+window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
+});
+
+window.browser.onPeekAsk?.(() => {
+showSidebar(true);
+if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }
+prompt.focus();
+});
+
 
 window.browser.onAttachImage?.(async (base64) => {
 showSidebar(true);
@@ -13258,6 +13460,7 @@ showHistory(view.items);
 resumeLive(view.live);
 refreshUsage(view.usage);
 window.followChatEffort?.(view.effort);
+window.followChatLongMemory?.(view.longMemory === true);
 window.chatUsageMeter?.refresh();
 closePanel(false);
 prompt.focus();
@@ -15128,6 +15331,7 @@ if (box && phrase) box.addEventListener('input', () => { if (!window.lumenRoutin
 
 
 
+
 (() => {
 const slash = window.slashCommands;
 const newChat = document.getElementById('new-chat');
@@ -15416,6 +15620,26 @@ const open = Object.assign(document.createElement('button'), { type: 'button', c
 open.onclick = () => window.lumenPrefs?.openSettingsPage('memory');
 box.append(' ', open);
 note(box);
+return { ok: true };
+},
+});
+
+
+slash.register({
+name: 'assistant',
+label: tr('slash.assistant', 'Assistant'),
+description: tr('slash.assistant.description', 'Your Assistant: one ongoing chat that keeps your schedule and reminds you.'),
+takesInput: false,
+async run() {
+const api = window.assistant?.personal;
+if (!api) return { ok: false, message: tr('slash.assistant.none', 'The Assistant is in the sidebar chat.') };
+const r = await api.open().catch(() => null);
+if (!r || r.off) return { ok: false, message: tr('slash.assistant.off', 'The Assistant is off: turn on Schedule in Settings → AI → Instructions and memory.') };
+if (r.shown) { notice(tr('slash.assistant.here', 'This is your Assistant.')); return { ok: true }; }
+if (r.id && await window.chatList?.openChat?.(r.id)) return { ok: true };
+newChat.click();
+await api.claim().catch(() => null);
+notice(tr('slash.assistant.new', 'This is your Assistant. Tell it your classes, deadlines and routines: it keeps them in your schedule, answers “what’s on today?”, and reminds you when you ask it to.'));
 return { ok: true };
 },
 });
@@ -15961,9 +16185,6 @@ const tr = (key, fallback, vars) => {
 const text = window.t ? window.t(key, vars) : key;
 return text && text !== key ? text : (vars ? fallback.replace(/\{(\w+)\}/g, (w, n) => (n in vars ? String(vars[n]) : w)) : fallback);
 };
-const CLI = /^(claudecode|grokbuild|antigravity|codex):/;
-const modelSelect = document.getElementById('model');
-const onCli = () => CLI.test(String(modelSelect?.value || ''));
 
 let on = false;
 const byChat = new Map();
@@ -15981,17 +16202,14 @@ const tag = document.getElementById('plan-tag');
 if (tag) tag.querySelector('.plan-tag-text').textContent = tr('plan.chip', 'Plan');
 
 function render() {
-const cli = onCli();
-chip.disabled = cli;
-chip.setAttribute('aria-pressed', String(on && !cli));
-chip.setAttribute('aria-checked', String(on && !cli));
-chip.title = cli ? tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.')
-: on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
+chip.setAttribute('aria-pressed', String(on));
+chip.setAttribute('aria-checked', String(on));
+chip.title = on ? tr('plan.chip.on', 'Plan first is on: the AI only reads, then shows you a plan to run, edit or send back. Click to turn off.')
 : tr('plan.chip.off', 'Plan first: the AI only reads, then shows you a plan before it acts.');
 chip.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
-composer.classList.toggle('planning', on && !cli);
+composer.classList.toggle('planning', on);
 if (tag) {
-tag.hidden = !(on && !cli);
+tag.hidden = !on;
 tag.title = chip.title;
 tag.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.title}`);
 }
@@ -15999,8 +16217,6 @@ tag.setAttribute('aria-label', `${tr('plan.chip.label', 'Plan first')}: ${chip.t
 function setOn(value) { on = Boolean(value); remember(); render(); }
 chip.addEventListener('click', () => { setOn(!on); promptEl.focus(); });
 tag?.addEventListener('click', () => { setOn(false); promptEl.focus(); });
-modelSelect?.addEventListener('change', render);
-promptEl.addEventListener('focus', render);
 
 
 function chatShown(view, sameChat) {
@@ -16112,7 +16328,6 @@ description: tr('slash.plan.description', 'The AI only reads, then shows a plan 
 hint: tr('slash.plan.hint', 'The task to plan, then press Enter'),
 takesInput: true,
 run({ input }) {
-if (onCli()) return { ok: false, message: tr('plan.chip.cli', 'Plan first works with API models. Claude Code, Codex, Grok Build and Antigravity have their own tools, so pick another model to plan first.') };
 if (!input) { setOn(true); return { ok: true }; }
 window.ask(input, [], null, undefined, { plan: true });
 return { ok: true };
@@ -16120,7 +16335,7 @@ return { ok: true };
 });
 
 window.planModeUI = {
-forSend: () => on && !onCli(),
+forSend: () => on,
 card,
 chatShown,
 setOn,

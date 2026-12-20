@@ -96,7 +96,7 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
     const urls = { [L.RELEASE + builds['win32-x64'].name]: zipBytes, [L.MODEL_BASE + models.en.name]: modelBytes };
     let extracts = 0;
     const extract = async (zip, into) => { extracts++; if (!fs.readFileSync(zip).equals(zipBytes)) throw new Error('wrong zip'); fs.mkdirSync(path.join(into, 'Release'), { recursive: true }); fs.writeFileSync(path.join(into, 'Release', 'whisper-cli.exe'), 'exe'); fs.writeFileSync(path.join(into, 'Release', 'whisper-server.exe'), 'exe'); };
-    const make = (over = {}) => L.createLocalStt({ dir: path.join(root, over.sub || 'a'), platform: 'win32', arch: 'x64', fetchImpl: over.fetch || fakeFetch(urls), spawnImpl: over.spawn || fakeSpawn({ out: ' Hello there.\r\n' }), tmpdir: tmp, extract, cpus: () => 16, builds, models, stallMs: 2000, runTimeoutMs: over.runTimeoutMs || 5000 });
+    const make = (over = {}) => L.createLocalStt({ dir: path.join(root, over.sub || 'a'), platform: 'win32', arch: 'x64', fetchImpl: over.fetch || fakeFetch(urls), spawnImpl: over.spawn || fakeSpawn({ out: ' Hello there.\r\n' }), tmpdir: tmp, extract, cpus: () => 16, builds, models, stallMs: 2000, runTimeoutMs: over.runTimeoutMs || 5000, firstRunTimeoutMs: over.firstRunTimeoutMs ?? 5000 });
 
     const fetchA = fakeFetch(urls);
     const spawnA = fakeSpawn({ out: ' [BLANK_AUDIO]\r\n Hello there.\r\n' });
@@ -192,6 +192,23 @@ function fakeSpawn({ out = '', code = 0, hang = false } = {}) {
     const rh = await hang.transcribe({ audio: wav(1, 0.2), locale: 'en' });
     check('the program hangs: stopped, and a timeout message', rh.error?.key === 'dictation.error.localTimeout' && hangSpawn.runs[0].child.killed === true, JSON.stringify(rh));
     check('…and its temporary recording is still deleted', !fs.readdirSync(tmp).some((n) => n.startsWith('lumen-stt-')));
+
+    // the first run of a new download sets the engine up (minutes on a busy Mac): a longer limit until one run got through
+    const cliDir = path.dirname(L.findFile(path.join(root, 'a'), 'whisper-cli.exe'));
+    check('a run that got through records it next to the program', fs.existsSync(path.join(cliDir, L.CLI_WARM_FILE)));
+    const coldHang = fakeSpawn({ hang: true });
+    const coldStt = make({ sub: 'coldcli', spawn: coldHang, runTimeoutMs: 50, firstRunTimeoutMs: 600 });
+    const tc = Date.now();
+    const rcold = await coldStt.transcribe({ audio: wav(1, 0.2), locale: 'en' });
+    const coldMs = Date.now() - tc;
+    check('the first run gets the longer limit, not the usual one', rcold.error?.key === 'dictation.error.localTimeout' && coldMs >= 550, JSON.stringify({ rcold, coldMs }));
+    check('…and a run that never finished records nothing', !fs.existsSync(path.join(path.dirname(L.findFile(path.join(root, 'coldcli'), 'whisper-cli.exe')), L.CLI_WARM_FILE)));
+    check('the default first-run limit allows minutes', L.FIRST_RUN_TIMEOUT_MS >= 180000);
+    check('status: not warm until the resident server got through a start', a.status('en').warm === false);
+    fs.writeFileSync(path.join(cliDir, L.SERVER_WARM_FILE), '');
+    check('…then warm (the page stops saying the first start is slow)', a.status('en').warm === true);
+    fs.rmSync(path.join(cliDir, L.SERVER_WARM_FILE));
+    check('the server writes the same marker name the status reads', L.SERVER_WARM_FILE === require('../../src/ai/stt-server').WARM_FILE);
     const throwing = make({ sub: 'a', spawn: () => { throw new Error('spawn EACCES'); } });
     check('the program can\'t start: a run error, not a throw', (await throwing.transcribe({ audio: wav(1, 0.2), locale: 'en' })).error?.key === 'dictation.error.localRun');
 

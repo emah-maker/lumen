@@ -97,6 +97,8 @@
 .jb-act { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 9px; background: transparent; color: var(--d-text); font: var(--jt-caption); font-weight: 600; cursor: pointer; transition: background-color 160ms ease-out, border-color 160ms ease-out; }
 .jb-act:hover { background: var(--d-hover); border-color: color-mix(in srgb, var(--d-text) 24%, transparent); }
 .jb-act:disabled { opacity: 0.55; cursor: default; }
+.jb-act.jb-act-icon { width: 32px; padding: 0; justify-content: center; }
+.jb-act.jb-act-icon .jb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .jb-kbd { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 10px; border: 1px solid var(--d-line); border-radius: 9px; background: transparent; color: var(--d-muted); font: var(--jt-caption); cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; }
 .jb-kbd:hover { background: var(--d-hover); color: var(--d-text); }
 .jb-kbd kbd { font: inherit; font-weight: 650; }
@@ -179,6 +181,14 @@ button.jb-sug-main:focus-visible { outline: 2px solid var(--d-focus); outline-of
 .jb-panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .jb-panel-head .jb-ic { color: var(--d-muted); }
 .jb-more { margin: 8px 0 0; }
+/* [job runs] Applying now: one panel per live run, its postings as rows with the run page's buttons, why one waits under it */
+.jb-runs-box:empty { display: none; }
+.jb-runs + .jb-runs { margin-top: 12px; }
+.jb-run-item { list-style: none; }
+.jb-run-row .btn { flex: none; }
+.jb-run-why { margin: 0 12px 6px 120px; }
+.jb-run-questions { margin: 0 12px 8px 120px; padding-left: 18px; font: var(--jt-caption); color: var(--d-muted); }
+@media (max-width: 640px) { .jb-run-row { flex-wrap: wrap; } .jb-run-why, .jb-run-questions { margin-left: 12px; } }
 
 /* ---- links and stage */
 .jb-link { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--d-muted); cursor: pointer; transition: background-color 140ms ease-out, color 140ms ease-out; }
