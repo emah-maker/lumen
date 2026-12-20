@@ -20,6 +20,12 @@ const toMarkdown = (s) => s.replace(/[\u0001\u0002]/g, '*');
 const STYLES = ['apa', 'mla', 'chicago', 'ieee'];
 const STYLE_NAMES = { apa: 'APA 7', mla: 'MLA 9', chicago: 'Chicago (author-date)', ieee: 'IEEE', bibtex: 'BibTeX', ris: 'RIS' };
 const EXPORTS = ['bibtex', 'ris'];
+// More styles, formatted by citation-js from CSL files (ai/citations-csl.js, loaded on first use). The ids and names live here
+// so the UI and the tool can list them without loading it; test/units/research-units.js checks they match.
+const CSL_STYLES = ['harvard', 'vancouver', 'nature', 'acs', 'ama', 'chicago-notes'];
+Object.assign(STYLE_NAMES, { harvard: 'Harvard (Cite Them Right)', vancouver: 'Vancouver', nature: 'Nature', acs: 'ACS', ama: 'AMA', 'chicago-notes': 'Chicago (notes-bibliography)' });
+// Every id format() accepts, in the order the style menu shows them.
+const ALL_STYLES = [...STYLES, ...CSL_STYLES, ...EXPORTS];
 
 const clean = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f\u0001\u0002]/g, ' ').replace(/\s+/g, ' ').trim();
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -366,13 +372,14 @@ const RENDERERS = { apa, mla, chicago, ieee };
 
 // format(source, 'apa' | 'mla' | 'chicago' | 'ieee' | 'bibtex' | 'ris', { index }) -> { text, html, markdown }
 function format(source, style = 'apa', { index = 0, keys } = {}) {
+  if (CSL_STYLES.includes(style)) return require('./citations-csl').format(source, style);
   const c = normalize(source);
   if (!c.title && !c.authors.length) throw new Error('This source has no title or author to cite.');
   if (!c.title) c.title = 'Untitled';
   if (style === 'bibtex') { const t = bibtex(c, keys || new Set()); return { text: t, html: toHtml(t), markdown: t }; }
   if (style === 'ris') { const t = ris(c); return { text: t, html: toHtml(t), markdown: t }; }
   const fn = RENDERERS[style];
-  if (!fn) throw new Error(`Unknown citation style: ${style}. Use ${STYLES.concat(EXPORTS).join(', ')}.`);
+  if (!fn) throw new Error(`Unknown citation style: ${style}. Use ${ALL_STYLES.join(', ')}.`);
   const raw = fn(c, index).replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1').replace(/\.{2,}(?!\.)/g, '.').trim();
   const done = raw.replace(/\u0003/g, '. . .');
   return { text: plain(done), html: toHtml(done), markdown: toMarkdown(done) };
@@ -383,6 +390,7 @@ const sortKey = (c) => `${(c.authors[0]?.family || c.authors[0]?.literal || c.ti
 // A whole bibliography: APA / MLA / Chicago alphabetical by first author (then year), IEEE in the order given, numbered;
 // BibTeX / RIS joined by blank lines. -> { text, html, markdown, count }
 function bibliography(sources, style = 'apa') {
+  if (CSL_STYLES.includes(style)) return require('./citations-csl').bibliography(sources, style);
   const list = (Array.isArray(sources) ? sources : []).map((s) => ({ s, c: normalize(s) })).filter(({ c }) => c.title || c.authors.length);
   if (!list.length) throw new Error('Nothing to cite: add sources to the research board first.');
   if (style !== 'ieee' && style !== 'bibtex' && style !== 'ris') list.sort((a, b) => (sortKey(a.c) < sortKey(b.c) ? -1 : sortKey(a.c) > sortKey(b.c) ? 1 : 0));
@@ -392,4 +400,4 @@ function bibliography(sources, style = 'apa') {
   return { text: items.map((x) => x.text).join(sep), html: style === 'ieee' || style === 'bibtex' || style === 'ris' ? items.map((x) => x.html).join(sep === '\n' ? '<br>' : '<br><br>') : items.map((x) => `<p style="margin:0 0 .6em 2em;text-indent:-2em">${x.html}</p>`).join(''), markdown: items.map((x) => x.markdown).join(sep), count: items.length };
 }
 
-module.exports = { STYLES, EXPORTS, STYLE_NAMES, format, bibliography, normalize, cslType, initials, titleCase, sentenceCase, parseAuthor, bibKey };
+module.exports = { STYLES, CSL_STYLES, ALL_STYLES, EXPORTS, STYLE_NAMES, format, bibliography, normalize, cslType, initials, titleCase, sentenceCase, parseAuthor, bibKey };

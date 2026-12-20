@@ -27,7 +27,7 @@ const LAST_OPTIONAL_YEAR = 2030;
 const RESOURCES = 'ublock-resources-json';
 // Written beside the saved engine: which source built it. An engine from the older snapshot lists is replaced
 // at the first refresh, however recent the file is.
-const SOURCE = 'ghostery-cdn-1';
+const SOURCE = 'ghostery-cdn-2'; // (2: the $cname exceptions are kept beside the engine)
 
 function optionalLists() {
   const out = [];
@@ -82,6 +82,8 @@ async function buildEngine(Engine, fetchImpl = fetch) {
   const { lists, resources } = await fetchSources(fetchImpl);
   const engine = Engine.parse(lists.join('\n'), {});
   engine.updateResources(resources, `${resources.length}`);
+  // [cname] The engine drops $cname exceptions, so the hosts they name are read from the list text here (kept beside the engine by whoever saves it).
+  engine.lumenCnameExceptions = require('./cname-uncloak').extractCnameExceptions(lists);
   return engine;
 }
 

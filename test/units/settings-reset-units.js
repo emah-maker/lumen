@@ -19,8 +19,8 @@ const KEPT = [
   'aiDeviceAccess', 'filesRemember', 'claudeCodeFullAccess', 'ccUserSettings', 'grokBuildFullAccess', 'codexSidebar', 'codexFullAccess',
   'antigravityFullAccess', 'grokTerminal', 'grokWarmup', 'grokKeepConnected', 'codexKeepConnected', 'grokKeepIdleMinutes', 'researchTabs',
   'groupAiTabs', 'hideAiTabs', 'agentsNoAsk', 'askBeforeActing', 'bypassPermissions', 'aiPreferFractions', 'aiInstructionsOn', 'aiInstructionsAbout',
-  'aiInstructionsStyle', 'planModeDefault', 'skillsAutoUse', 'skillsFromClaudeCode', 'skillsSuggest', 'aiMemory', 'aiMemoryChatSearch', 'aiHandsOff',
-  'sidebarNewChat', 'autoNewChat', 'replySuggestions', 'chatAutocomplete', 'oneChatPerTab', 'chatAutoDeleteDays', 'aiStayOnMyTab', 'closeAiTabs', 'aiTabsTidy', 'aiTabsGrace', 'keepViewedAiTabs', 'automationsKeepTabs', 'dictationProvider', 'dictationAutoSend',
+  'aiInstructionsStyle', 'planModeDefault', 'skillsAutoUse', 'skillsFromClaudeCode', 'skillsSuggest', 'aiMemory', 'aiMemoryChatSearch', 'aiSchedule', 'aiHandsOff',
+  'sidebarNewChat', 'autoNewChat', 'replySuggestions', 'chatAutocomplete', 'oneChatPerTab', 'chatAutoDeleteDays', 'aiStayOnMyTab', 'closeAiTabs', 'aiTabsTidy', 'aiTabsGrace', 'keepViewedAiTabs', 'automationsKeepTabs', 'jobAddon', 'dictationProvider', 'dictationAutoSend', 'readAloudVoices',
   'translateNever', 'translateConsent', 'lastSeenVersion',
 ];
 const kept = new Set(KEPT);

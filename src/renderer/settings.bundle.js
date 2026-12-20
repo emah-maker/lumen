@@ -884,7 +884,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1001,7 +1001,27 @@ e.stopPropagation();
 opts[to].focus();
 effChoose(opts[to].dataset.level);
 });
-menu.append(head, search, chips, list, live, effRow);
+
+
+const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
+const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
+memSwitch.setAttribute('role', 'switch');
+const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
+const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
+memSwitch.setAttribute('aria-describedby', memHint.id);
+memRow.append(memLabel, memSwitch, memHint);
+function renderMemory() {
+const shown = Boolean(memory) && memory.available() !== false;
+memRow.hidden = !shown;
+if (!shown) return;
+const on = memory.value() === true;
+memLabel.textContent = tr('picker.memory', 'Long memory');
+memSwitch.checked = on;
+memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+}
+memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
+menu.append(head, search, chips, list, live, effRow, memRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1026,6 +1046,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
+renderMemory();
 requestAnimationFrame(fitTag);
 };
 
@@ -1276,12 +1297,16 @@ return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
 }
 
 
+const TIGHT_MENU_PX = 320;
 function place() {
 const b = (anchor || button).getBoundingClientRect();
 const { up, left: wantLeft, width, top, bottom, maxHeight } = PM.place({ anchor: b, box: clipBox(), vw: window.innerWidth, vh: window.innerHeight, wide });
 menu.style.width = `${width}px`;
 menu.style.left = `${wantLeft}px`;
 menu.style.maxHeight = `${maxHeight}px`;
+
+
+menu.classList.toggle('picker-tight', maxHeight < TIGHT_MENU_PX);
 menu.style.top = up ? '' : `${top}px`;
 menu.style.bottom = up ? `${bottom}px` : '';
 menu.classList.toggle('up', up);
@@ -1349,6 +1374,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
+renderMemory();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1372,7 +1398,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1382,9 +1408,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && !effRow.hidden) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
 
-const stops = [owner(), seg.querySelector('[tabindex="0"]')];
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();
@@ -3072,7 +3098,7 @@ await refresh();
 });
 return { row: r, input };
 };
-const aiSw = svc.connector ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
+const aiSw = svc.connector && !c0()?.lumenOnly ? sw('ai', tr('settings.apps.ai', 'Let the AI use it'), tr('settings.apps.aiDesc', 'Lets the AI work with it when you ask.'), async (on) => {
 data = await C.setPaused(svc.id, !on);
 say(on ? `The AI can use ${svc.name}.` : `The AI can’t use ${svc.name} now. You stay signed in.`, 'ok');
 }) : null;
@@ -5012,11 +5038,13 @@ xai: 'https://console.x.ai/',
 gemini: 'https://aistudio.google.com/apikey',
 openrouter: 'https://openrouter.ai/keys',
 };
+
+const importWarning = (r) => (r.warning ? ` ${tr(r.warning.endsWith('access') ? 'import.warning.access' : r.warning.endsWith('locked') ? 'import.warning.locked' : 'import.warning.failed', r.warning.endsWith('access') ? 'The {part} could not be read. In System Settings → Privacy & Security → Full Disk Access, turn on Lumen, then import again.' : r.warning.endsWith('locked') ? 'The {part} could not be read. Close that browser and import again to add it.' : 'The {part} could not be read.', { part: tr(r.warning.startsWith('history') ? 'import.part.history' : 'import.part.bookmarks', r.warning.startsWith('history') ? 'history' : 'bookmarks') })}` : '');
 const importSummary = (r) => tr('settings.import.done', 'Imported from {browser}: {bookmarks} and {history}.', {
 browser: r.label,
 bookmarks: tr(r.bookmarks === 1 ? 'import.bookmarks.one' : 'import.bookmarks.other', r.bookmarks === 1 ? '{count} bookmark' : '{count} bookmarks', { count: r.bookmarks.toLocaleString() }),
 history: tr(r.history === 1 ? 'import.history.one' : 'import.history.other', r.history === 1 ? '{count} history entry' : '{count} history entries', { count: r.history.toLocaleString() }),
-});
+}) + importWarning(r);
 const flash = (el, text, cls = 'ok') => { el.textContent = text; el.className = `note ${cls}`; };
 const langName = (() => {
 let names;
@@ -5322,7 +5350,7 @@ const answers = slots.get('ai-answers');
 answers.append(
 toggle('aiPreferFractions', tr('settings.ai.preferFractions', 'Prefer fractions'), tr('settings.ai.preferFractionsDesc', 'Write exact values as fractions (4/3, not 1.333) and keep √ and π, unless you ask for decimals. Fractions show stacked. Applies to new chats.')),
 stackRow(tr('settings.ai.autoUse', 'Auto may use'), tr('settings.ai.autoUseDesc', 'Auto picks by task: quick chat and page questions go to a small, fast model, browsing to a reliable mid-size one, hard code and deep research to the strongest. Models out of usage are skipped. A model you pick is always used.'), autoUseBox),
-toggle('ccUserSettings', tr('settings.ai.ccUserSettings', 'Use my Claude Code settings in Lumen chats'), tr('settings.ai.ccUserSettingsDesc', 'Off: Lumen’s Claude Code chats skip your CLAUDE.md, rules, memory and hooks, which saves tokens and startup time. Turn it on if you rely on them, or on proxy or environment settings in ~/.claude/settings.json. Full access always uses them.')),
+toggle('ccUserSettings', tr('settings.ai.ccUserSettings', 'Use my Claude Code settings in Lumen chats'), tr('settings.ai.ccUserSettingsDesc', 'Off: Lumen’s Claude Code chats skip your CLAUDE.md, rules, memory and hooks, which saves tokens and startup time. Turn it on if you rely on them, or on proxy or environment settings in ~/.claude/settings.json. Full access always uses them, but with this off it skips your other MCP servers, extra tools and skills, and long chats compact sooner: about half the tokens.')),
 select('imageGen', tr('settings.ai.imageGen', 'Make pictures with'), tr('settings.ai.imageGenDesc', 'When you or the AI ask for a picture, Lumen sends the request to a provider you have already connected that makes pictures, even if the chat is on a model that can’t (Claude, Claude Code, Codex). Automatic tries the chat’s own provider first (an Antigravity chat’s pictures are made by agy, on your Antigravity plan), then your other connected ones, Antigravity last. Pick one to have it make every picture; when it isn’t set up, is out of usage or fails, your other connected providers take over and the picture says which one made it, and why. A provider that refuses the picture on content grounds is not retried elsewhere. Your prompt goes to that provider, and it may count against its usage or your API key’s billing. Lumen never uses a provider you haven’t connected, or a key you switched off.'),
 IMAGE_ENGINES.map((v) => [v, imageEngineText(v)])),
 toggle('autoModel', tr('settings.ai.autoModel', 'Pick the model for me when I choose an engine’s Default'), tr('settings.ai.autoModelDesc', 'On Claude Code, Codex, Grok Build and Antigravity, Default picks per message: quick chat and one-step browsing use the small model (Haiku, Luna, Flash-Lite), multi-step browsing, research and code the mid-size one (Sonnet, Sol, Flash), hard debugging and proofs the strongest (Opus, Astra, Pro). A model you pick is always used.')),
@@ -5357,6 +5385,8 @@ instructionBox('aiInstructionsStyle', 'ai-instructions-style', tr('settings.ai.i
 
 if (S.memory) buildMemory(memoryPage.group(tr('settings.ai.groupMemory', 'Memory')));
 
+if (S.schedule) buildSchedule(memoryPage.group(tr('settings.ai.groupSchedule', 'Schedule')));
+
 const projectsWhere = h('span', { class: 'mono desc', id: 'projects-dir' });
 const showProjectsDir = () => { projectsWhere.textContent = st.prefs.projectsDir || tr('settings.ai.projectsDirDefault', 'Documents/Lumen Projects'); };
 showProjectsDir();
@@ -5364,7 +5394,9 @@ const projectsRow = row(tr('settings.ai.projectsDir', 'Projects folder'), tr('se
 h('button', { id: 'projects-dir-change', text: tr('settings.ai.projectsDirChange', 'Change…'), onclick: async () => { st = await S.pickProjectsDir(); showProjectsDir(); } }),
 h('button', { id: 'projects-dir-reset', text: tr('settings.ai.projectsDirReset', 'Use Documents'), onclick: async () => { await save('projectsDir', ''); showProjectsDir(); } }));
 projectsRow.querySelector('.text').append(projectsWhere);
-memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow);
+memoryPage.group(tr('settings.ai.groupProjects', 'Projects')).append(projectsRow,
+
+withKeywords(toggle('jobAddon', tr('settings.ai.jobAddon', 'Job applications'), tr('settings.ai.jobAddonDesc', 'Adds the Job applications project type (a dashboard, an applications tracker, tailored résumé copies and job rules for the AI), About you, and Automations, which fill job forms from your profile. Off: they are hidden. A job project you already have shows as a standard one, and its tracker, profile and automations are kept for when you turn it back on.')), 'job jobs application applications apply resume résumé tracker automations co-op internship add-on addon'));
 
 slots.get('ai-tabs').append(
 toggle('groupAiTabs', tr('settings.ai.foldAiTabs', 'Group tabs the AI opens'), tr('settings.ai.foldAiTabsDesc', 'Puts every tab the AI opens in a window into one folded "AI tabs" group, so the tab strip gets one label instead of a row of tabs. Click the label to unfold it. A tab you start using leaves the group. Research tabs keep their own "AI: …" groups.'), undefined, { fallback: true }),
@@ -5401,6 +5433,10 @@ slots.get('ai-chat').group(tr('settings.ai.groupVoice', 'Voice input')).append(
 select('dictationProvider', tr('settings.ai.dictationProvider', 'Voice input'), tr('settings.ai.dictationProviderDesc', ''),
 ['auto', 'local', 'openai', 'gemini', 'off'].map((v) => [v, tr(`settings.ai.dictationProvider.${v}`, { auto: 'Automatic', local: 'On this device (no key)', openai: 'OpenAI', gemini: 'Google Gemini', off: 'Off' }[v])])),
 toggle('dictationAutoSend', tr('settings.ai.dictationAutoSend', 'Send voice messages at once'), tr('settings.ai.dictationAutoSendDesc', '')),
+);
+slots.get('ai-chat').group(tr('settings.ai.groupReadAloud', 'Read aloud')).append(
+select('readAloudVoices', tr('settings.ai.readAloudVoices', 'Read aloud voice'), tr('settings.ai.readAloudVoicesDesc', ''),
+['auto', 'natural', 'system'].map((v) => [v, tr(`settings.ai.readAloudVoices.${v}`, { auto: 'Automatic', natural: 'Natural (on this computer)', system: 'This computer\'s voices' }[v])])),
 );
 slots.get('ai-helpers').append(
 select('aiSubagents', tr('settings.ai.subagents', 'Helpers that work in parallel'), tr('settings.ai.subagentsDesc', 'For jobs with several independent parts (reading many sites, comparing items), the AI can hand each part to a helper that runs at the same time and report back. Auto offers helpers only when your request looks like that, so short questions stay cheap and quick. Helpers only read pages and search the web, never click or type, and ask before visiting new sites just as the AI does. Also a row in the sidebar.'),
@@ -5887,6 +5923,8 @@ select('tabLayout', tr('settings.row.tabLayout', 'Tab layout'), tr('settings.row
 collapsedRow,
 toggle('compactTabs', tr('settings.row.compactTabs', 'Compact tabs'), tr('settings.row.shorterTabsInThe', 'Shorter tabs in the tab strip.')),
 );
+
+card.at('tabs-links').append(withKeywords(toggle('linkPeek', tr('settings.row.linkPeek', 'Peek at links'), tr('settings.row.linkPeekDesc', 'Shift+click a link, or choose Peek in its menu, to open it in a card over the tab instead of a new tab. Links in AI replies and the reading list open the same way (Ctrl+click opens a tab). Esc or a click outside closes it; Open in tab keeps the page as it is.')), 'peek preview glance link popup card shift click'));
 
 card.at('experimental').append(withRelaunch(toggle('forceDarkWebsites', tr('settings.row.darkModeForAll', 'Dark mode for all websites (experimental)'), tr('settings.row.chromiumDarkensSitesThat', 'Chromium darkens sites that have no dark theme of their own. Takes effect after a restart.')), 'forceDarkWebsites'));
 }
@@ -7322,6 +7360,46 @@ engines.searchEngines.map((e) => h('option', { value: e.id, text: e.label, selec
 const engineRow = withKeywords(row(tr('settings.search.label', 'Search engine'), tr('settings.search.desc', 'What the address bar and the new tab page search with. Also used by “Search for…” in the right-click menu.'), engine), 'default search engine google bing duckduckgo brave ecosia yahoo address bar omnibox');
 
 
+const kwList = h('div', { class: 'list', id: 'keyword-list' });
+const kwName = h('input', { type: 'text', id: 'keyword-name', class: 'grow', placeholder: tr('settings.keywords.name', 'Name'), 'aria-label': tr('settings.keywords.name', 'Name'), maxlength: '40' });
+const kwKey = h('input', { type: 'text', id: 'keyword-key', placeholder: tr('settings.keywords.keyword', 'Keyword'), 'aria-label': tr('settings.keywords.keyword', 'Keyword'), maxlength: '17', spellcheck: 'false', autocapitalize: 'off' });
+const kwUrl = h('input', { type: 'text', id: 'keyword-url', class: 'grow', inputmode: 'url', placeholder: 'https://example.com/search?q=%s', 'aria-label': tr('settings.keywords.url', 'Address with %s'), spellcheck: 'false' });
+kwName.style.flex = '1 1 120px'; kwUrl.style.flex = '3 1 280px'; kwUrl.style.minWidth = '0';
+const kwNote = h('span', { class: 'note', id: 'keyword-status', role: 'status' });
+let kwEditing = null;
+const kwSaved = () => st.prefs.searchKeywords || [];
+const kwAdd = h('button', { id: 'keyword-add', text: tr('settings.keywords.add', 'Add keyword'), onclick: () => addKeyword() });
+const kwClear = () => { kwName.value = ''; kwKey.value = ''; kwUrl.value = ''; kwEditing = null; kwAdd.textContent = tr('settings.keywords.add', 'Add keyword'); };
+const renderKeywords = () => kwList.replaceChildren(...kwSaved().map((k) => h('div', { class: 'item' },
+h('span', { class: 'mono', text: k.keyword }),
+h('span', { class: 'grow', text: `${k.name} · ${k.url}`, title: k.url }),
+h('button', { text: tr('settings.keywords.edit', 'Edit'), 'aria-label': `${tr('settings.keywords.edit', 'Edit')} ${k.keyword}`, onclick: () => { kwName.value = k.name; kwKey.value = k.keyword; kwUrl.value = k.url; kwEditing = k.keyword; kwAdd.textContent = tr('settings.keywords.save', 'Save keyword'); kwNote.textContent = ''; kwKey.focus(); } }),
+h('button', { text: tr('settings.remove', 'Remove'), 'aria-label': `${tr('settings.remove', 'Remove')} ${k.keyword}`, onclick: async () => { await save('searchKeywords', kwSaved().filter((x) => x.keyword !== k.keyword)); if (kwEditing === k.keyword) kwClear(); renderKeywords(); } }))));
+async function addKeyword() {
+const keyword = kwKey.value.trim().replace(/^!/, '').toLowerCase();
+const url = kwUrl.value.trim();
+let ok = false;
+try { ok = new URL(url.replace(/%s/g, 'x')).protocol === 'https:'; } catch {}
+if (!/^[a-z0-9_-]{1,16}$/.test(keyword)) { flash(kwNote, tr('settings.keywords.badKeyword', 'A keyword is 1 to 16 letters, numbers, - or _.'), 'err'); return; }
+if (!ok) { flash(kwNote, tr('settings.keywords.badUrl', 'The address must start with https://.'), 'err'); return; }
+if (!url.includes('%s')) { flash(kwNote, tr('settings.keywords.noPercent', 'Put %s in the address where the search words go.'), 'err'); return; }
+if (keyword !== kwEditing && kwSaved().some((k) => k.keyword === keyword)) { flash(kwNote, tr('settings.keywords.taken', 'That keyword is already in the list.'), 'err'); return; }
+const entry = { name: kwName.value.trim() || keyword, keyword, url };
+const list = kwEditing ? kwSaved().map((k) => (k.keyword === kwEditing ? entry : k)) : [...kwSaved(), entry];
+if (!await save('searchKeywords', list)) return;
+kwClear(); kwNote.textContent = '';
+renderKeywords();
+}
+for (const input of [kwName, kwKey, kwUrl]) {
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) { e.preventDefault(); addKeyword(); } });
+input.addEventListener('input', () => { kwNote.textContent = ''; });
+}
+renderKeywords();
+const keywordsRow = withKeywords(stackRow(tr('settings.keywords.label', 'Search keywords'), tr('settings.keywords.desc', 'Your own shortcuts for searching a site from the address bar: type the keyword, then your words ("yt cats" or "!yt cats"). Lumen already knows about 30 sites with "!": !w for Wikipedia, !yt for YouTube, !gh for GitHub. A keyword of yours beats a built-in one with the same name. Not used in the AI’s own searches.'), kwList,
+h('div', { class: 'controls' }, kwName, kwKey, kwUrl, kwAdd, h('button', { text: tr('settings.keywords.clear', 'Clear'), onclick: () => { kwClear(); kwNote.textContent = ''; } }), kwNote)), 'search keywords bangs shortcuts custom search engine yt wikipedia address bar omnibox site search');
+keywordsRow.id = 'row-searchKeywords';
+
+
 const list = h('div', { class: 'list', id: 'startup-pages' });
 const input = h('input', { type: 'text', inputmode: 'url', class: 'grow', id: 'startup-add', placeholder: 'example.com', 'aria-label': tr('settings.startup.addPage', 'Page to open on startup') });
 const renderPages = () => list.replaceChildren(...st.prefs.startupPages.map((url, i) => h('div', { class: 'item' },
@@ -7357,7 +7435,7 @@ const aiLink = linkRow(tr('settings.quick.ai', 'Default AI'), { href: '#ai', mor
 aiLink.dataset.nosearch = '1';
 const appsLink = linkRow(tr('settings.quick.apps', 'Apps and connections'), { href: '#apps', more: 'connect sign in gmail calendar github todoist services widgets' });
 appsLink.dataset.nosearch = '1';
-card.append(theme, engineRow, startup, pagesRow, aiLink, appsLink);
+card.append(theme, engineRow, keywordsRow, startup, pagesRow, aiLink, appsLink);
 later(() => S.ai.get()).then((ai) => {
 const name = (id) => ai.models.find((m) => m.id === id)?.label || '';
 aiLink.setValue(ai.models.length ? name(ai.model) || tr('settings.quick.aiAuto', 'Auto') : tr('settings.quick.aiNone', 'Not connected'));
@@ -7403,6 +7481,7 @@ withKeywords(toggle('fingerprintProtection', tr('settings.privacy.fingerprint', 
 withKeywords(toggle('webrtcIpProtection', tr('settings.privacy.webrtc', 'Hide your IP address from WebRTC'), tr('settings.privacy.webrtcDesc', '')), 'webrtc ip address leak vpn local network'),
 withKeywords(toggle('stripTrackingParams', tr('settings.privacy.stripParams', 'Remove tracking from links'), tr('settings.privacy.stripParamsDesc', '')), 'utm fbclid gclid query parameters url clean'),
 withKeywords(toggle('blockTrackingPings', tr('settings.privacy.pings', 'Block tracking pings'), tr('settings.privacy.pingsDesc', '')), 'beacon sendbeacon ping hyperlink auditing analytics'),
+withKeywords(toggle('warmConnections', tr('settings.row.warmConnections', 'Connect to links before you click'), tr('settings.row.warmConnectionsDesc', 'When the pointer rests on a link, or the address bar suggests a site, Lumen opens a connection to that site so the page loads sooner. Nothing is requested and no page is loaded, but the site can see your IP address before you click. Off: nothing is contacted until you open the page.')), 'preconnect prefetch speed faster hover link connection dns'),
 withKeywords(toggle('httpsOnly', tr('settings.row.alwaysUseSecureConnections', 'Always use secure connections'), tr('settings.row.upgradesHttpAddressesTo', 'Upgrades http:// addresses to https:// and warns before loading a site that has no secure version. Local addresses are left alone.')), 'https only ssl tls certificate encryption insecure http'),
 );
 
@@ -7474,6 +7553,7 @@ return el;
 let ublockAbout = aboutRow(ublockMode() ? inUse() : 'ublock');
 const lumenRows = [
 toggle('adblock', tr('settings.row.blockAdsAndTrackers', 'Block ads and trackers'), tr('settings.row.builtInBlockerUsing', 'Built-in blocker using uBlock Origin-compatible filter lists.')),
+withKeywords(toggle('adblockCname', tr('settings.row.adblockCname', 'Block trackers hiding behind a site’s own name'), tr('settings.row.adblockCnameDesc', 'Some trackers use a name under the site you are on (metrics.example.com) that points to the tracker. Lumen looks up where that name points and blocks it if the tracker is on the lists. Needs a DNS lookup for those names: it goes through your secure DNS server when one is chosen. Lumen’s blocker only; uBlock Origin keeps its own behavior.')), 'cname uncloak first-party subdomain dns tracker cloaking'),
 stackRow(tr('settings.row.sitesAllowedToShow', 'Sites allowed to show ads'), tr('settings.row.theBlockerIsOff', 'The blocker is off on these sites.'), allowList,
 h('div', { class: 'controls' }, allowInput, h('button', {
 text: 'Add site',
@@ -7503,6 +7583,8 @@ slots.get('privacy-adblock').append(
 withKeywords(row(tr('settings.row.adBlocker', 'Ad blocker'), tr('settings.row.lumenSOwnBlocker', 'Lumen’s own blocker, or uBlock Origin Lite or uBlock Origin installed as an extension for you. Open pages reload with the one you choose.'), blockerSel, blockerNote), 'ublock ublock origin lite extension'),
 ublockAbout,
 ...lumenRows,
+
+withKeywords(toggle('cookieConsent', tr('settings.row.cookieConsent', 'Refuse cookie pop-ups'), tr('settings.row.cookieConsentDesc', 'When a site asks about cookies, Lumen clicks “Reject all” or “Only necessary” for you, so the pop-up goes away and the site gets only the cookies it needs. It never accepts. It uses rules that ship with Lumen (DuckDuckGo’s autoconsent) and sends nothing anywhere. A site in Sites allowed to show ads is left as it is.')), 'cookie consent banner popup gdpr reject decline autoconsent'),
 );
 
 
@@ -7607,7 +7689,9 @@ renderLogins();
 const toggleRow = withKeywords(row(tr('settings.row.savePasswords', 'Save passwords'), tr('settings.row.offersToSaveA', 'Offers to save a password when you sign in, and fills it in from the key in the address bar. Never in private windows. Encrypted with your system’s keychain; the AI and outside agents can’t read them.'), input), 'autofill auto fill sign-in login logins credentials keychain');
 toggleRow.querySelector('.label').addEventListener('click', () => input.click());
 toggleRow.querySelector('.text').append(note);
-card.group('Passwords').append(toggleRow);
+
+const codesRow = withKeywords(toggle('signInEmailCodes', tr('settings.row.signInEmailCodes', 'Enter email codes for me'), tr('settings.row.signInEmailCodesDesc', 'When the AI signs in for you and the site emails a code or a link, Lumen reads that one email and enters the code itself. It needs your mailbox connected in Apps and connections (Gmail, or Email (IMAP) for any other address). Only mail from that site, from the last few minutes; the AI never sees it.'), null, { fallback: true }), 'email code verification verify one-time otp passcode magic link inbox gmail imap');
+card.group('Passwords').append(toggleRow, codesRow);
 renderNote();
 
 const page = card.subpage('passwords', 'Saved passwords', 'See, edit and delete saved passwords, or import them.', 'passwords logins keychain import csv username');
@@ -7683,8 +7767,120 @@ if (await importPasswords(result)) renderLogins();
 } }),
 deleteAll)));
 page.append(buildPasswordGenerator(P));
+page.append(buildPasswordManager(P));
 page.append(stackRow(tr('settings.row.neverSavedFor', 'Never saved for'), tr('settings.row.sitesWhereYouChose', 'Sites where you chose “Never for this site”. Remove one to be asked again.'), never));
 renderLogins();
+}
+
+
+
+
+
+function buildPasswordManager(P) {
+const body = h('div', { class: 'pm-card', id: 'pm' });
+const note = status('pm-status');
+let picked = '';
+let name = '';
+const ERR = {
+'bad-token': () => tr('settings.pm.err.badToken', 'Something in that isn’t right: check each field.'),
+token: () => tr('settings.pm.err.token', '{name} didn’t accept that. Check it, or make a new one.', { name }),
+'bad-master': () => tr('settings.pm.err.badMaster', 'That master password didn’t unlock Bitwarden.'),
+locked: () => tr('settings.pm.err.locked', '{name} is locked.', { name }),
+'no-cli': () => tr('settings.pm.err.noCli', '{name}’s command-line tool isn’t installed.', { name }),
+'no-vault': () => tr('settings.pm.err.noVault', 'It can’t see any vault. Give it read and write access to one.'),
+permission: () => tr('settings.pm.err.permission', '{name} refused: it needs read and write access to the vault.', { name }),
+rate: () => tr('settings.pm.err.rate', '{name}’s limit for now was reached. Try again later.', { name }),
+timeout: () => tr('settings.pm.err.timeout', '{name} didn’t answer in time. Check your connection and try again.', { name }),
+encryption: () => tr('settings.pm.err.encryption', 'Your system’s secure storage isn’t available, so Lumen can’t keep the connection safely.'),
+install: () => tr('settings.pm.err.install', 'It didn’t install.'),
+'no-installer': () => tr('settings.pm.err.noInstaller', 'Lumen can’t install it on this computer. Install it with its maker’s instructions, then press Check again.'),
+connected: () => tr('settings.pm.err.connected', 'Disconnect the password manager that’s connected first.'),
+};
+const sayError = (e) => (e ? flash(note, [(ERR[e.code] || (() => tr('settings.pm.err.failed', 'That didn’t work.')))(), e.text].filter(Boolean).join(' '), 'err') : flash(note, '', ''));
+const help = (which, label) => h('button', { type: 'button', text: label, onclick: () => P.pmHelp({ provider: picked, which }) });
+const LABEL = {
+token: () => (picked === 'protonpass' ? tr('settings.pm.field.token.protonpass', 'Personal access token') : tr('settings.pm.field.token.onepassword', 'Service account token')),
+clientId: () => tr('settings.pm.field.clientId', 'API key client_id'),
+clientSecret: () => tr('settings.pm.field.clientSecret', 'API key client_secret'),
+master: () => tr('settings.pm.field.master', 'Master password (used once to unlock; not kept)'),
+server: () => tr('settings.pm.field.server', 'Server (blank for bitwarden.com; https://vault.bitwarden.eu or your own)'),
+database: () => tr('settings.pm.field.database', 'Database file (.kdbx)'),
+password: () => tr('settings.pm.field.password', 'Database password'),
+keyFile: () => tr('settings.pm.field.keyFile', 'Key file (optional)'),
+};
+const HOW = {
+onepassword: () => tr('settings.pm.how.onepassword', 'Make a service account on 1Password.com with read and write access to one vault (not your Personal vault), then paste its token.'),
+bitwarden: () => tr('settings.pm.how.bitwarden', 'In the Bitwarden web vault: Account settings → Security → Keys → View API key. Uses your own vault.'),
+protonpass: () => tr('settings.pm.how.protonpass', 'Make a personal access token in Proton Pass (Settings → Personal access tokens), then paste it.'),
+keepassxc: () => tr('settings.pm.how.keepassxc', 'Pick your KeePassXC database on this computer. New logins go in its “Lumen” group.'),
+};
+const SECRET = new Set(['token', 'clientSecret', 'master', 'password']);
+const PLACEHOLDER = { token: () => (picked === 'protonpass' ? 'pst_…' : 'ops_…'), clientId: () => 'user.…', server: () => 'https://…' };
+function chooser(s) {
+const sel = h('select', { id: 'pm-provider', 'aria-label': tr('settings.pm.provider', 'Password manager') },
+h('option', { value: '', text: tr('settings.pm.none', 'Choose one…') }), ...s.providers.map((p) => h('option', { value: p.id, text: p.name })));
+sel.value = picked;
+sel.onchange = () => { picked = sel.value; flash(note, '', ''); draw(); };
+return sel;
+}
+async function draw(s, keepNote = false) {
+s ||= await P.pmState(picked || undefined).catch(() => null);
+if (!s) { body.replaceChildren(h('span', { class: 'note', text: tr('settings.pm.unreadable', 'Lumen couldn’t read the password manager connection.') })); return; }
+if (s.provider && (s.connected || s.vaults?.length)) picked = s.provider;
+name = s.name || '';
+if (!keepNote) sayError(s.error);
+const off = () => armedButton(tr('settings.pm.disconnect', 'Disconnect'), tr('settings.pm.disconnectSure', 'Disconnect? Click again'), async () => { picked = ''; draw(await P.pmDisconnect()); }, 'danger', 'pm-disconnect');
+if (s.connected && s.locked) {
+const master = h('input', { type: 'password', class: 'grow', id: 'pm-master', autocomplete: 'off', spellcheck: false, 'aria-label': LABEL.master() });
+const go = h('button', { class: 'primary', id: 'pm-unlock', text: tr('settings.pm.unlock', 'Unlock') });
+go.onclick = async () => { go.disabled = true; const r = await P.pmUnlock(master.value).catch(() => null); master.value = ''; go.disabled = false; if (r && !r.locked) await draw(r); else sayError(r?.error || { code: 'failed' }); };
+master.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) go.click(); });
+body.replaceChildren(h('p', { class: 'note', id: 'pm-locked', text: tr('settings.pm.locked', '{name} is locked. Enter your master password to unlock it (it isn’t kept).', { name }) }), h('div', { class: 'controls' }, master, go, off()));
+return;
+}
+if (s.connected) {
+body.replaceChildren(h('div', { class: 'controls' }, h('span', { class: 'grow', id: 'pm-connected', text: tr('settings.pm.connected', 'Connected to {name}, vault “{vault}”. Job-site sign-ins use its logins first and save new accounts there.', { name, vault: s.vault?.name || '' }) }), off()));
+return;
+}
+if (s.vaults?.length) {
+const pick = h('select', { id: 'pm-vault', 'aria-label': tr('settings.pm.vault', 'Vault') }, ...s.vaults.map((v) => h('option', { value: v.id, text: v.name })));
+body.replaceChildren(h('p', { class: 'note', text: tr('settings.pm.pickVault', 'It can see more than one vault. Which one keeps job-site logins?') }),
+h('div', { class: 'controls' }, pick, h('button', { class: 'primary', id: 'pm-use-vault', text: tr('settings.pm.useVault', 'Use this vault'), onclick: async () => draw(await P.pmVault(pick.value)) }), off()));
+return;
+}
+const top = h('div', { class: 'controls' }, chooser(s));
+const icloud = h('p', { class: 'note', text: tr('settings.pm.icloud', 'iCloud Keychain can’t be connected: Apple doesn’t let other apps use it. You can import an Apple Passwords export (Import above).') });
+if (!picked) { body.replaceChildren(top, icloud); return; }
+if (!s.cli) {
+const install = h('button', { class: 'primary', id: 'pm-install', text: s.installing ? tr('settings.pm.installing', 'Installing…') : tr('settings.pm.install', 'Install {name}’s CLI', { name }), disabled: s.installing || !s.canInstall });
+install.onclick = async () => { install.disabled = true; install.textContent = tr('settings.pm.installing', 'Installing…'); flash(note, tr('settings.pm.installNote', 'Installing {name}’s command-line tool. This can take a few minutes.', { name }), ''); await draw(await P.pmInstall(picked).catch(() => null)); };
+body.replaceChildren(top,
+h('p', { class: 'note', text: tr('settings.pm.needCli', 'Lumen talks to {name} through its own command-line tool. It’s installed only if you use this, and only when you press Install.', { name }) }),
+h('div', { class: 'controls' }, s.canInstall ? install : null, h('button', { id: 'pm-recheck', text: tr('settings.pm.recheck', 'Check again'), onclick: () => draw() }), help('cli', tr('settings.pm.cliHelp', 'Install it yourself'))));
+return;
+}
+const inputs = {};
+const rows = s.fields.map((f) => {
+const input = h('input', { type: SECRET.has(f) ? 'password' : 'text', class: 'grow mono', id: `pm-field-${f}`, autocomplete: 'off', spellcheck: false, placeholder: PLACEHOLDER[f]?.() || '', 'aria-label': LABEL[f]() });
+inputs[f] = input;
+const choose = f === 'database' || f === 'keyFile' ? h('button', { type: 'button', id: `pm-pick-${f}`, text: tr('settings.pm.choose', 'Choose…'), onclick: async () => { const file = await P.pmPick(f).catch(() => null); if (file) input.value = file; } }) : null;
+return h('label', { class: 'pm-field' }, h('span', { class: 'note', text: LABEL[f]() }), h('div', { class: 'controls' }, input, choose));
+});
+const go = h('button', { class: 'primary', id: 'pm-connect', text: tr('settings.pm.connect', 'Connect') });
+go.onclick = async () => {
+go.disabled = true;
+flash(note, tr('settings.pm.checking', 'Checking with {name}…', { name }), '');
+const fields = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+const r = await P.pmConnect({ provider: picked, fields }).catch(() => null);
+for (const [k, i] of Object.entries(inputs)) if (SECRET.has(k)) i.value = '';
+go.disabled = false;
+if (r?.connected || r?.vaults?.length) await draw(r); else sayError(r?.error || { code: 'failed' });
+};
+for (const i of Object.values(inputs)) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isImeEnter(e)) go.click(); });
+body.replaceChildren(top, h('p', { class: 'note', text: HOW[picked]?.() || '' }), ...rows, h('div', { class: 'controls' }, go, help('help', tr('settings.pm.help', 'How to set it up'))));
+}
+draw();
+return withKeywords(stackRow(tr('settings.pm.title', 'Password manager'), tr('settings.pm.intro', 'Connect the password manager you use. Job applications automations then sign in with its logins and save the accounts they make there, each with a strong new password. Lumen’s strong-password suggestions also leave a copy there.'), body, h('div', { class: 'controls' }, note)), 'password manager 1password one password bitwarden proton pass keepassxc keepass icloud keychain vault service account token cli job sites');
 }
 
 
@@ -7756,6 +7952,50 @@ const details = collapsible(tr('settings.ai.memoryEntries', 'Saved memory'), [st
 details.addEventListener('toggle', () => load(details.open));
 group.append(details);
 M.list().then((v) => { view = v; render(); }).catch(() => render());
+}
+
+
+
+function buildSchedule(group) {
+const C = S.schedule;
+const list = h('div', { class: 'list', id: 'schedule-list' });
+const result = status('schedule-result');
+const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+let view = { items: [] };
+const KIND = { class: tr('settings.ai.scheduleKindClass', 'Class'), deadline: tr('settings.ai.scheduleKindDeadline', 'Deadline'), event: tr('settings.ai.scheduleKindEvent', 'Event'), routine: tr('settings.ai.scheduleKindRoutine', 'Routine'), reminder: tr('settings.ai.scheduleKindReminder', 'Reminder') };
+const REMIND = [[-1, tr('settings.ai.scheduleRemindNone', 'No reminder')], [0, tr('settings.ai.scheduleRemindAt', 'At the time')], [10, tr('settings.ai.scheduleRemind10', '10 minutes before')], [30, tr('settings.ai.scheduleRemind30', '30 minutes before')], [60, tr('settings.ai.scheduleRemind60', '1 hour before')], [1440, tr('settings.ai.scheduleRemind1440', '1 day before')]];
+const row = (i) => {
+const el = h('div', { class: 'item', 'data-id': i.id },
+h('span', { class: 'grow' }, i.title, h('span', { class: 'note', text: ` · ${KIND[i.kind] || KIND.event} · ${i.when}${i.where ? ` · ${i.where}` : ''}` })),
+h('button', { text: tr('settings.ai.memoryEdit', 'Edit'), 'aria-label': tr('settings.ai.scheduleEditOne', 'Edit this item'), onclick: () => el.replaceWith(editor(i)) }),
+h('button', { class: 'danger', text: tr('settings.ai.memoryDelete', 'Delete'), 'aria-label': tr('settings.ai.scheduleDeleteOne', 'Delete this item'), onclick: async () => { try { view = await C.remove(i.id); render(); } catch (err) { flash(result, errText(err), 'err'); } } }));
+return el;
+};
+const editor = (i) => {
+const title = h('input', { type: 'text', class: 'grow', value: i.title, maxlength: 120, 'aria-label': tr('settings.ai.scheduleTitle', 'What it is') });
+const date = h('input', { type: 'date', value: i.date, 'aria-label': i.repeat === 'none' ? tr('settings.ai.scheduleDate', 'Day') : tr('settings.ai.scheduleFirstDate', 'First day') });
+const time = h('input', { type: 'time', value: i.time, 'aria-label': tr('settings.ai.scheduleTime', 'Time (empty: all day)') });
+const choices = REMIND.some(([m]) => m === (i.remind ?? -1)) ? REMIND : [...REMIND, [i.remind, i.when.replace(/^.*, reminder /, '')]];
+const remind = h('select', { 'aria-label': tr('settings.ai.scheduleRemind', 'Reminder') }, choices.map(([m, text]) => h('option', { value: String(m), text, selected: m === (i.remind ?? -1) })));
+const err = status();
+return h('div', { class: 'item', 'data-id': i.id }, title, date, time, remind,
+h('button', { class: 'primary', text: tr('settings.ai.memorySave', 'Save'), onclick: async () => { try { view = await C.update(i.id, { title: title.value, date: date.value, time: time.value, remind: Number(remind.value) }); render(); } catch (x) { flash(err, errText(x), 'err'); } } }),
+h('button', { text: tr('settings.ai.memoryCancel', 'Cancel'), onclick: () => render() }), err);
+};
+const deleteAll = armedButton(tr('settings.ai.scheduleDeleteAll', 'Delete the whole schedule'), tr('settings.ai.memoryDeleteAllSure', 'Delete all? Click again'), async () => { try { view = await C.removeAll(); render(); } catch (err) { flash(result, errText(err), 'err'); } }, 'danger', 'schedule-delete-all');
+function render() {
+const items = view.items || [];
+deleteAll.button.disabled = items.length === 0;
+list.replaceChildren(...(items.length ? items.map(row) : [h('span', { class: 'note', text: tr('settings.ai.scheduleEmpty', 'Nothing saved yet. Tell the AI your classes, deadlines or routines, or type /assistant in the chat.') })]));
+if (view.readOnly) flash(result, tr('settings.ai.scheduleReadOnly', 'Your schedule can’t be read on this computer (the system keychain, or a damaged file), so it can’t be changed.'), 'err');
+else if (result.classList.contains('err')) flash(result, '', '');
+}
+const load = async (open) => { if (!open) return; view = await C.list().catch(() => ({ items: [] })); render(); };
+group.append(toggle('aiSchedule', tr('settings.ai.schedule', 'Keep my schedule'), tr('settings.ai.scheduleDesc', 'When you tell the AI about a class, a deadline, an appointment or a routine, it saves it here with its day and time, answers “what’s on today?”, and shows a notification when you ask to be reminded. Type /assistant for one ongoing chat that keeps it. Upcoming items go to the AI at the start of every chat. Kept on this computer only, encrypted. Never in temporary chats or private windows.')));
+const details = collapsible(tr('settings.ai.scheduleEntries', 'Saved schedule'), [stackRow(tr('settings.ai.scheduleEntries', 'Saved schedule'), tr('settings.ai.scheduleEntriesDesc', 'Up to 300 items. Times are this computer’s local time.'), list, h('div', { class: 'controls' }, result, deleteAll))], tr('settings.ai.scheduleEntriesSummary', 'See, edit or delete what the AI keeps in your schedule.'));
+details.addEventListener('toggle', () => load(details.open));
+group.append(details);
+C.list().then((v) => { view = v; render(); }).catch(() => render());
 }
 
 
@@ -8165,6 +8405,7 @@ function buildAccessibility(card) {
 card.append(
 toggle('reduceMotion', tr('settings.row.reduceMotion', 'Reduce motion'), tr('settings.row.turnsOffAnimationsIn', 'Turns off animations in Lumen (tabs, sidebar, these pages).')),
 select('minimumFontSize', tr('settings.row.minimumFontSize', 'Minimum font size'), tr('settings.row.websitesCanTMake', 'Websites can’t make text smaller than this. Applies to new tabs.'), [[0, 'None'], [6, '6'], [9, '9'], [12, '12'], [16, '16'], [20, '20'], [24, '24']], { number: true }),
+toggle('linkHintsKey', tr('settings.row.linkHintsKey', 'Press F for link hints when not typing'), tr('settings.row.linkHintsKeyDesc', 'F puts a short label on every link and button you can see; type a label to click it, Shift on the last letter opens a link in a new background tab, Esc cancels. Sites that use F themselves (YouTube’s full screen) keep it while this is off. Ctrl+Shift+. (⌘⇧. on a Mac) and the command bar always work.')),
 toggle('focusRings', tr('settings.row.showAFocusRing', 'Show a focus ring'), tr('settings.row.alwaysOutlineTheFocused', 'Always outline the focused control in Lumen, not only when using the keyboard.')),
 select('screenReaderSupport', tr('settings.row.screenReaderSupport', 'Screen reader support'), tr('settings.row.automaticPageAccessibilityStays', 'Automatic: page accessibility stays on for a screen reader (Narrator, NVDA, JAWS, VoiceOver). Other programs that read windows, like a password manager, get only Lumen’s own buttons, so big pages don’t freeze Lumen. On: always, for a screen reader Lumen doesn’t recognise.'), [['auto', 'Automatic'], ['on', 'On'], ['off', 'Off']]),
 );
@@ -8213,9 +8454,11 @@ const showGfxNote = () => {
 const g = st.graphics;
 const mode = st.prefs?.graphicsMode || 'auto';
 const soft = Boolean(g?.drawing) && mode !== 'full';
-const on = mode === 'light' || (mode === 'auto' && g?.integrated);
+const byBattery = mode === 'auto' && Boolean(g?.onBattery) && !g?.integrated;
+const on = mode === 'light' || (mode === 'auto' && (g?.integrated || g?.onBattery));
 const perf = tr(st.performance?.active ? 'settings.graphics.status.perfOn' : 'settings.graphics.status.perfOff', st.performance?.active ? 'Performance mode is on.' : 'Performance mode is off.');
 const effects = soft ? tr('settings.graphics.status.software', 'Right now: software drawing, Light effects, a still background and no blur. Choose Full to keep every effect.')
+: byBattery ? tr('settings.graphics.status.battery', 'Right now: Light effects while on battery.')
 : tr(on ? 'settings.graphics.status.light' : 'settings.graphics.status.full', on ? 'Right now: Light effects{device}.' : 'Right now: Full effects.', { device: g?.device ? ` (${g.device})` : '' });
 gfxNote.textContent = soft ? effects : `${effects} ${perf}`;
 gfxRestart.hidden = !soft;

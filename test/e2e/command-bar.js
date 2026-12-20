@@ -26,13 +26,15 @@ const PAGE = (url) => `<!doctype html><title>${TITLES[url] || url}</title><p>${u
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-cmdbar-'));
-  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile } });
+  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test' } }); // (an engine must be connected: with none, Ask AI keeps the question in the box instead of sending it)
   const ui = await app.firstWindow();
   const errors = [];
   ui.on('pageerror', (e) => errors.push(e.message));
   await ui.waitForSelector('.tab');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 860));
   await ui.evaluate(() => window.assistant.setAutoGroup(false));
+  // The test key reaches no one: the engine answers from here (the check below is about the question being sent, not the answer).
+  await app.evaluate(() => { global.__agent.getClient = () => ({ beta: { messages: { stream: () => ({ async *[Symbol.asyncIterator]() { yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } }; }, finalMessage: async () => ({ role: 'assistant', model: 'claude-opus-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }) }) } } }); });
 
   const open = (url, background = true) => app.evaluate(async (_e, { url, background }) => {
     const t = global.__agent.browser.openTab(url, { background });

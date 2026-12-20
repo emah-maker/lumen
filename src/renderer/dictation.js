@@ -43,6 +43,7 @@
   let session = null; // { live, stream, recorder, chunks, ctx, proc, raf, timer, startedAt, status, cancelled, readOnly }
   let pressAt = 0; // when the press (pointer or shortcut) that started the recording began
   let prep = ''; // the on-device engine's first-use download, while it runs: shown in the bar
+  let setup = false; // a Mac's first start of the engine after the download (it can take a couple of minutes, once): said in the bar until words come
   // The box changed: the draft, the Send button and the box's size follow. The event says it is a transcription, so the chat box's AI
   // autocomplete (chat-autocomplete.js) does not ask a model about words that were spoken.
   const changed = () => box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertTranscription' }));
@@ -66,7 +67,7 @@
   }
   api.onProgress?.((p) => {
     if (!(p?.total > 0)) return;
-    prep = p.done >= p.total ? '' : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
+    prep = p.done >= p.total ? (setup ? tr('dictation.firstStart') : '') : tr('dictation.downloading', { percent: Math.floor((p.done / p.total) * 100) });
     if (state === 'recording' || state === 'sending') render();
   });
   render();
@@ -134,6 +135,7 @@
   api.live?.onText?.((msg) => {
     if (!session?.live || (state !== 'recording' && state !== 'sending')) return;
     if (msg?.error) { const m = msg.error; cancel(); note(m, Boolean(msg.settings)); return; }
+    if (setup && msg?.text) { setup = false; prep = ''; render(); } // (the engine is running)
     show(String(msg?.text || ''));
   });
 
@@ -176,12 +178,15 @@
     s.proc = proc;
   }
 
+  let startSeq = 0; // each start() takes a number: an attempt that was cancelled and then followed by a new click must not carry on
   async function start() {
     if (state !== 'idle') return;
     state = 'starting';
+    const mine = ++startSeq;
+    const current = () => mine === startSeq && state === 'starting';
     render();
     const status = await api.status().catch(() => null);
-    if (state !== 'starting') return; // cancelled meanwhile
+    if (!current()) return; // cancelled meanwhile (possibly by a newer attempt)
     if (!status?.provider) {
       state = 'idle';
       render();
@@ -189,17 +194,19 @@
       return;
     }
     const live = Boolean(status.live && api.live);
-    prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : '';
+    setup = MAC && live && status.provider === 'local' && status.local?.warm === false;
+    prep = status.local && !status.local.ready && status.provider === 'local' ? tr('dictation.firstUse', { size: `${Math.max(1, Math.round((status.local.bytesNeeded || 0) / 1e6))} MB` }) : setup ? tr('dictation.firstStart') : '';
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     } catch (err) {
+      if (!current()) return;
       state = 'idle';
       render();
-      note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : 'dictation.micBlocked'));
+      note(tr(err?.name === 'NotFoundError' ? 'dictation.noMic' : status.micDenied ? 'dictation.micBlockedMac' : 'dictation.micBlocked'));
       return;
     }
-    if (state !== 'starting') { stream.getTracks().forEach((track) => track.stop()); return; } // cancelled while asking
+    if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; } // cancelled while asking: this attempt's microphone is switched off
     const s = { live, stream, recorder: null, chunks: [], ctx: null, proc: null, raf: 0, timer: 0, startedAt: performance.now(), status, cancelled: false, readOnly: box.readOnly };
     session = s;
     place = null;

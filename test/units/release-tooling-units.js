@@ -229,58 +229,6 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
   check('burned: CRLF is kept', !/[^\r]\n/.test(lib.foldBurned(text.replace(/\n/g, '\r\n'), ['0.5.38']).text));
 }
 
-// ---- when the release PR's CI wait can be skipped
-{
-  const V = '0.5.47';
-  const baseCl = cl(['- **A.** first'], REL);
-  const headCl = lib.cutChangelog(baseCl, V, '2026-10-18');
-  const pkg = (v, extra = {}) => JSON.stringify({ name: 'lumen', version: v, dependencies: { a: '1.0.0' }, ...extra }, null, 2) + '\n';
-  const lock = (v, dep = '1.0.0') => JSON.stringify({ name: 'lumen', version: v, lockfileVersion: 3, packages: { '': { name: 'lumen', version: v, dependencies: { a: '1.0.0' } }, 'node_modules/a': { version: dep } } }, null, 2) + '\n';
-  const ok = { files: ['CHANGELOG.md', 'package-lock.json', 'package.json'], version: V, base: { changelog: baseCl, package: pkg('0.5.46'), lock: lock('0.5.46') }, head: { changelog: headCl, package: pkg(V), lock: lock(V) }, baseCi: 'success' };
-  const v0 = lib.ciSkipVerdict(ok);
-  check('skip-ci: exactly the CHANGELOG cut and the version fields, with CI green on the base, may skip the wait', v0.skip === true, JSON.stringify(v0));
-  const no = (label, patch, expect) => { const v = lib.ciSkipVerdict({ ...ok, ...patch }); check(`skip-ci: ${label} does not skip`, v.skip === false && (!expect || v.reasons.some((r) => expect.test(r))), JSON.stringify(v)); };
-  no('a third changed file', { files: [...ok.files, 'src/main.js'] }, /src\/main\.js/);
-  no('a source file changed instead of the lockfile', { files: ['CHANGELOG.md', 'package.json', 'scripts/test/test-all.js'] }, /test-all/);
-  no('a dependency bumped in package.json', { head: { ...ok.head, package: pkg(V, { dependencies: { a: '2.0.0' } }) } }, /package\.json changes more/);
-  no('a new script added in package.json', { head: { ...ok.head, package: pkg(V, { scripts: { x: 'y' } }) } }, /package\.json changes more/);
-  no('a package.json whose version is not the release version', { head: { ...ok.head, package: pkg('0.5.50') } }, /package\.json changes more/);
-  no('a lockfile with a changed dependency version', { head: { ...ok.head, lock: lock(V, '1.0.1') } }, /package-lock\.json changes more/);
-  no('a lockfile that bumps the root but not the package entry', { head: { ...ok.head, lock: JSON.stringify({ name: 'lumen', version: V, lockfileVersion: 3, packages: { '': { name: 'lumen', version: '0.5.46', dependencies: { a: '1.0.0' } }, 'node_modules/a': { version: '1.0.0' } } }, null, 2) + '\n' } }, /package-lock\.json changes more/);
-  no('a CHANGELOG that also edited an older section', { head: { ...ok.head, changelog: headCl.replace('Old thing.', 'Old thing, edited.') } }, /CHANGELOG/);
-  no('a CHANGELOG with an extra bullet slipped into the cut', { head: { ...ok.head, changelog: headCl.replace('- **A.** first', '- **A.** first\n- **Sneaky.** x') } }, /CHANGELOG/);
-  no('a CHANGELOG with no dated section for the version', { head: { ...ok.head, changelog: baseCl } }, /CHANGELOG/);
-  no('a package.json that is not bumped at all', { files: ['CHANGELOG.md'] }, /not bumped/);
-  no('a base commit whose CI failed', { baseCi: 'failure' }, /base commit/);
-  no('a base commit with no CI run', { baseCi: '' }, /base commit/);
-  no('an empty diff', { files: [] }, /nothing/);
-  const noLock = lib.ciSkipVerdict({ ...ok, files: ['CHANGELOG.md', 'package.json'] });
-  check('skip-ci: a release that leaves the lockfile alone is fine too', noLock.skip === true, JSON.stringify(noLock));
-  const crlfHead = lib.ciSkipVerdict({ ...ok, head: { ...ok.head, changelog: headCl.replace(/\n/g, '\r\n') } });
-  check('skip-ci: CRLF line endings in the CHANGELOG do not matter', crlfHead.skip === true, JSON.stringify(crlfHead));
-  // The real thing: the last release commits in this repo's history (skipped in a shallow clone, where the parent is missing).
-  const g = (...a) => spawnSync('git', a, { cwd: path.join(__dirname, '..', '..'), encoding: 'utf8' });
-  const rel = g('log', '-n', '1', '--format=%H', '--grep=^Release [0-9]', '--first-parent', 'HEAD');
-  const sha = (rel.stdout || '').trim();
-  const parent = sha && g('rev-parse', '-q', '--verify', `${sha}^`);
-  if (sha && parent && parent.status === 0) {
-    const files = g('diff', '--name-only', `${sha}^`, sha).stdout.split('\n').filter(Boolean);
-    const at = (rev, file) => { const r = g('show', `${rev}:${file}`); return r.status === 0 ? r.stdout : null; };
-    const version = JSON.parse(at(sha, 'package.json')).version;
-    const real = lib.ciSkipVerdict({ files, version, base: { changelog: at(`${sha}^`, 'CHANGELOG.md'), package: at(`${sha}^`, 'package.json'), lock: at(`${sha}^`, 'package-lock.json') }, head: { changelog: at(sha, 'CHANGELOG.md'), package: at(sha, 'package.json'), lock: at(sha, 'package-lock.json') }, baseCi: 'success' });
-    // (A release that also carried a fix made during its checks, as 0.5.78 did, must run CI: the verdict names the extra file.)
-    const extra = files.filter((f) => !['CHANGELOG.md', 'package.json', 'package-lock.json'].includes(f));
-    // (A release that took main in while its checks ran, as 0.5.122 did, keeps the bullets that arrived on main under Unreleased (mergeMainInto):
-    // its CHANGELOG is then not the bare cut, so it must run CI and the verdict says CHANGELOG. Every kept bullet must be one main already had.)
-    const unreleased = (text) => { const m = /^## Unreleased[^\n]*\n([\s\S]*?)(?=^## )/m.exec((text || '').replace(/\r\n/g, '\n')); return m ? m[1].split('\n').filter((l) => /^[-*] /.test(l)) : []; };
-    const kept = unreleased(at(sha, 'CHANGELOG.md'));
-    const fromMain = new Set(unreleased(at(`${sha}^`, 'CHANGELOG.md')));
-    if (!extra.length && kept.length) check(`skip-ci: the repo's own latest release commit (${version}, ${sha.slice(0, 8)}) kept ${kept.length} bullet(s) main brought in under Unreleased, so it is not skippable and says CHANGELOG`, kept.every((l) => fromMain.has(l)) && real.skip === false && real.reasons.some((r) => r.includes('CHANGELOG')), JSON.stringify({ real, kept }));
-    else if (!extra.length) check(`skip-ci: the repo's own latest release commit (${version}, ${sha.slice(0, 8)}) is recognised as skippable`, real.skip === true, JSON.stringify(real));
-    else check(`skip-ci: the repo's own latest release commit (${version}, ${sha.slice(0, 8)}) also changes ${extra[0]}, so it is not skippable and says why`, real.skip === false && real.reasons.some((r) => r.includes(extra[0])), JSON.stringify(real));
-  } else console.log('SKIP  skip-ci: no release commit with history here (shallow clone)');
-}
-
 // ---- the build preflight and its artifacts
 {
   const SHA = 'a'.repeat(40);
@@ -447,12 +395,12 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
   const order = p.map((s) => s.id);
   check('plan: worktree, install, prepare, preflight, checks, pr, ci, merge, tag, publish', order.join() === 'worktree,install,prepare,preflight,checks,pr,ci,merge,tag,publish', order.join());
   check('plan: the build preflight starts before the checks and runs alongside them', p.find((s) => s.id === 'checks').parallel === true && order.indexOf('preflight') < order.indexOf('checks') && !p.find((s) => s.id === 'preflight').parallel);
-  check('plan: the PR\'s CI is skipped only when verified, and the preflight is awaited at the same gate', /skip the wait/.test(p.find((s) => s.id === 'ci').text) && /preflight run to pass/.test(p.find((s) => s.id === 'ci').text));
+  check('plan: the PR\'s CI is always awaited (main\'s ruleset requires it), and the preflight at the same gate', /wait for CI on the PR head/.test(p.find((s) => s.id === 'ci').text) && !/skip/.test(p.find((s) => s.id === 'ci').text) && /preflight run to pass/.test(p.find((s) => s.id === 'ci').text));
   check('plan: the tag publishes the preflight\'s artifacts only on a tree and checksum match, else builds', /same tree|tree equals/.test(p.find((s) => s.id === 'publish').text) && /checksum/.test(p.find((s) => s.id === 'publish').text) && /else build at the tag/.test(p.find((s) => s.id === 'publish').text));
   check('plan: --checks-only stops after the checks and pushes nothing (no preflight, no PR)', ids({ checksOnly: true }).map((s) => s.id).join() === 'worktree,install,prepare,checks,stop');
   const late = ids({ noPreflight: true }).map((s) => s.id).join();
   check('plan: --no-preflight plans no dispatch at all and does not wait for one', late === 'worktree,install,prepare,checks,pr,ci,merge,tag,publish' && !/preflight run/.test(ids({ noPreflight: true }).find((s) => s.id === 'ci').text), late);
-  check('plan: --serial-checks names the serial order; --no-skip-ci says CI is always awaited', /one after another/.test(ids({ serialChecks: true }).find((s) => s.id === 'checks').text) && /wait for CI on the PR head/.test(ids({ noSkipCi: true }).find((s) => s.id === 'ci').text));
+  check('plan: --serial-checks names the serial order', /one after another/.test(ids({ serialChecks: true }).find((s) => s.id === 'checks').text));
   check('plan: --fresh-install says npm ci, the default says the junction', /npm ci/.test(ids({ freshInstall: true }).find((s) => s.id === 'install').text) && /junction/.test(p.find((s) => s.id === 'install').text));
   check('plan: the prepare step names the burned-version fold', /burned version/.test(p.find((s) => s.id === 'prepare').text));
   // --resume: what is left from every recorded stage
@@ -468,20 +416,28 @@ check('retry: pr create, merge and publish go through ghRetry/ghJsonRetry', /ghR
   const src = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'release', 'release.js'), 'utf8');
   check('resume: release.js starts the preflight right after prepare and again (idempotently) before the PR, and cancels it when the checks fail', /if \(!done\(st, 'preflight'\) && !opts\.noPreflight && !opts\.checksOnly\) \{ await startPreflight/.test(src) && /if \(!opts\.noPreflight && !done\(st, 'ci'\)\) await startPreflight/.test(src) && /await cancelPreflight\(wt, st\); throw err;/.test(src));
   check('resume: --only and --dry-run are still options of release.js', /a === '--only'/.test(src) && /a === '--dry-run'/.test(src) && /--resume/.test(src));
-  // the dry run itself, when origin/main is here
-  const root = path.join(__dirname, '..', '..');
-  const have = spawnSync('git', ['rev-parse', '-q', '--verify', 'origin/main'], { cwd: root, encoding: 'utf8' }).status === 0;
-  if (have) {
-    const offline = { ...process.env, LUMEN_RELEASE_OFFLINE: '1' }; // no gh lookup of an old tag's release PR, no fetch of a missing commit
-    const dry = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), 'patch', '--dry-run', ...a], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    const d = dry();
-    const at = (re) => d.stdout.search(re);
-    check('dry-run: prints the new plan (preflight before checks, the lanes, the retry policy) and changes nothing', d.status === 0 && at(/preflight: push release/) > 0 && at(/preflight: push release/) < at(/\| checks:/) && /checks lanes:/.test(d.stdout) && /retry up to 5 times/.test(d.stdout) && /nothing was fetched, created, stopped, pushed, dispatched or tagged/.test(d.stdout), d.stdout.slice(-600) + d.stderr);
-    const dc = dry('--checks-only', '--serial-checks');
-    check('dry-run: --checks-only --serial-checks plans no push and one lane', dc.status === 0 && !/pr: push/.test(dc.stdout) && /one after another/.test(dc.stdout) && /stop here/.test(dc.stdout), dc.stdout.slice(-400));
-    const dr = spawnSync(process.execPath, [path.join(root, 'scripts', 'release', 'release.js'), '--resume', '--dry-run'], { cwd: root, encoding: 'utf8', timeout: 60000, env: offline });
-    check('dry-run: --resume --dry-run runs and says what it would do', dr.status === 0 && /--resume/.test(dr.stdout), dr.stdout.slice(-300) + dr.stderr);
-  } else console.log('SKIP  dry-run: no origin/main here');
+  // [electron dist] The checks run on the Electron the lockfile names: the copy comes only from a download of that version, else Electron's own
+  // install.js downloads it, and runChecks stops on any other (0.5.136's checks ran on 44.1.0, copied from a stale main checkout, while 45.2.1 shipped).
+  check('electron dist: runChecks checks the Electron version first, the install copies only the locked version or downloads it', /async function runChecks\(wt, st, opts\) \{\s*say\('checks', `Electron \$\{checkElectron\(wt\)/.test(src) && /distVersion\(e\) === want/.test(src) && /electron install\.js/.test(src) && /distVersion\(src\) === want/.test(src) && /\n {2}checkElectron\(wt\);\s*\n\}/.test(src));
+  {
+    const body = src.slice(src.indexOf('function lockedElectron('), src.indexOf('// An Electron download of exactly'));
+    class Stop extends Error {}
+    const gate = new Function('fs', 'path', 'Stop', `${body}; return { lockedElectron, distVersion, checkElectron };`)(fs, path, Stop);
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-rt-electron-'));
+    fs.writeFileSync(path.join(wt, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/electron': { version: '45.2.1+wvcus' } } }));
+    const dist = path.join(wt, 'node_modules', 'electron', 'dist');
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, 'version'), '44.1.0+wvcus');
+    let stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
+    check('electron dist: a 44.1.0 download under a 45.2.1 lockfile stops the checks, naming both and the fix', stopped instanceof Stop && /44\.1\.0\+wvcus/.test(stopped.message) && /45\.2\.1\+wvcus/.test(stopped.message) && /install\.js/.test(stopped.message), String(stopped && stopped.message));
+    fs.writeFileSync(path.join(dist, 'version'), '45.2.1+wvcus\n');
+    let ok; try { ok = gate.checkElectron(wt); } catch (err) { ok = err; }
+    check('electron dist: the locked version passes (the version file\'s newline is ignored)', ok === '45.2.1+wvcus', String(ok));
+    fs.rmSync(dist, { recursive: true, force: true });
+    stopped = null; try { gate.checkElectron(wt); } catch (err) { stopped = err; }
+    check('electron dist: no download at all stops too', stopped instanceof Stop && /missing/.test(stopped.message), String(stopped && stopped.message));
+  }
+  // (the dry run itself: test/units/release-dryrun-units.js. Each run diffs everything since the last tag, ~15 s apiece on Windows, which pushed this suite past the 120 s unit limit)
 }
 
 // ---- main moving during a release (0.5.115 and #1124), and what the next release diffs against (0.5.116 ran 9 of 323 suites)
@@ -781,6 +737,19 @@ async function machineAndLeftoverTests() {
   const fakeGh = () => { polls++; return polls < 3 ? rr(1, 'dial tcp: i/o timeout') : { status: 0, stdout: JSON.stringify([{ status: 'completed', conclusion: 'success', workflowName: 'CI', url: 'u', databaseId: 1 }]), stderr: '' }; };
   const state = await sc.ciState('.', 'sha', { runner: fakeGh, nap: nap5 });
   check('net-retry: ciState rides out transient gh failures and reads the run', state.state === 'success' && polls === 3, JSON.stringify(state));
+  // a cancelled build preflight replaced by a new dispatch on the same commit: the newest run of a workflow decides
+  const runsGh = (runs) => () => ({ status: 0, stdout: JSON.stringify(runs), stderr: '' });
+  const ci = { workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', url: 'ci', databaseId: 10, createdAt: '2026-12-13T18:49:30Z' };
+  const oldPf = { workflowName: 'Release', event: 'workflow_dispatch', status: 'completed', conclusion: 'cancelled', url: 'old', databaseId: 1, createdAt: '2026-12-13T18:35:00Z' };
+  const newPf = { workflowName: 'Release', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', url: 'new', databaseId: 2, createdAt: '2026-12-13T18:49:27Z' };
+  const resumed = await sc.ciState('.', 'sha', { runner: runsGh([newPf, ci, oldPf]), nap: nap5 });
+  check('ciState: a cancelled preflight replaced by a newer dispatch does not fail CI', resumed.state === 'success' && resumed.runs.length === 2, JSON.stringify(resumed));
+  const running = await sc.ciState('.', 'sha', { runner: runsGh([ci, oldPf, { ...newPf, status: 'in_progress', conclusion: '' }]), nap: nap5 });
+  check('ciState: ... and while the new one runs, CI is pending, not failed', running.state === 'pending', JSON.stringify(running));
+  const stillBad = await sc.ciState('.', 'sha', { runner: runsGh([ci, oldPf]), nap: nap5 });
+  check('ciState: a cancelled run nothing replaced still fails CI', stillBad.state === 'failed' && stillBad.bad.url === 'old', JSON.stringify(stillBad));
+  const otherEvent = await sc.ciState('.', 'sha', { runner: runsGh([{ ...ci, event: 'push', conclusion: 'failure', url: 'push', createdAt: '2026-12-13T18:00:00Z' }, ci]), nap: nap5 });
+  check('ciState: a failed run of another event is not hidden by a newer one', otherEvent.state === 'failed' && otherEvent.bad.url === 'push', JSON.stringify(otherEvent));
   const land = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'release', 'land.js'), 'utf8');
   check('net-retry: land.js fetches, pushes, views the PR and merges through the retry helpers, with the merged-already recheck', /gitRetry\(main, \['fetch'/.test(land) && /gitRetry\(wt, \['push'/.test(land) && /ghJsonRetry\(main, \['pr', 'view'/.test(land) && /ghRetry\(wt, \['pr', 'merge'/.test(land) && /recheck: merged/.test(land) && !/\bghJson\(/.test(land) && !/must\(git\([a-z]+, 'fetch'/.test(land) && !/must\(git\(wt, 'push'/.test(land));
   check('net-retry: release.js fetches, pushes the branch and the tag, lists remote tags and dispatches through the retry helpers', /gitRetry\(main, \['fetch'/.test(relSrc) && /gitRetry\(wt, \['push', '-q', '-u'/.test(relSrc) && /gitRetry\(wt, \['push', '-q', 'origin', tag\]/.test(relSrc) && /gitRetry\(main, \['ls-remote'/.test(relSrc) && /ghRetry\(wt, \['workflow', 'run'/.test(relSrc) && !/must\(git\((main|wt), '(fetch|push)'/.test(relSrc));

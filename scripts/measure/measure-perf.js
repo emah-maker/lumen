@@ -95,6 +95,10 @@ async function idleCpu(app, seconds) {
   out.memory.tabs15 = await memory(app);
   out.idleCpuPct15Tabs = await idleCpu(app, 10);
   out.sleeping = await app.evaluate(() => global.__tabSleep.state().filter((t) => t.sleeping).length);
+  // What 15 tabs cost once every background tab has gone to sleep (what a short idle timer would reach).
+  await app.evaluate(() => global.__tabSleep.unloadAll());
+  await sleep(4000);
+  out.memory.tabs15Asleep = await memory(app);
 
   if (THROTTLE > 1) {
     // Slow the browser UI's renderer (the sidebar, tab strip, Settings shell) by THROTTLE x, and the tab renderers too.

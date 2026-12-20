@@ -93,7 +93,7 @@ process.stdin.on('data', (d) => {
   await app.evaluate(() => global.__settings.backend.set('claudeCodeFullAccess', true));
   await send('draw a small blue paper plane icon');
   const first = lastRun();
-  check('full access: Claude Code runs in the home folder with its own tools (bypassPermissions, no tool lockdown)', fs.realpathSync(first.cwd) === fs.realpathSync(home) && first.argv.includes('bypassPermissions') && !first.argv.includes('--tools'), J(first));
+  check('full access: Claude Code runs in the home folder with its shell and file tools (bypassPermissions, the lean full-access list)', fs.realpathSync(first.cwd) === fs.realpathSync(home) && first.argv.includes('bypassPermissions') && first.argv[first.argv.indexOf('--tools') + 1] === require('../../src/ai/claude-code').FULL_TOOLS && first.argv.includes('--strict-mcp-config'), J(first));
   check('full access: the system prompt tells it how to make a picture and name the file', /append-system-prompt/.test(first.argv.join(' ')) && /full path/.test(first.argv[first.argv.indexOf('--append-system-prompt') + 1] || ''), first.argv.join(' ').slice(0, 200));
   check('full access: no "can\'t make pictures" notice', !(await notices()).some((n) => /can't make pictures/.test(n)), J(await notices()));
   check('full access: the shell step is shown', await ui.evaluate(() => /Draw the picture with grok/.test(document.getElementById('messages').textContent)), 'no step');

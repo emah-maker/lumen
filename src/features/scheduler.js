@@ -19,6 +19,7 @@ function createScheduler({
   idleSeconds = 300,
   readMemory = null, // () => Promise|object: { totalBytes, freeBytes, lumenBytes, pressure? }
   memoryTtlMs = 10000,
+  onPause = null, // (isPaused: boolean) when the hidden/locked/suspended reasons go from none to some or back: the hang recorder stops its beat
 } = {}) {
   const jobs = new Map();
   const reasons = new Set(); // 'hidden' | 'locked' | 'suspended' | anything a caller names
@@ -88,6 +89,7 @@ function createScheduler({
     arm();
   }
 
+  const tell = (paused) => { try { onPause?.(paused); } catch { /* a listener never breaks the scheduler */ } };
   return {
     // every('sweep', 30000, fn, { whenHidden: 120000 }): returns { stop }. A job with the same name is replaced.
     every(name, ms, fn, { whenHidden, runNow = false } = {}) {
@@ -99,8 +101,8 @@ function createScheduler({
       arm();
       return { stop: () => { if (jobs.get(name) === job) { jobs.delete(name); arm(); } } };
     },
-    pause(reason = 'hidden') { if (!reasons.has(reason)) { reasons.add(reason); retime(); } },
-    resume(reason = 'hidden') { if (reasons.delete(reason)) retime(); },
+    pause(reason = 'hidden') { if (!reasons.has(reason)) { reasons.add(reason); retime(); if (reasons.size === 1) tell(true); } },
+    resume(reason = 'hidden') { if (reasons.delete(reason)) { retime(); if (!reasons.size) tell(false); } },
     // Tests and measurement only: force quiet (true) or active (false); null goes back to detecting.
     setQuietOverride(v) { override = v; retime(); },
     isQuiet: quiet,

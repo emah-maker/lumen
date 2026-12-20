@@ -24,11 +24,13 @@ function within(w, fn) { return als.run(w, fn); }
 const wakeAll = (w) => { for (const fn of [...w.wakes]) fn(); };
 
 // askApproval: a card was shown. -> closed(), to call when it is answered or voided (from any context: the watch is kept here).
-function opened(text) {
+// `hooks` { gaveUp, rejoined } (a question card, agent.js askUserTool): gaveUp runs when the call is answered "waiting" instead (the client has
+// its result, so a pick now has no call to go to); rejoined when the same call comes again (the card waits for it once more).
+function opened(text, hooks = null) {
   const w = als.getStore();
   if (!w) return () => {};
   const key = Symbol('card');
-  w.cards.set(key, { text: String(text || 'an approval card'), since: Date.now() });
+  w.cards.set(key, { text: String(text || 'an approval card'), since: Date.now(), ...(hooks || {}) });
   wakeAll(w);
   return () => { if (w.cards.delete(key)) wakeAll(w); };
 }
@@ -54,7 +56,7 @@ function race(running, watches, limitMs) {
       for (const { w, from = 0, mine = true } of watches) {
         for (const card of w.cards.values()) {
           const left = Math.max(card.since, from) + limitMs - Date.now();
-          if (left <= 0) { finish({ waiting: card, mine }); return; }
+          if (left <= 0) { try { card.gaveUp?.(); } catch { /* a hook never breaks the wait */ } finish({ waiting: card, mine }); return; }
           next = Math.min(next, left);
         }
       }
@@ -79,4 +81,7 @@ function waitingText(tool, card, ms, mine = true) {
     + 'and that call picks up their answer (it runs once, never twice). If they decline it, that call says so.';
 }
 
-module.exports = { ENGINE_TOOL_TIMEOUT_MS, OUTSIDE_WAIT_MS, PARK_MS, watch, within, opened, race, waitingText };
+// The same call came again and joins `entry` (a parked one): its cards wait for the client once more.
+function rejoin(entry) { for (const card of entry?.watch?.cards?.values?.() || []) { try { card.rejoined?.(); } catch { /* ignore */ } } }
+
+module.exports = { rejoin, ENGINE_TOOL_TIMEOUT_MS, OUTSIDE_WAIT_MS, PARK_MS, watch, within, opened, race, waitingText };

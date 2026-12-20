@@ -2,6 +2,9 @@
 //  1. Content blocking never reaches the updater: the default session's ad blocker cancels a tracker request; the same request
 //     through the updater's session (features/update-net.js, the one updates.js downloads with) goes through, and a signed,
 //     redirected release URL arrives byte for byte (no query parameter dropped or rewritten on the way).
+//  1b. The release feed's own GET (update-net getText, what release-feed.js uses) through a REAL electron net.request on that
+//     session, against a local https server (self-signed, --ignore-certificate-errors): a redirect to a trusted GitHub host is
+//     followed; one to another host, to plain http, or past the byte cap is refused, and the untrusted server is never contacted.
 //  2. features/zip-update.stage() through that session against a local 127.0.0.1 "GitHub": latest.yml and a zip behind a 302 to a
 //     signed URL that only the newest redirect may use. The first try is cut off mid-stream; the update still stages (resumed
 //     with a Range request, or restarted when the server ignores ranges), after a 503, and a download that never works says why.
@@ -11,6 +14,8 @@ require('../helpers/_tmp-cleanup');
 const { _electron: electron } = require('playwright-core');
 const crypto = require('crypto');
 const http = require('http');
+const https = require('https');
+const { execFileSync } = require('child_process');
 const zlib = require('zlib');
 const path = require('path');
 const fs = require('fs');
@@ -78,11 +83,39 @@ function makeZip(entries) {
   await new Promise((r) => server.once('listening', r));
   const port = server.address().port;
 
+  // ---- a local https "GitHub" for the feed check (hosts below are mapped to 127.0.0.1)
+  const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-updater-session-cert-'));
+  let tlsServer = null;
+  let tlsPort = 0;
+  const tlsHits = [];
+  try {
+    const key = path.join(certDir, 'k.pem'); const cert = path.join(certDir, 'c.pem');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
+    tlsServer = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+      tlsHits.push(`${req.headers.host.split(':')[0]}${req.url}`);
+      const to = (loc) => { res.writeHead(302, { Location: loc }); res.end(); };
+      const base = (h) => `https://${h}:${tlsPort}`;
+      if (req.url === '/feed') { res.setHeader('Content-Type', 'text/yaml'); return res.end('version: 9.9.9'); }
+      if (req.url === '/to-trusted') return to(`${base('release-assets.githubusercontent.com')}/feed`);
+      if (req.url === '/to-evil') return to(`${base('evil.example.com')}/feed`);
+      if (req.url === '/to-lookalike') return to(`${base('github.com.evil.example')}/feed`);
+      if (req.url === '/to-http') return to(`http://github.com:${port}/latest.yml`);
+      if (req.url === '/hop2') return to(`${base('github.com')}/to-evil`);
+      if (req.url === '/big-length') { res.setHeader('Content-Length', '900000'); return res.end('x'.repeat(900000)); }
+      if (req.url === '/big-stream') { res.write('x'.repeat(400000)); return setTimeout(() => res.end('y'.repeat(400000)), 50); }
+      res.writeHead(404); res.end();
+    }).listen(0, '127.0.0.1');
+    await new Promise((r) => tlsServer.once('listening', r));
+    tlsPort = tlsServer.address().port;
+  } catch (err) {
+    skip(`feed redirect checks: no openssl (${err.message})`);
+  }
+
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-updater-session-profile-'));
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-updater-session-tmp-')); // TEMP of the app under test
   const layout = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-updater-session-install-'));
   const app = await electron.launch({
-    args: ['--host-resolver-rules=MAP github.test 127.0.0.1, MAP release-assets.githubusercontent.com 127.0.0.1, MAP ads.doubleclick.net 127.0.0.1', ROOT],
+    args: ['--ignore-certificate-errors', '--host-resolver-rules=MAP github.com 127.0.0.1, MAP evil.example.com 127.0.0.1, MAP github.com.evil.example 127.0.0.1, MAP github.test 127.0.0.1, MAP release-assets.githubusercontent.com 127.0.0.1, MAP ads.doubleclick.net 127.0.0.1', ROOT],
     env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile, TEMP: tmpHome, TMP: tmpHome },
   });
   try {
@@ -108,6 +141,30 @@ function makeZip(entries) {
     const signed = await probe(`http://github.test:${port}/releases/download/v9.9.9/${NAME}`, true);
     const blob = log.find((l) => l.path.startsWith('/blob/'));
     check('content blocking: a signed release redirect is followed with every query parameter intact', /^ok 200/.test(signed) && blob && blob.query === `?sp=r&se=2026-10-17T10%3A00%3A00Z&sig=tok1%2Babc%3D&jwt=j1&utm_source=signed`, JSON.stringify([signed, blob]));
+
+    // ---- 1b. the feed GET and its redirect checks, on the real update session
+    if (tlsServer) {
+      const feedGet = (urlPath, opts = {}) => app.evaluate(async (electronMod, [root, u, o]) => {
+        const req = process.mainModule.require('module').createRequire(`${root}/package.json`);
+        const { trustedHost } = req(`${root}/src/features/release-feed.js`);
+        const net = await req(`${root}/src/features/update-net.js`).createUpdateNet({ electron: electronMod, proxy: () => ({ mode: 'system' }) }).get();
+        try { const r = await net.getText(u, { trusted: trustedHost, ...o }); return `ok ${r.status} ${r.text.length}`; } catch (e) { return `ERR ${e.message}`; }
+      }, [ROOT, `https://github.com:${tlsPort}${urlPath}`, opts]);
+      let r = await feedGet('/feed');
+      check('feed: a direct https GET works', r === 'ok 200 14', r);
+      tlsHits.length = 0;
+      r = await feedGet('/to-trusted');
+      check('feed: a redirect to a trusted GitHub host is followed', r === 'ok 200 14' && tlsHits.includes('release-assets.githubusercontent.com/feed'), r + JSON.stringify(tlsHits));
+      for (const [label, p] of [['another host', '/to-evil'], ['a lookalike of github.com', '/to-lookalike'], ['plain http', '/to-http'], ['another host on the second hop', '/hop2']]) {
+        tlsHits.length = 0;
+        r = await feedGet(p);
+        check(`feed: a redirect to ${label} is refused and never contacted`, /^ERR .*unexpected address/.test(r) && !tlsHits.some((h) => h.startsWith('evil.example.com') || h.startsWith('github.com.evil.example')), r + JSON.stringify(tlsHits));
+      }
+      r = await feedGet('/big-length');
+      check('feed: a Content-Length over the cap is refused', /^ERR .*too large/.test(r), r);
+      r = await feedGet('/big-stream');
+      check('feed: a body streaming past the cap is cut off', /^ERR .*too large/.test(r), r);
+    }
 
     // ---- 2. staging against the local server
     if (process.platform !== 'win32') {
@@ -155,7 +212,8 @@ function makeZip(entries) {
   } finally {
     await app.close().catch(() => {});
     server.close();
-    for (const dir of [profile, tmpHome, layout]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    tlsServer?.close();
+    for (const dir of [profile, tmpHome, layout, certDir]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   console.log(failures ? `\n${failures} failed` : '\nall updater-session checks passed');
   process.exit(failures ? 1 : 0);

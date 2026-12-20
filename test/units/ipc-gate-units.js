@@ -135,6 +135,7 @@ const PRELOADS = {
   'src/preload/suggest-preload.js': ['page:suggest'],
   'src/preload/tool-overlay-preload.js': ['page:tool-overlay'],
   'src/preload/link-status-preload.js': ['page:link-status'],
+  'src/preload/link-peek-preload.js': ['page:link-peek'], // [link peek] the peek's frame
   'src/features/private-preload.js': ['page:private'],
   'src/desktop/banner-preload.js': ['banner'],
   'src/preload/music-engine-preload.js': ['player'],
@@ -145,6 +146,7 @@ const PRELOADS = {
   'src/preload/activity-preload.js': ['web'],
   'src/preload/media-hub-preload.js': ['web'],
   'src/features/adblock-preload.js': ['web'],
+  'src/features/autoconsent-preload.js': ['web'],
   'src/preload/extension-css-preload.js': ['web'],
   'src/preload/extensions-mv2-preload.js': ['extension'], // crx-msg: electron-chrome-extensions' own channel, not ipcMain's
 };

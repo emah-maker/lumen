@@ -522,7 +522,7 @@ function groupLabelWidth(group) {
   probe.append(Object.assign(document.createElement('span'), { className: 'group-name', textContent: name }), Object.assign(document.createElement('span'), { className: 'group-count', textContent: '9' }));
   Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', left: '-9999px' });
   $('tabs').append(probe);
-  const w = Math.ceil(probe.getBoundingClientRect().width) + 4; // and the gap after it
+  const w = Math.ceil(probe.getBoundingClientRect().width) + 10; // and its margins (4 before, 6 after)
   probe.remove();
   labelWidths.set(name, w);
   return w;
@@ -1830,6 +1830,8 @@ function layoutSig(state) {
 // [ai manners] The sidebar's toggle (ui-prefs.js sets window.lumenHideAiTabs): the tabs the AI opened are left out of the strip, except the one
 // in front (and one being dragged), and one playing sound (its speaker button would vanish), so nothing you are using vanishes. They stay open; the toggle shows how many are out of sight.
 function aiHiddenTab(tab, state) {
+  // [job runs] an automation's tab the user hasn't opened (main.js runTabHidden) is off the strip whatever the toggle says
+  if (tab.runTab && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id)) return true;
   return window.lumenHideAiTabs === true && Boolean(tab.aiOpened) && !tab.aiForUser && !tab.aiShown && !tab.audible && tab.id !== state.activeId && drag?.id !== tab.id && !drag?.group?.includes(tab.id);
 }
 const hideAiButton = $('hide-ai-tabs');
@@ -2075,12 +2077,15 @@ function finishTabsRender(state, before, container, switched) {
     // click in the address bar left nothing selected.
     if (document.activeElement === address) {
       if (address.value !== currentUrl) {
-        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length;
+        const all = address.selectionStart === 0 && address.selectionEnd === address.value.length && address.value !== '' && !autoFocused();
         address.value = currentUrl;
         if (all) address.select();
       }
     } else showAddress();
   }
+  // An address bar that was only autofocused, never touched, and whose tab has opened a page (Settings from a new tab): the page gets the keyboard.
+  activeHasPage = Boolean(active && (active.url || active.page));
+  handKeyboardToPage();
   $('loadbar').hidden = !active?.loading;
   document.body.classList.toggle('tab-loading', Boolean(active?.loading));
   $('back').disabled = !state.canGoBack;
@@ -2093,7 +2098,32 @@ function finishTabsRender(state, before, container, switched) {
 }
 
 window.browser.onTabs(renderTabs);
-window.browser.onFocusAddress(() => { window.browser.addressTouched?.(); address.focus(); address.select(); });
+// How the address bar got its focus (omnibox data-focus): 'auto' = Lumen put the cursor there (a new tab, an internal page just
+// opened), 'key' = a keyboard route (Tab, Ctrl+L, F6, Alt+D, or the first key typed). The accent ring (styles.css) shows only when it is
+// not 'auto', so a fresh new tab is not lit up. An 'auto' field is not selected (a highlighted lumen://settings looked like an error)
+// and hands the keyboard to the page once it opens one. Ctrl+L on a settled page selects all, with the ring. A click clears it too.
+let activeHasPage = false;
+const omniEl = $('omnibox');
+const setHow = (how) => { if (how) omniEl.dataset.focus = how; else delete omniEl.dataset.focus; };
+const autoFocused = () => omniEl.dataset.focus === 'auto';
+document.addEventListener('pointerdown', () => setHow(null), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') setHow('key'); }, true);
+address.addEventListener('keydown', (e) => { if (autoFocused() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) setHow('key'); });
+address.addEventListener('blur', () => setHow(null));
+function handKeyboardToPage() { // (called as each tab state arrives: the new tab itself has no page yet, Settings has)
+  if (!activeHasPage || !autoFocused() || addressDirty || document.activeElement !== address) return;
+  setHow(null);
+  address.blur();
+  window.browser.takeKeyboard?.();
+}
+// main says why: { auto: true } is Lumen's own cursor in a new tab; a shortcut or the menu sends nothing (always 'key': ring and select all).
+window.browser.onFocusAddress((how) => {
+  window.browser.addressTouched?.();
+  const auto = how?.auto === true;
+  setHow(auto ? 'auto' : 'key'); // before focus(): its listener reads it
+  address.focus();
+  if (!auto) address.select();
+});
 
 // ---------- address bar suggestions (history + inline completion) ----------
 
@@ -2169,7 +2199,7 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
   const seq = ++suggestSeq;
   const text = typed.trim();
   if (!text) return hideSuggestions();
-  const { rows = [], top, inline: offered } = (await window.browser.suggest(typed)) || {};
+  const { rows = [], top, bangs = [], inline: offered } = (await window.browser.suggest(typed)) || {};
   if (seq !== suggestSeq || document.activeElement !== address) return;
 
   let inline = null;
@@ -2183,14 +2213,17 @@ async function updateSuggestions(typed, inputType = '', composing = false) {
   }
 
   const search = { kind: 'search', title: text, detail: t('address.searchWith', { engine: searchEngine.label }), go: top?.kind === 'search' ? top.url : searchUrl(text) };
+  const bangTitle = (b) => (b.query ? t('address.bangSearch', { site: b.site || b.label, query: b.query }) : t('address.bangOpen', { site: b.site || b.label }));
   const first = inline ? { kind: 'site', title: prettyUrl(inline.url).replace(/\/$/, ''), detail: '', go: inline.url }
+    : top?.kind === 'bang' ? { kind: 'bang', title: bangTitle(top), detail: `!${top.id}`, go: top.url }
     : top?.kind === 'url' ? { kind: 'site', title: text, detail: '', go: top.url } : search;
   const same = (url) => url.replace(/\/$/, '') === first.go.replace(/\/$/, '');
   const visited = rows.filter((h) => !same(h.url)).map((h) => ({ kind: h.seed ? 'site' : 'history', title: h.title || prettyUrl(h.url), detail: prettyUrl(h.url), go: h.url }));
   // Open tabs that match are "Switch to tab" rows near the top: an arrow key or a click picks one. An address or a completed site
   // still offers the search for the text, second, as Chrome does.
   const tabRows = matchOpenTabs(text).slice(0, 2).map((tab) => ({ kind: 'tab', title: tab.title || prettyUrl(tab.url), detail: prettyUrl(tab.url), go: tab.url, tabId: tab.id, badge: t('address.switchToTab') }));
-  suggest = { items: [first, ...(first === search ? [] : [search]), ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
+  const bangRows = bangs.map((b) => ({ kind: 'bang', title: bangTitle(b), detail: b.bang, go: b.text })); // (the bangs "!y" could become, most used first: picking one sends its text, so it counts as a use)
+  suggest = { items: [first, ...(first === search ? [] : [search]), ...bangRows, ...tabRows, ...visited], selected: 0, typed, shown: address.value, inline };
   renderSuggestions();
 }
 
@@ -2290,7 +2323,7 @@ address.addEventListener('focus', () => {
   draftShowing = false;
   if (addressDirty) return;
   address.value = currentUrl;
-  address.select();
+  if (!autoFocused()) address.select();
 });
 // A click or typing anywhere in the browser UI (not a shortcut like Ctrl+T) is the user working
 // here: a new tab that is still loading must not take the keyboard away (see main.js).
@@ -3007,6 +3040,17 @@ window.browser.onAskFromHome?.(({ text, tabId }) => {
 window.browser.onAskSelection((text) => {
   showSidebar(true);
   askInFreshChat(t('ask.selection', { text })); // [ask ai new chat] a new chat with that context
+});
+// [read aloud] Right-click → Read aloud / Read page aloud: read here, where the voice question, the progress and Stop show.
+window.browser.onReadAloud?.((req) => {
+  showSidebar(true);
+  window.loadReadAloud?.().then((ra) => (req?.kind === 'page' ? ra?.readPage() : ra?.readText(String(req?.text || ''), req?.english !== false))).catch(() => {});
+});
+// [link peek] "Ask AI about it": the peeked page is now the tab in front; the sidebar opens on it with a question ready (selected, so typing replaces it).
+window.browser.onPeekAsk?.(() => {
+  showSidebar(true);
+  if (!prompt.value.trim()) { prompt.value = t('peek.askPrompt'); prompt.dispatchEvent(new Event('input', { bubbles: true })); prompt.select(); }
+  prompt.focus();
 });
 
 // "Ask AI about this" on a screenshot: the PNG (base64) goes into the sidebar's composer.

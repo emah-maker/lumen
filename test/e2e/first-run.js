@@ -58,7 +58,8 @@ const launchEnv = (extra = {}) => {
       // Settings > AI
       await ui.evaluate(() => window.lumenPrefs.openSettingsPage('ai'));
       let st = null;
-      for (let i = 0; i < 40 && !st; i++) {
+      // (the page builds the AI section before it reveals it: wait for the note to be on screen, not only in the DOM)
+      for (let i = 0; i < 40 && !(st && st.noteShown && st.connectShown); i++) {
         await sleep(250);
         st = await app.evaluate(({ webContents }) => {
           const w = webContents.getAllWebContents().find((x) => /settings\.html/.test(x.getURL()));

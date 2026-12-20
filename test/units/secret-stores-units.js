@@ -47,6 +47,7 @@ const noKeychain = { available: () => false, encrypt: () => { throw new Error('n
     check('connectors: a normal write goes through a temp file that is renamed away, and keeps the previous file as .bak', !JSON.parse(fs.readFileSync(file, 'utf8')).connected.canvas && leftovers(dir).length === 0 && fs.existsSync(`${file}.bak`));
 
     // unreadable
+    fs.rmSync(`${file}.bak`, { force: true }); // (no good copy to fall back on: the unreadable-file case)
     fs.writeFileSync(file, GARBAGE);
     const signedOut = { sessionFetch: async () => new Response('', { status: 401 }), testLoopback: true, endpoints: () => ({ canvas: 'http://127.0.0.1:9' }) };
     svc = quiet(() => service.create({ userData: dir, secrets: fakeSecrets, ...signedOut }));
@@ -80,6 +81,7 @@ const noKeychain = { available: () => false, encrypt: () => { throw new Error('n
     check('external apps: a crash in the middle of a write leaves the old file whole', fs.readFileSync(file, 'utf8') === good && mk().list().length === 2);
     for (const f of leftovers(dir)) fs.rmSync(path.join(dir, f), { force: true });
 
+    fs.rmSync(`${file}.bak`, { force: true }); // (no good copy to fall back on: the unreadable-file case)
     fs.writeFileSync(file, GARBAGE);
     ext = quiet(() => mk());
     check('external apps: a garbled file loads as no apps, is kept and a copy is set aside', ext.list().length === 0 && fs.readFileSync(file, 'utf8') === GARBAGE && asides(file).length === 1);

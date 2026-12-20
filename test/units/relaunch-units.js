@@ -114,6 +114,15 @@ check('watchdog: its script is valid JavaScript', (() => { try { new (require('v
   check('wiring: the lists that save a moment after a change (downloads, usage) are flushed at quit, before the deadline', /downloads\.flush\(\);[^\n]*\n\s*usage\.flush\(\);\n\s*quitting = true;/.test(main));
   check('wiring: the second-instance pipe answers "bye" while quitting', /listenForSecondInstances\(app, \(\) => \{[^\n]*\}, \{ isQuitting: \(\) => quitting \}\)/.test(main));
   check('wiring: focusWindow shows a hidden window and makes a new one when none is left', /const focusWindow = \(\) => \{[\s\S]{0,400}createWindow\(\)[\s\S]{0,300}isVisible\(\)\) win\.show\(\)/.test(main));
+  // [two windows] a second launch (or the Dock) during start-up's awaits made a window, then start-up made its own: two identical windows
+  {
+    const flagAt = main.indexOf('startupWindowMade = true;');
+    const firstWindowAt = main.indexOf("createWindow(); // (first: the ad blocker's");
+    check('wiring: focusWindow makes no window before start-up has made its own', /let startupWindowMade = false;\nconst focusWindow = \(\) => \{\n[\s\S]{0,200}else if \(app\.isReady\(\) && !quitting && startupWindowMade\) \{ dropDeadWindowViews\(\); createWindow\(\); \}/.test(main));
+    const between = main.slice(flagAt, firstWindowAt);
+    check('wiring: start-up marks its window made just before making it (nothing awaited or made in between), and only there', flagAt > 0 && firstWindowAt > flagAt && between.split('\n').length <= 3 && !/\bawait\b|createWindow\(/.test(between) && main.indexOf('startupWindowMade = true;', flagAt + 1) === -1, `${flagAt} ${firstWindowAt}`);
+    check("wiring: the Dock's activate waits for start-up's window too", /app\.on\('activate', \(\) => \{\n\s*if \(app\.isReady\(\) && singleInstance && startupWindowMade && \(!win \|\| win\.isDestroyed\(\)\)\)/.test(main));
+  }
   check('wiring: second-instance acts once per launch, before it opens anything', /app\.on\('second-instance', \(_e, argv, _cwd, launch\) => \{\n\s*if \(!secondLaunches\.firstTime\(launch\)\) return;/.test(main) && /const secondLaunches = instance\.launchFilter\(\);/.test(main));
   check("wiring: every lock ask carries this launch's id", /requestSingleInstanceLock\(tag\)\) return true;/.test(inst) && /tryLock: \(\) => app\.requestSingleInstanceLock\(tag\)/.test(inst) && !/requestSingleInstanceLock\(\)/.test(inst));
   check('wiring: the lock waits instead of leaving silently; a timeout is announced', /takeOverLock\(\{/.test(inst) && /outcome === 'timeout'\) tellStuck\(\)/.test(inst));

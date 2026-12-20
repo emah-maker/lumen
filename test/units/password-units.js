@@ -344,5 +344,176 @@ module.exports = async function passwordUnits(check) {
   let out;
   try { out = await agent.runTool('run_script', { code: 'return 1' }); } catch (err) { out = err.message; }
   check('agent: run_script runs where nothing was filled', ran.length === 1 && /ok/.test(out), out);
+
+  // ---- [job site accounts] the forms an automation signs in on (password-page.js accountForm), from field descriptions only
+  {
+    const f = (o) => ({ type: 'text', value: '', autocomplete: '', name: '', id: '', visible: true, form: 0, readOnly: false, disabled: false, minLength: -1, maxLength: -1, pattern: '', ...o });
+    check('accounts: email and one password field is a sign-in', PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1 })]).kind === 'signin');
+    const up = PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1, autocomplete: 'new-password', minLength: 12, maxLength: 30, pattern: '[A-Za-z0-9!]+' }), f({ type: 'password', order: 2 })]);
+    check('accounts: a new-password field and its confirm is a sign-up, with the field\'s rules', up.kind === 'signup' && up.minLength === 12 && up.maxLength === 30 && up.pattern === '[A-Za-z0-9!]+', JSON.stringify(up));
+    check('accounts: two password fields with no marks is a sign-up too (password and confirm)', PG.accountForm([f({ type: 'email', order: 0 }), f({ type: 'password', order: 1 }), f({ type: 'password', order: 2 })]).kind === 'signup');
+    check('accounts: a form with a current-password field is never a sign-up (change password)', PG.accountForm([f({ type: 'password', order: 0, autocomplete: 'current-password' }), f({ type: 'password', order: 1, autocomplete: 'new-password' }), f({ type: 'password', order: 2 })]).kind === 'signin');
+    check('accounts: an email field alone is step one of a two-step sign-in', PG.accountForm([f({ type: 'email', order: 0 })]).kind === 'username' && PG.accountForm([f({ order: 0, name: 'username' })]).kind === 'username');
+    check('accounts: a one-time-code field is never a password; an ordinary form is none', PG.accountForm([f({ type: 'password', order: 0, name: 'otp' })]).kind === 'none' && PG.accountForm([f({ order: 0, name: 'cover' })]).kind === 'none');
+    check('accounts: "Create account", "Sign up", "Register" open a sign-up; "Sign in" doesn\'t', ['Create Account', 'Create an account', 'Sign up', 'SIGN UP NOW', 'Register', 'New user? Join now'].slice(0, 5).every(PG.isSignUpText) && !PG.isSignUpText('Sign in') && !PG.isSignUpText('Already have an account?'), '');
+    for (const [name, code] of [['accountScan', PG.accountScan()], ['openSignUp', PG.openSignUp()], ['signIn', PG.signIn('me@example.com', 'pw"\\x')], ['signUp', PG.signUp({ email: 'me@example.com', firstName: 'A', lastName: 'B' }, 'pw"\\x')]]) {
+      let parses = true;
+      try { new Function(code); } catch { parses = false; }
+      check(`accounts: the ${name} page script is valid JavaScript (quotes in a password included)`, parses, name);
+    }
+  }
+
+  // ---- [job site accounts] signInFor over a stand-in page: saved login, two-step, a new account, and the refusals
+  {
+    const adir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-password-accounts-'));
+    let aset = { savePasswords: true };
+    let driven = false;
+    // A page that answers the scripts by what they are: the scans come from a queue; each fill or click is recorded.
+    const page = (url, scans) => {
+      const calls = [];
+      const wc = {
+        url, calls, scans, isDestroyed: () => false, isLoading: () => false, getURL() { return this.url; }, on() {}, once() {},
+        executeJavaScriptInIsolatedWorld: async (world, [{ code }]) => {
+          if (world !== PG.PASSWORD_WORLD) return null;
+          if (code.includes('signUpLink: Boolean(signUpLink())')) { calls.push('scan'); return scans.shift() || { kind: 'none' }; }
+          if (code.includes('state.generated = password')) { calls.push({ op: 'signUp', code, savedFirst: avault().count(P.siteOf(wc.url)) }); return 'submitted'; }
+          if (code.includes("got.kind === 'username'")) { calls.push({ op: 'signIn', code }); return 'submitted'; }
+          if (code.includes('const el = signUpLink();')) { calls.push('open'); return true; }
+          return null;
+        },
+      };
+      return wc;
+    };
+    let wc = page('https://jobs.example.com/login', []);
+    const atab = { id: 9, view: { get webContents() { return wc; } } };
+    const art = P.createPasswords({
+      file: path.join(adir, 'a.bin'), cipher, readSettings: () => ({ ...aset }), writeSettings: (v) => { aset = v; }, t: (k) => k, sendTabs: () => {},
+      tabOf: (x) => (x === wc ? atab : null), facts: () => ({}), allTabs: () => [atab], outsideDriver: () => driven, settleMs: 0, notify: () => {},
+    });
+    const avault = () => art.vault;
+    const who = { email: 'me@example.com', firstName: 'Sam', lastName: 'Lee' };
+
+    art.vault.upsert({ site: 'jobs.example.com', username: 'me@example.com', password: 'saved-pw-1' });
+    wc.scans.push({ kind: 'signin' });
+    let r = await art.signInFor(wc, who);
+    const signedIn = wc.calls.find((c) => c.op === 'signIn');
+    check('accounts: a saved login is filled and sent on a sign-in page', r.ok && r.did === 'signed-in' && r.site === 'jobs.example.com' && signedIn && signedIn.code.includes('saved-pw-1'), JSON.stringify(r));
+    check('accounts: the answer carries no password or username', !JSON.stringify(r).includes('saved-pw-1') && !JSON.stringify(r).includes('me@example.com'), JSON.stringify(r));
+    check('accounts: the tab counts as filled, so run_script refuses it', art.filledIn(wc), '');
+
+    wc = page('https://two.example.com/', [{ kind: 'username' }, { kind: 'signin' }]);
+    art.vault.upsert({ site: 'two.example.com', username: 'me@example.com', password: 'saved-pw-2' });
+    r = await art.signInFor(wc, who);
+    check('accounts: a two-step sign-in sends the email, then the password', r.ok && r.did === 'signed-in' && wc.calls.filter((c) => c.op === 'signIn').length === 2, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+
+    wc = page('https://new.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup', minLength: 10, maxLength: 16, pattern: '' }]);
+    r = await art.signInFor(wc, who);
+    const made = art.vault.forSite('new.example.com');
+    const madeEntry = made[0] ? art.vault.get(made[0].id) : null;
+    const up = wc.calls.find((c) => c.op === 'signUp');
+    check('accounts: with no saved login, Create account is followed and the account is made', r.ok && r.did === 'account-made' && wc.calls.includes('open') && up, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+    check('accounts: the new password is saved under the profile email BEFORE the form is sent', up && up.savedFirst === 1 && made.length === 1 && made[0].username === 'me@example.com', JSON.stringify(made));
+    check('accounts: the new password fits the field\'s rules and is the one sent', madeEntry && madeEntry.password.length >= 10 && madeEntry.password.length <= 16 && up.code.includes(JSON.stringify(madeEntry.password).slice(1, -1)), madeEntry && madeEntry.password.length);
+    check('accounts: the answer carries no password', madeEntry && !JSON.stringify(r).includes(madeEntry.password), JSON.stringify(r));
+
+    // [AI sign-in] A password manager that fails (1Password's tool: "not signed in"): an automation stops with what it said; a chat's
+    // sign_in (withoutManager) goes on with Lumen's own login, or makes the account with the password saved in Lumen.
+    {
+      let mset = { savePasswords: true };
+      const broken = { connected: () => true, name: () => '1Password', forSite: async () => { throw Object.assign(new Error('You are not currently signed in.'), { code: 'locked' }); }, save: async () => { throw Object.assign(new Error('nope'), { code: 'locked' }); }, get: async () => { throw new Error('nope'); } };
+      let mwc = page('https://wd.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup', minLength: 8, maxLength: 64, pattern: '' }]);
+      const mtab = { id: 11, view: { get webContents() { return mwc; } } };
+      const mart = P.createPasswords({
+        file: path.join(adir, 'm.bin'), cipher, readSettings: () => ({ ...mset }), writeSettings: (v) => { mset = v; }, t: (k) => k, sendTabs: () => {},
+        tabOf: (x) => (x === mwc ? mtab : null), facts: () => ({}), allTabs: () => [mtab], outsideDriver: () => false, settleMs: 0, notify: () => {}, passwordManager: () => broken,
+      });
+      let mr = await mart.signInFor(mwc, who);
+      check('AI sign-in: an automation still stops when the password manager fails, with what it said', !mr.ok && mr.reason === 'manager-locked' && /not currently signed in/.test(mr.detail || ''), JSON.stringify(mr));
+      mwc = page('https://wd.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup', minLength: 8, maxLength: 64, pattern: '' }]);
+      mr = await mart.signInFor(mwc, { ...who, makeAccounts: true, withoutManager: true });
+      check('AI sign-in: a chat\'s sign_in makes the account anyway, saving the password in Lumen, and says what the manager said', mr.ok && mr.did === 'account-made' && mr.savedIn === 'lumen' && mr.fellBack === true && /not currently signed in/.test(mr.trouble?.detail || '') && mart.vault.count('wd.example.com') === 1, JSON.stringify(mr));
+      mwc = page('https://wd.example.com/login', [{ kind: 'signin' }]);
+      mr = await mart.signInFor(mwc, { ...who, makeAccounts: true, withoutManager: true });
+      check('AI sign-in: then it signs in with that login while the manager is still down', mr.ok && mr.did === 'signed-in' && mr.from === 'lumen' && Boolean(mr.trouble), JSON.stringify(mr));
+      mwc = page('https://other.example.com/login', [{ kind: 'signin', signUpLink: false }]);
+      mr = await mart.signInFor(mwc, { ...who, makeAccounts: true, withoutManager: true });
+      check('AI sign-in: no login of Lumen\'s and no Create account: the manager\'s failure is the answer (the login may be there)', !mr.ok && mr.reason === 'manager-locked', JSON.stringify(mr));
+    }
+
+    // [AI sign-in] A chat's sign_in (makeAccounts false): signs in with a login Lumen has, never follows Create account or makes one.
+    wc = page('https://chat.example.com/', [{ kind: 'signin', signUpLink: true }, { kind: 'signup' }]);
+    r = await art.signInFor(wc, { ...who, makeAccounts: false });
+    check('AI sign-in: with no saved login, a chat\'s sign_in does not follow Create account', !r.ok && r.reason === 'no-login' && !wc.calls.includes('open') && art.vault.count('chat.example.com') === 0, JSON.stringify({ r, calls: wc.calls.map((c) => c.op || c) }));
+    wc = page('https://chat2.example.com/join', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, { ...who, makeAccounts: false });
+    check('AI sign-in: on a sign-up page a chat\'s sign_in makes no account', !r.ok && r.reason === 'no-login' && !wc.calls.some((c) => c.op === 'signUp') && art.vault.count('chat2.example.com') === 0, JSON.stringify(r));
+    wc = page('https://jobs.example.com/login', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, { makeAccounts: false });
+    check('AI sign-in: a chat\'s sign_in signs in with the one saved login, no profile needed, and says nothing secret', r.ok && r.did === 'signed-in' && wc.calls.some((c) => c.op === 'signIn') && !JSON.stringify(r).includes('saved-pw-1') && !JSON.stringify(r).includes('me@example.com'), JSON.stringify(r));
+
+    wc = page('https://none.example.com/', [{ kind: 'signin', signUpLink: false }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: no saved login and no Create account link: the user signs in', !r.ok && r.reason === 'no-login' && !wc.calls.some((c) => c.op), JSON.stringify(r));
+    wc = page('https://jobs.example.com/register', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: a sign-up page on a site Lumen already has a login for is left to the user', !r.ok && r.reason === 'has-login' && art.vault.count('jobs.example.com') === 1, JSON.stringify(r));
+    wc = page('https://fresh.example.com/', [{ kind: 'signup' }]);
+    r = await art.signInFor(wc, { email: '' });
+    check('accounts: no email in the profile: no account is made', !r.ok && r.reason === 'no-email' && art.vault.count('fresh.example.com') === 0, JSON.stringify(r));
+    wc = page('http://plain.example.com/', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: never on a plain http page', !r.ok && r.reason === 'not-secure' && !wc.calls.length, JSON.stringify(r));
+    driven = true;
+    wc = page('https://jobs.example.com/login', [{ kind: 'signin' }]);
+    r = await art.signInFor(wc, who);
+    check('accounts: refused while an outside program drives Lumen over CDP', !r.ok && r.reason === 'driven' && !wc.calls.length, JSON.stringify(r));
+    driven = false;
+    aset = { savePasswords: true, passwordsNever: ['jobs.example.com'] };
+    r = await art.signInFor(wc, who);
+    check('accounts: refused on a site the user said Never to', !r.ok && r.reason === 'never', JSON.stringify(r));
+    aset = {};
+    r = await art.signInFor(wc, who);
+    check('accounts: refused while Save passwords is off', !r.ok && r.reason === 'off', JSON.stringify(r));
+    check('isolation: the automation runner reaches the vault only through main.js\'s signIn (a word back)', !/require\([^)]*passwords?['"/]|password-page/.test(read('src/features/automations-runtime.js'))
+      && /signIn: \(tab, who\) => passwords\(\)\.signInFor\(tab\.webContents, who\)/.test(read('src/main.js')), '');
+    fs.rmSync(adir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
+  }
+
+  // ---- [AI sign-in] the sign_in tool: a chat asks, Lumen signs in itself (main.js aiSignIn -> signInFor), the AI reads one sentence
+  {
+    const A = require('../../src/ai/agent');
+    const def = A.SIGN_IN_TOOL_DEF;
+    check('AI sign-in: the tool takes only the email to sign up with, the tab with the form (tab_id) and a password item the user named (password_item), and its description is short', def && def.name === 'sign_in' && Object.keys(def.input_schema?.properties || {}).join() === 'email,tab_id,password_item' && def.input_schema.properties.tab_id.type === 'integer' && def.input_schema.properties.password_item.type === 'string' && !(def.input_schema.required || []).length && def.description.length <= 330, JSON.stringify(def));
+    check('AI sign-in: never offered to an outside MCP client (not in the shared tool list)', !A.EXTERNAL_TOOLS.some((x) => x.name === 'sign_in'));
+    const said = [
+      A.signInSaid({ ok: true, did: 'signed-in', site: 'arup.example.com', from: 'manager', manager: '1Password' }),
+      A.signInSaid({ ok: true, did: 'signed-in', site: 'arup.example.com', from: 'lumen' }),
+      A.signInSaid({ ok: false, reason: 'no-login', site: 'arup.example.com', manager: '1Password', said: 'x' }),
+      A.signInSaid({ ok: false, reason: 'manager-locked', site: 'arup.example.com', manager: '1Password', said: 'Lumen didn’t sign in to arup.example.com: 1Password is locked.' }),
+      A.signInSaid({ ok: false, reason: 'manager-token', site: 'arup.example.com', manager: '1Password', said: 'Lumen didn’t sign in to arup.example.com: 1Password refused the token Lumen uses to reach it.', detail: 'You are not currently signed in.' }),
+      A.signInSaid({ ok: true, did: 'account-made', site: 'wd.example.com', savedIn: 'lumen', manager: '1Password', trouble: { manager: '1Password', detail: 'You are not currently signed in.' } }),
+      A.signInSaid({ ok: false, reason: 'no-button', site: 'arup.example.com', manager: '1Password', said: 'Lumen filled the sign-in but found no button to send it.' }),
+    ];
+    check('AI sign-in: the AI is told what Lumen did, where the login came from, and to go on', /signed in to arup\.example\.com with the user’s 1Password login\. Read the page/.test(said[0]) && /saved password/.test(said[1]), said.join(' | '));
+    check('AI sign-in: no login: the AI asks the user, and says to add the site to the 1Password login', /no saved login for arup\.example\.com in its passwords or 1Password and found no Create account form\. Ask the user to sign in/.test(said[2]) && /add arup\.example\.com to the login's website in 1Password/.test(said[2]), said[2]);
+    check('AI sign-in: a filled login with no button found: the AI presses the page\'s own Sign in button, never asks the user to sign in', /filled the saved login on arup\.example\.com but found no button to send it\. Click the page’s Sign in \(or Next\) button yourself/.test(said[6]) && !/ask the user/i.test(said[6]) && !/command-line/.test(said[6]), said[6]);
+    const how = /reaches 1Password through its command-line tool \(op\) with a service account token set in Settings → Saved passwords → Password manager, not through the 1Password app: unlocking the app changes nothing\. The fix: a new service account token/;
+    check('AI sign-in: a 1Password failure tells the AI how Lumen reaches it (op and a service account token in Settings, not the app) and never to ask for the token in chat', [3, 4].every((i) => how.test(said[i]) && /Never ask for a token or password in the chat\. Ask the user to fix that, or to sign in on the page themselves\.$/.test(said[i])) && /refused the token.*\(1Password said: You are not currently signed in\.\)/.test(said[4]), said.slice(3, 5).join(' | '));
+    check('AI sign-in: the account made past a failing 1Password says what it said and how to fix it', /made an account on wd\.example\.com and saved its password in Lumen’s Saved passwords\. 1Password didn’t answer \(1Password said: You are not currently signed in\.\), so Lumen used its own saved passwords: tell the user once\./.test(said[5]) && how.test(said[5]), said[5]);
+    const typing = (offered) => A.Agent.prototype.secretTyping.call({ signInOffered: () => offered });
+    check('AI sign-in: the AI never types a password: in a chat with sign_in it is told to call it (Lumen saves the new password in the manager)', /^That is a password field, and you never type passwords, so nothing was typed\. Call sign_in: Lumen fills it itself, .*saves in the user’s password manager \(such as 1Password\)\. If sign_in can’t, ask the user to type it\.$/.test(typing(true)) && /Ask the user to type it themselves\.$/.test(typing(false)) && !/sign_in/.test(typing(false)), typing(true));
+    const agentSrc = read('src/ai/agent.js');
+    const mainSrc = read('src/main.js');
+    check('AI sign-in: an acting tool (site approval, Stop, hands-off mode)', /const ACTING_TOOLS = new Set\(\[[^\]]*'sign_in'/.test(agentSrc) && /const ACTING_TOOL_NAMES = new Set\(\[[^\]]*'sign_in'/.test(agentSrc) && /const ACTION_TOOLS = new Set\(\[[^\]]*'sign_in'/.test(read('src/features/ai-manners.js')));
+    check('AI sign-in: API chats get it while Save passwords works or a password manager is connected; CLI runs get it as an extra of their own MCP session', /signIn \? \[SIGN_IN_TOOL\] : \[\]/.test(agentSrc) && /this\.signInOffered\(messages\) \? \[OTHER_SIGN_IN\] : \[\]/.test(agentSrc) && /askTools: \(chat\) => \[\.\.\.agent\.cliAskToolDefs\(\), \.\.\.agent\.cliSignInToolDefs\(chat\)[,\]]/.test(mainSrc) && /signInOn: \(\) => \{ try \{ return passwords\(\)\.signInEnabled\(\) === true;/.test(mainSrc));
+    check('AI sign-in: a chat\'s sign_in makes the account when there is no login, with the AI\'s email else the profile\'s, and goes on past a password manager that fails', /makeAccounts: true, withoutManager: true/.test(mainSrc) && /const email = String\(input\?\.email \|\| ''\)\.trim\(\)\.slice\(0, 254\) \|\| fields\.email \|\| '';/.test(mainSrc) && /this\.browser\.signIn\(wc, scope\.chat, \{ email:/.test(agentSrc));
+    const madeSaid = A.signInSaid({ ok: true, did: 'account-made', site: 'oatey.example.com', savedIn: 'lumen', manager: '1Password', fellBack: true, trouble: { manager: '1Password', detail: 'You are not currently signed in.' } });
+    check('AI sign-in: an account made while 1Password failed says where the password went and what 1Password said', /made an account on oatey\.example\.com and saved its password in Lumen’s Saved passwords\. 1Password didn’t answer \(1Password said: You are not currently signed in\.\)/.test(madeSaid), madeSaid);
+    check('AI sign-in: no email to sign up with: the AI is told to pass one', /call sign_in again with email/.test(A.signInSaid({ ok: false, reason: 'no-email', site: 'x.example.com' })));
+    check('AI sign-in: a sign-in page after navigate points the AI at sign_in', /if \(wall\) loaded \+= `\\n\$\{wall\}\$\{this\.signInOffered\(/.test(agentSrc));
+    // The offer: needs the bridge and Save passwords on, never in a background run.
+    const offered = (browser) => A.Agent.prototype.signInOffered.call({ browser }, { settings: {} });
+    check('AI sign-in: offered only with Save passwords on, in a sidebar chat', offered({ signIn: () => {}, signInOn: () => true }) === true && offered({ signIn: () => {}, signInOn: () => false }) === false && offered({ signIn: () => {}, signInOn: () => true, background: true }) === false && offered({ signInOn: () => true }) === false);
+  }
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
 };

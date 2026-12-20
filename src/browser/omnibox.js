@@ -5,9 +5,15 @@ const TLDS = require('./tlds');
 const { resolveInput, searchUrlFor } = require('./search');
 
 // What Enter does with `text`: { kind: 'url', url } or { kind: 'search', url } (the engine's results page).
-function classify(text, engineId) {
+// A bang or one of the user's search keywords ("!yt cats") is { kind: 'bang', url, site, query, id } (bangs.js).
+function classify(text, engineId, custom) {
+  const value = String(text || '').trim();
+  if (value.includes('!') || (custom && custom.length)) {
+    const bang = require('./bangs').parse(value, custom);
+    if (bang && bang.target) return { kind: 'bang', url: bang.target, site: bang.label, query: bang.query, id: bang.id };
+  }
   const url = resolveInput(text, engineId);
-  return { kind: url === searchUrlFor(engineId, String(text || '').trim()) ? 'search' : 'url', url };
+  return { kind: url === searchUrlFor(engineId, value) ? 'search' : 'url', url };
 }
 
 // The host a visit counts for, without "www." ("www.github.com" and "github.com" are one site), or '' for a non-web URL.

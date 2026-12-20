@@ -1,7 +1,8 @@
 // Reader mode (features/page-tools.js): the main process calls lumenRender once with the article
 // Readability pulled out of the page. That HTML comes from the web, so it's parsed inertly and
 // only plain content survives: no scripts, frames, forms, styles or event handlers, and links and
-// images only with http(s) addresses (data: images too). The page's CSP backs this up.
+// images only with http(s) addresses (data: images too). The page's CSP backs this up. The Aa, Listen and Summarize buttons are in
+// reader-controls.js.
 const DROP = new Set(['SCRIPT', 'NOSCRIPT', 'STYLE', 'LINK', 'META', 'BASE', 'IFRAME', 'FRAME', 'FRAMESET', 'OBJECT', 'EMBED', 'APPLET', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'TEMPLATE', 'SLOT', 'PORTAL', 'DIALOG']);
 const URL_ATTRS = new Set(['href', 'src', 'srcset', 'poster', 'cite', 'longdesc']);
 const KEEP_ATTRS = new Set(['href', 'src', 'srcset', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'lang', 'dir', 'datetime', 'poster', 'controls', 'start', 'reversed', 'type']);
@@ -29,6 +30,7 @@ function clean(root) {
 }
 
 window.lumenRender = (data) => {
+  window.lumenReaderControls?.init(data); // the saved font, size, width and theme go on before the article does; the buttons (reader-controls.js)
   document.title = data.title || data.readerTitle || '';
   if (data.lang) document.documentElement.lang = data.lang;
   let site = data.siteName || '';

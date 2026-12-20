@@ -59,7 +59,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart } = require('./cli-utils');
+const { exists, killTree, validModel, fullAccessRejected, startChild, describeStart, COMPACT_TOKENS, withoutPasswordManagers } = require('./cli-utils');
 const { removeDir, removeDirSync } = require('./temp-dirs');
 const authSync = require('./auth-sync');
 const { isSignedOutText } = authSync;
@@ -135,10 +135,11 @@ const AUTH_FILES = ['auth.json'];
 const copyIfNewer = authSync.copyIfNewer;
 // Every sign-in copy Lumen keeps for this Codex: the user's, the one in `home`, and the other chats' (and the shared home's) beside it.
 // Codex rotates its refresh token, so every copy must be the newest one: a chat whose copy is stale would refresh with a dead token.
-function authPeers({ userHome, home }) {
+// userData: a home outside codex-chats (the /btw one-shot's temp home) still shares with the chats' copies, where a running reply keeps the newest token.
+function authPeers({ userHome, home, userData = null }) {
   const out = [path.join(userHome, 'auth.json'), path.join(home, 'auth.json')];
-  const dir = path.dirname(path.resolve(home));
-  if (path.basename(dir) === 'codex-chats') {
+  const dir = userData ? path.join(path.resolve(userData), 'codex-chats') : path.dirname(path.resolve(home));
+  if (userData || path.basename(dir) === 'codex-chats') {
     out.push(path.join(path.dirname(dir), 'codex-home', 'auth.json'));
     try { for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) out.push(path.join(dir, e.name, 'auth.json')); } catch { /* none yet */ }
   }
@@ -146,8 +147,8 @@ function authPeers({ userHome, home }) {
 }
 // The sign-in goes in before a run and back after it, newest wins both ways and reaches every copy: contents never read.
 // (never creating a folder: a late copy-back from one chat must not bring back another chat's deleted home; a run makes its own home first)
-async function pullAuth({ userHome, home }) { return authSync.syncNewest(authPeers({ userHome, home }), { mkdir: false }); }
-async function returnAuth({ userHome, home }) { return authSync.syncNewest(authPeers({ userHome, home }), { mkdir: false }); }
+async function pullAuth({ userHome, home, userData = null }) { return authSync.syncNewest(authPeers({ userHome, home, userData }), { mkdir: false }); }
+async function returnAuth({ userHome, home, userData = null }) { return authSync.syncNewest(authPeers({ userHome, home, userData }), { mkdir: false }); }
 
 // TOML string literal (basic string, escaped): enough for the URLs, ids and paths written here.
 const q = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
@@ -242,7 +243,8 @@ async function seedModelsCache({ userHome, home }) {
 
 // config.toml of a run's Codex home (see ISOLATION and WHAT THE MODEL MAY DO above). run: { mcpUrl } from Lumen's HTTP MCP server;
 // bridge: { command, args, env } + tag, for the stdio form (LUMEN_CODEX_MCP=stdio). Nothing secret is in the file.
-function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true } = {}) {
+// mcp: false leaves out the MCP server (the tool-less one-shot, oneShot below).
+function configFor({ model = 'default', run = null, bridge = null, userData = null, tag = null, fullAccess = false, contextWindow = 0, webSearch = true, mcp = true } = {}) {
   const lines = [
     '# Written by Lumen before every message: a Codex home of Lumen\'s own. Edits are overwritten.',
     ...(model !== 'default' && validModel(model) ? [`model = ${q(model)}`] : []),
@@ -256,8 +258,9 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
     ...OFF_FEATURES.filter((k) => !(fullAccess && FULL_ON.includes(k))).map((k) => `${k} = false`),
     '',
     ...BUNDLED_SKILLS.flatMap((n) => ['[[skills.config]]', `name = ${q(n)}`, 'enabled = false', '']), // (see BUNDLED_SKILLS)
-    '[mcp_servers.lumen]',
   ];
+  if (!mcp) return lines.join('\n');
+  lines.push('[mcp_servers.lumen]');
   if (bridge) {
     lines.push(`command = ${q(bridge.command)}`, `args = [${(bridge.args || []).map(q).join(', ')}]`, `env = { ${Object.entries({ ...bridge.env, LUMEN_USERDATA: userData, LUMEN_ENGINE: tag }).map(([k, v]) => `${k} = ${q(v)}`).join(', ')} }`);
   } else {
@@ -271,7 +274,11 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
 // The prompt is read from stdin ("-"). imageFiles: attached pictures. conversation: a thread id to resume.
 // [work folder] workDir: a folder the user picked for the chat or its project. Without full access the sandbox is workspace-write for that
 // one folder (Codex's cwd): it may write there and nowhere else. (Without a work folder it is never workspace-write.)
-function buildArgs({ model = 'default', conversation = null, imageFiles = [], effort = '', fullAccess = false, workDir = '' } = {}) {
+// [compact window] cli-utils COMPACT_TOKENS: every AI's chats compact at ~100k tokens. Given to the Codex process when it starts (-c), as
+// Claude Code and Grok Build get theirs in their environment; a [long memory] chat's process gets none (Codex's own point).
+const compactArgs = (longMemory = false) => (longMemory === true ? [] : ['-c', `model_auto_compact_token_limit=${COMPACT_TOKENS}`]);
+
+function buildArgs({ model = 'default', conversation = null, imageFiles = [], effort = '', fullAccess = false, workDir = '', longMemory = false } = {}) {
   return [
     'exec',
     '--json',
@@ -281,6 +288,7 @@ function buildArgs({ model = 'default', conversation = null, imageFiles = [], ef
     ...(workDir && !fullAccess ? ['--add-dir', workDir] : []),
     ...(model !== 'default' && validModel(model) ? ['-m', model] : []),
     ...effortLib.cliArgs('codex', effort), // Settings → AI → AI providers: -c model_reasoning_effort=<level> (none: Codex's own default)
+    ...compactArgs(longMemory),
     ...imageFiles.map((f) => `--image=${f}`),
     ...(conversation && SAFE_SESSION.test(conversation) ? ['resume', conversation] : []),
     '-',
@@ -302,7 +310,7 @@ const ENV_KEEP = /^(CODEX_API_KEY|OPENAI_API_KEY|OPENAI_BASE_URL|PATH|PATHEXT|SY
 // [full access] fullAccess: the user's whole environment (as in a terminal, minus Electron's own switch).
 function buildEnv({ home, base = process.env, run = null, extra = {}, fullAccess = false } = {}) {
   const kept = Object.fromEntries(Object.entries(base).filter(([k, v]) => (fullAccess ? k !== 'ELECTRON_RUN_AS_NODE' && typeof v === 'string' : ENV_KEEP.test(k) && typeof v === 'string')));
-  return { ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' };
+  return withoutPasswordManagers({ ...kept, ...extra, ...(run ? { [TOKEN_ENV]: run.mcpToken } : {}), CODEX_HOME: home, NO_COLOR: '1' }); // [AI sign-in]
 }
 // [full access] The picture files a finished shell command or file change names (command line, output, changed paths), for agent.js enginePictures to check.
 // A reported item that is not one of Lumen's tools: the label to stop the run with, else null.
@@ -458,16 +466,26 @@ class CodexEngine {
   // One message. Resolves { text, sessionId (Codex's thread id), stopped?, failed?, expired?, planLimit?, usage?, rateLimit?, model? };
   // errors are emitted, not thrown. sessionId: the chat's saved thread id, null on its first message.
   // quietExpired: a resumed thread Codex no longer has resolves { expired: true } without an error (the caller starts a new one).
-  async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, quietExpired = false, effort = '', fullAccess = false, workDir = '', steers = null }) {
+  async run({ prompt, images = [], sessionId = null, systemPrompt, model = 'default', signal, emit, runAgent = null, scope = null, quietExpired = false, effort = '', fullAccess = false, workDir = '', steers = null, longMemory = false }) {
     fullAccess = fullAccess === true; // [full access] Settings → AI (codexFullAccess)
+    // [plan mode] [engine parity] A message sent in plan mode (agent.js scope.planMode) runs Codex read-only, whatever the access: the
+    // read-only sandbox, its shell, patch and web tools off, the empty working folder, and offItemOf stopping the run if one is used
+    // anyway. Lumen's own gate (agent.js planCheck) refuses its acting browser tools; propose_plan shows the plan. The chat's kept
+    // app-server has the chat's own access, so the message runs headless.
+    const plan = scope?.planMode === true;
+    if (plan) { fullAccess = false; workDir = ''; }
     // [work folder] a folder that is there: the run happens in it (the kept app-server below has no such folder, so it does not take the message)
     if (workDir) { try { if (!(await fs.promises.stat(workDir)).isDirectory()) workDir = ''; } catch { workDir = ''; } }
     // [keep connected] The chat's kept `codex app-server` (features/codex-warm.js) takes the message when it can: null means it did not
     // (setting off, no app-server, a thread it can't resume...), and nothing was sent, so a headless run below does it.
-    if (this.keepWarm && scope?.chatId != null && !workDir) {
-      const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, signal, emit, runAgent, scope, steers });
-      if (warm) return warm;
-      this.keepWarm.dropChat(scope.chatId); // (the headless run rewrites this chat's config.toml: no kept process may be left on the old one)
+    if (this.keepWarm && scope?.chatId != null) {
+      if (!workDir && !plan) {
+        const warm = await this.keepWarm.run({ chatId: scope.chatId, prompt, images, sessionId, systemPrompt, model, effort, fullAccess, longMemory, signal, emit, runAgent, scope, steers });
+        if (warm) return warm;
+      }
+      // [one writer] The headless run rewrites this chat's config.toml and resumes its thread, which Codex lets one process hold at a time:
+      // every kept process of the chat goes first (a work-folder chat's too: a prewarm may have started one), a turn still ending included.
+      await this.keepWarm.quiet(scope.chatId);
     }
     try { steers?.off?.(); } catch { /* optional */ } // [mid-run messages] `codex exec` takes nothing mid-run: what the user types waits for the reply's end
     const { spec, gate } = await this.prepare();
@@ -503,7 +521,7 @@ class CodexEngine {
         await fs.promises.writeFile(f, Buffer.from(img.data, 'base64'), { mode: 0o600 });
         imageFiles.push(f);
       }
-      const argv = buildArgs({ model, conversation: resume ? sessionId : null, imageFiles, effort, fullAccess, workDir });
+      const argv = buildArgs({ model, conversation: resume ? sessionId : null, imageFiles, effort, fullAccess, workDir, longMemory });
       return await this.attempt({ spec, gate, gateRun, tag, home, userHome, dir, cwd: workDir || dir, argv, input: promptFor({ prompt, systemPrompt, resume }), sessionId, resume, model, signal, emit, runAgent, scope, quietExpired, fullAccess });
     } finally {
       gate.close(tag); // (attempt closes it at the end of the process; this covers a failure before it started)
@@ -518,6 +536,94 @@ class CodexEngine {
         cleaningOf(home).add(after);
         after.then(() => cleaningOf(home).delete(after));
       } else await cleanup();
+    }
+  }
+
+  // [btw] One tool-less answer from the user's own Codex (the /btw side question), in a process and a Codex home of its own: it never
+  // waits for, shares a thread with, or disturbs the chat's run. The home has the user's sign-in and a config with no MCP server, the
+  // shell and other tools off, a read-only sandbox; the working folder is empty. Resolves { text, usage }; throws a readable Error.
+  async oneShot({ system, user, model = 'default', signal = null, timeoutMs = 60000 }) {
+    const spec = await this.ensureSpec();
+    if (!spec) throw new Error(`Codex isn't installed. ${INSTALL_HINT}`);
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    const userHome = this.userHome();
+    const home = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1h-'));
+    const dir = fs.mkdtempSync(path.join(this.tmp, 'lumen-cx1-'));
+    this.workDirs.add(dir);
+    this.workDirs.add(home);
+    try {
+      await pullAuth({ userHome, home, userData: this.userData }); // (with the chats' copies too: a running reply keeps the newest rotated token there)
+      await seedModelsCache({ userHome, home });
+      await fs.promises.writeFile(path.join(home, 'config.toml'), configFor({ model, mcp: false, webSearch: false, contextWindow: maxWindowIn(userHome, model) }), { mode: 0o600 });
+      const argv = buildArgs({ model });
+      const inv = locate.buildInvocation(spec, argv);
+      const env = buildEnv({ home, extra: inv.options.envExtra || {} });
+      const { child } = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } });
+      (this.oneShots ||= new Set()).add(child); // dispose() ends it with the app
+      let text = '';
+      let usage = null;
+      let failedMsg = null;
+      let lastError = null;
+      let stderr = '';
+      let completed = false;
+      let offItem = null;
+      const shown = new Map();
+      let answered;
+      const turnDone = new Promise((resolve) => { answered = () => resolve('done'); });
+      let buffer = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        let i;
+        while ((i = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, i).trim();
+          buffer = buffer.slice(i + 1);
+          if (!line) continue;
+          let ev = null;
+          try { ev = parseEvent(JSON.parse(line)); } catch { /* not an event */ }
+          if (!ev || offItem) continue;
+          if (ev.kind === 'item') { const bad = offItemOf(ev.item); if (bad) { offItem = bad; this.kill(child); } } // a tool that is not Lumen's: the aside has none, so it is stopped
+          else if (ev.kind === 'text') {
+            const had = shown.get(ev.id) ?? 0;
+            if (ev.text.length <= had) continue;
+            if (!shown.has(ev.id) && text && !/\n\n$/.test(text)) text += '\n\n';
+            shown.set(ev.id, ev.text.length);
+            text += ev.text.slice(had);
+          } else if (ev.kind === 'done') { completed = true; usage = ev.usage || usage; if (!failedMsg) answered(); }
+          else if (ev.kind === 'failed') failedMsg = ev.error || 'The turn failed.';
+          else if (ev.kind === 'error') lastError = ev.error;
+        }
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+      child.stdin.on('error', () => {});
+      const closed = new Promise((resolve) => {
+        child.on('error', (err) => { stderr += `\n${err.message}`; resolve(err.code === 'ENOENT' ? 'ENOENT' : -1); });
+        child.on('close', (c) => resolve(c));
+      });
+      let timedOut = false;
+      const stop = () => { try { this.kill(child); } catch { /* gone */ } };
+      const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+      signal?.addEventListener('abort', stop, { once: true });
+      try { child.stdin.end(promptFor({ prompt: user, systemPrompt: system, resume: false })); } catch { /* gone */ }
+      let code;
+      try { code = await Promise.race([closed, turnDone]); } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+      if (code === 'done') { stop(); await Promise.race([closed, new Promise((r) => setTimeout(r, EXIT_GRACE_MS))]); code = 0; }
+      this.oneShots?.delete(child);
+      if (offItem) throw new Error(`Codex tried to use ${offItem}, which a side question does not allow, so Lumen stopped it.`);
+      if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+      if (timedOut) throw new Error('Codex took too long to answer.');
+      if (completed && !failedMsg && (code === 0 || code === null)) return { text: text.trim(), usage };
+      if (code === 'ENOENT') { this.spec = undefined; throw new Error(`Codex isn't installed. ${INSTALL_HINT}`); }
+      const failure = describeFailure(failedMsg || lastError || stderr || '', code);
+      if (/not signed in/.test(failure.text)) { this.signedOut = true; this.statusCache = null; }
+      throw new Error(failure.text);
+    } finally {
+      this.workDirs.delete(dir);
+      this.workDirs.delete(home);
+      try { await returnAuth({ userHome, home, userData: this.userData }); } catch { /* the sign-in copy-back is best effort */ }
+      removeDir(dir);
+      removeDir(home);
     }
   }
 
@@ -548,7 +654,13 @@ class CodexEngine {
     let inv;
     try { inv = locate.buildInvocation(spec, argv); } catch (err) { emit({ type: 'error', text: err.message }); return { text: '', sessionId, failed: true }; }
     const env = buildEnv({ home, run: gateRun, extra: inv.options.envExtra || {}, fullAccess });
-    const { child } = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Codex is updating, waiting a moment…' }), again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } }); // [start retry] as Claude Code's: an exe being replaced is waited for; the invocation is rebuilt for a moved one
+    const spawned = await startChild({ spawn: this.spawn, file: inv.file, args: inv.args, options: { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) }, signal, wait: this.startWait, onWait: () => emit({ type: 'status', text: 'Codex is updating, waiting a moment…' }), again: async () => { const found = await this.ensureSpec(); return found ? locate.buildInvocation(found, argv) : null; } }).catch((err) => ({ err })); // [start retry] as Claude Code's: an exe being replaced is waited for; the invocation is rebuilt for a moved one
+    if (spawned.err && signal.aborted) { return { text: '', sessionId, stopped: true }; } // Stop came during the "updating, waiting" retries: not a failed start
+    if (spawned.err) { // a spawn Node threw (UNKNOWN while the CLI updates, still failing after the retries): said in words, never the raw line
+      emit({ type: 'error', ...describeFailure(String(spawned.err.message || spawned.err), null, { fullAccess }) });
+      return { text: '', sessionId, failed: true };
+    }
+    const { child } = spawned;
     const active = { tag, emit, signal, child, agent: runAgent, scope, tools: 0, inflight: 0, dog: null, arm: null };
     const watchdogMs = fullAccess && this.watchdogMs ? Math.max(this.watchdogMs, FULL_WATCHDOG_MS) : this.watchdogMs; // [full access] a silent shell command is not a hang
     this.active = active;
@@ -704,6 +816,10 @@ class CodexEngine {
 }
 
 // A message's own engine (features/ai-agents.js leaseEngine) is let go: a run still going is ended.
-CodexEngine.prototype.dispose = function dispose() { if (this.active?.child) { try { this.kill(this.active.child); } catch { /* gone */ } } };
+CodexEngine.prototype.dispose = function dispose() {
+  if (this.active?.child) { try { this.kill(this.active.child); } catch { /* gone */ } }
+  for (const child of [...(this.oneShots || [])]) { try { this.kill(child); } catch { /* gone */ } } // [btw] a side question's process
+  this.oneShots?.clear();
+};
 
-module.exports = { maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };
+module.exports = { compactArgs, maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };

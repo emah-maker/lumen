@@ -70,7 +70,9 @@ module.exports = [
   // chat-commands.js (the chat's "/" commands) opens chat-core.js's model picker.
   { files: ['src/renderer/chat-commands.js'], languageOptions: { globals: { modelPicker: 'readonly' } } },
   // chat-actions.js (message actions, versions, thumbs) is loaded after chat-core.js and uses its helpers when something is clicked.
-  { files: ['src/renderer/chat-actions.js'], languageOptions: { globals: { t: 'readonly', messages: 'readonly', running: 'readonly', applySync: 'readonly', askOf: 'readonly', editBubble: 'readonly', TOOL_LABELS: 'readonly' } } },
+  { files: ['src/renderer/chat-actions.js'], languageOptions: { globals: { t: 'readonly', messages: 'readonly', running: 'readonly', applySync: 'readonly', askOf: 'readonly', editBubble: 'readonly', TOOL_LABELS: 'readonly', startReply: 'readonly', replySelection: 'readonly' } } },
+  // [reply] chat-reply.js loads on first use (chat-core.js withReply) and uses chat-core's view.
+  { files: ['src/renderer/chat-reply.js'], languageOptions: { globals: { t: 'readonly', messages: 'readonly', prompt: 'readonly', askOf: 'readonly' } } },
   // tabs-ask.js ("@" tabs in the composer) is loaded after chat-core.js and uses t and updateSend.
   { files: ['src/renderer/tabs-ask.js'], languageOptions: { globals: { t: 'readonly', updateSend: 'readonly' } } },
   // chats.js is loaded after app.js and uses its helpers.

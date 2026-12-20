@@ -8,14 +8,14 @@
 // Pure apart from deps (fs and the quarantine call are injected: test/units/phone-inbox-units.js).
 const path = require('path');
 const { cleanName } = require('./upload-files');
-const { RISKY_TYPES } = require('./downloads');
+const { RISKY_TYPES, typeOf } = require('./downloads');
 
 const FOLDER = 'From phone'; // under the Downloads folder
 const MAX_SAVE_BYTES = 50 * 1024 * 1024;
 // The macOS ones on top of the downloads list (which is mostly Windows types).
 const MAC_RISKY = /^\.(app|dmg|pkg|mpkg|command|sh|bash|zsh|csh|tool|workflow|terminal|scpt|scptd|applescript|osax|kext|prefpane|webloc|inetloc|fileloc|py|pl|rb)$/i;
 
-const isRisky = (name) => { const ext = path.extname(String(name || '')); return RISKY_TYPES.test(ext) || MAC_RISKY.test(ext); };
+const isRisky = (name) => { const ext = typeOf(name); return RISKY_TYPES.test(ext) || MAC_RISKY.test(ext); };
 
 // "photo.jpg" when free, else "photo (2).jpg", "photo (3).jpg"... `taken(name)` says whether a name is in use.
 function uniqueName(name, taken) {

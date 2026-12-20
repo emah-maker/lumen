@@ -161,4 +161,41 @@ function trimCodeCache(userData, capBytes, { now = Date.now(), every = WEEK } = 
   } catch { return 'kept'; }
 }
 
-module.exports = { THROTTLE_ENTER_MS, THROTTLE_LEAVE_MS, THROTTLE_MIN_GAP_MS, create, hardwareReasons, trimCodeCache, folderBytes, LIMITS, MODES };
+// The compile cache (main.js enables it in <tmp>/lumen-compile-cache): one folder per Node version, named like "v24.19.0-x64-ab12cd34",
+// with one small file per compiled module. Nothing else removes anything, so each release and each build folder left its entries behind.
+// Once a week (a stamp file in the root), folders of any other Node version go, and files not written for 30 days inside the current ones
+// (they refill on their own at the next launch). Async and one entry at a time, so it never holds the main process. It only ever touches
+// direct children of the root: every path is resolved and checked against the root first, and links are skipped.
+const COMPILE_CACHE_MAX_AGE = 30 * 86400e3;
+async function trimCompileCache(root, { version = process.version, now = Date.now(), every = WEEK, maxAge = COMPILE_CACHE_MAX_AGE } = {}) {
+  const fsp = fs.promises;
+  const base = path.resolve(root);
+  const inside = (p) => path.dirname(path.resolve(p)) === base;
+  const stamp = path.join(base, '.trim-check');
+  try { if (every > 0 && now - (await fsp.stat(stamp)).mtimeMs < every) return { skipped: true, folders: 0, files: 0 }; } catch { /* never checked, or no cache yet */ }
+  let top;
+  try { top = await fsp.readdir(base, { withFileTypes: true }); } catch { return { skipped: true, folders: 0, files: 0 }; }
+  try { await fsp.writeFile(stamp, String(now)); } catch { /* read-only: check again next time */ }
+  let folders = 0; let files = 0;
+  for (const entry of top) {
+    const dir = path.join(base, entry.name);
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !inside(dir)) continue;
+    if (!entry.name.startsWith(`${version}-`)) { // another Node version's cache
+      try { await fsp.rm(dir, { recursive: true, force: true }); folders++; } catch { /* in use: next week */ }
+      continue;
+    }
+    let names;
+    try { names = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const f of names) {
+      const file = path.join(dir, f.name);
+      if (!f.isFile() || !inside(dir) || path.dirname(file) !== dir) continue;
+      try {
+        if (now - (await fsp.stat(file)).mtimeMs <= maxAge) continue;
+        await fsp.unlink(file); files++;
+      } catch { /* gone, or in use */ }
+    }
+  }
+  return { skipped: false, folders, files };
+}
+
+module.exports = { THROTTLE_ENTER_MS, THROTTLE_LEAVE_MS, THROTTLE_MIN_GAP_MS, create, hardwareReasons, trimCodeCache, trimCompileCache, folderBytes, LIMITS, MODES };
