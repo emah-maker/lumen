@@ -108,7 +108,7 @@ public static class LumenNative {
   }
   // One chord as hardware-style input: SendInput with scan codes, the way a physical keyboard reports it. SendKeys sends virtual-key codes only, which
   // programs that read scan codes or raw input (shortcut recorders such as Logi Options+, CAD and game-style apps) ignore. False when the key has no code.
-  [StructLayout(LayoutKind.Sequential)] struct KINPUT { public uint type; public ushort vk, sc; public uint flags, time; public IntPtr extra; public long pad; } // (40 bytes, like INPUT)
+  [StructLayout(LayoutKind.Sequential)] struct KINPUT { public uint type, align; public ushort vk, sc; public uint flags, time; public IntPtr extra; public long pad; } // (40 bytes, like INPUT: the union starts at offset 8 on x64)
   [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendKeyInput(uint n, KINPUT[] inputs, int size);
   static KINPUT Kb(int vk, bool up) {
     KINPUT k = new KINPUT(); k.type = 1; k.vk = (ushort)vk; k.sc = (ushort)MapVirtualKey((uint)vk, 0);
