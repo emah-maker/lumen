@@ -6626,7 +6626,8 @@ function addModelLabel(bubble, modelId, auto) {
 const name = modelName(modelId) ?? modelId;
 
 const span = Object.assign(document.createElement('span'), { className: 'reply-model', textContent: auto ? t('models.auto.reply', { name }) : name });
-if (auto?.reason) { span.title = auto.reason; span.dataset.auto = '1'; }
+span.title = auto?.reason ? `${span.textContent}\n${auto.reason}` : span.textContent;
+if (auto?.reason) span.dataset.auto = '1';
 bubble.append(span);
 }
 
