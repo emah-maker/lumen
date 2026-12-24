@@ -106,6 +106,25 @@ public static class LumenNative {
       return ok;
     } finally { if (joined) { SetKeyboardState(saved); AttachThreadInput(me, tid, false); } }
   }
+  // One chord as hardware-style input: SendInput with scan codes, the way a physical keyboard reports it. SendKeys sends virtual-key codes only, which
+  // programs that read scan codes or raw input (shortcut recorders such as Logi Options+, CAD and game-style apps) ignore. False when the key has no code.
+  [StructLayout(LayoutKind.Sequential)] struct KINPUT { public uint type, align; public ushort vk, sc; public uint flags, time; public IntPtr extra; public long pad; } // (40 bytes, like INPUT: the union starts at offset 8 on x64)
+  [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendKeyInput(uint n, KINPUT[] inputs, int size);
+  static KINPUT Kb(int vk, bool up) {
+    KINPUT k = new KINPUT(); k.type = 1; k.vk = (ushort)vk; k.sc = (ushort)MapVirtualKey((uint)vk, 0);
+    bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+    k.flags = 0x0008u | (ext ? 0x0001u : 0u) | (up ? 0x0002u : 0u); // KEYEVENTF_SCANCODE (| EXTENDEDKEY) (| KEYUP)
+    return k;
+  }
+  public static bool SendChord(string key, bool ctrl, bool shift, bool alt) {
+    int vk = VkOf(key); if (vk == 0) return false;
+    var seq = new System.Collections.Generic.List<KINPUT>();
+    if (ctrl) seq.Add(Kb(0x11, false)); if (shift) seq.Add(Kb(0x10, false)); if (alt) seq.Add(Kb(0x12, false));
+    seq.Add(Kb(vk, false)); seq.Add(Kb(vk, true));
+    if (alt) seq.Add(Kb(0x12, true)); if (shift) seq.Add(Kb(0x10, true)); if (ctrl) seq.Add(Kb(0x11, true));
+    KINPUT[] a = seq.ToArray();
+    return SendKeyInput((uint)a.Length, a, Marshal.SizeOf(typeof(KINPUT))) == (uint)a.Length;
+  }
   // Characters posted to that control (WM_CHAR): nothing is brought forward and the person's keyboard is not used. Works for ordinary text controls.
   public static bool PostText(long focus, string text) { bool ok = true; foreach (char c in text) ok &= PostMessage(new IntPtr(focus), 0x0102, (IntPtr)c, IntPtr.Zero); return ok; }
   public static bool Raise(long hwnd) { IntPtr h = new IntPtr(hwnd); if (IsIconic(h)) ShowWindow(h, 9); return SetForegroundWindow(h); }
@@ -530,7 +549,7 @@ function Send-Guarded($pieces, $pids, $req) {
     if ($pids -notcontains [int]$st.fgPid) { $why = 'focus'; break }
     if ($pids -notcontains [int]$st.focusPid) { $why = 'focus'; break }
     if ($st.password) { $why = 'password'; break }
-    if ($TEST -and $req['test'] -and $req['test']['sink']) { [void]$sink.Add($p.keys) } else { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
+    if ($TEST -and $req['test'] -and $req['test']['sink']) { [void]$sink.Add($p.keys) } elseif ($p.spec -and [LumenNative]::SendChord([string]$p.spec['key'], (@($p.spec['mods']) -contains 'ctrl'), (@($p.spec['mods']) -contains 'shift'), (@($p.spec['mods']) -contains 'alt'))) { } else { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
     $sent += $p.n
     Note-Own
     if ($TEST -and $req['test'] -and $req['test']['delay']) { Start-Sleep -Milliseconds ([int]$req['test']['delay']) }
@@ -658,7 +677,7 @@ function Cmd-Keys($req) {
   try { $t.el.SetFocus() } catch { }
   Start-Sleep -Milliseconds 120
   $pieces = New-Object System.Collections.ArrayList
-  foreach ($k in $req['chords']) { [void]$pieces.Add(@{ keys = [string]$k; n = 1 }) }
+  $i = 0; foreach ($k in $req['chords']) { $sp = $null; if ($req['specs'] -and $i -lt @($req['specs']).Count) { $sp = @($req['specs'])[$i] }; $i++; [void]$pieces.Add(@{ keys = [string]$k; n = 1; spec = $sp }) }
   $r = Send-Guarded $pieces $t.pids $req
   Refuse-Partial $r
   return @{ sent = $r.sent; sink = $r.sink }
