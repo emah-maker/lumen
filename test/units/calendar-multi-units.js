@@ -17,9 +17,10 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const dateOnly = (ms) => stamp(ms).slice(0, 8);
+// An all-day event's date is the LOCAL calendar day (a feed's DATE value has no zone). Taking it from the UTC stamp gave the day before in zones ahead of UTC (Asia/Shanghai).
+const dateOnly = (ms, plusDays = 0) => { const d = new Date(ms); d.setDate(d.getDate() + plusDays); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
 const vevent = (uid, title, start, { dur = HOUR, extra = '' } = {}) => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(start + dur)}\r\n${extra}END:VEVENT\r\n`;
-const vday = (uid, title, ms) => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nDTSTART;VALUE=DATE:${dateOnly(ms)}\r\nDTEND;VALUE=DATE:${dateOnly(ms + DAY)}\r\nEND:VEVENT\r\n`;
+const vday = (uid, title, ms) => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nDTSTART;VALUE=DATE:${dateOnly(ms)}\r\nDTEND;VALUE=DATE:${dateOnly(ms, 1)}\r\nEND:VEVENT\r\n`;
 const vcal = (name, events, color) => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${name ? `X-WR-CALNAME:${name}\r\n` : ''}${color ? `X-WR-CALCOLOR:${color}\r\n` : ''}${events.join('')}END:VCALENDAR\r\n`;
 
 module.exports = async function calendarMultiUnits(check) {
