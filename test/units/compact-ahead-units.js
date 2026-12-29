@@ -142,15 +142,20 @@ const isSummary = (params) => /Summarize the conversation below/.test(J(params.m
     await agent.compactAhead(m);
     check('claude code: a run that did not compact changes nothing', m.settings.ccSession === 'S1', m.settings.ccSession);
 
-    // Where it compacts is learned from the CLI's own compaction; Long memory uses the model's window.
+    // Where it compacts is learned from the CLI's own compaction; long chats (Usage saver off) use the model's window.
     m = chat(55_000);
     agent.noteCliContext(m, { compacted: { trigger: 'auto', pre: 80_000, post: 9_000 } }, 'sonnet', () => {});
     check('claude code: the point the CLI compacted at by itself is kept', m.settings.ccCompactAt?.tokens === 80_000 && m.settings.ccCompactAt.long === false, J(m.settings.ccCompactAt));
     m.settings.context = { tokens: 60_000, window: 200_000 };
     runs.length = 0;
     check('claude code: ... and used (60k is under 80% of 80k)', agent.compactAhead(m) === null && runs.length === 0);
-    const long = chat(120_000, { longMemory: true });
-    check('claude code: Long memory: its later point (the model window, ~167k)', agent.compactAhead(long) === null && runs.length === 0);
+    agent.browser.longChats = () => true;
+    check('claude code: long chats: its later point (the model window, ~167k), not the one learned under the limit', agent.compactAhead(chat(120_000)) === null && agent.compactAhead(m) === null && runs.length === 0);
+    agent.browser.longChats = () => false;
+    const saving = chat(120_000);
+    await agent.compactAhead(saving);
+    check('claude code: the same chat with Usage saver on is compacted', runs.length === 1, runs.length);
+    runs.length = 0;
     const noSession = chat(60_000, { ccSession: undefined });
     check('claude code: no session yet: nothing', agent.compactAhead(noSession) === null);
   }

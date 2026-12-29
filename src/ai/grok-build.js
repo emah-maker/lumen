@@ -475,7 +475,7 @@ const PRE_TOOL_MATCHER = notPrefixed({ prefixes: ['lumen__'], exact: ['search_to
 // catalog: ~205k tokens). The share that is COMPACT_TOKENS (cli-utils: every AI's chats compact at ~100k) of the largest window the
 // catalog lists (so none goes past it, up to a 1M window); an unknown window: 256k. Never above Grok's own default (85), never below 10.
 // It goes in each process's environment (compactEnv, GROK_AUTO_COMPACT_THRESHOLD_PERCENT; a 2% run compacted 4 times in a real 2026-12-10
-// test), not the config.toml every chat shares: a [long memory] chat's process gets none, so Grok's own point.
+// test), not the config.toml every chat shares: with [usage saver] off a chat's process gets none, so Grok's own point.
 function compactPercent(windows = []) {
   const biggest = Math.max(0, ...windows.map(Number).filter((n) => n > 0)) || 256000;
   return Math.min(85, Math.max(10, Math.floor((COMPACT_TOKENS / biggest) * 100)));
@@ -484,7 +484,7 @@ function catalogWindows(home) {
   try { return Object.values(JSON.parse(fs.readFileSync(path.join(home, 'models_cache.json'), 'utf8')).models || {}).map((m) => m?.info?.context_window); } catch { return []; }
 }
 const COMPACT_ENV = 'GROK_AUTO_COMPACT_THRESHOLD_PERCENT';
-// What a chat process adds to its environment (`env`: buildEnv's): the compact share, unless the chat has Long memory or the variable is
+// What a chat process adds to its environment (`env`: buildEnv's): the compact share, unless Usage saver is off or the variable is
 // already there (full access keeps the user's whole environment, and their own value wins).
 const compactEnv = (env, home, longMemory = false) => (longMemory === true || env[COMPACT_ENV] ? {} : { [COMPACT_ENV]: String(compactPercent(catalogWindows(home))) });
 

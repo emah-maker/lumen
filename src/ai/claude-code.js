@@ -204,7 +204,7 @@ function buildArgs({ mcpConfig, sessionId, resume, systemPrompt, model = 'defaul
 }
 
 // [compact window] The environment entries a CLI process gets on top of `env` (COMPACT_WINDOW): none when the user set the variable,
-// loads their own settings (where their autoCompactWindow lives), or turned on Long memory for this chat (the CLI's own, later window).
+// loads their own settings (where their autoCompactWindow lives), or has long chats (Usage saver off: the CLI's own, later window).
 const compactEnv = (env, userSettings, longMemory = false) => (userSettings || longMemory || env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(COMPACT_WINDOW) });
 
 // A CLI kept for the chat's next message is stopped after this long without one.

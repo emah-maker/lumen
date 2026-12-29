@@ -163,7 +163,7 @@ if (location.protocol === 'file:' && /\/renderer\/chat-page\.html$/.test(locatio
     getSettings: () => ipcRenderer.invoke('settings:get'),
     setModel: (id) => ipcRenderer.invoke('settings:set-model', id),
     setEffort: (level) => ipcRenderer.invoke('settings:set-effort', level),
-    setLongMemory: (on) => ipcRenderer.invoke('settings:set-long-memory', on === true), // [long memory]
+    setUsageSaver: (on) => ipcRenderer.invoke('settings:set-usage-saver', on === true), // [usage saver]
     onModelsUpdated: on('models-updated'), // the model was picked elsewhere (sidebar, Settings, another window): the page's picker follows at once
     openRouterModels: () => ipcRenderer.invoke('openrouter:models'),
     // Page only

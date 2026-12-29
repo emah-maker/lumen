@@ -68,7 +68,7 @@ const CHAT_IPC = new Set([
   'notes:act', // (notes) "Add to notes" under a reply (main.js; features/notes-hub.js)
   'assistant:open', 'assistant:claim', // (schedule) /assistant
   'memory:list', 'memory:undo', 'memory:forget', 'ai-changes:list', 'ai-changes:undo', // (memory) the "Remembered" row in the chat and /memory
-  'settings:get', 'settings:set-model', 'settings:set-effort', 'settings:set-long-memory', 'openrouter:models',
+  'settings:get', 'settings:set-model', 'settings:set-effort', 'settings:set-usage-saver', 'openrouter:models',
   'usage:get', 'prefs:ui', 'ui:strings', 'settings-page:open',
   'chatpage:state', 'chatpage:back', 'chatpage:home', 'chatpage:link', 'tabs:ask-list',
   'chatpage:palette-key', // (job dashboard look) the job dashboard claims Ctrl+K / ⌘K while it shows (claimsPaletteKey below; main.js)

@@ -308,7 +308,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
       // No `model` line: the model is chosen per turn (turn/start), so a process serves any of the chat's messages.
       await cx.seedModelsCache({ userHome, home }); // [web search] (see codex.js searchOkFromCache)
       await fs.promises.writeFile(path.join(home, 'config.toml'), cx.configFor({ run: gateRun, fullAccess, webSearch: cx.searchOkIn(home, 'default'), contextWindow: cx.maxWindowIn(engine.userHome()) }), { mode: 0o600 });
-      const inv = locate.buildInvocation(spec, ['app-server', ...cx.compactArgs(longMemory)]); // [compact window] (none for [long memory])
+      const inv = locate.buildInvocation(spec, ['app-server', ...cx.compactArgs(longMemory)]); // [compact window] (none with [usage saver] off)
       const env = cx.buildEnv({ home, run: gateRun, extra: inv.options.envExtra || {}, fullAccess });
       p.child = engine.spawn(inv.file, inv.args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], env, cwd: p.dir, ...(inv.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) });
       stats.spawned++;

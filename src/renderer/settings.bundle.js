@@ -884,7 +884,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, saver = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1003,25 +1003,25 @@ effChoose(opts[to].dataset.level);
 });
 
 
-const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
-const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
-memSwitch.setAttribute('role', 'switch');
-const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
-const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
-memSwitch.setAttribute('aria-describedby', memHint.id);
-memRow.append(memLabel, memSwitch, memHint);
-function renderMemory() {
-const shown = Boolean(memory) && memory.available() !== false;
-memRow.hidden = !shown;
+const saverRow = Object.assign(document.createElement('div'), { className: 'picker-saver', hidden: true });
+const saverSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-saver-switch', id: `${uid}-saver` });
+saverSwitch.setAttribute('role', 'switch');
+const saverLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: saverSwitch.id });
+const saverHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-saver-hint` });
+saverSwitch.setAttribute('aria-describedby', saverHint.id);
+saverRow.append(saverLabel, saverSwitch, saverHint);
+function renderSaver() {
+const shown = Boolean(saver) && saver.available() !== false;
+saverRow.hidden = !shown;
 if (!shown) return;
-const on = memory.value() === true;
-memLabel.textContent = tr('picker.memory', 'Long memory');
-memSwitch.checked = on;
-memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+const on = saver.value() === true;
+saverLabel.textContent = tr('picker.saver', 'Usage saver');
+saverSwitch.checked = on;
+saverHint.textContent = on ? tr('picker.saver.on', 'Long chats are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
 }
-memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
-memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
-menu.append(head, search, chips, list, live, effRow, memRow);
+saverSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+saverSwitch.addEventListener('change', () => { saver.set(saverSwitch.checked); renderSaver(); });
+menu.append(head, search, chips, list, live, effRow, saverRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1046,7 +1046,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
-renderMemory();
+renderSaver();
 requestAnimationFrame(fitTag);
 };
 
@@ -1374,7 +1374,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
-renderMemory();
+renderSaver();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1398,7 +1398,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-saver-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1408,9 +1408,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !saverRow.hidden)) {
 
-const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), saverRow.hidden ? null : saverSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();
@@ -5355,6 +5355,7 @@ select('imageGen', tr('settings.ai.imageGen', 'Make pictures with'), tr('setting
 IMAGE_ENGINES.map((v) => [v, imageEngineText(v)])),
 toggle('autoModel', tr('settings.ai.autoModel', 'Pick the model for me when I choose an engine’s Default'), tr('settings.ai.autoModelDesc', 'On Claude Code, Codex, Grok Build and Antigravity, Default picks per message: quick chat and one-step browsing use the small model (Haiku, Luna, Flash-Lite), multi-step browsing, research and code the mid-size one (Sonnet, Sol, Flash), hard debugging and proofs the strongest (Opus, Astra, Pro). A model you pick is always used.')),
 toggle('aiGapLog', tr('settings.ai.aiGapLog', 'Keep a list of what the AI couldn’t do'), tr('settings.ai.aiGapLogDesc', 'Notes, on this computer only, the times the AI still handed a task back to you after a second try: date, site, what was missing, the tool error. Never page content. See the list under Privacy below.')),
+toggle('usageSaver', tr('settings.ai.usageSaver', 'Usage saver'), tr('settings.ai.usageSaverDesc', 'Turns long chats off to use less of your plan or credits: every chat is summarized for the AI at about 100k tokens. Off, the AI remembers more of a long chat word for word, and each message in one uses more. Your messages stay on screen either way. Antigravity keeps its own limit.')),
 toggle('autoFallback', tr('settings.ai.autoFallback', 'Switch models automatically when one is unavailable'), tr('settings.ai.autoFallbackDesc', 'When the model you picked hits its usage limit or can’t be reached, Lumen can continue with another model you’ve connected (a lighter one from the same provider first, then your other providers) and goes back on its own once the first one recovers. The conversation so far, including page text and images, may then be sent to that provider (for example OpenAI or xAI). Off: you get the error and choose.')),
 );
 

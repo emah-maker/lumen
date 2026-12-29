@@ -275,7 +275,7 @@ function configFor({ model = 'default', run = null, bridge = null, userData = nu
 // [work folder] workDir: a folder the user picked for the chat or its project. Without full access the sandbox is workspace-write for that
 // one folder (Codex's cwd): it may write there and nowhere else. (Without a work folder it is never workspace-write.)
 // [compact window] cli-utils COMPACT_TOKENS: every AI's chats compact at ~100k tokens. Given to the Codex process when it starts (-c), as
-// Claude Code and Grok Build get theirs in their environment; a [long memory] chat's process gets none (Codex's own point).
+// Claude Code and Grok Build get theirs in their environment; with [usage saver] off a chat's process gets none (Codex's own point).
 const compactArgs = (longMemory = false) => (longMemory === true ? [] : ['-c', `model_auto_compact_token_limit=${COMPACT_TOKENS}`]);
 
 function buildArgs({ model = 'default', conversation = null, imageFiles = [], effort = '', fullAccess = false, workDir = '', longMemory = false } = {}) {

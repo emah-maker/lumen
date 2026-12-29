@@ -2718,13 +2718,10 @@ class Agent {
     return false;
   }
   openEffort() { return this.nextEffort != null ? this.nextEffort : this.messages?.settings?.effort || ''; }
-  // [long memory] The open chat compacts at each AI's own, later point instead of COMPACT_TOKENS: it remembers more of a long chat word for word,
-  // and every message of it costs more. Off by default. Takes effect with the next message (a reply in progress keeps its process).
-  setLongMemory(on, model) {
-    if (!this.messages.settings) this.messages.settings = { adhdMode: true, ...this.getOptions(), model };
-    if (on === true) this.messages.settings.longMemory = true; else delete this.messages.settings.longMemory;
-  }
-  openLongMemory() { return this.messages?.settings?.longMemory === true; }
+  // [usage saver] Long chats (the default): a chat compacts at each AI's own, later point, so it remembers more of a long chat word for word. With
+  // Settings → AI → Usage saver on, every chat compacts at COMPACT_TOKENS instead, and each message of a long one costs less. Read at each
+  // message. Only the sidebar's browser answers this: background tasks always compact at COMPACT_TOKENS.
+  longChats() { return this.browser.longChats?.() === true; }
 
   // [work folder] The folder the open chat works in ('' clears it: the chat's project, if any, decides again). Takes effect with the next
   // message. A chat with no message yet has no settings: they start here, as setModel does (`model`: what the picker shows).
@@ -3730,7 +3727,7 @@ class Agent {
     const c = out.compacted;
     if (out.context) recordContext(messages, { ...out.context, model }, emit);
     else if (c && c.pre > 0) recordContext(messages, { tokens: c.post, window: out.window || messages.settings?.context?.window, model, estimated: true }, emit);
-    if (c && c.trigger === 'auto' && c.pre > 0 && messages.settings) messages.settings.ccCompactAt = { tokens: c.pre, long: messages.settings.longMemory === true }; // [compact ahead] where it compacts, learned
+    if (c && c.trigger === 'auto' && c.pre > 0 && messages.settings) messages.settings.ccCompactAt = { tokens: c.pre, long: this.longChats() }; // [compact ahead] where it compacts, learned
     if (c && !command) emit({ type: 'notice', text: `Claude Code compacted this conversation to make room (${shortCount(c.pre)} → ${shortCount(c.post)} tokens).` });
   }
 
@@ -3809,14 +3806,14 @@ class Agent {
   // summarized before the request, instead of having its oldest turns left out (fitContext).
   async autoCompact(messages, signal, emit) {
     if (this.browser.autoCompact?.() === false) return false;
-    // [compact window] never later than COMPACT_TOKENS (cli-utils; ~100k tokens at fallback's 3 characters per token), as every AI's chats:
+    // [compact window] with Usage saver on, never later than COMPACT_TOKENS (cli-utils; ~100k tokens at fallback's 3 characters per token), as every AI's chats:
     // a 1M-window model's budget let the history reach ~240k tokens, re-read on every call
-    if (!compactLib.shouldAutoCompact(historyChars(messages), this.apiCompactChars(messages))) return false; // [long memory]
+    if (!compactLib.shouldAutoCompact(historyChars(messages), this.apiCompactChars(messages))) return false;
     return this.compactApi(messages, '', signal, emit, { auto: true });
   }
   // The history, in characters, past which an API chat compacts before its next request (autoCompact).
   apiCompactChars(messages) {
-    return compactLib.autoCompactBudget(this.contextBudget(String(messages.settings.model)), messages.settings.longMemory === true ? 0 : COMPACT_TOKENS);
+    return compactLib.autoCompactBudget(this.contextBudget(String(messages.settings.model)), this.longChats() ? 0 : COMPACT_TOKENS);
   }
 
   // ---- [compact ahead] A compaction made the user's next message wait while the earlier part of the chat was summarized (an API chat
@@ -3834,17 +3831,17 @@ class Agent {
     if (runs.has(messages)) return runs.get(messages).job;
     const kind = /^(claudecode|grokbuild|antigravity|codex):/.exec(String(settings.model))?.[1] || null;
     if (kind && !this.engines?.[kind]) return null;
-    const longMemory = settings.longMemory === true;
+    const longMemory = this.longChats();
     const tokens = Number(settings.context?.tokens) || 0;
     let due;
     if (kind === 'claudecode') {
       const window = Number(settings.context?.window) || 0;
       const ownWindow = longMemory || this.browser.ccUserSettings?.() === true; // (the CLI's own, later point: its model window)
-      const seen = settings.ccCompactAt; // (where this chat's CLI last compacted by itself, at this Long memory choice)
+      const seen = settings.ccCompactAt; // (where this chat's CLI last compacted by itself, at this choice of Usage saver)
       const at = (seen && seen.long === longMemory && Number(seen.tokens)) || compactLib.claudeCodeCompactAt(ownWindow ? window : Math.min(window || COMPACT_TOKENS, COMPACT_TOKENS));
       due = Boolean(settings.ccSession && this.engines.compactEngine) && compactLib.compactAheadDue(tokens, at);
     } else if (kind) {
-      due = !longMemory && compactLib.compactAheadDue(tokens, COMPACT_TOKENS); // (Long memory: the CLI's own, later point, not known here)
+      due = !longMemory && compactLib.compactAheadDue(tokens, COMPACT_TOKENS); // (long chats: the CLI's own, later point, not known here)
     } else {
       due = compactLib.compactAheadDue(historyChars(messages), this.apiCompactChars(messages) * compactLib.AUTO_AT);
     }
@@ -3947,7 +3944,7 @@ class Agent {
     // guesses it before the message exists, and a kept CLI is switched to the real one in place (claude-code.js switchModel),
     // which would leave a stale name in a prompt that is fixed at spawn. A model the user picked is still named.
     const autoChosen = routed.auto || Boolean(settings.autoFrom);
-    return { routed, resume, spawn: { ...(taskScope.getStore()?.planMode ? { plan: true } : {}), sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, longMemory: settings.longMemory === true, effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
+    return { routed, resume, spawn: { ...(taskScope.getStore()?.planMode ? { plan: true } : {}), sessionId, resume, model: routed.model, maxTurns: stepLimit(this.browser.maxSteps?.()), fullAccess, workDir: projectFolders.workFolderOf(settings), userSettings: this.browser.ccUserSettings?.() === true, longMemory: this.longChats(), effort: this.effortFor('claudecode', settings), systemPrompt: cliSystemFor(settings) + claudeCodeNote(autoChosen ? 'default' : routed.model, new Date(), { fullAccess }) } };
   }
 
   // The user focused or started typing in the composer (renderer/chat-core.js, IPC agent:prewarm): the
@@ -4186,7 +4183,7 @@ class Agent {
     if (!settings || !String(settings.model).startsWith('grokbuild:') || this.running) return null;
     const session = settings.gbSession && (settings.gbModel || 'grokbuild:default') === settings.model ? settings.gbSession : null;
     const fullAccess = this.browser.grokBuildFullAccess?.() === true;
-    return { sessionId: session, systemPrompt: this.grokBuildSystem(settings, fullAccess), model: engineModel(settings.model), fullAccess, effort: this.effortFor('grokbuild', settings), longMemory: settings.longMemory === true };
+    return { sessionId: session, systemPrompt: this.grokBuildSystem(settings, fullAccess), model: engineModel(settings.model), fullAccess, effort: this.effortFor('grokbuild', settings), longMemory: this.longChats() };
   }
 
   // [keep connected] What the open chat's next Codex message will need from its kept process (features/codex-warm.js prewarm):
@@ -4199,7 +4196,7 @@ class Agent {
     if (typeof chatId !== 'string' && typeof chatId !== 'number') return null;
     const fullAccess = this.browser.codexFullAccess?.() === true;
     const session = settings.cxSession && (settings.cxModel || 'codex:default') === settings.model && Boolean(settings.cxFull) === fullAccess ? settings.cxSession : null;
-    return { chatId, sessionId: session, fullAccess, longMemory: settings.longMemory === true };
+    return { chatId, sessionId: session, fullAccess, longMemory: this.longChats() };
   }
 
   // ---- [grok build engine] One message through the user's Grok Build CLI. The session id lives in
@@ -4248,7 +4245,7 @@ class Agent {
       fullAccess,
       workFolder: projectFolders.workFolderOf(settings), // [work folder]
       effort: this.effortFor('grokbuild', settings), // Settings → AI → AI providers
-      longMemory: settings.longMemory === true, // [long memory]
+      longMemory: this.longChats(), // [usage saver]
       shownModel: settings.gbShown || null, // a new served model is announced at the top of the reply
       routeSubagents: !fullAccess && this.subagentsOn(), // [subagents] spawn_subagent is answered by Lumen's own helpers (below), never by Grok's
       signal,
@@ -4470,7 +4467,7 @@ ${prompt}` : prompt), historyImages: [] };
       fullAccess,
       workDir: projectFolders.workFolderOf(settings), // [work folder]
       effort: this.effortFor('codex', settings), // Settings → AI → AI providers: -c model_reasoning_effort
-      longMemory: settings.longMemory === true, // [long memory]
+      longMemory: this.longChats(), // [usage saver]
       signal,
       emit: codexEmit,
       steers, // [mid-run messages]

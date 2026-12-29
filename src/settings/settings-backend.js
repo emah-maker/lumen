@@ -173,6 +173,7 @@ const DEFAULTS = {
   aiSubagentModel: 'auto', // [ai] auto: helpers use a cheaper model of the chat's provider (subagents.js helperModel); same: the chat's own model
   maxChatRuns: 0, // [ai] sidebar chats that may work at once (one per tab); 0 = no limit; past a limit they wait their turn (features/tab-chats.js)
   autoModel: true, // [ai] Claude Code with no model picked: choose haiku (everyday) / sonnet (code, multi-step) / opus (hard) per message (features/model-route.js)
+  usageSaver: false, // [usage saver] every chat is summarized at about 100k tokens, so each message of a long one costs less; off: at each AI's own, later point (ai/agent.js longChats)
   autoCompact: true, // [ai] an API chat near what one request can carry is summarized (/compact) instead of losing its oldest turns (features/chat-compact.js)
   autoExclude: [], // [ai] providers / models the picker's Auto never chooses: ids like 'openai', 'claudecode' or 'claude-opus-5' (ai/auto-model.js, docs/auto-model.md)
   imageGen: 'auto', // [ai] pictures the AI is asked to make: auto (a connected provider that makes pictures, the chat's own first; an Antigravity chat's are agy's) | off | one provider to ask first, then the others: grokbuild, xai, gemini, openai, openrouter, antigravity (ai/image-router.js)
@@ -1022,6 +1023,7 @@ function create(deps) {
       case 'safeBrowsing': deps.onSafeBrowsingChange?.(); break;
       case 'focusSites': case 'focusSchedules': deps.onFocusChange?.(); break; // [focus]
       case 'telegramChannel': deps.onTelegramChange?.(); break; // [telegram]
+      case 'usageSaver': deps.onUsageSaverChange?.(); break; // [usage saver] the model menus' switch follows
       case 'keysOff': deps.onKeysOffChange?.(); break; // [key switches] the model list and the Claude client follow
       case 'performanceMode': deps.performance?.refresh(); break;
       case 'graphicsMode': deps.graphics?.refresh(); break; // (the pages follow through the onChange below, or the checks that already push for this key)

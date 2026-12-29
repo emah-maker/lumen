@@ -1360,7 +1360,7 @@ else { root.pickerMatch = api; root.pickerFormat = api.format; }
 
 
 
-window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, memory = null } = {}) => {
+window.lumenPicker = (select, { label = null, recentKey = null, extra = null, anchor = null, title = null, onBack = null, placeholder = null, headings = false, onMore = null, filters = [], wide = false, effort = null, saver = null } = {}) => {
 const uid = `pk${Math.random().toString(36).slice(2, 8)}`;
 
 
@@ -1479,25 +1479,25 @@ effChoose(opts[to].dataset.level);
 });
 
 
-const memRow = Object.assign(document.createElement('div'), { className: 'picker-memory', hidden: true });
-const memSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-memory-switch', id: `${uid}-memory` });
-memSwitch.setAttribute('role', 'switch');
-const memLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: memSwitch.id });
-const memHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-memory-hint` });
-memSwitch.setAttribute('aria-describedby', memHint.id);
-memRow.append(memLabel, memSwitch, memHint);
-function renderMemory() {
-const shown = Boolean(memory) && memory.available() !== false;
-memRow.hidden = !shown;
+const saverRow = Object.assign(document.createElement('div'), { className: 'picker-saver', hidden: true });
+const saverSwitch = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'picker-saver-switch', id: `${uid}-saver` });
+saverSwitch.setAttribute('role', 'switch');
+const saverLabel = Object.assign(document.createElement('label'), { className: 'picker-effort-label', htmlFor: saverSwitch.id });
+const saverHint = Object.assign(document.createElement('span'), { className: 'picker-effort-hint', id: `${uid}-saver-hint` });
+saverSwitch.setAttribute('aria-describedby', saverHint.id);
+saverRow.append(saverLabel, saverSwitch, saverHint);
+function renderSaver() {
+const shown = Boolean(saver) && saver.available() !== false;
+saverRow.hidden = !shown;
 if (!shown) return;
-const on = memory.value() === true;
-memLabel.textContent = tr('picker.memory', 'Long memory');
-memSwitch.checked = on;
-memHint.textContent = on ? tr('picker.memory.on', 'Remembers more of a long chat word for word. Each message costs more.') : tr('picker.memory.off', 'Long chats are summarized at about 100k tokens to save usage.');
+const on = saver.value() === true;
+saverLabel.textContent = tr('picker.saver', 'Usage saver');
+saverSwitch.checked = on;
+saverHint.textContent = on ? tr('picker.saver.on', 'Long chats are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
 }
-memSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
-memSwitch.addEventListener('change', () => { memory.set(memSwitch.checked); renderMemory(); });
-menu.append(head, search, chips, list, live, effRow, memRow);
+saverSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
+saverSwitch.addEventListener('change', () => { saver.set(saverSwitch.checked); renderSaver(); });
+menu.append(head, search, chips, list, live, effRow, saverRow);
 let loading = false;
 let slow = false;
 let slowTimer = 0;
@@ -1522,7 +1522,7 @@ level.hidden = !level.textContent;
 where.hidden = !where.textContent || select.querySelectorAll('optgroup').length < 2;
 button.title = option ? [groupOf(option), name, option.value.toLowerCase() === name.toLowerCase() ? '' : option.value].filter(Boolean).join(' · ') : '';
 button.setAttribute('aria-label', [baseLabel, where.hidden ? '' : where.textContent, text.textContent, last.textContent].filter(Boolean).join(': ') + (level.hidden ? '' : `, ${tr('picker.effort.aria', '{level} effort', { level: levelName(effort.value()) })}`));
-renderMemory();
+renderSaver();
 requestAnimationFrame(fitTag);
 };
 
@@ -1850,7 +1850,7 @@ place();
 { const d = document.scrollingElement; docAt = d ? { top: d.scrollTop, left: d.scrollLeft } : null; }
 centreNext = true;
 renderEffort();
-renderMemory();
+renderSaver();
 render();
 document.addEventListener('pointerdown', outside, true);
 window.addEventListener('resize', onResize);
@@ -1874,7 +1874,7 @@ if (options().length > 80) typing = setTimeout(render, 50); else render();
 });
 const page = () => Math.max(1, Math.floor(list.clientHeight / 44));
 function onKey(e) {
-const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-memory-switch');
+const onControl = e.target.closest?.('.picker-chip, .picker-back, .picker-effort-opt, .picker-saver-switch');
 if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
 if (onControl && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) owner().focus();
 if (e.key === 'ArrowDown') setActive(active + 1);
@@ -1884,9 +1884,9 @@ else if (e.key === 'PageUp') setActive(active - page());
 else if ((e.key === 'Home' || e.key === 'End') && (e.target !== search || !search.value)) setActive(e.key === 'Home' ? 0 : rows.length - 1);
 else if (e.key === 'Enter' && !isImeEnter(e)) { rows[active]?.el.click(); }
 else if (e.key === 'Escape') { if (search.value) { search.value = ''; render(); } else if (onBack) { close(false); onBack(); } else close(); }
-else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !memRow.hidden)) {
+else if (e.key === 'Tab' && !head.querySelector('.picker-back') && !filters.length && (!effRow.hidden || !saverRow.hidden)) {
 
-const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), memRow.hidden ? null : memSwitch].filter(Boolean);
+const stops = [owner(), effRow.hidden ? null : seg.querySelector('[tabindex="0"]'), saverRow.hidden ? null : saverSwitch].filter(Boolean);
 const next = stops.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
 if (next < 0 || next >= stops.length) { close(false); return; }
 stops[next].focus();
@@ -4191,14 +4191,7 @@ chatEffort = level;
 $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
-
-let chatLongMemory = false;
-function followChatLongMemory(on) {
-if (typeof on !== 'boolean' || on === chatLongMemory) return;
-chatLongMemory = on;
-$('model').pickerSync?.();
-}
-window.followChatLongMemory = followChatLongMemory;
+let usageSaver = false;
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
 recentKey: 'model',
@@ -4213,10 +4206,10 @@ return levels.reduce((best, l) => (Math.abs(EFFORT_ORDER.indexOf(l) - at) < Math
 },
 set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
 },
-memory: {
-available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''),
-value: () => chatLongMemory,
-set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
+saver: {
+available: () => Boolean(window.assistant.setUsageSaver) && !/^antigravity:/.test($('model').value || ''),
+value: () => usageSaver,
+set: (on) => { usageSaver = on === true; window.assistant.setUsageSaver?.(usageSaver)?.catch?.(() => {}); },
 },
 onMore: () => openModelSearch(),
 
@@ -4235,7 +4228,7 @@ const select = $('model');
 const picker = select.closest('.model-picker');
 modelReady = Boolean(s.model);
 chatEffort = s.effort || '';
-chatLongMemory = s.longMemory === true;
+usageSaver = s.usageSaver === true;
 if (picker) picker.hidden = !modelReady;
 const groups = new Map();
 for (const m of s.models) {
@@ -7681,7 +7674,6 @@ chatHost.synced?.(view);
 if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.();
 window.chatFolders?.refresh(view?.workFolder);
 followChatEffort(view?.effort);
-followChatLongMemory(view ? view.longMemory === true : undefined);
 chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -7936,7 +7928,6 @@ if (staying.length) renderQueue();
 $('new-chat').onclick = () => {
 window.assistant.reset();
 followChatEffort('');
-followChatLongMemory(false);
 clearChatView();
 window.planModeUI?.chatShown(null, false);
 window.chatList?.refreshUsage('');
@@ -13474,7 +13465,6 @@ showHistory(view.items);
 resumeLive(view.live);
 refreshUsage(view.usage);
 window.followChatEffort?.(view.effort);
-window.followChatLongMemory?.(view.longMemory === true);
 window.chatUsageMeter?.refresh();
 closePanel(false);
 prompt.focus();
