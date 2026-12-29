@@ -13,6 +13,7 @@ class Surface : FrameworkElement { // no automation peer: only its pixels say wh
 }
 
 class TestApp {
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
   [STAThread] static void Main(string[] args) {
     string title = args.Length > 0 ? args[0] : "Lumen UIA Test";
     string[] xy = (args.Length > 1 ? args[1] : "-3000,100").Split(',');
@@ -31,6 +32,7 @@ class TestApp {
     AutomationProperties.SetName(pass, "Secret"); AutomationProperties.SetAutomationId(pass, "txtSecret");
     TextBox pin = new TextBox { Text = "4111-plain-looking", Width = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) }; // not a password box (IsPassword is false), but it calls itself a PIN
     AutomationProperties.SetName(pin, "Card PIN"); AutomationProperties.SetAutomationId(pin, "txtPin");
+    pass.PasswordChanged += delegate { w.Title = title + " - secret now " + pass.Password.Length; }; // (the title says so when anything reaches the password box)
     go.Click += delegate { result.Text = "Hello, " + name.Text; w.Title = title + " - greeted " + name.Text; }; // (the title bar paints even where the window's client area does not, so a capture changes too)
     panel.Children.Add(name); panel.Children.Add(go); panel.Children.Add(result); panel.Children.Add(agree); panel.Children.Add(pass); panel.Children.Add(pin);
     if (args.Length > 2 && args[2] == "animate") { // (test/e2e/desktop-apps.js, the live picture: the window changes by itself, ten times a second, with no help from Lumen)
@@ -51,6 +53,16 @@ class TestApp {
         menu.Show();
       };
     }
+    // Only for a run on a separate, never-shown desktop (OnDesktop.cs): the password box or the name box holds the keyboard inside this program
+    // while it is not in front. On the user's own desktop SetFocus can bring this window forward, where it would catch what they type.
+    if (args.Length > 2 && (args[2] == "hiddendesk-password" || args[2] == "hiddendesk-text")) {
+      w.Loaded += delegate { SetFocus(new System.Windows.Interop.WindowInteropHelper(w).Handle); if (args[2] == "hiddendesk-text") name.Focus(); else pass.Focus(); };
+      name.TextChanged += delegate { w.Title = title + " - name " + name.Text; };
+    }
+    if (args.Length > 2 && args[2] == "dialog") { // (test/e2e/desktop-steps.js: the button also opens a box of its own, as a "Delete?" question would)
+      go.Click += delegate { new Window { Title = "Are you sure?", Width = 220, Height = 100, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 40, Top = w.Top + 40, Owner = w }.Show(); };
+    }
+    if (args.Length > 2 && args[2] == "closes") go.Click += delegate { w.Close(); };
     w.Content = panel;
     app.Run(w);
   }

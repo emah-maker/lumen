@@ -160,6 +160,15 @@ function clean(value) {
   return out.slice(-MAX_APPS);
 }
 
+// One word for a step of a list. A key is named only when it is a named key or a shortcut: plain characters could be something typed.
+const NAMED_KEY = /^((ctrl|control|alt|cmd|command|option)\+[\w+]{1,12}|enter|tab|esc|escape|delete|backspace|up|down|left|right|home|end|pageup|pagedown|f\d{1,2})$/i;
+const STEP_WORDS = { click: 'clicking', click_at: 'clicking', type: 'typing', drag: 'dragging', scroll: 'scrolling', wait: 'waiting' };
+function stepWord(step) {
+  if (step?.action !== 'press_keys') return STEP_WORDS[step?.action] || 'acting';
+  const keys = String(step.keys || '').trim();
+  return NAMED_KEY.test(keys) ? `pressing ${keys.toLowerCase()}` : 'pressing keys';
+}
+
 // The step the chat shows while the AI uses an app.
 function stepLabel(action, args = {}, name = '') {
   const app = name ? ` in ${name}` : '';
@@ -175,6 +184,11 @@ function stepLabel(action, args = {}, name = '') {
     case 'click_at': return `Clicking${Number.isFinite(args.x) && Number.isFinite(args.y) ? ` at ${args.x}, ${args.y}` : ''}${app}`;
     case 'drag': return `Dragging${app}`;
     case 'scroll': return `Scrolling${app}`;
+    case 'steps': { // [desktop steps] "3 steps in Notepad: clicking, typing, pressing enter": what kind, never the typed text
+      const list = Array.isArray(args.steps) ? args.steps : [];
+      const words = list.slice(0, 4).map(stepWord).join(', ');
+      return `${list.length} step${list.length === 1 ? '' : 's'}${app || ' in an app'}${words ? `: ${words}${list.length > 4 ? ', …' : ''}` : ''}`;
+    }
     default: return 'Using another app';
   }
 }

@@ -14,6 +14,7 @@ const treeLib = require('./tree');
 const liveLib = require('./live');
 const platforms = require('./platforms');
 const openFile = require('./open-file');
+const { createSteps } = require('./steps');
 
 const THUMB_MS = 1500;
 const POLL_MS = 200;
@@ -89,7 +90,8 @@ function createDesktop(deps = {}) {
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
   // The window the call is about: args.id ("w123"), args.name, else the window used last.
-  async function windowFor(args, { force = true } = {}) {
+  async function windowFor(args, { force = true, pinned = null } = {}) {
+    if (pinned && String(args.id ?? '') === idOf(pinned)) return pinned; // [desktop steps] the window the list was checked on: a probe re-checks it before every step
     const all = await apps(force); // (a fresh list every time: the decision is made on the window as it is now)
     const idArg = args.id ?? args.window ?? args.app_id;
     if (idArg !== undefined && idArg !== null && String(idArg) !== '') {
@@ -128,6 +130,11 @@ function createDesktop(deps = {}) {
   }
 
   async function authorize(win, ctx, { acting = false, what = '', file = '' } = {}) {
+    if (ctx.covered && ctx.covered === sourceKey(win)) { // [desktop steps] the person allowed this very list in this program: the never list still applies
+      const d = policy.decide(win, { ...policyOpts(ctx), allowed: [win.exe] });
+      if (d.status !== 'allow') throw new Error(d.status === 'blocked' ? `${d.name}: ${d.reason}` : policy.OFF_TEXT);
+      return d;
+    }
     const tainted = acting && (Boolean(ctx.tainted?.()) || readElsewhere(ctx, win));
     const opts = policyOpts(ctx);
     if (tainted) { opts.allowed = []; opts.once = new Set(); }
@@ -438,8 +445,16 @@ function createDesktop(deps = {}) {
     const r = await act(s, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }));
     s.readHwnd = win.hwnd;
     s.ids = new Set(treeLib.prune(r.tree).ids);
+    s.labels = labelsOf(r.tree); // [desktop steps] what each id was when it was read: named on the card, re-checked before a step acts on it
     const text = treeLib.render({ title: win.title, proc: win.proc, name: win.name }, r.tree);
     return unwrap(`${text}${r.truncated ? '\n(The window is large: only the first part was read.)' : ''}${siblingNote(win, ctx)}\nUse an id such as e3 with click or type.`, win.name);
+  }
+
+  function labelsOf(node, into = new Map()) {
+    if (!node || typeof node !== 'object' || node.pw) return into;
+    if (node.i) into.set(node.i, { t: treeLib.kindOf(node.t), n: String(node.n ?? '') });
+    for (const child of Array.isArray(node.c) ? node.c : []) labelsOf(child, into);
+    return into;
   }
 
   // [dialogs] A box the program opened (a "check it out? Yes / No / Cancel", a save prompt) is a window of its own: reading the main window never
@@ -454,14 +469,16 @@ function createDesktop(deps = {}) {
   async function elementCall(action, args, ctx, cmd, extra) {
     const el = String(args.element ?? args.id ?? '').trim();
     if (!/^e\d+$/.test(el)) throw new Error('Pass element: an id like e3 from read_app.');
-    if (!session?.target || session.readHwnd !== session.target.hwnd) throw new Error('Read the app first (read_app): ids come from the latest read.');
-    const win = await windowFor({ id: idOf(session.target) });
-    if (win.app !== session.target.app) throw new Error('That window now belongs to a different program. Call list_apps and read the app again.');
+    const target = ctx.pinned || session?.target;
+    if (!target || session?.readHwnd !== target.hwnd) throw new Error('Read the app first (read_app): ids come from the latest read.');
+    const win = await windowFor({ id: idOf(target) }, ctx);
+    if (win.app !== target.app) throw new Error('That window now belongs to a different program. Call list_apps and read the app again.');
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what: `${action} ${el}` });
     const s = await useWindow(win, ctx, policy.stepLabel(action, { element: el }, win.name));
     keysForward(); // (only a path that sends keys brings the app forward: a UI Automation click leaves the foreground alone)
-    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, raise: true }, { timeoutMs: 20000 }));
+    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, ...(ctx.expect ? { expect: ctx.expect } : {}), raise: true }, { timeoutMs: 20000 }));
+    if (ctx.out) Object.assign(ctx.out, { sent: r.method, pending: Boolean(r.note), busy: Boolean(r.busy) });
     pointAt(s, r, { kind: action === 'click' ? 'click' : 'point' }); // (where the item is, as the helper measured it: UI Automation never moves the pointer)
     return r;
   }
@@ -487,12 +504,13 @@ function createDesktop(deps = {}) {
   async function pressKeys(args, ctx) {
     let parsed;
     try { parsed = backend.parseKeys(args.keys); } catch (err) { throw new Error(err.message); }
-    const win = await windowFor(args.name || args.id ? args : {});
+    const win = await windowFor(args.name || args.id ? args : {}, ctx);
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
     const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
+    if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     if (r?.method !== 'post') return `Pressed ${parsed.shown} in ${win.name}.`;
     return withNote(`Sent ${parsed.shown} to ${win.name} in the background as window messages; the app does not confirm that it acted. If nothing changed, focus_app then press again.${r.busy ? busyText(win.name) : ''}`, win);
   }
@@ -519,12 +537,7 @@ function createDesktop(deps = {}) {
   // it changed size, and sends nothing unless the window at every point belongs to the approved program (never another app or Lumen's banner).
   const pointerOk = () => platform === 'win32';
   const num = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
-  async function pointer(action, args, ctx) {
-    if (!pointerOk()) throw new Error(`${action} works on Windows only for now. Use read_app and click with an item id.`);
-    if (!session?.shot || !session.target || session.shot.hwnd !== session.target.hwnd) throw new Error(`Take a screenshot_app of the app first: ${action} takes x, y in that picture's pixels.`);
-    const shot = session.shot;
-    const win = await windowFor({ id: idOf(session.target) });
-    if (win.pid !== shot.pid || win.app !== session.target.app) throw new Error('That window now belongs to a different program. Call list_apps and take a new screenshot.');
+  function pointerRequest(action, args, shot) {
     const pt = (x, y, what) => {
       const px = num(x); const py = num(y);
       if (!Number.isFinite(px) || !Number.isFinite(py)) throw new Error(`Pass ${what} as numbers (pixels in the screenshot).`);
@@ -541,6 +554,16 @@ function createDesktop(deps = {}) {
       if (!Number.isFinite(dy) || !Number.isFinite(dx) || (!dy && !dx) || Math.abs(dy) > MAX_WHEEL || Math.abs(dx) > MAX_WHEEL) throw new Error(`Pass dy (wheel notches, positive scrolls down) or dx (positive scrolls right), at most ${MAX_WHEEL}.`);
       Object.assign(req, { dy, dx }); what = `scroll at ${points[0].join(', ')}`;
     }
+    return { points, req, what };
+  }
+  async function pointer(action, args, ctx) {
+    if (!pointerOk()) throw new Error(`${action} works on Windows only for now. Use read_app and click with an item id.`);
+    const target = ctx.pinned || session?.target;
+    if (!session?.shot || !target || session.shot.hwnd !== target.hwnd) throw new Error(`Take a screenshot_app of the app first: ${action} takes x, y in that picture's pixels.`);
+    const shot = session.shot;
+    const win = await windowFor({ id: idOf(target) }, ctx);
+    if (win.pid !== shot.pid || win.app !== target.app) throw new Error('That window now belongs to a different program. Call list_apps and take a new screenshot.');
+    const { points, req, what } = pointerRequest(action, args, shot);
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what });
     const label = policy.stepLabel(action, { x: points[0][0], y: points[0][1] }, win.name);
@@ -578,6 +601,7 @@ function createDesktop(deps = {}) {
     if (!done) throw new Error(withNote(`${what} could not be done without taking your mouse (${skipped.join('; ') || 'no way fit'}). Nothing was clicked. Try a read_app item id with click, or pass real_mouse: true to use the real pointer (it waits until you stop using the mouse, then puts it back).`, win));
     list.at = 0;
     const via = done?.via || 'real';
+    if (ctx.out) Object.assign(ctx.out, { sent: via, pending: Boolean(done.note), busy: Boolean(done.busy) });
     const last = points[points.length - 1];
     pointAt(s, frac(last), { from: action === 'drag' ? frac(points[0]) : null, kind: action === 'click_at' ? (req.double ? 'double' : 'click') : action });
     if (session === s && s.card) { s.label = `${policy.withWindow(label, win)} · ${ROUTE_STEP[via]}`; cardEvent(s, s.paused ? 'paused' : 'working'); } // the card's step line says which way it went
@@ -614,12 +638,13 @@ function createDesktop(deps = {}) {
     const text = String(args.text ?? '');
     if (!text) throw new Error('Pass text to type.');
     if (text.length > 500) throw new Error('Typing without an item id is limited to 500 characters a call. Type it in parts.');
-    const win = await windowFor(args.name || args.id ? args : {});
+    const win = await windowFor(args.name || args.id ? args : {}, ctx);
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what: `type ${text.length} character${text.length === 1 ? '' : 's'}` });
     const s = await useWindow(win, ctx, policy.stepLabel('type', {}, win.name));
     keysForward();
     const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }));
+    if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     return `Typed ${text.length} character${text.length === 1 ? '' : 's'} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}${r?.busy ? busyText(win.name) : ''}`;
   }
 
@@ -657,6 +682,13 @@ function createDesktop(deps = {}) {
     return unwrap(`Started ${found.name}, but no window of that program appeared yet. Call list_apps in a moment.`, found.name);
   }
 
+  // [desktop steps] a list of the actions above on one window (steps.js)
+  const runSteps = createSteps({
+    platform, client: getClient, apps, windowFor, refuseAdmin, policyOpts, offerSwitch, readElsewhere, authorize, useWindow, gate, stats,
+    click, type, typeFocused, pressKeys, pointer, pointerRequest, num, readApp, screenshot, targetOf, sourceKey,
+    session: () => session, parseKeys: (k) => backend.parseKeys(k), budgetMs: deps.stepsBudgetMs, settleCapMs: deps.settleCapMs,
+  });
+
   // The tool. input: { action, args }. ctx: { ask({ title, detail, args, noAlways, allowLabel }) -> true | 'always' | false, emit, signal, once: Set }
   async function run(input, ctx) {
     if (!backend) throw new Error(policy.NOT_SUPPORTED);
@@ -674,7 +706,8 @@ function createDesktop(deps = {}) {
         case 'screenshot_app': return await screenshot(args, ctx);
         case 'open_app': return await openApp(args, ctx);
         case 'click_at': case 'drag': case 'scroll': return await pointer(action, args, ctx);
-        default: throw new Error(`Unknown action "${action}". Use list_apps, focus_app, read_app, click, type, press_keys, screenshot_app, open_app, click_at, drag or scroll.`);
+        case 'steps': return await runSteps(args, ctx);
+        default: throw new Error(`Unknown action "${action}". Use list_apps, focus_app, read_app, click, type, press_keys, screenshot_app, open_app, click_at, drag, scroll or steps.`);
       }
     } catch (err) {
       if (err?.permission && err.settingsUrl) await offerPermission(err, ctx);

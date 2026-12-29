@@ -105,6 +105,20 @@ public static class LumenNative {
     }, IntPtr.Zero);
     return found.ToArray();
   }
+  // Every visible top-level window of these processes (dialogs, menus and pop-ups included; not shadows, tooltips or input-method windows).
+  public static long[] Windows(long[] pids) {
+    var found = new System.Collections.Generic.List<long>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid); if (Array.IndexOf(pids, (long)pid) < 0) return true;
+      if ((GetWindowLongPtr(h, -20).ToInt64() & 0x20) != 0) return true;
+      string cls = ClassOf(h.ToInt64());
+      if (cls == "SysShadow" || cls == "IME" || cls == "MSCTFIME UI" || cls == "tooltips_class32") return true;
+      found.Add(h.ToInt64());
+      return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
+  }
   // Whether the program's window is answering Windows (WM_NULL changes nothing in it): posted input waits in line while it is not.
   [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
   public static bool Responds(long hwnd, int ms) { IntPtr r; return SendMessageTimeout(new IntPtr(hwnd), 0, IntPtr.Zero, IntPtr.Zero, 0x2, (uint)ms, out r) != IntPtr.Zero; }
@@ -423,6 +437,20 @@ function Cmd-Focus($req) {
   return @{ foreground = ($fg -eq [int64]$req['hwnd']) }
 }
 
+# ---- between the steps of a step list: the pinned window is still the approved program's, its title and size now, the program's windows, and
+# whether it answers. userTyping: the person used the keyboard or mouse in this program's window just now.
+function Cmd-Probe($req) {
+  Ensure-Native
+  $hwnd = [int64]$req['hwnd']
+  $pids = @([long]$req['pid']); if ($req['hpid']) { $pids += [long]$req['hpid'] }
+  $windows = [LumenNative]::Windows([long[]]$pids)
+  if ($windows -notcontains $hwnd) { return @{ gone = $true; windows = $windows } }
+  $null = Get-Target $req
+  $rect = [LumenNative]::Rect($hwnd)
+  $size = ''; if ($rect -ne $null) { $size = "$($rect[2] - $rect[0])x$($rect[3] - $rect[1])" }
+  return @{ title = [LumenNative]::Title($hwnd); size = $size; windows = $windows; responds = [LumenNative]::Responds($hwnd, 500); userTyping = [bool]((User-Busy) -and ($pids -contains [long][LumenNative]::ForegroundPid())) }
+}
+
 # ---- the tree
 $script:nodeBudget = 0
 $script:deadline = [DateTime]::MinValue
@@ -544,10 +572,15 @@ function Cmd-Tree($req) {
 }
 
 # ---- acting
-function Get-El($id) {
+# $want (a step list): what the item was when it was read; a list that reused it for another row must not be acted on.
+function Get-El($id, $want) {
   $e = $script:els[[string]$id]
   if ($e -eq $null) { throw "No item $id. Read the app again (read_app) and use an id from that." }
   try { if (Test-PwElement $e) { throw 'That is a password field. The AI never uses these.' } } catch [System.Windows.Automation.ElementNotAvailableException] { throw "Item $id is gone. Read the app again." }
+  if ($want) {
+    $name = [string]$e.Current.Name; if ($name.Length -gt 200) { $name = $name.Substring(0, 200) }
+    if (($e.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '') -cne [string]$want['t'] -or $name -cne [string]$want['n']) { throw "Item $id is not what it was when the app was read, so nothing was done to it. Read the app again." }
+  }
   return $e
 }
 
@@ -619,14 +652,30 @@ function Wait-User {
     Start-Sleep -Milliseconds 250
   }
 }
+# Posted text and keys go to whatever holds the keyboard inside a program that is in the background, where Windows' focused element is someone
+# else's. Outside Win32 a password box is not a window of its own (WPF, browsers, Electron), so they are posted only to what is verified not to
+# be one: a Win32 edit box, or a focused element that says it is an Edit and not a password. Anything else takes the guarded way.
+function Test-PostSafe([int64]$focus) {
+  try {
+    $e = Win-Element $focus
+    if ([LumenNative]::ClassOf($focus) -match '^(Edit|RichEdit\w*|WindowsForms10\.(EDIT|RichEdit\w*)\..*)$') { return (-not (Test-PwElement $e)) }
+    $f = $e.FindFirst($TS::Subtree, (New-Object System.Windows.Automation.PropertyCondition($A::HasKeyboardFocusProperty, $true)))
+    if ($f -eq $null -or $f.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
+    return (-not (Test-PwElement $f))
+  } catch { return $false }
+}
+# A test that scripts what the keyboard guard sees collects its keys instead of sending them: nothing is given the real focus either.
+function Test-Scripted($req) { return [bool]($TEST -and $req['test'] -and $req['test']['states']) }
+
 # While the person is typing, text goes to the app's own focused control without touching the front or their keyboard. $true when posted,
-# $false when this way does not fit (nobody is typing, no control with the focus, not the approved program's) and the usual way should run.
+# $false when this way does not fit (nobody is typing, no control with the focus, not the approved program's, not verified as a safe target) and the usual way should run.
 function Try-PostText($req, $pids, [string]$text) {
   if (-not (User-Busy) -and -not (Test-Background $req $pids)) { return $false }
   $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
   if (-not $f) { return $false }
   if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
   if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+  if (-not (Test-PostSafe $f)) { return $false }
   if (-not [LumenNative]::PostText($f, $text)) { throw 'Windows did not accept the text as window messages, so it was not all typed. Read the app again before trying once more.' }
   return $true
 }
@@ -718,7 +767,7 @@ function Frac-Of($e, $win) {
 
 function Cmd-Invoke($req) {
   $t = Get-Target $req
-  $e = Get-El $req['el']
+  $e = Get-El $req['el'] $req['expect']
   if (-not $e.Current.IsEnabled) { throw 'That item is disabled.' }
   $at = Frac-Of $e $t.el
   $method = Invoke-Patterns $e $true
@@ -734,7 +783,7 @@ function Cmd-Invoke($req) {
 
 function Cmd-SetText($req) {
   $t = Get-Target $req
-  $e = Get-El $req['el']
+  $e = Get-El $req['el'] $req['expect']
   $text = [string]$req['text']
   $at = Frac-Of $e $t.el
   $vp = $null
@@ -750,8 +799,11 @@ function Cmd-SetText($req) {
     if ((User-Busy) -or (Test-Background $req $t.pids)) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
     if ($posted) { $method = 'post'; $res = @{ method = $method } }
     else {
-      Bring-Forward $req
-      $e.SetFocus(); Start-Sleep -Milliseconds 100
+      if (-not (Test-Scripted $req)) {
+        Bring-Forward $req
+        $e.SetFocus()
+      }
+      Start-Sleep -Milliseconds 100
       $r = Send-Guarded (Split-Text $text) $t.pids $req
       Refuse-Partial $r
       $method = 'keys'
@@ -784,8 +836,12 @@ function Cmd-Keys($req) {
     $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
     if ($f -and ($t.pids -contains [int][LumenNative]::OwnerPid($f))) {
       if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+    }
+    if ($f -and ($t.pids -contains [int][LumenNative]::OwnerPid($f)) -and (Test-PostSafe $f)) {
       $n = 0
       foreach ($s in $req['specs']) {
+        # A chord can move the focus (Tab into a password box): each one is checked again.
+        if ($n) { $f = [LumenNative]::FocusOf([int64]$req['hwnd']); if (-not $f -or -not (Test-PostSafe $f)) { throw "Stopped: the keyboard focus moved to something that could not be verified as safe to send to in the background. $n of $(@($req['specs']).Count) keys were sent. Read the app before sending the rest." } }
         $mods = @($s['mods'])
         # A posted shortcut's Ctrl / Alt / Shift are held only for a moment: a program that is not answering would read the bare key later.
         if ($mods.Count -and -not [LumenNative]::Responds([int64]$req['hwnd'], 500)) { throw "The app is busy (it is not answering Windows), so the shortcut was not sent: it could have arrived as a plain key. $n of $(@($req['specs']).Count) were sent. Wait, then try again." }
@@ -795,8 +851,10 @@ function Cmd-Keys($req) {
       return (Busy-Note $req @{ sent = $n; method = 'post' })
     }
   }
-  Bring-Forward $req
-  try { $t.el.SetFocus() } catch { }
+  if (-not (Test-Scripted $req)) {
+    Bring-Forward $req
+    try { $t.el.SetFocus() } catch { }
+  }
   Start-Sleep -Milliseconds 120
   $pieces = New-Object System.Collections.ArrayList
   $i = 0; foreach ($k in $req['chords']) { $sp = $null; if ($req['specs'] -and $i -lt @($req['specs']).Count) { $sp = @($req['specs'])[$i] }; $i++; [void]$pieces.Add(@{ keys = [string]$k; n = 1; spec = $sp }) }
@@ -821,7 +879,7 @@ function Cmd-TypeFocus($req) {
   $text = [string]$req['text']
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
   if (Try-PostText $req $t.pids $text) {
-    if ($req['submit']) { [void](Try-PostText $req $t.pids "`r") }
+    if ($req['submit'] -and -not (Try-PostText $req $t.pids "`r")) { throw 'The text was sent, but Enter was not: the keyboard focus had moved. Read the app before pressing it.' }
     return (Busy-Note $req @{ method = 'post' })
   }
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
@@ -1087,6 +1145,7 @@ function Handle-Cmd($req) {
     'apps' { return Cmd-Apps $req }
     'focus' { return Cmd-Focus $req }
     'tree' { return Cmd-Tree $req }
+    'probe' { return Cmd-Probe $req }
     'invoke' { return Cmd-Invoke $req }
     'settext' { return Cmd-SetText $req }
     'keys' { return Cmd-Keys $req }
