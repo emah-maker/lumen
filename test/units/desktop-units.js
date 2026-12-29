@@ -162,12 +162,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (cmd === 'apps') return { ok: true, apps: typeof apps === 'function' ? apps() : apps };
         if (cmd === 'tree') return { ok: true, tree: treeFor ? treeFor(args) : { t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Edit', n: 'Name', i: 'e2', v: 'Ada' }, { pw: true }] } };
         if (cmd === 'invoke') return { ok: true, method: 'invoke', ...(store.invokeAt || {}) };
-        if (cmd === 'settext') return { ok: true, method: 'value' };
+        if (cmd === 'settext') return { ok: true, method: store.typeMethod || 'value' };
         if (cmd === 'keys') { if (store.hangKeys) return new Promise((resolve, reject) => { pending.add(reject); store.rejectKeys = reject; }); return { ok: true, sent: true }; }
         if (cmd === 'focus') return { ok: true, foreground: store.focusForeground !== false };
         if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080, ...(store.shot || {}) };
         if (cmd === 'mouse') { if (store.mouseHook) await store.mouseHook(args); const r = store.mouseRoute?.(args); return { ok: true, at: [], ...(r || {}) }; }
-        if (cmd === 'typefocus') return { ok: true, method: 'keys' };
+        if (cmd === 'typefocus') return { ok: true, method: store.typeMethod || 'keys' };
         if (cmd === 'resolve') return { ok: true, found: store.found || [] };
         if (cmd === 'launch') { for (const w of store.launches || []) (Array.isArray(apps) ? apps : []).push(w); return { ok: true }; }
         return { ok: true };
@@ -239,7 +239,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     rig.setAnswer(true);
     const out = await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     check('Once: it reads, wrapped as untrusted content, the password field left out and counted', /^<untrusted_page_content source="app: Microsoft Word">/.test(out) && /\[e2\] Edit "Name" = "Ada"/.test(out) && /1 password field left out/.test(out), out);
-    check('every helper call names the program it was approved for (pid, hosted pid, start time) and the window title', J(rig.calls.find(([c]) => c === 'tree')[1]) === J({ hwnd: 100, pid: 10, hpid: 0, start: 1010, title: 'Report.docx - Word', max: 700 }), J(rig.calls.find(([c]) => c === 'tree')[1]));
+    check('every helper call names the program it was approved for (pid, hosted pid, start time) and the window title', J(rig.calls.find(([c]) => c === 'tree')[1]) === J({ hwnd: 100, pid: 10, hpid: 0, start: 1010, title: 'Report.docx - Word', popups: true, max: 700 }), J(rig.calls.find(([c]) => c === 'tree')[1]));
     check('Once: remembered for this chat (the second call does not ask), by path, not saved to Settings', rig.asked.length === 2 && rig.ctx.once.has(key(WORDX)) && rig.store.allowed.length === 0);
     await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     check('...and a later call asks nothing more', rig.asked.length === 2);
@@ -887,7 +887,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const go = (action, args) => rig.d.run({ action, args }, rig.ctx);
       return { rig, go, sent: () => rig.calls.filter(([c]) => ['mouse', 'keys', 'invoke', 'settext', 'typefocus'].includes(c)) };
     };
-    const admin = at('higher');
+    const admin = at('admin');
     const listed = await admin.go('list_apps', {});
     await admin.go('screenshot_app', { name: 'word' });
     const errs = [
@@ -899,6 +899,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     errs.push(await rejects(() => admin.go('click', { element: 'e2' })));
     check('administrator app: every acting call is refused before anything is sent, naming the real cause and the remedy (restart the app normally, never Lumen as administrator)', errs.every((m) => /Nothing was sent/.test(m) && /is running as administrator/.test(m) && /start it again normally/.test(m) && /Do not suggest running Lumen as administrator/.test(m)) && admin.sent().length === 0 && admin.rig.asked.length === 0, J([errs, admin.sent()]));
     check('administrator app: list_apps says so', /runs as administrator: Windows blocks input/.test(listed), listed);
+
+    const higher = at('higher');
+    const listedH = await higher.go('list_apps', {});
+    await higher.go('screenshot_app', { name: 'word' });
+    const errH = await rejects(() => higher.go('click_at', { x: 10, y: 20 }));
+    check('higher level but not administrator: refused before anything is sent, and never called an administrator app', /Nothing was sent/.test(errH) && /runs at a higher permission level/.test(errH) && !/is running as administrator|start it again normally/.test(errH) && higher.sent().length === 0 && /runs at a higher level: Windows blocks input/.test(listedH) && !/as administrator/.test(listedH), J([errH, listedH]));
 
     const same = at('same');
     await same.go('screenshot_app', { name: 'word' });
@@ -912,6 +918,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const busy = await same.go('click_at', { x: 10, y: 20 });
     check('a busy app: the AI is told it has probably not acted yet', /not answering Windows right now/.test(busy), busy);
 
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post', closed: true });
+    same.rig.store.typeMethod = 'post';
+    await same.go('read_app', { name: 'word' });
+    const typedAt = [await same.go('type', { element: 'e2', text: 'hello' }), await same.go('type', { text: 'hello' })];
+    check('typing sent as window messages says "Sent", not "Typed", and that it is not confirmed', typedAt.every((m) => /Sent 5 characters/.test(m) && !/Typed/.test(m) && /does not confirm/.test(m)), J(typedAt));
+
     const unknown = at('unknown');
     await unknown.go('screenshot_app', { name: 'word' });
     unknown.rig.store.mouseRoute = () => ({ skip: 'nothing fits' });
@@ -921,14 +933,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   {
     // an open menu that reaches past the window: the picture is larger than the window, and the helper is told which part of the screen it shows
     const { rig } = routeRig({ route: () => ({ method: 'uia-invoke' }) });
-    rig.store.shot = { w: 720, h: 510, rw: 570, rh: 510, ox: 0, oy: 0, uw: 720, uh: 510, pops: [450, 90, 720, 225] };
+    rig.store.shot = { w: 720, h: 510, rw: 570, rh: 510, ox: 0, oy: 0, uw: 720, uh: 510, pops: [450, 90, 720, 225], popIds: [77] };
     const shot = await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
     await rig.d.run({ action: 'click_at', args: { x: 700, y: 150 } }, rig.ctx);
     const sent = rig.calls.filter(([c]) => c === 'mouse').pop()[1];
-    check('open menu: the picture says it is in it, and a click on it carries the picture\'s place and the menu\'s', /with its open menu or pop-up/.test(shot[1].text) && sent.uw === 720 && sent.rw === 570 && J(sent.pops) === J([450, 90, 720, 225]), J([shot[1].text, sent]));
+    check('open menu: the picture says it is in it, and a click on it carries the picture\'s place and the menu\'s', /with its open menu or pop-up/.test(shot[1].text) && sent.uw === 720 && sent.rw === 570 && J(sent.pops) === J([450, 90, 720, 225]) && J(sent.popIds) === J([77]) && sent.popups === true, J([shot[1].text, sent]));
+    check('a browser\'s pop-ups are never asked for (password managers, autofill); other programs\' are', ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe'].every((n) => require('../../src/desktop/policy.js').isBrowser({ app: `c:\\x\\${n}`, exe: n, name: n })) && !require('../../src/desktop/policy.js').isBrowser(word));
     const helper = read('src/desktop/uia-helper.ps1');
-    check('helper: the program\'s menus and untitled owned pop-ups are read, pictured and clicked, never a titled or click-through window', /#32768/.test(helper) && /Title\(h\.ToInt64\(\)\)\.Length != 0\) return true/.test(helper) && /& 0x20\) != 0\) return true; \/\/ WS_EX_TRANSPARENT/.test(helper) && /Popups\(\[int64\]\$req\['hwnd'\], \[long\[\]\]\$t\.pids\)/.test(helper));
-    check('helper: what SendInput and PostMessage answer is checked, and rights unreadable is "unknown"', /== 1; \}/.test(helper) && /\$rc -eq 0\) \{ \$why = 'refused'/.test(helper) && /if \(-not \$ok\) \{ throw/.test(helper) && /if \(\$err\) \{/.test(helper) && /if \(\$level -lt 0 -or \$script:ownLevel -lt 0\) \{ return 'unknown' \}/.test(helper) && !/runas|uiAccess/i.test(helper));
+    check('helper: the program\'s menus and untitled owned pop-ups are read, pictured and clicked, never a titled or click-through window', /#32768/.test(helper) && /Title\(h\.ToInt64\(\)\)\.Length != 0\) return true/.test(helper) && /& 0x20\) != 0\) return true; \/\/ WS_EX_TRANSPARENT/.test(helper) && /Popups\(\[int64\]\$req\['hwnd'\], \[long\[\]\]\$t\.pids, \[int64\]\$frameHost\)/.test(helper));
+    check('helper: what SendInput and PostMessage answer is checked, and rights unreadable is "unknown"', /== 1; \}/.test(helper) && /\$rc -eq 0\) \{ \$why = 'refused'/.test(helper) && /if \(-not \$ok\) \{\s+if \(-not \$st\.pressed\) \{ throw/.test(helper) && /if \(\$err\) \{/.test(helper) && /if \(\$theirs -lt 0 -or \$mine -lt 0\) \{ return 'unknown' \}/.test(helper) && /\$theirs -ge 0x3000\) \{ return 'admin' \}/.test(helper) && !/runas|uiAccess/i.test(helper));
   }
 
   // ---- the AI's cursor over the app (cursor.js), from the controller
