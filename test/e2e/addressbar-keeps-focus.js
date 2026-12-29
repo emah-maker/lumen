@@ -14,7 +14,7 @@ const os = require('os');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    const end = () => res.end(`<title>${req.url.slice(1)}</title><input id="i" autofocus>`);
+    const end = () => res.end(`<title>page</title><input id="i" autofocus>`);
     if (req.url === '/slow') return setTimeout(end, 2500);
     end();
   }).listen(0);
@@ -43,7 +43,7 @@ const os = require('os');
   check('and the typed text is still there', await value() === 'hello', await value());
 
   // The same tab moving on by itself, long after its first load.
-  await app.evaluate((_e, url) => { global.__agent.browser.activeTab().webContents.executeJavaScript(`setTimeout(() => { location.href = ${JSON.stringify(url)} }, 100)`); }, `${base}/later`);
+  await app.evaluate(() => { global.__agent.browser.activeTab().webContents.executeJavaScript("setTimeout(() => { location.href = '/later' }, 100)"); });
   await sleep(2000);
   check('a later navigation by the page does not take it either', await pageFocus() === 0, await pageFocus());
 
