@@ -252,7 +252,7 @@ const learn = (store, trail = task(), extra = {}) => A.learn({ trail, ok: true, 
     const b = make();
     const { token } = learn(b); b.undo(token);
     b.removeSite('example.com');
-    check('clearing a site also forgets that a task there was refused (the list names the site)', !onDisk(b.file).includes('example.com') && learn(b).kind === 'skill');
+    check('clearing a site also forgets that a task there was refused (the list names the site)', onDisk(b.file) === JSON.stringify({ version: 1, entries: [], gone: [] }) && learn(b).kind === 'skill');
   }
   // ---- the file
   {
