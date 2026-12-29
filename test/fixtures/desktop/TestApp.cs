@@ -7,7 +7,9 @@
 // closes it on a middle click; "closes" closes itself on the first key or button press, as a dialog does; "shadow" has a see-through pop-up
 // with padding and a drop shadow, as a WPF drop-down list has (a click that reaches the window under the padding retitles it); "black" and
 // "allblack" have a see-through pop-up whose content really is black. "menu" shows a real Win32 context menu from a child control of an owned
-// palette, and "othermenu" one from a window that is not tied to this one: real menus take input, so only on the hidden desktop.
+// palette, and "othermenu" one from a window that is not tied to this one: real menus take input, so only on the hidden desktop. "submenu" has
+// a shadowed pop-up whose padding lies over a plain one (a submenu over its parent menu); "overlay" an orange window under a large see-through
+// pop-up with a black square in it (a CAD program's overlay); "closechar" closes itself on the first character posted to it.
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -86,12 +88,34 @@ class TestApp {
       RECT at; GetWindowRect(new WindowInteropHelper(w).Handle, out at);
       w.Dispatcher.BeginInvoke(new Action(delegate { TrackPopupMenu(items, 0, at.L + 60, at.T + 100, 0, child, IntPtr.Zero); }));
     };
+    if (mode == "submenu") w.Loaded += delegate {
+      Window parent = new Window { Title = "", Width = 200, Height = 160, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Background = System.Windows.Media.Brushes.Orange, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 100, Top = w.Top + 80, Owner = w };
+      parent.SourceInitialized += delegate {
+        HwndSource.FromHwnd(new WindowInteropHelper(parent).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+          if (msg == 0x0201) w.Title = title + " - clicked parent";
+          return IntPtr.Zero;
+        });
+      };
+      parent.Show();
+      Border box = new Border { Background = System.Windows.Media.Brushes.SteelBlue, Margin = new Thickness(40), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16 } };
+      new Window { Title = "", Width = 200, Height = 160, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 260, Top = w.Top + 80, Owner = w, Content = box }.Show();
+    };
+    // (the hidden desktop composes nothing: only software rendering puts the window's own pixels where PrintWindow can take them)
+    if (mode == "overlay") { System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; w.Background = System.Windows.Media.Brushes.Orange; }
+    if (mode == "overlay") w.Loaded += delegate {
+      Canvas over = new Canvas();
+      System.Windows.Shapes.Rectangle square = new System.Windows.Shapes.Rectangle { Width = 60, Height = 60, Fill = System.Windows.Media.Brushes.Black };
+      Canvas.SetLeft(square, 200); Canvas.SetTop(square, 200); over.Children.Add(square);
+      new Window { Title = "", Width = 360, Height = 280, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 10, Top = w.Top + 40, Owner = w, Content = over }.Show();
+    };
     if (mode == "shadow") w.SourceInitialized += delegate {
       HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
         if (msg == 0x0201) w.Title = title + " - clicked underneath";
         return IntPtr.Zero;
       });
     };
+    // (keyboard messages of a window with the focus go through the thread filter, not the window's hook)
+    if (mode == "closechar") ComponentDispatcher.ThreadFilterMessage += delegate(ref MSG m, ref bool handled) { if (m.message == 0x0102) { handled = true; w.Close(); } };
     if (mode == "late" || mode == "closes") w.SourceInitialized += delegate {
       HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
         if (mode == "closes" && (msg == 0x0100 || msg == 0x0201)) { handled = true; w.Close(); }

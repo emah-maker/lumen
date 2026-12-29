@@ -92,6 +92,38 @@ public static class LumenNative {
     bool ok; using (Graphics g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); ok = PrintWindow(h, dc, 2); g.ReleaseHdc(dc); }
     if (ok) return b; b.Dispose(); return null;
   }
+  // How a see-through pop-up is drawn, in the picture only (a CAD program's overlay over its view must not blank the model). PrintWindow gives
+  // no alpha, so its see-through pixels come out solid black. A window with a colour key or one alpha for all of it says so itself. For a
+  // per-pixel one, Windows is asked, once per 8x8 block that has black in it, which window takes a click there: the pop-up (the black is real),
+  // or the app or a pop-up under it (see-through). (Over a large one, per 16x16 block; a program that is not answering, or too long a time, ends the asking.) With another window in front it can answer neither: the black is then drawn half see-through,
+  // so that what is under it shows and the pop-up is still to be seen, and the picture says so (unsure).
+  [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  static Bitmap Through(Bitmap pop, long hwnd, long[] popups, int at, int left, int top, Stopwatch spent, ref bool unsure) {
+    Bitmap cut = pop.Clone(new Rectangle(0, 0, pop.Width, pop.Height), PixelFormat.Format32bppArgb);
+    BitmapData bd = cut.LockBits(new Rectangle(0, 0, cut.Width, cut.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+    int[] px = new int[cut.Width * cut.Height]; Marshal.Copy(bd.Scan0, px, 0, px.Length);
+    uint key; byte alpha; uint flags;
+    if (GetLayeredWindowAttributes(new IntPtr(popups[at]), out key, out alpha, out flags)) {
+      int keyed = (int)(((key & 0xff) << 16) | (key & 0xff00) | ((key >> 16) & 0xff));
+      for (int i = 0; i < px.Length; i++) { if ((flags & 1) != 0 && (px[i] & 0xffffff) == keyed) px[i] = 0; else if ((flags & 2) != 0) px[i] = (px[i] & 0xffffff) | (alpha << 24); }
+    } else {
+      int step = cut.Width * cut.Height > 1000000 ? 16 : 8;
+      bool answers = IsWindowEnabled(new IntPtr(popups[at])) && Responds(popups[at], 200); // (a disabled window is never answered)
+      int across = (cut.Width + step - 1) / step; byte[] cell = new byte[across * ((cut.Height + step - 1) / step)]; // 0 not asked, 1 solid, 2 see-through, 3 neither
+      for (int y = 0; y < cut.Height; y++) for (int x = 0; x < cut.Width; x++) {
+        int i = y * cut.Width + x; if ((px[i] & 0xffffff) != 0) continue;
+        int c = (y / step) * across + x / step;
+        if (cell[c] == 0) {
+          long got = answers && spent.ElapsedMilliseconds <= 700 ? RootAt(left + x, top + y) : 0;
+          int n = Array.IndexOf(popups, got);
+          cell[c] = (byte)(got != 0 && got == popups[at] || n >= 0 && n < at ? 1 : got == hwnd || n > at ? 2 : 3);
+        }
+        if (cell[c] == 2) px[i] = 0; else if (cell[c] == 3) { px[i] = unchecked((int)0x80000000); unsure = true; }
+      }
+    }
+    Marshal.Copy(px, 0, bd.Scan0, px.Length); cut.UnlockBits(bd); return cut;
+  }
   // (frameHost: ApplicationFrameHost's pid for a Store app, whose one process frames every Store app; 0 otherwise)
   public static long[] Popups(long hwnd, long[] pids, long frameHost) {
     var found = new System.Collections.Generic.List<long>();
@@ -254,7 +286,7 @@ public static class LumenNative {
   // A picture of the window: the JPEG, its size, and the window's size when it was taken (click_at maps the picture's pixels back onto the window with them).
   // OX, OY, UW, UH: the part of the screen the picture shows, from the window's top left corner (the window itself, grown to hold its open menus
   // and pop-ups); Pops: where each of those was, as left, top, right, bottom in the same coordinates.
-  public class Shot { public string Image; public int W, H, RW, RH, OX, OY, UW, UH; public int[] Pops; public long[] PopIds; }
+  public class Shot { public string Image; public int W, H, RW, RH, OX, OY, UW, UH; public int[] Pops; public long[] PopIds; public bool Unsure; }
   public static Shot Capture(long hwnd, int maxW, long quality, long[] popups) {
     IntPtr h = new IntPtr(hwnd); RECT r;
     if (!GetWindowRect(h, out r)) return null;
@@ -268,7 +300,7 @@ public static class LumenNative {
       ul = Math.Min(ul, q[0]); ut = Math.Min(ut, q[1]); ur = Math.Max(ur, q[2]); ub = Math.Max(ub, q[3]);
       ids.Add(p); pops.Add(q[0] - r.L); pops.Add(q[1] - r.T); pops.Add(q[2] - r.L); pops.Add(q[3] - r.T);
     }
-    int uw = ur - ul, uh = ub - ut;
+    int uw = ur - ul, uh = ub - ut; bool unsure = false;
     using (Bitmap full = new Bitmap(uw, uh, PixelFormat.Format24bppRgb)) {
       using (Graphics g = Graphics.FromImage(full)) {
         g.Clear(Color.Gray);
@@ -276,11 +308,13 @@ public static class LumenNative {
           using (Graphics gm = Graphics.FromImage(main)) { IntPtr dc = gm.GetHdc(); bool ok = PrintWindow(h, dc, 2); gm.ReleaseHdc(dc); if (!ok) return null; }
           g.DrawImageUnscaled(main, r.L - ul, r.T - ut);
         }
+        Stopwatch spent = Stopwatch.StartNew();
         for (int i = popups.Length - 1; i >= 0; i--) { // (topmost last)
           RECT q; IntPtr ph = new IntPtr(popups[i]); if (!GetWindowRect(ph, out q) || q.R <= q.L || q.B <= q.T) continue;
           using (Bitmap pop = Snap(ph, q.R - q.L, q.B - q.T)) {
             if (pop == null) continue;
-            g.DrawImageUnscaled(pop, q.L - ul, q.T - ut); // (a layered one's see-through padding prints black: only how the picture looks)
+            if (!Layered(popups[i])) { g.DrawImageUnscaled(pop, q.L - ul, q.T - ut); continue; }
+            using (Bitmap cut = Through(pop, hwnd, popups, i, q.L, q.T, spent, ref unsure)) g.DrawImageUnscaled(cut, q.L - ul, q.T - ut);
           }
         }
       }
@@ -289,7 +323,7 @@ public static class LumenNative {
         using (Graphics g2 = Graphics.FromImage(small)) { g2.InterpolationMode = InterpolationMode.Bilinear; g2.DrawImage(full, 0, 0, nw, nh); }
         ImageCodecInfo jpg = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
         EncoderParameters ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-        using (MemoryStream ms = new MemoryStream()) { small.Save(ms, jpg, ep); return new Shot { Image = Convert.ToBase64String(ms.ToArray()), W = nw, H = nh, RW = w, RH = ht, OX = ul - r.L, OY = ut - r.T, UW = uw, UH = uh, Pops = pops.ToArray(), PopIds = ids.ToArray() }; }
+        using (MemoryStream ms = new MemoryStream()) { small.Save(ms, jpg, ep); return new Shot { Image = Convert.ToBase64String(ms.ToArray()), W = nw, H = nh, RW = w, RH = ht, OX = ul - r.L, OY = ut - r.T, UW = uw, UH = uh, Pops = pops.ToArray(), PopIds = ids.ToArray(), Unsure = unsure }; }
       }
     }
   }
@@ -660,10 +694,21 @@ function Try-PostText($req, $pids, [string]$text) {
   if (-not $f) { return $false }
   if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
   if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+  if ($TEST -and $req['test'] -and $req['test']['enterUnfit'] -and $text -eq "`r") { return $false }
   $n = 0
-  if (-not ($TEST -and $req['test'] -and $req['test']['refuseEnter'] -and $text -eq "`r")) { $n = [LumenNative]::PostText($f, $text) }
+  $many = $text.Length
+  if ($TEST -and $req['test'] -and $req['test']['closeAfter'] -and $text -ne "`r") { $many = [int]$req['test']['closeAfter'] }
+  if (-not ($TEST -and $req['test'] -and $req['test']['refuseEnter'] -and $text -eq "`r")) { $n = [LumenNative]::PostText($f, $text.Substring(0, $many)) }
+  if ($many -lt $text.Length) { for ($i = 0; $i -lt 100 -and [LumenNative]::Alive($f); $i++) { Start-Sleep -Milliseconds 20 } } # (a test's window closes on the first of them)
   if ($n -lt $text.Length -and ($n -eq 0 -or [LumenNative]::Alive($f))) { throw "Windows did not accept the text as window messages: $n of $($text.Length) characters were sent. Read the app again before trying once more." }
+  if ($n -lt $text.Length -and $text -ne "`r") { $script:typed = $n } # (the window closed part-way: not all of it went)
   return $true
+}
+# What the answer says of posted text that did not all go, or an Enter that did not follow it.
+function Note-Typed($req, $answer) {
+  if ($script:typed -ge 0) { $answer['typed'] = $script:typed }
+  if ($req['submit'] -and ($script:typed -ge 0 -or -not [LumenNative]::Alive([int64]$req['hwnd']))) { $answer['enter'] = $false; return $true }
+  return $false
 }
 # The Enter after text that has already gone in: a refusal is of the Enter alone, never reported as if nothing was typed.
 function Post-Enter($req, $pids) {
@@ -782,6 +827,7 @@ function Cmd-SetText($req) {
   $text = [string]$req['text']
   $at = Frac-Of $e $t.el
   $vp = $null
+  $script:typed = -1
   $forceKeys = ($TEST -and $req['forceKeys'])
   if (-not $forceKeys -and $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -and -not $vp.Current.IsReadOnly) {
     if ($req['append']) { $text = [string]$vp.Current.Value + $text }
@@ -802,7 +848,8 @@ function Cmd-SetText($req) {
       $res = @{ method = $method; sink = $r.sink }
     }
   }
-  if ($req['submit']) {
+  if ($method -eq 'post' -and (Note-Typed $req $res)) { $res['closed'] = $true }
+  elseif ($req['submit']) {
     if (Post-Enter $req $t.pids) { }
     else {
       Bring-Forward $req
@@ -860,7 +907,7 @@ function Cmd-Shot($req) {
   if ($req['popups']) { $popups = [long[]]@(Get-Popups $req $t) }
   $s = [LumenNative]::Capture([int64]$req['hwnd'], [int]$req['w'], [int64]$req['q'], $popups)
   if ($s -eq $null) { return @{ image = $null } }
-  return @{ image = $s.Image; w = $s.W; h = $s.H; rw = $s.RW; rh = $s.RH; ox = $s.OX; oy = $s.OY; uw = $s.UW; uh = $s.UH; pops = $s.Pops; popIds = $s.PopIds }
+  return @{ image = $s.Image; w = $s.W; h = $s.H; rw = $s.RW; rh = $s.RH; ox = $s.OX; oy = $s.OY; uw = $s.UW; uh = $s.UH; pops = $s.Pops; popIds = $s.PopIds; unsure = $s.Unsure }
 }
 
 # Typing into whatever has the keyboard focus in the approved program (a field the AI clicked with click_at, which UI Automation may not list).
@@ -869,9 +916,14 @@ function Cmd-TypeFocus($req) {
   $t = Get-Target $req
   $text = [string]$req['text']
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
+  $script:typed = -1
   if (Try-PostText $req $t.pids $text) {
-    if ($req['submit']) { [void](Post-Enter $req $t.pids) }
-    return (Busy-Note $req @{ method = 'post' })
+    $answer = @{ method = 'post' }
+    if (-not (Note-Typed $req $answer) -and $req['submit'] -and -not (Post-Enter $req $t.pids)) {
+      if (-not [LumenNative]::Alive([int64]$req['hwnd'])) { $answer['enter'] = $false }
+      else { throw 'The text was sent, but Enter was not: the program could no longer be sent it in the background. Do not type the text again; read the app, then press Enter if it is still needed.' }
+    }
+    return (Busy-Note $req $answer)
   }
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
@@ -923,7 +975,8 @@ function Cmd-Mouse($req) {
       if ([LumenNative]::Layered($pop)) {
         $top = [LumenNative]::RootAt($sx, $sy)
         if ($top -eq $hwnd) { $pop = 0 }
-        elseif ($top -ne $pop) { throw 'That point is in a see-through pop-up, and Windows does not say that a click there would reach either it or the window (something else may be in front), so nothing was sent. Use focus_app, then take a new screenshot.' }
+        elseif (@($under | ForEach-Object { [int64]$_.h }) -contains $top) { $pop = $top } # (its padding over another pop-up, which was in the screenshot: the checks above cover every one)
+        else { throw 'That point is in a see-through pop-up, and Windows does not say that a click there would reach either it or the window (something else may be in front), so nothing was sent. Use focus_app, then take a new screenshot.' }
       }
     }
     if ($pop -and -not $req['popups']) { throw 'That point is under a browser pop-up (an extension, autofill or a menu), which the AI does not use, so nothing was sent. Use the browser tools, or ask the user.' }
@@ -938,11 +991,9 @@ function Cmd-Mouse($req) {
   # Three ways, tried in this order by Lumen (src/desktop/index.js), one call each: 'uia' and 'post' never move the person's pointer;
   # 'real' does, and Lumen puts it back. A way that does not fit answers skip (with why) and nothing is sent.
   $via = [string]$req['via']; if (@('uia', 'post', 'real') -notcontains $via) { $via = 'real' }
+  # A menu that is open at a point but is not one of this window's: a posted message would land underneath it, and the other two ways on it.
+  foreach ($q in $pts) { $top = [LumenNative]::RootAt($q[0], $q[1]); if ($top -and [LumenNative]::ClassOf($top) -eq '#32768' -and @($popups | ForEach-Object { [int64]$_.h }) -notcontains $top) { throw 'A menu that is not part of this window is open at that point, so nothing was sent. Take a new screenshot first.' } }
   if ($via -eq 'uia') { return Mouse-Uia $req $t $pts $button $covered $on[0] }
-  if ($via -eq 'post') {
-    # A menu that is open at a point but is not one of this window's would be skipped by a posted message, which would land underneath it.
-    foreach ($q in $pts) { $top = [LumenNative]::RootAt($q[0], $q[1]); if ($top -and [LumenNative]::ClassOf($top) -eq '#32768' -and @($popups | ForEach-Object { [int64]$_.h }) -notcontains $top) { throw 'A menu that is not part of this window is open at that point, so nothing was sent. Take a new screenshot first.' } }
-  }
   if ($via -eq 'post') { return Mouse-Post $req $t $pts $button $sink $sinking $on[0] }
   Wait-User   # (the real pointer is the person's: never while they are using it)
   if (-not $sinking -and (& $covered)) { if (-not $script:prevFg) { $script:prevFg = [LumenNative]::Foreground() }; [void][LumenNative]::RaiseHard($hwnd); Start-Sleep -Milliseconds 150 }

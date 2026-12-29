@@ -113,7 +113,9 @@ const DOCUMENT_APPS = new Set(['winword', 'excel', 'powerpnt', 'notepad', 'matla
 const isDocumentApp = (win) => { const ids = identities(win); return ids.length > 0 && ids.some((id) => DOCUMENT_APPS.has(id)) && !ids.some((id) => NOT_DOCUMENT.has(id)); };
 // Browsers: their untitled pop-ups (an extension's, a password manager's included, or an autofill list) are never pictured, read or clicked.
 const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'opera_gx', 'arc', 'vivaldi', 'chromium', 'iexplore', 'librewolf', 'waterfox', 'zen', 'floorp', 'thorium', 'yandex', 'browser', 'whale', 'sidekick', 'mullvadbrowser', 'tor', 'comet', 'dia', 'safari', 'google chrome', 'microsoft edge']);
-const isBrowser = (win) => identities(win).some((id) => BROWSERS.has(id));
+// (the Dia diagram editor is dia.exe too: it is told apart by where its installer puts it, \Dia\bin\, and fails closed otherwise)
+const isDiaEditor = (win) => /\\dia\\bin\\dia\.exe$/.test(exeKey(win?.exe)) && !/browser/i.test(String(win?.company || ''));
+const isBrowser = (win) => identities(win).some((id) => BROWSERS.has(id)) && !isDiaEditor(win);
 const NOT_DOCUMENT = new Set([...BROWSERS, 'outlook', 'olk', 'thunderbird', 'teams', 'ms-teams', 'slack', 'discord', 'whatsapp', 'telegram', 'zoom', 'messenger', 'explorer', 'cmd', 'powershell', 'pwsh', 'windowsterminal', 'code', 'devenv',
   'safari', 'google chrome', 'microsoft edge', 'mail', 'microsoft outlook', 'messages', 'microsoft teams', 'finder', 'terminal', 'visual studio code',
   'com.apple.safari', 'com.google.chrome', 'com.apple.mail', 'com.microsoft.outlook', 'com.apple.mobilesms', 'com.apple.finder', 'com.apple.terminal', 'com.microsoft.vscode']);

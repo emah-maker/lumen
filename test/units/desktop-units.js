@@ -162,12 +162,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (cmd === 'apps') return { ok: true, apps: typeof apps === 'function' ? apps() : apps };
         if (cmd === 'tree') return { ok: true, tree: treeFor ? treeFor(args) : { t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Edit', n: 'Name', i: 'e2', v: 'Ada' }, { pw: true }] } };
         if (cmd === 'invoke') return { ok: true, method: 'invoke', ...(store.invokeAt || {}) };
-        if (cmd === 'settext') return { ok: true, method: store.typeMethod || 'value' };
+        if (cmd === 'settext') return { ok: true, method: store.typeMethod || 'value', ...(store.typeRoute || {}) };
         if (cmd === 'keys') { if (store.hangKeys) return new Promise((resolve, reject) => { pending.add(reject); store.rejectKeys = reject; }); return { ok: true, sent: true }; }
         if (cmd === 'focus') return { ok: true, foreground: store.focusForeground !== false };
         if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080, ...(store.shot || {}) };
         if (cmd === 'mouse') { if (store.mouseHook) await store.mouseHook(args); const r = store.mouseRoute?.(args); return { ok: true, at: [], ...(r || {}) }; }
-        if (cmd === 'typefocus') return { ok: true, method: store.typeMethod || 'keys' };
+        if (cmd === 'typefocus') return { ok: true, method: store.typeMethod || 'keys', ...(store.typeRoute || {}) };
         if (cmd === 'resolve') return { ok: true, found: store.found || [] };
         if (cmd === 'launch') { for (const w of store.launches || []) (Array.isArray(apps) ? apps : []).push(w); return { ok: true }; }
         return { ok: true };
@@ -888,6 +888,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const sent = rig.calls.filter(([c]) => c === 'shot').map(([, a]) => a.popups);
       check(`a ${exe} window is sent to the helper with popups: false`, J(sent) === J([false]), J(rig.calls));
     }
+    const { isBrowser } = require('../../src/desktop/policy.js');
+    check('the Dia diagram editor is not the Dia browser; an unknown dia.exe counts as the browser', !isBrowser({ app: 'x', exe: 'C:\\Program Files (x86)\\Dia\\bin\\dia.exe' }) && isBrowser({ exe: 'C:\\Users\\a\\AppData\\Local\\Programs\\Dia\\Dia.exe' }) && isBrowser({ exe: 'C:\\Dia\\bin\\dia.exe', company: 'The Browser Company' }));
+    {
+      const rig = makeRig({ apps: [word], allowed: allowWord });
+      rig.store.shot = { unsure: true };
+      const said = await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
+      check('a picture with an unsure see-through pop-up says so', /could not be checked.*may be solid/.test(said[1].text), J(said[1].text));
+    }
   }
 
   // ---- input that cannot reach an app: the result says what happened, and "administrator" only when that was read
@@ -936,6 +944,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await same.go('read_app', { name: 'word' });
     const typedAt = [await same.go('type', { element: 'e2', text: 'hello' }), await same.go('type', { text: 'hello' })];
     check('typing sent as window messages says "Sent", not "Typed", and that it is not confirmed', typedAt.every((m) => /Sent 5 characters/.test(m) && !/Typed/.test(m) && /does not confirm/.test(m)), J(typedAt));
+
+    // text that did not all go, or an Enter that did not follow it, is never reported as sent
+    const typing = async (route) => { same.rig.store.typeRoute = route; return [await same.go('type', { element: 'e2', text: 'hello', submit: true }), await same.go('type', { text: 'hello', submit: true })]; };
+    const cut = await typing({ method: 'post', closed: true, typed: 3, enter: false });
+    check('a window that closed part-way through the text: how many were accepted, never all of them or Enter', cut.every((m) => /accepted 3 of 5 characters/.test(m) && !/Sent 5|then Enter|Pressed Enter/.test(m)), J(cut));
+    const noEnter = await typing({ method: 'post', closed: true, enter: false });
+    check('a window that closed before the Enter: Enter is not claimed', noEnter.every((m) => /Sent 5 characters/.test(m) && /Enter was not sent/.test(m) && !/then Enter|Pressed Enter/.test(m)), J(noEnter));
+    same.rig.store.typeRoute = null;
 
     const unknown = at('unknown');
     await unknown.go('screenshot_app', { name: 'word' });

@@ -126,8 +126,87 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(700);
       const v = await f.shot();
       const point = [Math.round((75 - v.s.ox) * v.s.w / v.s.uw), Math.round((110 - v.s.oy) * v.s.h / v.s.uh)];
-      const r = await f.mouse(v.geo, [point], { test: { sink: true } });
-      check('a posted click is refused where a menu that is not this window\'s is open', v.s.pops.length === 0 && /menu that is not part of this window/.test(r.error || ''), JSON.stringify([v.s.pops, r]));
+      const refused = /menu that is not part of this window/;
+      check('(that menu is not listed as the window\'s)', v.s.pops.length === 0, JSON.stringify(v.s.pops));
+      // Every route: UI Automation, window messages, the real pointer (only into the test sink) and a call that names none; a click and a scroll.
+      for (const [label, more] of [['UI Automation click', { via: 'uia' }], ['posted click', { via: 'post' }], ['real-pointer click', { via: 'real' }], ['click with no route named', { via: undefined }], ['UI Automation scroll', { via: 'uia', op: 'scroll', dy: 1 }], ['real-pointer scroll', { via: 'real', op: 'scroll', dy: 1 }]]) {
+        const r = await f.mouse(v.geo, [point], { test: { sink: true, states: [{ hwnd: f.T.hwnd }] }, ...more });
+        check(`a ${label} is refused where a menu that is not this window's is open`, refused.test(r.error || ''), JSON.stringify(r));
+      }
+    }
+
+    // A submenu's see-through padding over its parent menu: the click goes to the parent, which is what Windows says is there.
+    {
+      const f = await open('submenu');
+      const v = await f.shot();
+      check('(both pop-ups are in the picture)', v.s.pops.length === 8, JSON.stringify(v.s.pops));
+      const r = await f.mouse(v.geo, [v.at(280, 160)]); // (really posted)
+      await sleep(500);
+      const after = ((await call('apps', {})).apps || []).find((a) => a.hwnd === f.T.hwnd);
+      check('a click in a pop-up\'s padding over another pop-up reaches that one', !r.error && r.popup === true && /clicked parent/.test(after?.title || ''), JSON.stringify([r, after?.title]));
+    }
+
+    // A large see-through overlay over the window: the picture shows the window through it, and keeps what is really black in it.
+    {
+      const median = async (v) => { const all = []; for (let i = 0; i < 5; i++) { const t = Date.now(); await v(); all.push(Date.now() - t); } return all.sort((a, b) => a - b)[2]; };
+      const pixels = (shot, points) => {
+        const file = path.join(work, 'pixels.jpg');
+        fs.writeFileSync(file, Buffer.from(shot.s.image, 'base64'));
+        const at = points.map(([x, y]) => shot.at(x, y).join(' ')).map((p) => `$c = $b.GetPixel(${p.replace(' ', ', ')}); "$($c.R),$($c.G),$($c.B)"`).join('; ');
+        const out = cp.spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap('${file}'); ${at}; $b.Dispose()`], { windowsHide: true, encoding: 'utf8' });
+        return out.stdout.trim().split(/\r?\n/).map((l) => l.split(',').map(Number));
+      };
+      const orange = ([r, g, b]) => r > 225 && g > 130 && g < 200 && b < 40;
+      const black = ([r, g, b]) => r < 30 && g < 30 && b < 30;
+      const dimmed = ([r, g, b]) => r > 90 && r < 165 && g > 50 && g < 115 && b < 40;
+      const spots = [[300, 290], [240, 270]]; // the overlay's see-through part, and its black square
+
+      const plain = await open('');
+      const bare = await median(() => plain.shot());
+      const f = await open('overlay');
+      const v = await f.shot();
+      const uncovered = await median(() => f.shot());
+      const [through, square] = pixels(v, spots);
+      check('under a see-through overlay the picture shows the window', orange(through), JSON.stringify([through, square]));
+      check('what is really black in it stays black', black(square), JSON.stringify(square));
+      check('(nothing is unsure when nothing covers it)', v.s.unsure === false, v.s.unsure);
+      const onThrough = await f.mouse(v.geo, [v.at(300, 290)], { test: { sink: true } });
+      const onSquare = await f.mouse(v.geo, [v.at(240, 270)], { test: { sink: true } });
+      check('a click beside the square goes to the window, one on it to the overlay', onThrough.popup === false && onSquare.popup === true, JSON.stringify([onThrough, onSquare]));
+      await open('', true); // another program's window in front of all of it
+      const c = await f.shot();
+      const covered = await median(() => f.shot());
+      const [under, over] = pixels(c, spots);
+      check('covered, the window still shows through (dimmed, as it cannot be told)', dimmed(under) && dimmed(over), JSON.stringify([under, over]));
+      check('and the helper says the picture is unsure', c.s.unsure === true, c.s.unsure);
+      const refused = await f.mouse(c.geo, [c.at(300, 290)], { test: { sink: true } });
+      check('a click in it is still refused while it is covered', /see-through pop-up/.test(refused.error || ''), JSON.stringify(refused));
+      console.log(`NOTE  screenshot (median of 5): ${bare} ms without a pop-up, ${uncovered} ms with a ${Math.round(360 * v.scale)}x${Math.round(280 * v.scale)} see-through overlay, ${covered} ms with it covered`);
+    }
+    {
+      const f = await open('allblack');
+      const v = await f.shot();
+      const file = path.join(work, 'black.jpg');
+      fs.writeFileSync(file, Buffer.from(v.s.image, 'base64'));
+      const [x, y] = v.at(200, 130);
+      const out = cp.spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap('${file}'); $c = $b.GetPixel(${x}, ${y}); "$($c.R + $c.G + $c.B)"; $b.Dispose()`], { windowsHide: true, encoding: 'utf8' });
+      check('an all-black pop-up is still black in the picture', Number(out.stdout.trim()) < 60 && out.stdout.trim() !== '', out.stdout + out.stderr);
+    }
+
+    // The window closes part-way through the text, or before the Enter: what went is reported, never more.
+    {
+      const test = { background: true, closeAfter: 3 };
+      let f = await open('closechar');
+      const typed = await call('typefocus', { ...f.T, text: 'hello world', submit: true, test });
+      check('typing into a window that closes part-way says how much was accepted, and that Enter was not sent', typed.closed === true && typed.typed === 3 && typed.enter === false, JSON.stringify(typed));
+      f = await open('closechar');
+      const read = await call('tree', { ...f.T, max: 700 });
+      const find = (n) => (n && /Edit$/.test(n.t) && !n.pw ? n : (n?.c || []).map(find).find(Boolean));
+      const set = await call('settext', { ...f.T, el: find(read.tree)?.i, text: 'hello world', submit: true, forceKeys: true, test });
+      check('the same when typing into a field', set.closed === true && set.typed === 3 && set.enter === false, JSON.stringify(set));
+      f = await open('popup');
+      const unfit = await call('typefocus', { ...f.T, text: 'hello', submit: true, test: { background: true, enterUnfit: true } });
+      check('an Enter that could no longer be posted is never reported as sent', /The text was sent, but Enter was not/.test(unfit.error || ''), JSON.stringify(unfit));
     }
 
     // Posted text, then a refused Enter: the text is reported as sent, only Enter as refused.
