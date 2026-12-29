@@ -421,10 +421,12 @@ function setupAiAgents(deps) {
     if (!(session?.engine && ownsSession(session))) return [];
     const owner = engineForSession(session);
     // [tools] A kept Codex / Grok Build / Antigravity process lists the tools as it connects, before its turn is active: the chat it was started for (owner.chat).
-    const chat = (owner?.activeOf ? owner.activeOf(session.engine) : owner?.active)?.scope?.chat || owner?.chat || null;
+    // A background task's run brings its scope with its own Agent, not in `active` (background-runner.js runCli), as in mcpCallTool.
+    const active = (owner?.activeOf ? owner.activeOf(session.engine) : owner?.active) || null;
+    const chat = (active?.scope || active?.agent?.engineScope?.())?.chat || owner?.chat || null;
     // A background task's run gets none of the extras but the memory search (nobody there to confirm the others).
     if ([...bgEngines].some((e) => e.owns(session.engine))) return deps.memoryTools?.(chat) || [];
-    return [...(deps.connectorTools?.(chat) || []), ...(deps.projectTools?.(chat) || []), ...(deps.helperTools?.(owner?.kind, owner) || []), ...(deps.wordTools?.(chat) || []), ...(deps.desktopTools?.(chat) || []), ...(deps.skillTools?.(chat) || []), ...(deps.askTools?.(chat) || []), ...(deps.mcpServerTools?.(chat) || []), ...(deps.memoryTools?.(chat) || [])]; // ([ask options] ask_user)
+    return [...(deps.connectorTools?.(chat) || []), ...(deps.projectTools?.(chat) || []), ...(deps.helperTools?.(owner?.kind, owner) || []), ...(deps.wordTools?.(chat) || []), ...(deps.desktopTools?.(chat) || []), ...(deps.skillTools?.(chat) || []), ...(deps.askTools?.(chat) || []), ...(deps.mcpServerTools?.(chat) || []), ...(deps.memoryTools?.(chat, { helper: agent.isHelperRun?.(owner, active) === true }) || [])]; // ([ask options] ask_user)
   };
   // An engine for one sidebar message of `kind`: { engine, release } (agent.js engineFor). The shared one when no other
   // message holds it, else a side engine made for this message (Antigravity too: each chat runs in a home folder of its
@@ -590,7 +592,9 @@ function setupAiAgents(deps) {
       const letGo = () => agent.releaseHeldFor(session);
       if (session.controller.signal.aborted) letGo(); else session.controller.signal.addEventListener('abort', letGo, { once: true });
     }
-    const inPin = (fn) => (scope ? runAgent.inScope(scope, fn) : agent.inTask(front, signal, fn, null, null, windows ? { rec: agentRec, mcp: true, heldOwner: session, clipboard: (session.clipboard ||= require('./agent-hands-off').privateClipboard()) } : null));
+    // [memory] The agent knows which engine is calling, and whether it is a helper's run (it shares its parent's scope): agent.js inEngineCall.
+    const asEngine = (fn) => (engineRun && runAgent.inEngineCall ? () => runAgent.inEngineCall({ kind: owner.kind || 'cli', helper: agent.isHelperRun?.(owner, engineRun) === true }, fn) : fn);
+    const inPin = (fn) => (scope ? runAgent.inScope(scope, asEngine(fn)) : agent.inTask(front, signal, fn, null, null, windows ? { rec: agentRec, mcp: true, heldOwner: session, clipboard: (session.clipboard ||= require('./agent-hands-off').privateClipboard()) } : null));
     // The row shows at once with its generic label; describeStep's specific one follows as a tool_update
     // (renderer) and never holds the call up. Only a label that reads the page as it is before the call
     // acts (a click or type names its element) is waited for, for at most LABEL_WAIT_MS, then the call goes on.

@@ -117,6 +117,7 @@ const STOP_GRACE_MS = 8000; // how long a stopped run may take to wind down befo
 const REDISPATCH = new Error('model fallback: another engine takes the turn'); // thrown by loop() to runTask, never shown
 const nestedCall = new AsyncLocalStorage(); // [ai controls] set inside execute(): tools a tool runs
 const innerCall = new AsyncLocalStorage(); // set around a tool that another tool runs (fill_form's clicks, batch steps), not around the outer one
+const engineCall = new AsyncLocalStorage(); // [memory] set around a command-line engine's MCP call (inEngineCall): { kind, helper }
 const TAB_CLOSED = 'The tab this task was working in was closed. Ask the user what to do next.';
 // Two chats' runs never drive one tab (see tabBusyElsewhere).
 const TAB_BUSY = 'That tab is in use by a task running in another chat. Open a new tab with open_tab (or switch_tab to another tab) to work here.';
@@ -3417,6 +3418,12 @@ class Agent {
     return null;
   }
 
+  // [memory] Runs one MCP call of a command-line engine: `kind` is the engine making it, `helper` whether it is a helper's run (cliHelperOnce), which
+  // shares its parent's scope, so the scope can't tell them apart. It holds for everything the call runs, batch steps included.
+  inEngineCall(info, fn) { return engineCall.run(info, fn); }
+  // Is this engine (or its message in progress) a helper's run? By its engine, or by its own event sink where a kept process took the run.
+  isHelperRun(engine, active = null) { return Boolean((engine && this.helperEngines?.has(engine)) || (active?.emit && this.helperSinks?.has(active.emit))); }
+
   // Runs fn inside an existing scope object (an engine run's), so pins it moves stay with that run.
   inScope(scope, fn) {
     return taskScope.run(scope, fn);
@@ -5558,10 +5565,10 @@ ${prompt}` : prompt), historyImages: [] };
   // Helpers and background tasks (settings.memorySearch: background-runner.js) can look entries up, never change them.
   memorySearchable(messages) {
     const m = this.browser.memory;
-    if (!m || !messages?.settings) return false;
+    if (!m || !messages?.settings || (messages.settings.noMemory && !messages.settings.memorySearch)) return false;
     try { return Boolean(m.on()) && !m.isTemporary?.(messages); } catch { return false; }
   }
-  memoryReadOnly(messages) { return messages?.settings?.memorySearch === true && this.memorySearchable(messages); }
+  memoryReadOnly(messages) { return (messages?.settings?.memorySearch === true || engineCall.getStore()?.helper === true) && this.memorySearchable(messages); }
   memorySearch(input, chat) {
     if (String(input?.action || '') !== 'search') throw new Error('Memory is read only here: action must be search.');
     if (!this.memorySearchable(chat)) throw new Error('Memory is off (Settings → AI → Instructions and memory).');
@@ -5569,8 +5576,10 @@ ${prompt}` : prompt), historyImages: [] };
     return memoryLib.runTool(input, { store: this.browser.memory.store(), project });
   }
   // The memory tool in a CLI engine's run (features/ai-agents.js runTools): the same store the API chats use.
-  cliMemoryToolDefs(chat) {
+  // helper: a helper's run (isHelperRun), search only whatever its parent's chat may do.
+  cliMemoryToolDefs(chat, { helper = false } = {}) {
     if (!chat) return [];
+    if (helper) return this.memorySearchable(chat) ? [OTHER_MEMORY_SEARCH] : [];
     if (this.memoryOffered(chat)) return [OTHER_MEMORY];
     return this.memoryReadOnly(chat) ? [OTHER_MEMORY_SEARCH] : [];
   }
@@ -5582,10 +5591,11 @@ ${prompt}` : prompt), historyImages: [] };
   async allowMemory(input, { emit, signal, who, external, noAsk, run }) {
     if (external) throw new Error('Unknown tool: memory');
     const chat = taskScope.getStore()?.chat;
-    // (a command-line engine may have read things with tools of its own that Lumen never saw: its saves always count as after outside content)
-    const cli = /^(claudecode|codex|antigravity|grokbuild):/.test(String(chat?.settings?.model || ''));
-    if (chat?.settings?.memorySearch) return; // (read only: memoryTool refuses the write, so there is nothing to ask about)
-    if (cli) run = { tainted: true };
+    // (a command-line engine may have read things with tools of its own that Lumen never saw: its saves always count as after outside content,
+    // by the engine making the call, whatever model the chat is on)
+    const call = engineCall.getStore();
+    if (chat?.settings?.memorySearch || call?.helper) return; // (read only: memoryTool refuses the write, so there is nothing to ask about)
+    if (call) run = { tainted: true };
     if (!memoryLib.WRITES.has(String(input?.action || '')) || !taintHolder(run)?.tainted) return;
     if (noAsk) throw new Error('Saving to memory after reading content needs the user to say yes, and nobody is here to ask.');
     const text = input.action === 'forget' ? `forget [${String(input.id || '').slice(0, 12)}]` : memoryLib.clean(input.text);
@@ -5690,7 +5700,7 @@ ${prompt}` : prompt), historyImages: [] };
     const scope = taskScope.getStore();
     const chat = scope?.chat || null;
     const m = this.browser.memory;
-    if (chat && this.memoryReadOnly(chat)) return this.memorySearch(input, chat);
+    if (chat && (this.memoryReadOnly(chat) || engineCall.getStore()?.helper)) return this.memorySearch(input, chat);
     if (!chat || !this.memoryOffered(chat)) throw new Error('Memory is off in this chat (Settings → AI → Instructions and memory; never in temporary chats).');
     const chatId = m.chatIdOf?.(chat) || null;
     const emit = scope?.gate?.emit || (() => {});
@@ -5995,6 +6005,7 @@ ${prompt}` : prompt), historyImages: [] };
       else if (event.type === 'error') problem = String(event.text || event.message || 'failed');
       else if (/^tool(_update|_done)?$/.test(event.type)) emit(event);
     };
+    (this.helperSinks ||= new WeakSet()).add(sink); // (isHelperRun: a kept process, not lease.engine, may answer)
     const base = { ...(settings || {}), model: `${kind}:default` };
     const full = own && (kind === 'grokbuild' ? this.browser.grokBuildFullAccess?.() : kind === 'claudecode' ? this.browser.claudeCodeFullAccess?.() : kind === 'codex' ? this.browser.codexFullAccess?.() : this.browser.antigravityFullAccess?.()) === true;
     const picked = own ? engineModel(settings?.model || base.model) : 'default';

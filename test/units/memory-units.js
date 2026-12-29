@@ -184,6 +184,16 @@ const make = (file, extra = {}) => M.createMemoryStore({ file, ...keychain, now:
     let refused = false;
     try { await agent.memorySearch({ action: 'add', text: 'x y z' }, bgChat); } catch { refused = true; }
     check('shared: no saving through the read-only path', refused && !store.list().some((e) => e.text === 'x y z'));
+    // A CLI helper shares its parent's chat: it is told apart by its engine, or by its event sink where a kept process took the run.
+    check('helper: search only in a chat that has the whole tool; nothing in a temporary chat', names(agent.cliMemoryToolDefs(chat, { helper: true })) === 'memory:1' && agent.cliMemoryToolDefs(Object.assign([], { settings: { noMemory: true } }), { helper: true }).length === 0);
+    const helperEngine = {}; const helperSink = () => {};
+    agent.helperEngines = new WeakSet([helperEngine]); agent.helperSinks = new WeakSet([helperSink]);
+    check('helper: known by its engine or its sink, no other run is', agent.isHelperRun(helperEngine) && agent.isHelperRun({}, { emit: helperSink }) && !agent.isHelperRun({}, { emit: () => {} }) && !agent.isHelperRun(null, null));
+    const asHelper = (input) => agent.inScope({ chat }, () => agent.inEngineCall({ kind: 'codex', helper: true }, () => agent.memoryTool(input)));
+    check('helper: its search runs', /green tea/.test(await asHelper({ action: 'search', query: 'tea' })));
+    const helperErrors = [];
+    for (const action of ['add', 'update', 'forget', 'search_chats', 'place']) { try { await asHelper({ action, text: 'x y z', id: store.list()[0].id, query: 'tea' }); helperErrors.push('ran'); } catch (err) { helperErrors.push(err.message); } }
+    check('helper: everything else is refused where it runs', helperErrors.length === 5 && helperErrors.every((e) => /read only/.test(e)) && !store.list().some((e) => e.text === 'x y z'), helperErrors.join(' | '));
     memOn = false;
     check('shared: nothing while Memory is off', agent.cliMemoryToolDefs(chat).length === 0 && agent.cliMemoryToolDefs(bgChat).length === 0);
     memOn = true;
@@ -192,6 +202,11 @@ const make = (file, extra = {}) => M.createMemoryStore({ file, ...keychain, now:
     const gate = { emit: () => {}, signal: new AbortController().signal, who: 'Claude', external: false, noAsk: false, run: {} };
     await agent.allowMemory({ action: 'add', text: 'Likes jazz' }, gate);
     check('approval: a save in a chat that holds no outside content goes straight through', asked === null);
+    const apiChat = Object.assign([], { settings: { model: 'claude-opus-5-5' } });
+    let cliDenied = '';
+    try { await agent.inScope({ chat: apiChat }, () => agent.inEngineCall({ kind: 'codex', helper: false }, () => agent.allowMemory({ action: 'add', text: 'Likes jazz' }, gate))); } catch (err) { cliDenied = err.message; }
+    check('approval: a save made by a command-line engine always asks, whatever model the chat is on', asked && /did not allow/.test(cliDenied));
+    asked = null;
     let denied = '';
     const read = { chat: Object.assign([], { settings: {} }) };
     agent.markTainted(read, {}); // a page read with a tool

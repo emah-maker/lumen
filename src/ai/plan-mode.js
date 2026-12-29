@@ -19,6 +19,7 @@
   function planToolError(name, input = {}) {
     if (name === 'word') return ['list', 'read'].includes(String(input?.action || '')) ? null : PLAN_REFUSAL; // [word] reading only
     if (name === 'desktop') return PLAN_DESKTOP_READS.has(String(input?.action || '')) ? null : PLAN_REFUSAL;
+    if (name === 'memory') return input?.action === 'search' ? null : PLAN_REFUSAL; // [memory] looking saved notes up; never a save, and not past chats
     return PLAN_TOOLS.has(name) ? null : PLAN_REFUSAL;
   }
 

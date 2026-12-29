@@ -1114,7 +1114,7 @@ if (!el || el === activeEl) return;
 const k = rows.findIndex((r) => r.el === el);
 if (k !== -1) setActive(k, false);
 });
-const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'chat only'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
+const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'basic tools'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
 const badgeText = (b) => (BADGES[b] ? tr(BADGES[b][0], BADGES[b][1]) : b);
 let recentRow = false;
 function row(o, key) {
@@ -4229,7 +4229,7 @@ const sw = h('input', { type: 'checkbox', class: 'switch', id: 'local-enabled', 
 const note = h('span', { class: 'note', id: 'local-status', role: 'status' });
 const ask = h('span', { id: 'local-confirm-box' });
 const list = h('div', { class: 'list', id: 'local-models' });
-const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Chat only') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
+const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Basic tools') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
 
 
 let lms = null;
@@ -4329,7 +4329,7 @@ return [
 row(tr('settings.local.use', 'Use local models'), tr('settings.local.useDesc', 'Chat with models that run on this computer through Ollama or LM Studio. No key, and nothing leaves this computer.'), sw),
 row(tr('settings.local.server', 'Server'), tr('settings.local.serverDesc', 'The program that runs your models.'), flavor),
 row(tr('settings.local.address', 'Server address'), tr('settings.local.addressDesc', 'Ollama is usually http://127.0.0.1:11434 and LM Studio http://127.0.0.1:1234/v1. Only addresses on this computer work unless you confirm another.'), url, detect),
-stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others answer as plain chat: browser actions need a tool-capable model.'), list, h('div', { class: 'controls' }, note, ask)),
+stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others get a basic set from Lumen, which is less reliable.'), list, h('div', { class: 'controls' }, note, ask)),
 ];
 }
 

@@ -291,17 +291,19 @@ async function textToolTurn(args) {
   const filter = textTools.streamFilter(args.emit);
   // Room for every tool and its schema (about 30k tokens) only in a large context; a local model's is 32k.
   const full = args.provider === 'openrouter' && (openRouterInfo(args.model)?.context || 0) >= 100000;
+  const messages = textTools.toTextHistory(args.messages);
   const reply = await streamTurnOnce({
     ...args, tools: [], noTools: false, emit: filter.emit,
     system: `${args.system}\n\n${textTools.instructions(args.tools, { noTools: args.noTools, full })}`,
-    messages: textTools.toTextHistory(args.messages),
+    messages,
   });
   const said = reply.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const { text, calls } = args.noTools ? { text: said, calls: [] } : textTools.parseCalls(said, args.tools, { full });
-  filter.flush(calls.length > 0);
+  const { text, calls, cut } = textTools.parseCalls(said, args.tools, { full, cutOff: reply.stop_reason === 'max_tokens', seen: textTools.userText(messages) });
+  filter.flush(calls.length > 0, text);
   if (!calls.length) return reply;
+  if (args.noTools) return { ...reply, content: [{ type: 'text', text: text || '(no reply)' }] }; // (it called one anyway: the call isn't run, shown or kept)
   const content = [...(text ? [{ type: 'text', text }] : []), ...calls.map((c) => ({ type: 'tool_use', id: safeId(), name: c.name, input: c.input }))];
-  return { ...reply, content, stop_reason: 'tool_use' };
+  return { ...reply, content, stop_reason: cut ? 'max_tokens' : 'tool_use' };
 }
 // [prompt cache] What helps each provider reuse the chat's cached prefix (system prompt, tools, earlier turns) on the next request:
 // OpenAI caches a repeated prefix by itself, and prompt_cache_key sends one chat's requests to the same cache; xAI does the same

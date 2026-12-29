@@ -30,7 +30,7 @@ These only talk to the LM Studio address you saved, under the same rules as chat
 
 ## Tools
 
-A model that supports tools can click, type and read in your tabs like any other model. A model that does not gets tools from Lumen, described in its instructions: a basic set (read and click pages, type, tabs, web search, saved memory), or every tool when it is an OpenRouter model with a large context; it is less reliable, and approval cards work the same. The model list marks each one: **Can use tools**, **Basic tools**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen switches that message to basic tools and marks the model.
+A model that supports tools can click, type and read in your tabs like any other model. A model that does not gets tools from Lumen, described in its instructions: a basic set (read and click pages, type, tabs, web search, saved memory, your skills, and the plan card in plan mode), or every tool when it is an OpenRouter model with a large context; it is less reliable, and approval cards work the same. The model list marks each one: **Can use tools**, **Basic tools**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen switches that message to basic tools and marks the model. With basic tools, Lumen reads the call formats that Gemma and Qwen models use on their own as well as the one it asks for. A call that is broken or cut off is not run; the model is told what was wrong and can try again.
 
 ## What local models don't do
 
@@ -39,6 +39,8 @@ A model that supports tools can click, type and read in your tabs like any other
 - Local models don't count toward Usage: there is no limit or price to track.
 
 ## Tips
+
+**Very slow replies?** Check that LM Studio is using your graphics card: in its runtime settings, the selected engine must match the card (CUDA for NVIDIA, Vulkan for Intel). With the wrong one it runs on the processor instead. A reasoning model also thinks before every step, so a task with several steps takes several times as long. A sleeping computer pauses the reply.
 
 Small models handle long page text and many tools poorly. Raise the server's context length (Ollama's `num_ctx`, LM Studio's context length) if replies cut off or ignore the page. Lumen assumes about 32,000 tokens of context for local models when it trims a long chat.
 

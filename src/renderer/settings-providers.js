@@ -116,7 +116,7 @@ async function localRows() {
   const note = h('span', { class: 'note', id: 'local-status', role: 'status' });
   const ask = h('span', { id: 'local-confirm-box' });
   const list = h('div', { class: 'list', id: 'local-models' });
-  const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Chat only') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
+  const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Basic tools') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
   // LM Studio: every downloaded model with what LM Studio says about it (loaded or not, architecture, quantization, context),
   // Load / Unload, and Test speed, which shows the stats LM Studio returns with a short reply.
   let lms = null; // [{ id, loaded, arch, quant, format, context, tools, type }] from LM Studio, or null (not LM Studio, or it didn't answer)
@@ -216,7 +216,7 @@ async function localRows() {
     row(tr('settings.local.use', 'Use local models'), tr('settings.local.useDesc', 'Chat with models that run on this computer through Ollama or LM Studio. No key, and nothing leaves this computer.'), sw),
     row(tr('settings.local.server', 'Server'), tr('settings.local.serverDesc', 'The program that runs your models.'), flavor),
     row(tr('settings.local.address', 'Server address'), tr('settings.local.addressDesc', 'Ollama is usually http://127.0.0.1:11434 and LM Studio http://127.0.0.1:1234/v1. Only addresses on this computer work unless you confirm another.'), url, detect),
-    stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others answer as plain chat: browser actions need a tool-capable model.'), list, h('div', { class: 'controls' }, note, ask)),
+    stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others get a basic set from Lumen, which is less reliable.'), list, h('div', { class: 'controls' }, note, ask)),
   ];
 }
 
