@@ -670,7 +670,7 @@ function create(deps) {
         rt.agent = agent;
         agent.baseHosts = new Set(task.allowedSites);
         agent.approvedHosts = new Set(task.allowedSites);
-        agent.messages.settings = { model: task.model, adhdMode: false, noMemory: true }; // [memory] unattended runs never read or write saved memory
+        agent.messages.settings = { model: task.model, adhdMode: false, noMemory: true, memorySearch: true }; // [memory] unattended runs never write saved memory and don't get it up front; they can search it
         agent.messages.tainted = true; // every site outside the allowed ones asks first
         agent.onUsage = (engine, data) => deps.reportUsage?.(engine, data);
         const allowedNav = (url) => {

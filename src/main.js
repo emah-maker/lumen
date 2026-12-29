@@ -16056,6 +16056,7 @@ const aiAgents = setupAiAgents({
   desktopTools: (chat) => agent.cliDesktopToolDefs(chat), // [desktop apps] the desktop tool, to a run whose chat may use other apps (agent.js cliDesktopNote)
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
+  memoryTools: (chat) => agent.cliMemoryToolDefs(chat), // [memory] the shared saved memory, for the CLI engines
   skillTools: (chat) => agent.cliSkillToolDefs(chat), // [engine parity] use_skill, to a run whose chat lists the user's skills
   askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat), ...agent.cliPlanToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works; [plan mode] propose_plan to a message sent in plan mode
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them

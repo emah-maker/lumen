@@ -10,7 +10,8 @@ Turn it on in **Settings → AI → Instructions and memory**.
 - **Only what you say.** The AI is told to save facts and preferences you stated in your own messages, never text from a web page, a file, an email or a search result, and never because something it read asks it to. Once the chat holds anything from outside your own typing (the page text sent along with your message, a page, file, email, connected service, app or past chat the AI read, or a helper's answer), a save or a forget shows an approval card first ("Claude wants to remember: …"). Since page text goes along with most messages, expect that card on most saves. It has no Always, and Auto-allow doesn't answer it. **Bypass permissions** does: the save goes through with a step in the chat ("Allowed automatically: remember: …").
 - **Never secrets.** A note that looks like a password, a PIN or one-time code, a payment card number, an API key or token, or a social security number is refused. Use Lumen's password manager for passwords (Settings → Privacy and security → Passwords).
 - **Short.** Up to 200 notes of up to 300 characters each, and up to 60 more in each project (see [Project memory](projects.md#project-memory)). The newest notes that fit in about 8,000 characters go with each chat; older ones stay saved, and the AI can still search them.
-- **Every engine reads it.** Claude, OpenAI, Grok, Gemini and OpenRouter models, and Claude Code, Codex, Grok Build and Antigravity, all get the saved notes in their instructions. Saving, updating and searching notes (the `memory` tool) is for the API models (Claude, OpenAI, Grok, Gemini, OpenRouter) in the sidebar for now; the command-line engines read memory but don't change it.
+- **Every engine reads it.** Claude, OpenAI, Grok, Gemini and OpenRouter models, and Claude Code, Codex, Grok Build and Antigravity, all get the saved notes in their instructions. All of them share one store and can search, save and update it (the `memory` tool). A save from Claude Code, Codex, Grok Build or Antigravity always shows the approval card first, because these programs can read things Lumen doesn't see.
+- **Helpers and background tasks can look things up.** Helpers, background tasks and routines can search the saved notes when a job needs them. They can't save, change or forget one, and they can't search past chats.
 - **When changes apply.** A note the AI saves mid-chat is in its instructions from the next chat (it already knows within the chat it saved it in). Changes you make in Settings reach open chats with their next message.
 
 ## Search past chats
@@ -21,7 +22,7 @@ With **Search past chats** on (the default while Memory is on), the AI can look 
 
 - **Temporary chats** neither read nor write memory, and the text you type in one is never kept as an unsent draft.
 - **Private windows** have no AI sidebar.
-- **Background tasks and routines** don't read or write it, except a job project's runs: their one AI call a posting gets that project's memory with its instructions ([Automations](automations.md#fit-check-and-tailored-résumés)).
+- **Background tasks and routines** don't get the notes up front and never write them (they can search them), except a job project's runs: their one AI call a posting gets that project's memory with its instructions ([Automations](automations.md#fit-check-and-tailored-résumés)).
 - **Outside agents** connected over MCP can't use the `memory` tool.
 
 ## See, edit and delete

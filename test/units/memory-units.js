@@ -176,6 +176,20 @@ const make = (file, extra = {}) => M.createMemoryStore({ file, ...keychain, now:
     memOn = false;
     check('agent: never while Memory is off', !agent.memoryOffered(chat));
     memOn = true;
+    // [shared memory] CLI engines get the same tool; helpers and background tasks can only search.
+    const names = (defs) => defs.map((t) => t.name + ':' + t.input_schema.properties.action.enum.length).join();
+    const bgChat = Object.assign([], { settings: { model: 'claude-opus-5-5', noMemory: true, memorySearch: true } });
+    check('shared: a CLI chat gets the whole tool', names(agent.cliMemoryToolDefs(chat)) === 'memory:6');
+    check('shared: a background task gets search only', names(agent.cliMemoryToolDefs(bgChat)) === 'memory:1' && agent.memoryReadOnly(bgChat) && !agent.memoryOffered(bgChat));
+    check('shared: a temporary chat (noMemory, no memorySearch) gets nothing', agent.cliMemoryToolDefs(Object.assign([], { settings: { noMemory: true } })).length === 0);
+    store.add({ text: 'Likes green tea' });
+    check('shared: search finds a saved entry', /green tea/.test(await agent.memorySearch({ action: 'search', query: 'tea' }, bgChat)));
+    let refused = false;
+    try { await agent.memorySearch({ action: 'add', text: 'x y z' }, bgChat); } catch { refused = true; }
+    check('shared: no saving through the read-only path', refused && !store.list().some((e) => e.text === 'x y z'));
+    memOn = false;
+    check('shared: nothing while Memory is off', agent.cliMemoryToolDefs(chat).length === 0 && agent.cliMemoryToolDefs(bgChat).length === 0);
+    memOn = true;
     let asked = null;
     agent.askApproval = async (host, _emit, _signal, opts) => { asked = { host, ...opts }; return false; };
     const gate = { emit: () => {}, signal: new AbortController().signal, who: 'Claude', external: false, noAsk: false, run: {} };

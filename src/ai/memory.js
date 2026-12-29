@@ -45,6 +45,13 @@ const TOOL = {
   },
 };
 
+// What a helper or a background task gets: it can look saved entries up, never change them or read past chats.
+const SEARCH_TOOL = {
+  name: 'memory',
+  description: 'Look up what the user asked Lumen to remember (their facts and preferences, shared by all its agents), when the task could depend on it. Read only. No query lists the newest.',
+  input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['search'] }, query: { type: 'string' } }, required: ['action'] },
+};
+
 // An entry's text: one line, no control characters, the block's own tags can't be forged, cut at MAX_TEXT.
 const clean = (text) => String(text ?? '')
   .replace(/[\u0000-\u001f\u007f]/g, ' ')
@@ -411,4 +418,4 @@ function stepLabel(input = {}) {
   }
 }
 
-module.exports = { TOOL, WRITES, KINDS, MAX_ENTRIES, MAX_TEXT, INJECT_CHARS, PROJECT_MAX, PROJECT_INJECT_CHARS, STALE_MS, similar, clean, secretReason, createMemoryStore, runTool, stepLabel };
+module.exports = { TOOL, SEARCH_TOOL, WRITES, KINDS, MAX_ENTRIES, MAX_TEXT, INJECT_CHARS, PROJECT_MAX, PROJECT_INJECT_CHARS, STALE_MS, similar, clean, secretReason, createMemoryStore, runTool, stepLabel };
