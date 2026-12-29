@@ -161,12 +161,12 @@ const chat = (req, res, body) => {
   const chatTurn = await providers.streamTurn({ provider: 'local', model: 'chatty', apiKey: 'local', system: 'sys', messages: [{ role: 'user', content: 'hi' }], tools, emit: (e) => events.push(e) });
   check('streamed text arrives piece by piece', chatTurn.stop_reason === 'end_turn' && chatTurn.content[0].text === 'Hello from local.' && events.filter((e) => e.type === 'text').map((e) => e.text).join('') === 'Hello from local.', JSON.stringify(chatTurn));
 
-  // A server that refuses tools: the turn is answered as plain chat, the model is marked, and the user is told.
+  // A server that refuses tools: the same turn with the tools described in text, and the model is marked.
   events.length = 0;
   const plain = await providers.streamTurn({ provider: 'local', model: 'toolless', apiKey: 'local', system: 'sys', messages: [{ role: 'user', content: 'hi' }], tools, emit: (e) => events.push(e) });
   const attempts = seen.filter((r) => r.url === '/v1/chat/completions' && r.body.model === 'toolless');
-  check('a refused tool request is retried as plain chat', plain.content[0]?.text === 'Hello from local.' && attempts.length === 2 && Boolean(attempts[0].body.tools) && !attempts[1].body.tools, JSON.stringify(attempts.map((a) => Boolean(a.body.tools))));
-  check('the model is marked chat only and the chat says so', marked.join() === 'toolless' && events.some((e) => e.type === 'notice' && /plain chat/.test(e.text) && /tool/.test(e.text)), JSON.stringify([marked, events.filter((e) => e.type === 'notice')]));
+  check('a refused tool request is retried with the tools in text', plain.content[0]?.text === 'Hello from local.' && attempts.length === 2 && Boolean(attempts[0].body.tools) && !attempts[1].body.tools && /<tool_call>[\s\S]*read_page\(/.test(attempts[1].body.messages[0].content), JSON.stringify(attempts.map((a) => Boolean(a.body.tools))));
+  check('the model is marked as having no tool support of its own', marked.join() === 'toolless', JSON.stringify(marked));
   check('isNoToolsError matches the servers\' wording and not other errors', lm.isNoToolsError({ status: 400, message: '400 registry.ollama.ai/library/x does not support tools' }) && lm.isNoToolsError({ status: 400, message: 'Model does not support tool use' }) && !lm.isNoToolsError({ status: 400, message: 'context length exceeded' }) && !lm.isNoToolsError({ status: 401, message: 'tools not supported' }));
   const mark0 = marked.length;
   const before404 = seen.filter((r) => r.url === '/v1/chat/completions').length;

@@ -253,10 +253,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     mem.add({ text: 'I study biology.', kind: 'about-you' });
     mem.add({ text: 'Cite in APA.', kind: 'note', project: P1 });
     mem.add({ text: 'Budget is 4,000 dollars.', kind: 'note', project: P2 });
-    const g = mem.block();
-    const b1 = mem.block({ project: P1 });
-    check('block: a chat outside any project sees only the global memory', /I study biology/.test(g) && !/APA|dollars/.test(g));
-    check('block: a project chat sees the global memory and its own, under its own heading', /I study biology/.test(b1) && /Cite in APA/.test(b1) && !/dollars/.test(b1) && /Saved for this project/.test(b1), b1);
+    check('block: carries no entry, in a project or out of one', !/biology|APA|dollars/.test(mem.block() + mem.block({ project: P1 })));
     check('search: scoped the same way', mem.search('', { project: P1 }).length === 2 && mem.search('', { project: null }).length === 1 && mem.search('', {}).length === 3 && mem.search('dollars', { project: P1 }).length === 0);
     const dupe = mem.add({ text: 'cite in apa.', project: P2 });
     check('the same text in another scope is its own entry', !dupe.duplicate && mem.list().length === 4);
@@ -272,7 +269,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     check('the project of an entry survives a restart', reload.list().filter((e) => e.project === P1).length === 2);
     const dropped = reload.dropProject(P1);
     check('delete a project: its entries go, global ones stay', dropped.length === 2 && reload.list().every((e) => e.project !== P1) && reload.list().some((e) => /biology/.test(e.text)));
-    check('Undo brings them back', reload.restoreEntries(dropped) === 2 && reload.block({ project: P1 }).includes('Cite in APA'));
+    check('Undo brings them back', reload.restoreEntries(dropped) === 2 && reload.search('APA', { project: P1 }).length === 1);
   }
 
   // ---- instructions are still in their own block
