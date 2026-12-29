@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **The AI remembers what works on each site.** When it finishes a task on a website, Lumen saves the steps that worked for that site, with one quiet Saved line and Undo in the chat, and the AI looks them up the next time it works there. What you type, passwords, page text and full addresses are not saved, and the AI still asks before it acts on a site. It is on; see, delete or switch it off in Settings → AI → Instructions and memory → Site playbooks.
 - **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
 - **Organizing many tabs is faster.** Grouping scores only the group that just changed instead of every pair again, with the same groups as before.
 

@@ -5914,6 +5914,8 @@ if (event.type === 'ask_done') { askDone(event); return; }
 if (event.type === 'ai_tabs_closed') { if (!turn && event.runId === aiTabsRunId) window.showAiTabsClosed?.(append, event); return; }
 
 if (event.type === 'skill_offer') { if (!turn && event.runId === aiTabsRunId && !forOtherChat(event.chatId)) offerSkill(event); return; }
+
+if (event.type === 'saved') { if (!turn && event.runId === aiTabsRunId && !forOtherChat(event.chatId)) savedLine(event); return; }
 if (event.type === 'done' && earlyEnded && event.runId === earlyEnded.runId) { if (!forOtherChat(event.chatId)) lateDone(event); else earlyEnded = null; return; }
 
 
@@ -6175,16 +6177,7 @@ case 'memory': {
 const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
 if (!key || !window.assistant.memory) break;
 const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
-const action = (label, done, run) => {
-const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
-button.onclick = async () => {
-for (const b of note.querySelectorAll('button')) b.disabled = true;
-const ok = await run().catch(() => false);
-for (const b of note.querySelectorAll('button')) b.remove();
-note.append(` ${ok ? done : t('memory.changedSince')}`);
-};
-note.append(' ', button);
-};
+const action = (...a) => noteAction(note, ...a);
 if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
 break;
@@ -6515,6 +6508,24 @@ return true;
 
 
 
+
+function noteAction(note, label, done, run, changed = t('memory.changedSince')) {
+const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
+button.onclick = async () => {
+for (const b of note.querySelectorAll('button')) b.disabled = true;
+const ok = await run().catch(() => false);
+for (const b of note.querySelectorAll('button')) b.remove();
+note.append(` ${ok ? done : changed}`);
+};
+note.append(' ', button);
+}
+
+
+function savedLine(event) {
+if (event.what !== 'playbook') return;
+const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
+if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
+}
 const skillOffers = window.runQuiet?.offerGate();
 const runOf = (t) => t?.cards?.[t.cards.length - 1]?.el || t || null;
 function offerSkill(event) {
@@ -16065,7 +16076,7 @@ messages.append(row);
 
 
 
-const PLAN_TOOLS = new Set(['read_page', 'find', 'screenshot', 'read_urls', 'read_tabs', 'list_tabs', 'web_search', 'read_pdf', 'get_console', 'get_network', 'video_overview', 'video_frames', 'analyze_posts', 'find_sources', 'research_board', 'project_files', 'delegate', 'wait', 'wait_for', 'batch', 'propose_plan', 'ask_user']);
+const PLAN_TOOLS = new Set(['read_page', 'find', 'screenshot', 'read_urls', 'read_tabs', 'list_tabs', 'web_search', 'read_pdf', 'get_console', 'get_network', 'video_overview', 'video_frames', 'analyze_posts', 'find_sources', 'research_board', 'project_files', 'site_notes', 'delegate', 'wait', 'wait_for', 'batch', 'propose_plan', 'ask_user']);
 const PLAN_DESKTOP_READS = new Set(['list_apps', 'read_app', 'screenshot_app']);
 const PLAN_REFUSAL = 'Plan mode: propose a plan first. While planning you may only read (read_page, find, screenshot, read_urls, read_tabs, list_tabs, web_search and the like); nothing that clicks, types, navigates, opens tabs or runs scripts. When you know enough, call propose_plan with the steps, and the user decides whether to run it.';
 const LIMITS = { title: 120, steps: 20, step: 400, sites: 10 };

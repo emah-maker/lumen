@@ -808,6 +808,15 @@ const PREFERENCES_TOOL = {
 // [notes] The user's notepad (ai/notes.js, loaded on first use): read it, add to it, never edit or delete. Defined here so the module itself stays
 // out of startup; the text is short on purpose (every request pays for it). Sidebar API chats only, like the board: not listed to MCP clients or the CLI engines.
 const NOTES_INTENT = /\bnotepad\b|\b(?:my|the|these|those|saved|quick|your) notes\b|\bnotes? (?:app|about|on|from)\b|\b(?:add|put|save|write|jot|append|keep|store)\b[^.\n]{0,40}\b(?:to|in|into|on) (?:my |the |a )?notes?\b/i;
+// [site playbooks] site_notes: what worked in earlier tasks on the site the tab is on (features/site-playbooks.js, loaded on first use). No site can be
+// named: only the current page's own. Listed only while that site has notes (siteNotesOffered; a CLI run: while there are any), never to an outside
+// agent or a background task. Defined here so the module itself stays out of startup.
+const SITE_NOTES_TOOL = {
+  name: 'site_notes',
+  description: 'Steps that worked in earlier tasks on this tab\'s site. Call before acting there. query: words to rank by.',
+  input_schema: { type: 'object', properties: { query: { type: 'string' } } },
+};
+const trailStep = new AsyncLocalStorage(); // [site playbooks] the step of the run's trail the running tool belongs to ('batch': its steps are their own; 'inner': a tool another tool runs)
 const NOTES_TOOL = {
   name: 'notes',
   description: 'The user notepad. list/search: titles and ids. read id. append text to a note (no id: the open one, or a new note); create text. Only adds; never edits or deletes.',
@@ -1370,6 +1379,7 @@ TOOL_SCHEMAS.propose_plan = planMode.PLAN_TOOL.input_schema; // [plan mode] offe
 TOOL_SCHEMAS.memory = MEMORY_TOOL.input_schema; // [memory]
 TOOL_SCHEMAS.project_files = PROJECT_TOOL.input_schema; // [project workspace]
 TOOL_SCHEMAS.notes = NOTES_TOOL.input_schema; // [notes]
+TOOL_SCHEMAS.site_notes = SITE_NOTES_TOOL.input_schema; // [site playbooks]
 TOOL_SCHEMAS.schedule = SCHEDULE_TOOL.input_schema; // [schedule]
 TOOL_SCHEMAS.applications = APPLICATIONS_TOOL.input_schema; // [project templates]
 TOOL_SCHEMAS.job_runs = JOB_RUNS_TOOL.input_schema; // [job assistant]
@@ -1395,7 +1405,7 @@ const ACTING_TOOLS = new Set(['click', 'click_at', 'drag', 'type_text', 'fill_fo
 // Tools that hand page content (or other tabs' addresses) to the model. After one of them, a run is
 // "tainted": whatever the page said could have told the model to carry data off in a URL.
 // (delegate is not here: it marks the chat tainted itself once a helper has read a page, delegate(), so the helpers' own first reads are judged like the chat's)
-const READING_TOOLS = new Set(['read_page', 'find', 'screenshot', 'read_urls', 'read_tabs', 'list_tabs', 'run_script', 'batch', 'read_pdf', 'get_console', 'get_network', 'video_overview', 'video_frames', 'list_files', 'clipboard']); // [device access] file names and clipboard text count as read content too
+const READING_TOOLS = new Set(['read_page', 'find', 'screenshot', 'read_urls', 'read_tabs', 'list_tabs', 'run_script', 'batch', 'read_pdf', 'get_console', 'get_network', 'video_overview', 'video_frames', 'list_files', 'clipboard', 'site_notes']); // (site_notes: control names in it are the site's own text) [device access] file names and clipboard text count as read content too
 // Tools that send a request to a host the model picks (web_search: the query goes to DuckDuckGo).
 // In a tainted run, each new destination host needs the user's OK (the same per-chat approved hosts
 // as ACTING_TOOLS).
@@ -2352,6 +2362,7 @@ class Agent {
     this.scopes = new Set(); // live task scopes (see taskScope), for usingTab()
     this.actionLogs = new Map(); // [ai controls] run id -> what that sidebar run changed (Undo)
     this.actionLogSeq = 0;
+    this.trails = new WeakMap(); // [site playbooks] a chat's messages array -> the record of its run (site-learning.js createTrail), until main takes it (takeTrail)
     this.imageStore = null; // features/gen-images.js createImageStore, set by main.js: pictures the AI makes are saved there
     this.uploads = null; // [uploads] features/upload-files.js createUploadStore, set by main.js: the files the user attached to chats
     this.pendingUploads = new Map(); // [uploads] approval id -> the "Choose file…" card waiting for the user's pick
@@ -2840,6 +2851,8 @@ class Agent {
     // sites and skill (on its task scope, see skillRun), so another chat's run can go on meanwhile.
     const hosts = rec?.hosts || this.approvedHosts;
     const log = this.newActionLog();
+    this.trails?.delete(messages);
+    try { const trail = this.browser.siteLearning?.record(messages) || null; if (trail) { log.trail = trail; (this.trails ||= new WeakMap()).set(messages, trail); } } catch { /* nothing is learned from this run */ } // [site playbooks]
     try {
       // The system prompt (ADHD mode) is fixed per conversation: editing it mid-history breaks the
       // thinking-block prefix check on newer models. The model can change between messages (setModel).
@@ -5115,7 +5128,7 @@ ${prompt}` : prompt), historyImages: [] };
       const finalTurn = Boolean(wrap) || budget.isFinal(step);
       const toolsOff = finalTurn || this.skillRun?.mode === 'no-tools'; // a skill in no-tools mode answers in text only
       const wrapReason = wrap || 'limit';
-      if (finalTurn) { const sc = taskScope.getStore(); if (sc) sc.wrapped = true; } // [no handoff] a wrap-up reply is never retried
+      if (finalTurn) { const sc = taskScope.getStore(); if (sc) { sc.wrapped = true; sc.log?.trail?.cut(); } } // [no handoff] a wrap-up reply is never retried
       emit({ type: 'turn_start' });
       const model = messages.settings.model;
       // Never sent to the API as a Claude model id (setModel defers switches mid-run, so this is a guard).
@@ -6332,6 +6345,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (name === 'memory') return memoryLib.stepLabel(input); // [memory]
       if (name === 'project_files') return projectCtx.stepLabel(input); // [project workspace]
       if (name === 'notes') return require('./notes').stepLabel(input); // [notes]
+      if (name === 'site_notes') return 'Checking what worked here before'; // [site playbooks]
       if (name === 'schedule') return require('./schedule').stepLabel(input); // [schedule]
       if (name === 'preferences') return require('./preferences').stepLabel(input); // [ai preferences]
       if (name === 'sign_in') return 'Signing in'; // [AI sign-in]
@@ -7551,9 +7565,10 @@ ${prompt}` : prompt), historyImages: [] };
 
   // The servers' tools for this turn; a server that won't start is mentioned once per error.
   async externalToolDefs(emit) {
+    const siteNotes = this.siteNotesOffered(taskScope.getStore()?.chat) ? [SITE_NOTES_TOOL] : []; // [site playbooks] (here, after the fixed tools: it comes when the tab reaches a site with notes)
     const own = this.projectAllows('connectors') ? this.browser.connectors?.defs({ readOnly: Boolean(this.browser.background), only: this.projectOnlyApps() }) || [] : []; // [project workspace] a project can turn them off. [connectors] one tool for every connected service (none when nothing is connected); a background task or routine gets the reads only
     const ext = this.projectAllows('mcp') ? this.browser.externalTools : null; // [project workspace]
-    if (!ext) return own;
+    if (!ext) return [...own, ...siteNotes];
     const { defs: all, failed } = await ext.tools();
     const defs = this.projectServersOnly(all, (name) => this.projectAllows(name)); // [project tools] the project's MCP servers only
     this.mcpNoted ||= new Set();
@@ -7563,7 +7578,7 @@ ${prompt}` : prompt), historyImages: [] };
       this.mcpNoted.add(key);
       emit({ type: 'notice', text: `The MCP server “${f.name}” didn’t start, so its tools aren’t available: ${f.error}` });
     }
-    return [...own, ...defs];
+    return [...own, ...defs, ...siteNotes];
   }
 
   // Every call asks, with its arguments on the card: an outside server gets whatever the arguments
@@ -8119,6 +8134,7 @@ ${out.text}${note}
         closed();
         signal?.removeEventListener('abort', onAbort);
         this.pendingUploads.delete(approvalId);
+        if (!ok) taskScope.getStore()?.log?.trail?.decline(); // [site playbooks] a run the user said no in is not one that worked
         emit({ type: 'approval_done', approvalId, ok: ok && typeof ok === 'object' ? true : ok, ...(ok?.picked ? { names: ok.picked.map((p) => p.name) } : {}) }); // (a file pick answers with the files: their names are on the card, never their paths)
         resolve(ok);
       });
@@ -9086,10 +9102,56 @@ ${CLI_DESKTOP_RULE}`;
     let marked = null;
     if (ACT_MARK.has(name) && !nestedCall.getStore() && this.browser.setActing) { try { marked = this.taskTab()?.id ?? null; } catch { marked = null; } if (marked != null) { try { this.browser.setActing(marked, true); } catch { marked = null; } } }
     let out;
-    try { out = await this.executeRaw(name, input); } finally { if (marked != null) { try { this.browser.setActing(marked, false); } catch { /* the tab is gone */ } } }
+    try { out = await this.trailed(name, input, () => this.executeRaw(name, input)); } finally { if (marked != null) { try { this.browser.setActing(marked, false); } catch { /* the tab is gone */ } } }
     if (CURSOR_AFTER.has(name)) this.agentCursor(input); // [agent cursors] (not awaited: a cursor never slows the call)
     return tabMarker.neutralize(out); // [tab chips] page text (a title, a quote) can never read as a [[tab:ID]] marker
   }
+
+  // ---- [site playbooks] Lumen's own record of a sidebar run (features/site-learning.js), kept only while browser.siteLearning says so: never for a
+  // background task, an outside agent or a macro (their scopes have no log to hold it), nor for a helper's steps. A tool another tool runs belongs
+  // to that tool's step, except a batch's: each of those is a step.
+  async trailed(name, input, run) {
+    const scope = taskScope.getStore();
+    const trail = scope?.helper ? null : scope?.log?.trail; // (helpers share the run's log, but work side by side: their steps are in no order)
+    if (!trail) return run();
+    const outer = trailStep.getStore();
+    if (outer && outer !== 'batch') return trailStep.run('inner', run);
+    if (name === 'batch') return trailStep.run('batch', run);
+    const step = trail.start(name, input, this.trailUrl());
+    try {
+      const out = await trailStep.run(step || 'inner', run);
+      trail.end(step, true, this.trailUrl());
+      return out;
+    } catch (err) { trail.end(step, false); throw err; }
+  }
+  trailUrl() { try { return this.taskTab()?.webContents.getURL() || ''; } catch { return ''; } }
+  // The control the running step acts on, read before it acts (a click may leave the page). Never in the way: no answer, no name.
+  async trailTarget(wc, id) {
+    const step = trailStep.getStore();
+    if (!step || typeof step === 'string') return;
+    const info = await this.elementRun(wc, id, require('../features/site-learning').describeSource, { timeoutMs: 1000 }).catch(() => null);
+    taskScope.getStore()?.log?.trail?.target(step, info);
+  }
+  trailMiss(text) { const step = trailStep.getStore(); if (step && typeof step !== 'string') taskScope.getStore()?.log?.trail?.missed(step, text); }
+  // The finished run's record, once (main.js, at 'done').
+  takeTrail(messages) { const trail = this.trails.get(messages) || null; this.trails.delete(messages); return trail; }
+
+  siteNotesOn(chat) {
+    try { return this.browser.background !== true && Boolean(chat?.settings) && this.browser.siteLearning?.readable(chat) === true; } catch { return false; }
+  }
+  siteNotesOffered(chat) { // (once listed in a chat it stays: a tool list that comes and goes would undo the provider's prompt cache)
+    if (!this.siteNotesOn(chat)) return false;
+    if (chat.siteNotes !== true) { try { if (this.browser.siteLearning.has(this.trailUrl())) chat.siteNotes = true; } catch { /* unreadable: not offered */ } }
+    return chat.siteNotes === true;
+  }
+  cliSiteNotesDefs(chat) { try { return this.siteNotesOn(chat) && this.browser.siteLearning.any() ? [SITE_NOTES_TOOL] : []; } catch { return []; } } // (a CLI lists its tools once, as it starts)
+  siteNotesTool(input) {
+    const scope = taskScope.getStore();
+    if (!scope?.chat || scope.helper || scope.mcp || scope.gate?.external || !this.siteNotesOn(scope.chat)) throw new Error('Site playbooks are off here (Settings → AI → Instructions and memory; never in temporary chats).');
+    this.markTainted(scope); // (control names are page text)
+    return this.browser.siteLearning.lookup(this.requireTab().getURL(), input?.query);
+  }
+  // ---- [/site playbooks]
 
   // [agent cursors] The AI's cursor on the page (page-scripts.js agentCursor): the lead AI's "Lumen", or a helper's or sub-agent's in its own
   // color with its name, moved to the element it acts on with a word for what it does there ("Lumen · Clicking"), a ripple where it clicks
@@ -9744,9 +9806,11 @@ ${same}
             // [select boxes] text no element has: a native <option>, or an option further down the open dropdown list
             const picked = await selectBoxes.clickOption(this, wc, String(input.text ?? ''), runScript).catch((e) => { if (this.signalAborted()) throw e; return null; });
             if (picked) return picked;
+            this.trailMiss(input.text); // [site playbooks]
             throw err;
           }
         }
+        await this.trailTarget(wc, id); // [site playbooks]
         let target = await this.locateElement(wc, id);
         if (!target) throw new Error(await this.staleIdText(wc, id));
         if (input.element_id == null && /^(input|textarea)$/.test(target.tag)) { // [browser control] the text named is a field's value: it is chosen already
@@ -9811,7 +9875,8 @@ ${same}
         for (const { label, value } of input.fields) {
           this.stopCheck();
           try {
-            const id = await this.resolveTarget(wc, label, 'field', reused); // (a kept registry is rebuilt on a miss)
+            const id = await this.resolveTarget(wc, label, 'field', reused).catch((err) => { this.trailMiss(label); throw err; }); // (a kept registry is rebuilt on a miss)
+            await this.trailTarget(wc, id); // [site playbooks]
             const twin = twinNote((taskScope.getStore() || this).lastResolve, label);
             lastId = id;
             const picked = await selectBoxes.choose(this, wc, id, value, quote(label)); // [select boxes] a dropdown: its option by text
@@ -9995,6 +10060,7 @@ ${same}
         const autoSee = Boolean(input.press_enter) && input.observe !== false && !input[snapshot.QUIET_LANDING];
         if (autoSee) await snapshot.observeBaseline(this, { runScript, scripts });
         await this.waitForUserTyping(wc, input.element_id); // [ai manners] the user is typing in this field: wait for a pause
+        await this.trailTarget(wc, input.element_id); // [site playbooks]
         if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, await this.moneyContextOf(wc, { formOf: input.element_id }), 'submit'); // [browser control] Enter sends a checkout form: the user's OK first
         this.pointAt(wc, input.element_id, 'type'); // [agent cursors]
         const inFrame = Boolean(frames.decodeId(input.element_id));
@@ -10120,6 +10186,7 @@ ${same}
         const wc = this.requireTab();
         const target = await this.locateElement(wc, input.element_id);
         if (!target) throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
+        await this.trailTarget(wc, input.element_id); // [site playbooks]
         this.pointAt(wc, input.element_id, 'hover'); // [agent cursors]
         const watched = !target.frame && await runScript(wc, scripts.hoverWatch('before'), 1500).catch(() => null); // [browser control] what the hover shows
         const zoom = wc.getZoomFactor();
@@ -10291,6 +10358,7 @@ ${same}
       case 'memory': return this.memoryTool(input); // [memory]
       case 'project_files': return this.projectFilesTool(input); // [project workspace]
       case 'notes': return this.notesTool(input); // [notes]
+      case 'site_notes': return this.siteNotesTool(input); // [site playbooks]
       case 'schedule': return this.scheduleTool(input); // [schedule]
       case 'applications': return this.applicationsTool(input); // [project templates]
       case 'sign_in': return this.signInTool(input); // [AI sign-in]
