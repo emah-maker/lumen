@@ -1899,7 +1899,7 @@ const privateWindows = createPrivateWindows({
   // (a ReferenceError before initialization) and Lumen never opened a window.
   get chromeHintHeaders() { return UA_HINT_HEADERS; },
   // Its sign-in popups behave as normal ones: page settings, an error page when a load fails, the "Google refused" note.
-  popupWebPreferences: () => settingsBackend.tabWebPreferences(false),
+  popupWebPreferences: () => ({ ...settingsBackend.tabWebPreferences(false), focusOnNavigation: true }), // (a window of its own: nothing to take the keyboard from)
   popupFailPage: (wc) => popupFailPage(wc),
   googleRefusedGuard: (wc, opts) => googleRefusedGuard(wc, opts),
   popupBackground: () => (nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff'),
@@ -3546,6 +3546,7 @@ function openTab(url = newTabUrl(), { background = false, openerId = null, group
     sendTabs();
   } else {
     switchTab(id);
+    if (!curRec?.agent && !isNewTab(url)) wc.focus(); // the user went to this page: it has the keyboard now, not when it loads
     if (!curRec?.agent) guardFirstLoadFocus(tab, url); // (an agent window never takes the keyboard)
   }
   return { id, webContents: wc };
@@ -6483,7 +6484,7 @@ const popupWindowOptions = () => ({
   autoHideMenuBar: true,
   backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
   icon: WINDOW_ICON,
-  webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, ...settingsBackend.tabWebPreferences(false) },
+  webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, ...settingsBackend.tabWebPreferences(false), focusOnNavigation: true },
 });
 // Google's "This browser or app may not be secure" page: what to try, instead of a dead end. For tabs a note in the
 // strip; for popups and private windows (no strip) a small dialog over the window.
@@ -12700,8 +12701,8 @@ ipcMain.on('translate:act', (_e, action, arg) => translate.act(tabs.find((x) => 
 if (TEST) global.__translateLocal = () => translateLocal();
 if (TEST) global.__translate = { api: translate, tab: (id) => tabs.find((x) => x.id === id) };
 if (TEST) global.__pageTools = { tools: pageTools, toggleReader: toggleReaderActive, tab: (id) => tabs.find((t) => t.id === id), handleShortcut: (input) => handleShortcut({ preventDefault() {} }, { type: 'keyDown', control: false, meta: false, shift: false, alt: false, ...input }), contextMenuItems: (wc, p) => pageTools.videoMenuItems(wc, p, { openTab: () => {}, copy: () => {} }) };
-ipcMain.on('nav:back', () => { userTookOver(tabs.find((t) => t.id === activeId)); goBack(activeTab()?.webContents); });
-ipcMain.on('nav:forward', () => { userTookOver(tabs.find((t) => t.id === activeId)); activeTab()?.webContents.navigationHistory.goForward(); });
+ipcMain.on('nav:back', () => { userTookOver(tabs.find((t) => t.id === activeId)); goBack(activeTab()?.webContents); activeTab()?.webContents.focus(); });
+ipcMain.on('nav:forward', () => { userTookOver(tabs.find((t) => t.id === activeId)); activeTab()?.webContents.navigationHistory.goForward(); activeTab()?.webContents.focus(); });
 // Right-click on Back / Forward: the pages behind / ahead, nearest first (browser/nav-history.js), then Show All History.
 function navHistoryTemplate(direction) {
   const tab = tabs.find((x) => x.id === activeId && alive(x));
@@ -12722,7 +12723,7 @@ ipcMain.on('nav:history-menu', (e, direction, point) => {
   Menu.buildFromTemplate(items).popup({ window: w, x: n(point?.x), y: n(point?.y) });
 });
 if (TEST) global.__navHistoryMenu = (direction) => navHistoryTemplate(direction).map((i) => ({ label: i.label || '---', click: i.click }));
-ipcMain.on('nav:reload', reloadActive);
+ipcMain.on('nav:reload', () => { reloadActive(); activeTab()?.webContents.focus(); });
 
 // The address bar's list for what is typed: History rows, the top row (where Enter goes: the URL, or a search for the text exactly
 // as typed) and the inline completion, only ever from a site typed before (browser/omnibox.js).
