@@ -721,12 +721,14 @@ function Try-PostText($req, $pids, [string]$text) {
   if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
   # A Tab or a line break inside the text can move the focus on, into another field: not sent this way ("`r" alone is submit's own Enter).
   if ($text -ne "`r" -and $text -match "[`t`r`n]") { return $false }
-  if (-not (Test-PostSafe $f)) { return $false }
+  # (a test's window was never activated, so nothing in it may have the keyboard: the focus window stands in, as for keys)
+  $faked = [bool]($TEST -and $req['test'] -and $req['test']['background'] -and $null -eq (Win-Element $f).FindFirst($TS::Subtree, (New-Object System.Windows.Automation.PropertyCondition($A::HasKeyboardFocusProperty, $true))))
+  if (-not $faked -and -not (Test-PostSafe $f)) { return $false }
   $key = $script:postKey
   $sent = 0
   # In pieces of 16, the focused control checked again before each (a field that hands the focus on when full must not feed the next one).
   while ($sent -lt $text.Length) {
-    if ($sent) {
+    if ($sent -and -not $faked) {
       Start-Sleep -Milliseconds 60
       if (-not [LumenNative]::Alive($f)) { break }
       if ([LumenNative]::FocusOf([int64]$req['hwnd']) -ne $f -or -not (Test-PostSafe $f) -or $script:postKey -ne $key) { throw "Stopped: the keyboard focus moved while the text was being sent in the background: $sent of $($text.Length) characters were sent. Read the app before typing the rest." }
