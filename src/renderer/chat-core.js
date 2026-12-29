@@ -2034,6 +2034,8 @@ function onAgentEvent(event) {
   if (event.type === 'ai_tabs_closed') { if (!turn && event.runId === aiTabsRunId) window.showAiTabsClosed?.(append, event); return; }
   // [skills] After a run ended (opt-in, Settings → Skills): "Save how I did this as a skill?" or "Update the skill?" (skills.js)
   if (event.type === 'skill_offer') { if (!turn && event.runId === aiTabsRunId && !forOtherChat(event.chatId)) offerSkill(event); return; }
+  // [site playbooks] After a run that worked, Lumen kept how (main.js learnFromRun): one quiet line, with Undo
+  if (event.type === 'saved') { if (!turn && event.runId === aiTabsRunId && !forOtherChat(event.chatId)) savedLine(event); return; }
   if (event.type === 'done' && earlyEnded && event.runId === earlyEnded.runId) { if (!forOtherChat(event.chatId)) lateDone(event); else earlyEnded = null; return; }
   // A picture the engine made, found once its reply text was already whole (reply_complete: agent.js enginePictures runs after the
   // text): drawn under that reply, not dropped with the finished turn.
@@ -2291,24 +2293,7 @@ function onAgentEvent(event) {
       r.row.textContent = t(event.result === 'undo' ? 'send.cancelled' : event.result === 'go' ? 'send.going' : 'send.stoppedSend');
       break;
     }
-    case 'memory': { // [memory] the AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept
-      const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
-      if (!key || !window.assistant.memory) break;
-      const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
-      const action = (label, done, run) => {
-        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
-        button.onclick = async () => {
-          for (const b of note.querySelectorAll('button')) b.disabled = true;
-          const ok = await run().catch(() => false);
-          for (const b of note.querySelectorAll('button')) b.remove();
-          note.append(` ${ok ? done : t('memory.changedSince')}`);
-        };
-        note.append(' ', button);
-      };
-      if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
-      if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
-      break;
-    }
+    case 'memory': memoryNote(appendToTurn, event); break; // [memory] window.assistant.memory.undo / forget
     case 'preference': { // [ai preferences] the AI changed a setting (ai/preferences.js): said in the chat with Undo, which puts the old value back
       if (!window.assistant.preferences) break;
       const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note pref-note', textContent: t('prefs.changed', { label: event.label || '', from: event.from || '', to: event.to || '' }) }));
@@ -2631,6 +2616,34 @@ function fileAgain(file, cardEl) {
   bubble.dataset.updated = t('aifile.updatedTag');
   announce(t('aifile.updated', { name: file.name }));
   return true;
+}
+// A button on a quiet "saved" note (memory, a site playbook): it runs once, then the note says how it went.
+function noteAction(note, label, done, run, changed = t('memory.changedSince')) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
+  button.onclick = async () => {
+    for (const b of note.querySelectorAll('button')) b.disabled = true;
+    const ok = await run().catch(() => false);
+    for (const b of note.querySelectorAll('button')) b.remove();
+    note.append(` ${ok ? done : changed}`);
+  };
+  note.append(' ', button);
+}
+// [memory] The AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept. place: puts it in the chat.
+function memoryNote(place, event) {
+  const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
+  if (!key || !window.assistant.memory) return null;
+  const note = place(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
+  const action = (...a) => noteAction(note, ...a);
+  if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
+  if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
+  return note;
+}
+// [site playbooks] The Saved line: { what, update, site, token }. Each thing Lumen saves by itself has its words in saved.<what> and
+// saved.<what>Updated; the token says whose Undo it is (main.js savedUndos).
+function savedLine(event) {
+  if (event.what !== 'playbook') return;
+  const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
+  if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 }
 // [quiet run] "Save how I did this as a skill?" once per run, at its very end: an offer for a turn whose run goes on waits (the newest one), and
 // shows when the run is over; a run that showed one, whatever the user picked (No thanks too), shows no other. The run: its card, which every

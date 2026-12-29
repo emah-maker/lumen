@@ -176,7 +176,7 @@ const make = (file, extra = {}) => M.createMemoryStore({ file, ...keychain, now:
     // [shared memory] CLI engines get the same tool; helpers and background tasks can only search.
     const names = (defs) => defs.map((t) => t.name + ':' + t.input_schema.properties.action.enum.length).join();
     const bgChat = Object.assign([], { settings: { model: 'claude-opus-5-5', noMemory: true, memorySearch: true } });
-    check('shared: a CLI chat gets the whole tool', names(agent.cliMemoryToolDefs(chat)) === 'memory:6');
+    check('shared: a CLI chat gets the whole tool', names(agent.cliMemoryToolDefs(chat)) === 'memory:7');
     check('shared: a background task gets search only', names(agent.cliMemoryToolDefs(bgChat)) === 'memory:1' && agent.memoryReadOnly(bgChat) && !agent.memoryOffered(bgChat));
     check('shared: a temporary chat (noMemory, no memorySearch) gets nothing', agent.cliMemoryToolDefs(Object.assign([], { settings: { noMemory: true } })).length === 0);
     store.add({ text: 'Likes green tea' });

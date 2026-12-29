@@ -5385,6 +5385,7 @@ instructionBox('aiInstructionsStyle', 'ai-instructions-style', tr('settings.ai.i
 
 if (S.memory) buildMemory(memoryPage.group(tr('settings.ai.groupMemory', 'Memory')));
 
+if (S.playbooks) buildPlaybooks(memoryPage.group(tr('settings.ai.groupPlaybooks', 'Site playbooks')));
 if (S.schedule) buildSchedule(memoryPage.group(tr('settings.ai.groupSchedule', 'Schedule')));
 
 const projectsWhere = h('span', { class: 'mono desc', id: 'projects-dir' });
@@ -7952,6 +7953,51 @@ const details = collapsible(tr('settings.ai.memoryEntries', 'Saved memory'), [st
 details.addEventListener('toggle', () => load(details.open));
 group.append(details);
 M.list().then((v) => { view = v; render(); }).catch(() => render());
+}
+
+
+
+function buildPlaybooks(group) {
+const P = S.playbooks;
+const list = h('div', { class: 'list', id: 'playbooks-list' });
+const result = status('playbooks-result');
+const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+let view = { sites: [] };
+const open = new Set();
+const change = async (run) => { try { view = await run(); render(); } catch (err) { flash(result, errText(err), 'err'); } };
+const when = (ms) => new Date(ms).toLocaleDateString(undefined, { dateStyle: 'medium' });
+const note = (e) => h('div', { class: 'item', 'data-id': e.id },
+h('div', { class: 'grow' },
+h('div', { class: 'note', text: [e.host, tr('settings.ai.playbooksWorked', 'worked {n}×, last {date}', { n: e.worked, date: when(e.updated) }), ...(e.failed ? [tr('settings.ai.playbooksFailed', 'a step has failed since')] : [])].join(' · ') }),
+...e.lines.map((text) => h('div', { text }))),
+h('button', { class: 'danger', text: tr('settings.ai.memoryDelete', 'Delete'), 'aria-label': tr('settings.ai.playbooksDeleteOne', 'Delete this playbook'), onclick: () => change(() => P.remove(e.id)) }));
+const site = (s) => {
+const steps = h('div', { class: 'list', hidden: !open.has(s.site) }, s.items.map(note));
+const view1 = h('button', { text: '', onclick: () => { if (!open.delete(s.site)) open.add(s.site); label(); } });
+const label = () => { const on = open.has(s.site); steps.hidden = !on; view1.textContent = on ? tr('settings.ai.playbooksHide', 'Hide') : tr('settings.ai.playbooksView', 'View'); view1.setAttribute('aria-expanded', String(on)); view1.setAttribute('aria-label', `${view1.textContent}: ${s.site}`); };
+label();
+return [h('div', { class: 'item', 'data-site': s.site },
+h('span', { class: 'grow' }, s.site, h('span', { class: 'note', text: ` · ${s.items.length === 1 ? tr('settings.ai.playbooksCountOne', '1 playbook') : tr('settings.ai.playbooksCount', '{n} playbooks', { n: s.items.length })}` })),
+view1,
+h('button', { class: 'danger', text: tr('settings.ai.memoryDelete', 'Delete'), 'aria-label': tr('settings.ai.playbooksDeleteSite', 'Delete the playbooks for {site}', { site: s.site }), onclick: () => change(() => P.removeSite(s.site)) })), steps];
+};
+
+const startOver = armedButton(tr('settings.ai.memoryStartOver', 'Start over'), tr('settings.ai.memoryStartOverSure', 'Start over? Click again'), () => change(() => P.startOver()), 'danger', 'playbooks-start-over');
+const deleteAll = armedButton(tr('settings.ai.playbooksDeleteAll', 'Delete all playbooks'), tr('settings.ai.memoryDeleteAllSure', 'Delete all? Click again'), () => change(() => P.removeAll()), 'danger', 'playbooks-delete-all');
+function render() {
+const sites = view.sites || [];
+deleteAll.button.disabled = sites.length === 0;
+list.replaceChildren(...(sites.length ? sites.flatMap(site) : [h('span', { class: 'note', text: tr('settings.ai.playbooksEmpty', 'Nothing saved yet. After the AI finishes a task on a site, the steps that worked appear here.') })]));
+startOver.button.hidden = !view.readOnly;
+if (view.readOnly) flash(result, tr('settings.ai.playbooksReadOnly', 'Your site playbooks can’t be read on this computer (the system keychain, or a damaged file), so they can’t be changed. Start over sets the file aside and starts empty.'), 'err');
+else if (result.classList.contains('err')) flash(result, '', '');
+}
+const load = async () => { view = await P.list().catch(() => ({ sites: [] })); render(); };
+group.append(toggle('sitePlaybooks', tr('settings.ai.playbooks', 'Learn what works on each site'), tr('settings.ai.playbooksDesc', 'After the AI finishes a task on a site, Lumen saves the steps that worked, with a Saved line and Undo in the chat, and the AI can look them up the next time it works there. What you type, passwords and full addresses are not saved. Kept on this computer only, encrypted. Never in temporary chats or private windows, or on sites with AI off.')));
+const details = collapsible(tr('settings.ai.playbooksEntries', 'Saved sites'), [stackRow(tr('settings.ai.playbooksEntries', 'Saved sites'), tr('settings.ai.playbooksEntriesDesc', 'Up to 8 playbooks a site and 200 in all; the ones that worked longest ago go first. One whose steps keep failing is dropped.'), list, h('div', { class: 'controls' }, result, startOver, deleteAll))]);
+details.addEventListener('toggle', () => { if (details.open) load(); });
+group.append(details);
+load();
 }
 
 
