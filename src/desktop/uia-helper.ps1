@@ -935,6 +935,18 @@ function Cmd-Invoke($req) {
   return @{ method = 'keys'; fx = $at.fx; fy = $at.fy }
 }
 
+# The Enter after text that has gone in, the guarded way: whatever stops it is of the Enter alone, never "nothing was typed".
+function Send-Enter($req, $pids, $el) {
+  try {
+    Bring-Forward $req
+    if ($el) { $el.SetFocus(); Start-Sleep -Milliseconds 60 }
+    Refuse-Partial (Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $pids $req)
+  } catch {
+    $why = ''; if ($_.Exception.Message -match 'password field') { $why = ' (the keyboard focus is now in a password field, which the AI never types into)' }
+    throw "The text was sent, but Enter was not$why. Do not type the text again; read the app, then press Enter if it is still needed."
+  }
+}
+
 function Cmd-SetText($req) {
   $t = Get-Target $req
   $e = Get-El $req['el'] $req['expect']
@@ -968,12 +980,7 @@ function Cmd-SetText($req) {
   if ($method -eq 'post' -and (Note-Typed $req $res)) { $res['closed'] = $true }
   elseif ($req['submit']) {
     if (Post-Enter $req $t.pids) { }
-    else {
-      Bring-Forward $req
-      $e.SetFocus(); Start-Sleep -Milliseconds 60
-      $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req
-      Refuse-Partial $r2
-    }
+    else { Send-Enter $req $t.pids $e }
   }
   $res['fx'] = $at.fx; $res['fy'] = $at.fy
   return $res
@@ -1060,7 +1067,7 @@ function Cmd-TypeFocus($req) {
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
   Refuse-Partial $r
-  if ($req['submit']) { $r2 = Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $t.pids $req; Refuse-Partial $r2 }
+  if ($req['submit']) { Send-Enter $req $t.pids $null }
   return @{ method = 'keys'; sink = $r.sink }
 }
 

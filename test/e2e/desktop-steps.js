@@ -12,6 +12,7 @@ const path = require('path');
 if (process.platform !== 'win32') { console.log('SKIP  desktop apps run on Windows only'); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const J = JSON.stringify;
 
 async function main() {
   await require('../helpers/hidden-desktop')(__filename); // (the first copy waits there; only the copy on the hidden desktop goes on)
@@ -99,6 +100,22 @@ async function main() {
     const raw2 = (await desktop.apps(true)).find((w) => w.hwnd === i.hwnd);
     const stale = await client.call('probe', { hwnd: raw2.hwnd, pid: raw2.pid, hpid: 0, start: raw2.start + 1 }).then(() => 'answered', (e) => e.message);
     check('the probe refuses a window that is no longer the approved process', /different program/.test(stale), stale);
+
+    // ---- the text goes in, the Enter cannot follow (nothing is in front on the hidden desktop): the message is about the Enter alone
+    const en = await open('E', 'hiddendesk-text');
+    await sleep(500);
+    const ent = await desktop.apps(true).then((all) => all.find((w) => w.hwnd === en.hwnd));
+    const seam = createClient({ testRun: true, scriptFile: () => scriptFile({ tmp: work }) });
+    try {
+      // (the scripted guard sees another program in front, so the guarded Enter is refused after the field was set)
+      const target = { hwnd: ent.hwnd, pid: ent.pid, hpid: 0, start: ent.start };
+      const read = await seam.call('tree', { ...target, max: 700 });
+      let field = '';
+      const find = (n) => { if (!n) return; if (n.n === 'Your name' && n.i) field = n.i; (n.c || []).forEach(find); };
+      find(read.tree);
+      const said = await seam.call('settext', { ...target, el: field, text: 'abc', submit: true, test: { states: [{ fgPid: 1, focusPid: 1 }] } }, { timeoutMs: 15000 }).then((x) => J(x), (e) => e.message);
+      check('a field that was set, then an Enter that was refused: only the Enter is reported as not sent', /The text was sent, but Enter was not/.test(said) && !/NOT typed|Nothing was changed/.test(said), said);
+    } finally { seam.destroy(); }
 
     // ---- programs with very many items: the search for a dialog is bounded, says when it did not finish, and never costs the helper
     const probing = createClient({ testRun: true, scriptFile: () => scriptFile({ tmp: work }) });

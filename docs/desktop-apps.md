@@ -26,7 +26,7 @@ One tool, `desktop(action, args)`, with twelve actions:
 
 - a window of the program opened or closed (a dialog, so a queued Enter cannot answer it), or the window's title changed (a `*` or `●` for unsaved changes does not count);
 - the program stops answering, or a click is still running;
-- a dialog appears inside the window (Windows: an item whose UI Automation type is a window, or that is modal, and was not there a step ago), or the window could not be searched for one within 3 seconds;
+- a dialog appears inside the window (Windows: an item whose UI Automation type is a window, or that is modal, and was not there a step ago), or has no id, or the window could not be searched for one within 3 seconds. If the first such search, before anything runs, cannot finish, the whole list is refused and no card is shown: do the actions one at a time;
 - the app is read again, or a new screenshot replaces the one the list's pixels come from;
 - a step's text went in only partly, or the Enter after it did not go;
 - you press Stop or take over (also while a step is being prepared), or a step fails;

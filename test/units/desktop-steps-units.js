@@ -488,6 +488,36 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     check('a chat stopped just before its call sends nothing, though the session is another chat\'s', /Stopped by the user/.test(said) && !r.sent().includes('invoke') && r.d.active(), J([said, r.sent()]));
   }
 
+  { // after something was sent, no message says nothing ran (the card was up)
+    for (const [name, cmd, answer, list] of [
+      ['a click that was sent, then timed out', 'invoke', () => { throw new Error('The app did not answer in time.'); }, [CLICK, ENTER]],
+      ['text that went in partly', 'settext', () => { throw new Error('Stopped: 16 of 200 characters were sent.'); }, [{ ...TYPE, text: 'x'.repeat(200) }, ENTER]],
+      ['keys that went partly', 'keys', () => ({ sent: 1, unsent: 1, method: 'post' }), [{ action: 'press_keys', keys: 'ctrl+a ctrl+c' }, CLICK]],
+    ]) {
+      const r = rig({ tainted: true });
+      await r.read();
+      r.on[cmd] = answer;
+      const { text } = await r.steps(list);
+      const head = text.split('\n\n')[0];
+      check(`${name}: it does not say nothing was run`, r.asked.length === 1 && /Stopped at step 1: /.test(head) && !/nothing of the list|send the list again/.test(head), head);
+    }
+    const r = rig({ tainted: true });
+    await r.read();
+    r.ctx.beforeStep = () => 'Not allowed here.';
+    const refused = await r.steps([CLICK]);
+    check('a refusal before the step keeps its own words', /Stopped at step 1: Not allowed here\./.test(refused.text) && !/card was up/.test(refused.text), refused.text);
+  }
+  { // a dialog with no id cannot be told from another
+    const r = rig();
+    await r.read();
+    let dialogs = [];
+    r.on.probe = (a) => ({ title: 'My Form', size: '800x600', windows: [100], responds: true, ...(a.dialogs ? { dialogs } : {}) });
+    r.on.invoke = () => { dialogs = ['']; return undefined; };
+    const res = await r.steps([CLICK, ENTER]);
+    check('a new dialog without an id stops the list', J(r.sent()) === J(['invoke']) && /has no id/.test(res.text), res.text);
+    check('and one there at the start refuses the list', /has no id.*Nothing was run/.test(await rejects(r.steps([CLICK]))) && r.sent().length === 1, J(r.sent()));
+  }
+
   // ---- defences under the list
   {
     const r = rig();
@@ -547,6 +577,11 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
         check(`${name}${rest.length ? '' : ', last step'}: stops and says so`, said.test(text) && /Ran 0 of \d\.\nStopped at step 1: /.test(text) && /1\. .*: partly done/.test(text) && r.sent().length === 1, text);
       }
     }
+  }
+
+  { // an Enter that fails after the text went in is told as that, on both guarded paths (the helper)
+    const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'desktop', 'uia-helper.ps1'), 'utf8');
+    check('both submit paths go through the Enter-only message', (ps.match(/Send-Enter \$req \$t\.pids/g) || []).length === 2 && /throw "The text was sent, but Enter was not\$why/.test(ps));
   }
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');

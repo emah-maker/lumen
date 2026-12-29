@@ -192,8 +192,9 @@ function createSteps(d) {
     win = { ...win, title: before.title || win.title };
     // Windows: the dialog-like items drawn inside the window now, by their runtime ids. A search that did not finish never counts as "none".
     const dialogCheck = d.platform === 'win32';
-    const unchecked = 'the window could not be checked for a dialog drawn inside it (it has too many items, or the program is slow)';
-    if (acting && dialogCheck && !Array.isArray(before.dialogs)) throw new Error(`${unchecked[0].toUpperCase()}${unchecked.slice(1)}, so no list is run in it. Nothing was run. Do the actions one at a time.`);
+    const unchecked = 'the window could not be checked for a dialog drawn inside it (it has too many items, the program is slow, or a dialog in it has no id)';
+    const known = (ids) => Array.isArray(ids) && ids.every(Boolean); // (a dialog without an id cannot be told from the one before)
+    if (acting && dialogCheck && !known(before.dialogs)) throw new Error(`${unchecked[0].toUpperCase()}${unchecked.slice(1)}, so no list is run in it. Nothing was run. Do the actions one at a time.`);
     let dialogs = before.dialogs;
     const n = list.length;
     const listed = cardList(list, seen.labels, args.shot === true);
@@ -234,14 +235,16 @@ function createSteps(d) {
 
     for (let i = 0; i < list.length && !stopped; i++) {
       const step = list[i];
-      const stop = (why) => { stopped = { at: i + 1, why: i === 0 && carded && !halted() ? `${why} It happened while the approval card was up, so nothing of the list was run: look at the app, then send the list again.` : why }; };
+      const stop = (why) => { stopped = { at: i + 1, why }; };
+      // Only for a change seen before the step is sent: after that, something may have happened, and saying otherwise invites a repeat.
+      const changedFirst = (why) => stop(i === 0 && carded && !halted() ? `${why} It happened while the approval card was up, so nothing of the list was run: look at the app, then send the list again.` : why);
       const public_ = { action: step.action, args: { ...step.args } };
       if (ctx.beforeStep) {
         let no;
         try { no = await ctx.beforeStep(public_, i); } catch (err) { no = err?.message || String(err); }
         if (typeof no === 'string' && no) { stop(no); break; }
       }
-      if (why()) { stop(why()); break; }
+      if (why()) { changedFirst(why()); break; }
       if (worked >= budgetMs) { stop(`the ${Math.round(budgetMs / 1000)} seconds for one step list are used up; ${list.length - i} step${list.length - i === 1 ? '' : 's'} remain. Send them in a new call.`); break; }
       const started = Date.now();
       let ok = false;
@@ -251,15 +254,15 @@ function createSteps(d) {
         const diff = changed(before, now);
         let appeared = ''; // (a dialog is new when its id was not there at the probe before: closing one and opening another counts)
         if (step.action !== 'wait' && dialogCheck && !now.gone) {
-          if (!Array.isArray(now.dialogs)) appeared = `${unchecked} before this step.`;
+          if (!known(now.dialogs)) appeared = `${unchecked} before this step.`;
           else {
             if (now.dialogs.some((id) => !dialogs.includes(id))) appeared = 'a dialog appeared inside the window before this step.';
             dialogs = now.dialogs;
           }
         }
-        if (diff) stop(`${diff} before this step.`);
-        else if (appeared) stop(appeared);
-        else if (why()) stop(why()); // (the person, Stop, or a new read while the probe was on its way)
+        if (diff) changedFirst(`${diff} before this step.`);
+        else if (appeared) changedFirst(appeared);
+        else if (why()) changedFirst(why()); // (the person, Stop, or a new read while the probe was on its way)
         else {
           win = { ...win, title: now.title || win.title };
           const out = {};
