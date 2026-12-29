@@ -24,6 +24,9 @@ The suites are Playwright scripts that launch Lumen. Run them one at a time with
 - Tests use a throwaway profile: set `CLAUDE_BROWSER_TEST=1` and `CLAUDE_BROWSER_PROFILE=<empty temp folder>` (see `test/e2e/home.js`). Test mode only works when running from source, never in a packaged build.
 - Close other Lumen or Electron windows first. Some suites (`ui`, `tabstrip`, `downloads`) depend on window focus.
 - Add or update a test with every change. `test/units/units.js` or a new `test/units/<area>-units.js` is the place for logic that doesn't need a window: `scripts/test/test-units.js` picks the file up by name, so nothing needs registering.
+- Extend the suite that already covers the area before adding a file: a new case is a row in its table or a check in one of its parts. Start a new suite when nothing covers the area yet, or when the test needs what a shared run can't give: a time, frame-rate or size budget, a first run, restart or crash, its own launch flags, or a machine-wide resource (a fixed port, the clipboard, window focus). A test that has been flaky stays on its own too.
+- Several checks in one run: `test/helpers/_checks.js` gives `check`, `part` and `finish`. Each check has its own name and failure message, and a part that throws doesn't stop the parts after it. Window suites start Lumen once with `test/helpers/_lumen-app.js` and put the app back in a known state at the start of every part (`test/e2e/sidebar-chats.js` is an example).
+- An assertion may go only when another one that stays checks the same behavior through the same path. Say which one in the pull request.
 
 ## Translations
 
