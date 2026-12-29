@@ -117,6 +117,7 @@ const STOP_GRACE_MS = 8000; // how long a stopped run may take to wind down befo
 const REDISPATCH = new Error('model fallback: another engine takes the turn'); // thrown by loop() to runTask, never shown
 const nestedCall = new AsyncLocalStorage(); // [ai controls] set inside execute(): tools a tool runs
 const innerCall = new AsyncLocalStorage(); // set around a tool that another tool runs (fill_form's clicks, batch steps), not around the outer one
+const engineCall = new AsyncLocalStorage(); // [memory] set around a command-line engine's MCP call (inEngineCall): { kind, helper }
 const TAB_CLOSED = 'The tab this task was working in was closed. Ask the user what to do next.';
 // Two chats' runs never drive one tab (see tabBusyElsewhere).
 const TAB_BUSY = 'That tab is in use by a task running in another chat. Open a new tab with open_tab (or switch_tab to another tab) to work here.';
@@ -688,6 +689,7 @@ const cliSystemFor = (settings) => systemFor(settings) + (skillsBlockOf(settings
 // [memory] memory is the sidebar chat's saved memory (Settings → AI → Instructions and memory): offered to its API chats only while the setting is on and
 // the chat is not temporary (memoryOffered). Not listed to MCP clients or the CLI engines; they still get the saved entries in their system prompt.
 const MEMORY_TOOL = { ...memoryLib.TOOL, eager_input_streaming: true };
+const MEMORY_SEARCH_TOOL = { ...memoryLib.SEARCH_TOOL, eager_input_streaming: true };
 // [project workspace] project_files reads the files and pinned pages of the chat's project (ai/project-context.js, features/project-files.js). Offered in a project's chats
 // that have files or pages (settings.projectTools, set by main), to the API chats and, as an extra of the run's own MCP session, to the CLI engines (ai-agents.js
 // runTools); never to an outside MCP client. Defined here so the module itself stays out of startup; the text is short on purpose.
@@ -908,6 +910,7 @@ let otherAskTool = null;
 const otherAsk = () => (otherAskTool ||= slimTool(askUser().ASK_TOOL)); // [ask options]
 const OTHER_PARALLEL = slimTool(PARALLEL_TASKS_TOOL); // [acting helpers]
 const OTHER_MEMORY = slimTool(MEMORY_TOOL); // [memory]
+const OTHER_MEMORY_SEARCH = slimTool(MEMORY_SEARCH_TOOL);
 const OTHER_PROJECT = slimTool(PROJECT_TOOL); // [project workspace]
 // What a helper is shown (subagents.js HELPER_TOOLS): the reading tools only, signed out (no as_user), in the same shape on every provider.
 const HELPER_TOOL_DEFS = [...TOOLS, SEARCH_TOOL].filter((t) => subagents.isHelperTool(t.name)).map((t) => {
@@ -1324,7 +1327,7 @@ const isContextError = fallback.isContextError; // one matcher for every "too lo
 // stubbed prefix is the same on every later request and caches again at once.
 const pagesFor = (messages) => stubOldImages(messages.pageStubUpTo ? stubOldPages(messages, messages.pageStubUpTo) : messages);
 
-function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, jobRuns = false, preferences = false, filesInApps = 'auto', ask = false, pdf = false, signIn = false, schedule = false } = {}) { // schedule: [schedule] the schedule tool is offered; pdf: [save as pdf] save_pdf is offered; ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
+function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { delegate = true, desktop = false, plan = false, memory = false, memoryRead = false, reading = false, notes = false, acting = false, word = false, project = false, applications = false, jobRuns = false, preferences = false, filesInApps = 'auto', ask = false, pdf = false, signIn = false, schedule = false } = {}) { // schedule: [schedule] the schedule tool is offered; pdf: [save as pdf] save_pdf is offered; ask: [ask options] ask_user is offered (a run someone can answer); preferences: [ai preferences] the preferences tool is offered; // applications: [project templates] the applications tool is offered; project: [project workspace] project_files is offered; acting: [acting helpers] parallel_tasks is offered; delegate: the helpers setting (the tool is offered); desktop: the desktop tool is offered (switch on, or the chat asks for an app); plan: [plan mode] propose_plan is offered; memory: [memory] the memory tool is offered
   const picked = LEGACY_MODELS[settings.model] || settings.model;
   const model = MODELS[picked] ? picked : DEFAULT_MODEL;
   const cfg = MODELS[model];
@@ -1339,7 +1342,7 @@ function requestFor(settings, messages, budget = CONTEXT_CHARS.anthropic, { dele
     // Explicit breakpoint on system: tools+system (the stable prefix) always cache, independent of
     // whatever the moving tail (page context, tool results) does to the top-level auto-breakpoint.
     system: [{ type: 'text', text: systemFor(settings) + (skillsBlockOf(settings) ? `\n\n${skillsBlockOf(settings)}` : ''), cache_control: { type: 'ephemeral' } }],
-    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], pdf ? [SAVE_PDF_TOOL] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], schedule ? [SCHEDULE_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], signIn ? [SIGN_IN_TOOL] : [], jobRuns ? [JOB_RUNS_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
+    tools: cacheLastTool((cfg.basicWebSearch ? BASIC_SEARCH_TOOLS : ALL_TOOLS).concat(delegate ? [DELEGATE_TOOL] : [], desktop ? [withAppsNote(DESKTOP_TOOL, 'desktop', filesInApps)] : [], word ? [withAppsNote(WORD_TOOL, 'word', filesInApps)] : [], pdf ? [SAVE_PDF_TOOL] : [], [BOARD_TOOL], reading ? [READING_LIST_TOOL] : [], notes ? [NOTES_TOOL] : [], schedule ? [SCHEDULE_TOOL] : [], plan ? [planMode.PLAN_TOOL] : [], memory ? [MEMORY_TOOL] : [], memoryRead ? [MEMORY_SEARCH_TOOL] : [], project ? [PROJECT_TOOL] : [], applications ? [APPLICATIONS_TOOL] : [], signIn ? [SIGN_IN_TOOL] : [], jobRuns ? [JOB_RUNS_TOOL] : [], preferences ? [PREFERENCES_TOOL] : [], skillsBlockOf(settings) ? [SKILL_TOOL, REVIEW_TOOL] : [], acting ? [PARALLEL_TASKS_TOOL] : [], ask ? [askUser().ASK_TOOL] : [])), // [memory] [skills] [acting helpers]
     messages: historyFor(fitContext(pagesFor(messages), budget), model),
   };
   if (cfg.fallbacks) params.fallbacks = 'default';
@@ -3392,10 +3395,6 @@ class Agent {
       const scope = taskScope.getStore();
       if (watch.limited || scope?.wrapped || scope?.planMode || this.skillRun?.mode === 'no-tools') return null; // [plan mode] a plan handed to the user is the answer
       const model = String(messages.settings?.model || '');
-      if (!/^(claudecode|grokbuild|antigravity|codex):/.test(model)) {
-        const pick = providers.splitModel(model);
-        if (!providers.canUseTools(pick.provider, pick.model)) return null;
-      }
       const verdict = handoff.classify(handoff.finalReply(messages), userText, { captcha, signIn: this.signInEvidence(messages), signInTool: this.signInOffered(messages) }); // [sign-in evidence]
       return verdict.handoff ? verdict : null;
     } catch { return null; }
@@ -3418,6 +3417,12 @@ class Agent {
   engineScope() {
     return null;
   }
+
+  // [memory] Runs one MCP call of a command-line engine: `kind` is the engine making it, `helper` whether it is a helper's run (cliHelperOnce), which
+  // shares its parent's scope, so the scope can't tell them apart. It holds for everything the call runs, batch steps included.
+  inEngineCall(info, fn) { return engineCall.run(info, fn); }
+  // Is this engine (or its message in progress) a helper's run? By its engine, or by its own event sink where a kept process took the run.
+  isHelperRun(engine, active = null) { return Boolean((engine && this.helperEngines?.has(engine)) || (active?.emit && this.helperSinks?.has(active.emit))); }
 
   // Runs fn inside an existing scope object (an engine run's), so pins it moves stay with that run.
   inScope(scope, fn) {
@@ -5032,7 +5037,7 @@ ${prompt}` : prompt), historyImages: [] };
 
   // One Claude turn (streamed). Returns the final message, or null to re-issue the turn.
   async claudeTurn(messages, signal, emit, budget = CONTEXT_CHARS.anthropic, noTools = false) {
-    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), pdf: this.pdfOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), schedule: this.scheduleOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), signIn: this.signInOffered(messages), jobRuns: this.jobRunsOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
+    const params = requestFor(messages.settings, messages, budget, { delegate: this.helpersOffered(messages), desktop: this.desktopOffered(messages), word: this.wordOffered(messages), pdf: this.pdfOffered(messages), filesInApps: this.filesInApps(), plan: this.planning(), memory: this.memoryOffered(messages), memoryRead: this.memoryReadOnly(messages), reading: this.readingOffered(messages), notes: this.notesOffered(messages), schedule: this.scheduleOffered(messages), project: this.projectOffered(messages), applications: this.applicationsOffered(messages), signIn: this.signInOffered(messages), jobRuns: this.jobRunsOffered(messages), preferences: this.preferencesOffered(messages), acting: this.actingHelpersOn() && !this.planning(), ask: this.askOffered() }); // ([ask options] ask_user) ([acting helpers] never while planning: planCheck refuses it too)
     // Settings → AI → AI providers: the user's effort for a model that already takes one (Opus 5.5), over the built-in choice.
     const userEffort = effortLib.anthropicEffort(this.effortFor('anthropic', messages.settings), Boolean(MODELS[params.model]?.effort));
     if (userEffort) params.output_config = { effort: userEffort };
@@ -5065,11 +5070,10 @@ ${prompt}` : prompt), historyImages: [] };
     const { provider, model } = providers.splitModel(messages.settings.model);
     const apiKey = this.getKey(provider);
     if (!apiKey) throw new Error(`Add your ${providers.PROVIDERS[provider].label} API key to use this model.`);
-    // Some OpenRouter models can't call tools: they chat about the page but can't act in tabs.
-    const toolsOk = providers.canUseTools(provider, model);
-    if (!toolsOk && messages.chatOnlyNoted !== model) {
+    // Some OpenRouter and local models have no tool support of their own: providers.js gives them the core tools in text.
+    if (!providers.canUseTools(provider, model) && messages.chatOnlyNoted !== model) {
       messages.chatOnlyNoted = model;
-      emit({ type: 'notice', text: provider === 'local' ? `${model} can't use tools, so it answers as plain chat: it can read the page you're on but can't click or type in your tabs. Browser actions need a tool-capable local model (Settings → AI → Local shows which ones are).` : `${model} is chat only: it can read the page you're on but can't click or type in your tabs. Pick a model without "(chat only)" for that.` });
+      emit({ type: 'notice', text: `${model} has no tool support of its own, so Lumen gives it basic tools. It may be less reliable at acting in tabs than other models.` });
     }
     // A model known to be text-only gets the chat without its images: said once, not dropped silently.
     const blind = fallback.capsOf(messages.settings.model, this.fallbackOptionsList()).vision === false;
@@ -5083,12 +5087,12 @@ ${prompt}` : prompt), historyImages: [] };
       model,
       apiKey,
       effort: this.effortFor(provider, messages.settings), // Settings → AI → AI providers (only models that take it: ai/effort.js)
-      system: systemFor(messages.settings) + (toolsOk ? (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : '') : '\n\nYou have no tools in this chat. If the user asks you to act in the browser, explain that this model is chat only and they can pick another model to let you act.'),
+      system: systemFor(messages.settings) + (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : ''),
       // Old tool results are shrunk once, in providers.js (toChatMessages), so earlier turns stay
       // byte-identical and the provider's prefix cache keeps hitting; a second, moving trim here
       // rewrote a turn deep in the history on every call.
       messages: (blind ? withoutImages : (m) => m)(historyFor(fitContext(pagesFor(messages), budget), messages.settings.model)),
-      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.signInOffered(messages) ? [OTHER_SIGN_IN] : []), ...(this.jobRunsOffered(messages) ? [OTHER_JOB_RUNS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(this.scheduleOffered(messages) ? [OTHER_SCHEDULE] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
+      tools: [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.memoryReadOnly(messages) ? [OTHER_MEMORY_SEARCH] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.signInOffered(messages) ? [OTHER_SIGN_IN] : []), ...(this.jobRunsOffered(messages) ? [OTHER_JOB_RUNS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(this.scheduleOffered(messages) ? [OTHER_SCHEDULE] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
       signal,
       emit,
       noTools,
@@ -5558,12 +5562,40 @@ ${prompt}` : prompt), historyImages: [] };
     try { return Boolean(m.on()) && !m.isTemporary?.(messages); } catch { return false; }
   }
 
+  // Helpers and background tasks (settings.memorySearch: background-runner.js) can look entries up, never change them.
+  memorySearchable(messages) {
+    const m = this.browser.memory;
+    if (!m || !messages?.settings || (messages.settings.noMemory && !messages.settings.memorySearch)) return false;
+    try { return Boolean(m.on()) && !m.isTemporary?.(messages); } catch { return false; }
+  }
+  memoryReadOnly(messages) { return (messages?.settings?.memorySearch === true || engineCall.getStore()?.helper === true) && this.memorySearchable(messages); }
+  memorySearch(input, chat) {
+    if (String(input?.action || '') !== 'search') throw new Error('Memory is read only here: action must be search.');
+    if (!this.memorySearchable(chat)) throw new Error('Memory is off (Settings → AI → Instructions and memory).');
+    const project = typeof chat.settings.projectId === 'string' ? chat.settings.projectId : null;
+    return memoryLib.runTool(input, { store: this.browser.memory.store(), project });
+  }
+  // The memory tool in a CLI engine's run (features/ai-agents.js runTools): the same store the API chats use.
+  // helper: a helper's run (isHelperRun), search only whatever its parent's chat may do.
+  cliMemoryToolDefs(chat, { helper = false } = {}) {
+    if (!chat) return [];
+    if (helper) return this.memorySearchable(chat) ? [OTHER_MEMORY_SEARCH] : [];
+    if (this.memoryOffered(chat)) return [OTHER_MEMORY];
+    return this.memoryReadOnly(chat) ? [OTHER_MEMORY_SEARCH] : [];
+  }
+
   // A save is the user's own information: once the chat holds content from elsewhere (the page text attached to a message, a page,
   // file, email, connector, app or past chat the AI read, a helper's answer), the text could come from that content, so the user
   // sees it on a card first (no Always; Auto-allow doesn't answer it, Bypass permissions does, with a step naming the save). The same
   // taint the destination cards use.
   async allowMemory(input, { emit, signal, who, external, noAsk, run }) {
     if (external) throw new Error('Unknown tool: memory');
+    const chat = taskScope.getStore()?.chat;
+    // (a command-line engine may have read things with tools of its own that Lumen never saw: its saves always count as after outside content,
+    // by the engine making the call, whatever model the chat is on)
+    const call = engineCall.getStore();
+    if (chat?.settings?.memorySearch || call?.helper) return; // (read only: memoryTool refuses the write, so there is nothing to ask about)
+    if (call) run = { tainted: true };
     if (!memoryLib.WRITES.has(String(input?.action || '')) || !taintHolder(run)?.tainted) return;
     if (noAsk) throw new Error('Saving to memory after reading content needs the user to say yes, and nobody is here to ask.');
     const text = input.action === 'forget' ? `forget [${String(input.id || '').slice(0, 12)}]` : memoryLib.clean(input.text);
@@ -5668,6 +5700,7 @@ ${prompt}` : prompt), historyImages: [] };
     const scope = taskScope.getStore();
     const chat = scope?.chat || null;
     const m = this.browser.memory;
+    if (chat && (this.memoryReadOnly(chat) || engineCall.getStore()?.helper)) return this.memorySearch(input, chat);
     if (!chat || !this.memoryOffered(chat)) throw new Error('Memory is off in this chat (Settings → AI → Instructions and memory; never in temporary chats).');
     const chatId = m.chatIdOf?.(chat) || null;
     const emit = scope?.gate?.emit || (() => {});
@@ -5683,7 +5716,7 @@ ${prompt}` : prompt), historyImages: [] };
       // (a command-line engine may have read things Lumen never saw).
       offered: scope.noteOffered || scope.helper || !scope.gate || scope.gate.noAsk || scope.gate.external ? null : (ev) => {
         scope.noteOffered = true;
-        emit({ type: 'memory', action: 'offer', ...ev, tainted: Boolean(taintHolder(scope)?.tainted) || /^(claudecode|codex|antigravity|grokbuild):/.test(String(chat.settings?.model || '')) });
+        emit({ type: 'memory', action: 'offer', ...ev, tainted: Boolean(taintHolder(scope)?.tainted || engineCall.getStore()) || /^(claudecode|codex|antigravity|grokbuild):/.test(String(chat.settings?.model || '')) });
       },
       place: m.place ? (location, label) => m.place(chat.settings?.projectId, location, label) : null, // [project places] where a document, folder or site of the project is
     });
@@ -5979,6 +6012,7 @@ ${prompt}` : prompt), historyImages: [] };
       else if (event.type === 'error') problem = String(event.text || event.message || 'failed');
       else if (/^tool(_update|_done)?$/.test(event.type)) emit(event);
     };
+    (this.helperSinks ||= new WeakSet()).add(sink); // (isHelperRun: a kept process, not lease.engine, may answer)
     const base = { ...(settings || {}), model: `${kind}:default` };
     const full = own && (kind === 'grokbuild' ? this.browser.grokBuildFullAccess?.() : kind === 'claudecode' ? this.browser.claudeCodeFullAccess?.() : kind === 'codex' ? this.browser.codexFullAccess?.() : this.browser.antigravityFullAccess?.()) === true;
     const picked = own ? engineModel(settings?.model || base.model) : 'default';
@@ -6036,6 +6070,7 @@ ${prompt}` : prompt), historyImages: [] };
       if (helperSignal?.aborted) throw new Error('aborted'); // (Stop or the helper's time limit came while it waited: no new page read)
       const problem = validateInput(name, args);
       if (problem) throw new Error(`INVALID_INPUT: ${problem}`);
+      if (name === 'memory') return this.memorySearch(args, chat);
       if (name === 'read_urls') {
         if (args.as_user) throw new Error('Helpers read signed out only. Tell the main assistant if a page needs the user\'s sign-in.');
         args = { ...args, max_chars: args.max_chars ?? subagents.READ_CHARS };
@@ -6066,7 +6101,7 @@ ${prompt}` : prompt), historyImages: [] };
     const apiIdx = tasks.map((_, i) => i).filter((i) => !toCli[i]);
     let results;
     try {
-      const ran = apiIdx.length ? await subagents.runHelpers({ tasks: apiIdx.map((i) => tasks[i]), turn, exec, signal, tools: HELPER_TOOL_DEFS, maxSteps: limits.maxSteps, timeMs: limits.timeMs, onEvent }) : [];
+      const ran = apiIdx.length ? await subagents.runHelpers({ tasks: apiIdx.map((i) => tasks[i]), turn, exec, signal, tools: this.memorySearchable(chat) ? [...HELPER_TOOL_DEFS, MEMORY_SEARCH_TOOL] : HELPER_TOOL_DEFS, maxSteps: limits.maxSteps, timeMs: limits.timeMs, onEvent, options: { allowed: (n) => subagents.isHelperTool(n) || n === 'memory' } }) : [];
       results = tasks.map(() => null);
       ran.forEach((r, j) => { results[apiIdx[j]] = { ...r, n: apiIdx[j] + 1 }; });
     } finally {

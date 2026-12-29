@@ -7,6 +7,9 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 - **Correct the AI once, and it can offer to remember it.** When you correct it in a way later chats need ("no, prices in euros"), a small card under the reply shows the exact note with **Save** and **Not now**. Nothing is kept until you click Save, with Auto-allow and Bypass permissions too, and a note you turn down isn't offered again in that chat. Part of Memory (Settings → AI → Instructions and memory, off by default), so never in temporary chats. Tests: `test/units/memory-offer-units.js`, `test/e2e/memory-offer.js`.
 - **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
 - **Organizing many tabs is faster.** Grouping scores only the group that just changed instead of every pair again, with the same groups as before.
+- **Every model can use tools now.** Models with no tool support of their own (some OpenRouter and local ones) get a basic set from Lumen: read and click pages, type, open and switch tabs, search the web and search your saved memory. Approval cards work as with any model. Small models may still use them badly.
+
+- **Every agent in Lumen now shares the same memory.** Saved notes are no longer sent at the start of every chat: agents search them when a task needs them. With Memory on (Settings → AI → Instructions and memory), Claude Code, Codex, Grok Build and Antigravity can search, save and update it like the API models (their saves always ask first). Helpers, background tasks and routines can search it, but never change it. Plan mode can search it too. Tests: `test/e2e/memory-agents.js`, `test/units/memory-units.js`.
 
 ## 0.5.151 (2026-12-25)
 

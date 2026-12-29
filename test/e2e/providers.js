@@ -182,8 +182,8 @@ const path = require('path');
   await app.evaluate(() => global.__agent.setModel('openrouter:acme/chat-1'));
   const events = await app.evaluate(() => new Promise((resolve) => { const seen = []; global.__agent.run('click the button', (e) => { seen.push(e); if (e.type === 'done') resolve(seen); }); }));
   const last = orRequests[orRequests.length - 1];
-  check('openrouter: chat-only model gets no tools', last.body.model === 'acme/chat-1' && !last.body.tools, JSON.stringify(last.body).slice(0, 200));
-  check('openrouter: chat-only model says it cannot act', events.some((e) => e.type === 'notice' && /chat only/.test(e.text)), JSON.stringify(events.filter((e) => e.type === 'notice')));
+  check('openrouter: a model without tool support gets them in text, not as tools', last.body.model === 'acme/chat-1' && !last.body.tools && /<tool_call>/.test(JSON.stringify(last.body.messages[0])), JSON.stringify(last.body).slice(0, 200));
+  check('openrouter: the chat says it gets basic tools', events.some((e) => e.type === 'notice' && /basic tools/.test(e.text)), JSON.stringify(events.filter((e) => e.type === 'notice')));
   // 402: no credits. With automatic switching off (Settings → AI), the error stands and says why; on (the
   // default), the turn moves to another connected model instead (ai/fallback.js), covered after.
   await app.evaluate(() => global.__agent.setModel('openrouter:acme/broke'));

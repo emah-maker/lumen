@@ -1590,7 +1590,7 @@ if (!el || el === activeEl) return;
 const k = rows.findIndex((r) => r.el === el);
 if (k !== -1) setActive(k, false);
 });
-const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'chat only'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
+const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'basic tools'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
 const badgeText = (b) => (BADGES[b] ? tr(BADGES[b][0], BADGES[b][1]) : b);
 let recentRow = false;
 function row(o, key) {
@@ -16107,6 +16107,7 @@ const LIMITS = { title: 120, steps: 20, step: 400, sites: 10 };
 function planToolError(name, input = {}) {
 if (name === 'word') return ['list', 'read'].includes(String(input?.action || '')) ? null : PLAN_REFUSAL;
 if (name === 'desktop') return PLAN_DESKTOP_READS.has(String(input?.action || '')) ? null : PLAN_REFUSAL;
+if (name === 'memory') return input?.action === 'search' ? null : PLAN_REFUSAL;
 return PLAN_TOOLS.has(name) ? null : PLAN_REFUSAL;
 }
 
