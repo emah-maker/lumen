@@ -5,6 +5,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 ## Unreleased
 
 - **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
+- **Organizing many tabs is faster.** Grouping scores only the group that just changed instead of every pair again, with the same groups as before.
 
 ## 0.5.151 (2026-12-25)
 
