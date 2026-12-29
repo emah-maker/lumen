@@ -282,7 +282,7 @@ function createMemoryStore({ file, encrypt, decrypt, available = () => true, now
       .slice(0, max).map((x) => copy(x.e));
   }
   // [memory by meaning] What search() finds, then the notes that mean something close to the query without holding its words. The word
-  // hits are never fewer for it: these come after them, on top of `max`. The entries are read after the wait, as they are then.
+  // hits are never fewer for it: these come after them, on top of `max`, marked `near` (a guess: about 1 unrelated query in 10 brings one up). The entries are read after the wait, as they are then.
   async function recall(query, { max = 10, project } = {}) {
     const asked = String(query ?? '').trim();
     const match = asked && meaning && load().length ? await meaning.matcher().catch(() => null) : null;
@@ -290,7 +290,7 @@ function createMemoryStore({ file, encrypt, decrypt, available = () => true, now
     if (!match) return hits;
     const have = new Set(hits.map((e) => e.id));
     const rest = load().filter((e) => !have.has(e.id) && (project === undefined || visible(e, project)));
-    try { return [...hits, ...match(asked, rest).map(copy)]; } catch { return hits; }
+    try { return [...hits, ...match(asked, rest).map((e) => ({ ...copy(e), near: true }))]; } catch { return hits; }
   }
   // [project memory] Pin (ahead in a search, never pushed out) or unpin one of the entries.
   function setPinned(id, on, { project } = {}) {
@@ -405,7 +405,9 @@ async function runTool(input = {}, deps) {
     case 'search': {
       const hits = await store.recall(input.query, { max: 20, project });
       if (!hits.length) return input.query ? 'No saved memory matches.' : 'Nothing is saved yet.';
-      return hits.map((e) => `[${e.id}] (${e.kind}) ${e.text}`).join('\n');
+      const line = (e) => `[${e.id}] (${e.kind}) ${e.text}`;
+      const near = hits.filter((e) => e.near); // [memory by meaning] said apart, so a loose match isn't taken for an answer
+      return [...hits.filter((e) => !e.near).map(line), ...(near.length ? ['Close in meaning only (may be about something else; use one only if it fits):', ...near.map(line)] : [])].join('\n');
     }
     case 'search_chats': {
       if (!searchChats) throw new Error('Searching past chats is off (Settings → AI → Instructions and memory → Search past chats).');
