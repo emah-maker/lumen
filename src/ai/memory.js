@@ -101,7 +101,8 @@ const REFUSED = {
   id: 'Not saved: it looks like an ID number. Memory never keeps those.',
 };
 
-function createMemoryStore({ file, encrypt, decrypt, available = () => true, now = () => Date.now(), newId = () => crypto.randomBytes(4).toString('hex') }) {
+// meaning: [memory by meaning] what finds notes by meaning (ai/memory-meaning.js), or null: recall() then goes by words alone.
+function createMemoryStore({ file, encrypt, decrypt, available = () => true, now = () => Date.now(), newId = () => crypto.randomBytes(4).toString('hex'), meaning = null }) {
   let entries = null; // [{ id, text, kind, source, created, updated }]
   let readOnly = false; // the file is there but can't be read now: never written over
   const undos = new Map(); // token -> { before, after } (null on one side: added / forgotten)
@@ -194,6 +195,7 @@ function createMemoryStore({ file, encrypt, decrypt, available = () => true, now
     if (pruned) all.splice(all.indexOf(pruned), 1);
     all.push(entry);
     try { save(); } catch (err) { all.splice(0, all.length, ...before); throw err; }
+    try { meaning?.prepare(); } catch { /* searched by words */ } // (in the background: ready for the searches to come)
     return { entry: copy(entry), token: remember(null, entry, pruned), duplicate: false, ...(pruned ? { pruned: copy(pruned) } : {}) };
   }
   // [corrections] A note the AI proposes after the user corrected it. Nothing is written: it waits here, in memory, for the user's Save (accept).
@@ -279,6 +281,17 @@ function createMemoryStore({ file, encrypt, decrypt, available = () => true, now
       .sort((a, b) => b.score - a.score || Number(Boolean(b.e.pinned)) - Number(Boolean(a.e.pinned)) || b.e.updated - a.e.updated)
       .slice(0, max).map((x) => copy(x.e));
   }
+  // [memory by meaning] What search() finds, then the notes that mean something close to the query without holding its words. The word
+  // hits are never fewer for it: these come after them, on top of `max`, marked `near` (a guess: about 1 unrelated query in 10 brings one up). The entries are read after the wait, as they are then.
+  async function recall(query, { max = 10, project } = {}) {
+    const asked = String(query ?? '').trim();
+    const match = asked && meaning && load().length ? await meaning.matcher().catch(() => null) : null;
+    const hits = search(query, { max, project });
+    if (!match) return hits;
+    const have = new Set(hits.map((e) => e.id));
+    const rest = load().filter((e) => !have.has(e.id) && (project === undefined || visible(e, project)));
+    try { return [...hits, ...match(asked, rest).map((e) => ({ ...copy(e), near: true }))]; } catch { return hits; }
+  }
   // [project memory] Pin (ahead in a search, never pushed out) or unpin one of the entries.
   function setPinned(id, on, { project } = {}) {
     const e = find(id, project);
@@ -349,7 +362,7 @@ function createMemoryStore({ file, encrypt, decrypt, available = () => true, now
     entries = null; readOnly = false; undos.clear();
   }
 
-  return { list, add, offer, accept, update, forget, forgetMany, setPinned, stale, clear, undo, search, block, reset, dropProject, restoreEntries, get readOnly() { load(); return readOnly; } };
+  return { list, add, offer, accept, update, forget, forgetMany, setPinned, stale, clear, undo, search, recall, block, reset, dropProject, restoreEntries, get readOnly() { load(); return readOnly; } };
 }
 
 // The `memory` tool. deps: { store, chatId, searchChats(query) -> [{ id, title, date, snippet }] | null when off,
@@ -390,9 +403,11 @@ async function runTool(input = {}, deps) {
       return `Forgot [${r.entry.id}].`;
     }
     case 'search': {
-      const hits = store.search(input.query, { max: 20, project });
+      const hits = await store.recall(input.query, { max: 20, project });
       if (!hits.length) return input.query ? 'No saved memory matches.' : 'Nothing is saved yet.';
-      return hits.map((e) => `[${e.id}] (${e.kind}) ${e.text}`).join('\n');
+      const line = (e) => `[${e.id}] (${e.kind}) ${e.text}`;
+      const near = hits.filter((e) => e.near); // [memory by meaning] said apart, so a loose match isn't taken for an answer
+      return [...hits.filter((e) => !e.near).map(line), ...(near.length ? ['Close in meaning only (may be about something else; use one only if it fits):', ...near.map(line)] : [])].join('\n');
     }
     case 'search_chats': {
       if (!searchChats) throw new Error('Searching past chats is off (Settings → AI → Instructions and memory → Search past chats).');

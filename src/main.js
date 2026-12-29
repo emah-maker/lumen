@@ -10936,7 +10936,7 @@ const bgTasks = require('./features/background-runner').create({
   getClient: (...args) => agent.getClient(...args), getKey: providerKey,
   effectiveModel, modelOptions, currentModel: () => effectiveModel(), anthropicAuth,
   autoRoute: (a) => { const cli = Boolean(a.scope) && aiFallback.isEngine(`${a.scope}:x`); return autoRoute({ ...a, apiOnly: !cli, allowEngines: cli, strict: cli }); }, autoEscalate: (a) => autoEscalate({ ...a, allowEngines: false }), autoDeny: (id) => autoDenied.add(id), // [auto model] a task on Auto is routed to an API model at each run (a task on a CLI's own Auto, 'claudecode:auto': to that CLI's models: runCli)
-  memory: { on: memoryOn, search: (...a) => memory().search(...a) }, // [memory] tasks look saved notes up, never change them
+  memory: { on: memoryOn, recall: (...a) => memory().recall(...a) }, // [memory] tasks look saved notes up, never change them
   aiOff: (url) => aiSites.isOff(url), externalTools: mcpClient, maxSteps: () => readSettings().maxSteps,
   reportUsage: (engine, data) => agent.onUsage?.(engine, data),
   cliEngine: (kind) => aiAgents.backgroundEngine(kind), cliStatus: () => aiAgents.cliStatus(), // Claude Code / Grok Build runs
@@ -15299,12 +15299,21 @@ ipcMain.handle('chats:search', (_e, query) => chats().search(String(query ?? '')
 // ---- [memory] Saved memory across chats (ai/memory.js; docs/memory.md). Off by default (aiMemory). One encrypted file in the profile;
 // with no keychain nothing is kept. The chat's "Remembered: …" row (Undo / Forget), the /memory command and Settings → AI → Instructions and memory.
 let memoryStore = null;
+// [memory by meaning] Notes are also found by meaning, with a small model on this computer (ai/memory-meaning.js), loaded at the first save or search.
+const memoryMeaning = lazy(() => require('./ai/memory-meaning').createMemoryMeaning({
+  dir: path.join(app.getPath('userData'), 'memory-search'),
+  on: memoryOn,
+  ...(TEST && global.__memoryModel ? { model: global.__memoryModel } : {}), // (a suite's own small table)
+  // (tests never download: a hook stands in for the network, or the download fails at once)
+  fetchImpl: (url, init) => (TEST ? (global.__memoryNetHook ? global.__memoryNetHook(url, init) : Promise.reject(new Error('no network in tests'))) : net.fetch(url, { ...init, credentials: 'omit', headers: { 'user-agent': `Lumen/${app.getVersion()}` } })),
+}));
 function memory() {
   return (memoryStore ||= require('./ai/memory').createMemoryStore({
     file: path.join(app.getPath('userData'), 'memory.json'),
     encrypt: (text) => secretBox.encrypt(text),
     decrypt: (b64) => secretBox.decrypt(b64),
     available: () => secretBox.available(),
+    meaning: { prepare: () => (memoryOn() ? memoryMeaning.prepare() : null), matcher: async () => (memoryOn() ? memoryMeaning.matcher() : null) },
   }));
 }
 function memoryOn() { return readSettings().aiMemory === true; }
