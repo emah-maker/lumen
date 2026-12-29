@@ -2293,15 +2293,7 @@ function onAgentEvent(event) {
       r.row.textContent = t(event.result === 'undo' ? 'send.cancelled' : event.result === 'go' ? 'send.going' : 'send.stoppedSend');
       break;
     }
-    case 'memory': { // [memory] the AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept
-      const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
-      if (!key || !window.assistant.memory) break;
-      const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
-      const action = (...a) => noteAction(note, ...a);
-      if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
-      if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
-      break;
-    }
+    case 'memory': memoryNote(appendToTurn, event); break; // [memory] window.assistant.memory.undo / forget
     case 'preference': { // [ai preferences] the AI changed a setting (ai/preferences.js): said in the chat with Undo, which puts the old value back
       if (!window.assistant.preferences) break;
       const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note pref-note', textContent: t('prefs.changed', { label: event.label || '', from: event.from || '', to: event.to || '' }) }));
@@ -2625,9 +2617,6 @@ function fileAgain(file, cardEl) {
   announce(t('aifile.updated', { name: file.name }));
   return true;
 }
-// [quiet run] "Save how I did this as a skill?" once per run, at its very end: an offer for a turn whose run goes on waits (the newest one), and
-// shows when the run is over; a run that showed one, whatever the user picked (No thanks too), shows no other. The run: its card, which every
-// turn of it shares (step-ui.js carryOn), else the turn.
 // A button on a quiet "saved" note (memory, a site playbook): it runs once, then the note says how it went.
 function noteAction(note, label, done, run, changed = t('memory.changedSince')) {
   const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
@@ -2639,6 +2628,16 @@ function noteAction(note, label, done, run, changed = t('memory.changedSince')) 
   };
   note.append(' ', button);
 }
+// [memory] The AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept. place: puts it in the chat.
+function memoryNote(place, event) {
+  const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
+  if (!key || !window.assistant.memory) return null;
+  const note = place(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
+  const action = (...a) => noteAction(note, ...a);
+  if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
+  if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
+  return note;
+}
 // [site playbooks] The Saved line: { what, update, site, token }. Each thing Lumen saves by itself has its words in saved.<what> and
 // saved.<what>Updated; the token says whose Undo it is (main.js savedUndos).
 function savedLine(event) {
@@ -2646,6 +2645,9 @@ function savedLine(event) {
   const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
   if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 }
+// [quiet run] "Save how I did this as a skill?" once per run, at its very end: an offer for a turn whose run goes on waits (the newest one), and
+// shows when the run is over; a run that showed one, whatever the user picked (No thanks too), shows no other. The run: its card, which every
+// turn of it shares (step-ui.js carryOn), else the turn.
 const skillOffers = window.runQuiet?.offerGate();
 const runOf = (t) => t?.cards?.[t.cards.length - 1]?.el || t || null;
 function offerSkill(event) {

@@ -812,7 +812,7 @@ function modelOptions() {
       const orInfo = provider === 'openrouter' ? providers.openRouterInfo(model) : null;
       const fmt = require('./renderer/picker-match').format; // the catalog's own rules ($1.25, 128K)
       const orDetail = orInfo ? [orInfo.context ? t('models.context', { n: fmt.size(orInfo.context) }) : '', orInfo.pricePerM < 0 ? t('models.priceVaries') : orInfo.pricePerM > 0 ? (orInfo.pricePerM < 0.01 ? t('models.priceTiny') : t('models.price', { n: fmt.money(orInfo.pricePerM) })) : ''].filter(Boolean).join(' · ') : '';
-      return { id: `${provider}:${model}`, label: name, name, provider: info.label, badges, ...(recentOR.has(model) ? { recent: true } : {}), ...(provider === 'local' ? { context: 32768 } : {}), ...(orInfo ? { price: orInfo.pricePerM, context: orInfo.context, ...(typeof orInfo.vision === 'boolean' ? { vision: orInfo.vision } : {}) } : {}), detail: snap ? `Snapshot ${snap}` : provider === 'local' ? require('./ai/local-models').LABELS[readSettings().localAI?.flavor] || 'On this computer' : orDetail, title: chatOnly ? `${model}\nCan’t act in your tabs` : model };
+      return { id: `${provider}:${model}`, label: name, name, provider: info.label, badges, ...(recentOR.has(model) ? { recent: true } : {}), ...(provider === 'local' ? { context: 32768 } : {}), ...(orInfo ? { price: orInfo.pricePerM, context: orInfo.context, ...(typeof orInfo.vision === 'boolean' ? { vision: orInfo.vision } : {}) } : {}), detail: snap ? `Snapshot ${snap}` : provider === 'local' ? require('./ai/local-models').LABELS[readSettings().localAI?.flavor] || 'On this computer' : orDetail, title: chatOnly ? `${model}\nNo tool support of its own: Lumen gives it a basic set, so it is less reliable in your tabs` : model };
     });
     if (provider === 'openrouter') entries.push({ id: 'openrouter:__more', label: t('models.more'), name: t('models.more'), provider: info.label, detail: t('models.more.detail'), more: true });
     groups.push({ label: info.label, entries });
@@ -10936,6 +10936,7 @@ const bgTasks = require('./features/background-runner').create({
   getClient: (...args) => agent.getClient(...args), getKey: providerKey,
   effectiveModel, modelOptions, currentModel: () => effectiveModel(), anthropicAuth,
   autoRoute: (a) => { const cli = Boolean(a.scope) && aiFallback.isEngine(`${a.scope}:x`); return autoRoute({ ...a, apiOnly: !cli, allowEngines: cli, strict: cli }); }, autoEscalate: (a) => autoEscalate({ ...a, allowEngines: false }), autoDeny: (id) => autoDenied.add(id), // [auto model] a task on Auto is routed to an API model at each run (a task on a CLI's own Auto, 'claudecode:auto': to that CLI's models: runCli)
+  memory: { on: memoryOn, search: (...a) => memory().search(...a) }, // [memory] tasks look saved notes up, never change them
   aiOff: (url) => aiSites.isOff(url), externalTools: mcpClient, maxSteps: () => readSettings().maxSteps,
   reportUsage: (engine, data) => agent.onUsage?.(engine, data),
   cliEngine: (kind) => aiAgents.backgroundEngine(kind), cliStatus: () => aiAgents.cliStatus(), // Claude Code / Grok Build runs
@@ -13258,6 +13259,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
   };
   const out = createCoalescer(sendOut);
   const emit = (msg) => {
+    if (msg.type === 'memory' && msg.action === 'offer') { run.noteOffer ||= msg; return; } // [corrections] a note the AI proposes to keep: the card under the reply, once it ends (below)
     if (msg.type === 'helper' && typeof msg.id === 'string') { // [quiet run] which background helpers still work (runGoesOnAfter); one that ended well makes the CLI go on with its result
       if (msg.state === 'working' || msg.state === 'progress') (run.liveHelpers ||= new Set()).add(msg.id);
       else { run.liveHelpers?.delete(msg.id); if (msg.state === 'done') run.helperEnded = true; }
@@ -13339,7 +13341,11 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
       const used = skillsFeature.autoSkills().find((x) => x.name === String(msg.input?.name || '').trim().toLowerCase());
       if (used) skillsFeature.learning.used(runChat, { id: used.id, name: used.name });
     }
-    if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
+    if (msg.type === 'done' && !run.deleted && run.noteOffer) { // [corrections] one card a reply: the note goes first, and a skill's corrections wait for the next reply
+      const { token, text, project, tainted } = run.noteOffer;
+      run.noteOffer = null;
+      sendOut({ type: 'skill_offer', kind: 'memory', token, text, project, tainted });
+    } else if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
       const offer = skillsFeature.learning.done(runChat, { enabled: readSettings().skillsSuggest === true, ok: !run.error && !run.stopped, toolNames: run.details.tools.filter((x) => x.id).map((x) => x.name), skillInfo: (id) => skillsFeature.findAny(id) });
       if (offer) sendOut({ type: 'skill_offer', ...offer });
     }
@@ -15310,7 +15316,7 @@ function memorySearchChats(query, exclude) {
     return { id: h.id, title: c?.title || '', date: c?.updated ? new Date(c.updated).toISOString().slice(0, 10) : '', snippet: h.snippet };
   });
 }
-require('./ai/agent').setMemorySource({ on: memoryOn, text: (project, query) => [memory().block({ project: project || null, query }), project ? placesBlock(project, query) : ''].filter(Boolean).join('\n\n') }); // ([project places] and where its documents are) // ([project workspace] a project's chats also see what was saved for it)
+require('./ai/agent').setMemorySource({ on: memoryOn, text: (project, query) => [memory().block({ project: project || null }), project ? placesBlock(project, query) : ''].filter(Boolean).join('\n\n') }); // ([project places] and where its documents are) // ([project workspace] a project's chats also see what was saved for it)
 const memoryView = () => ({ on: memoryOn(), chatSearch: readSettings().aiMemoryChatSearch !== false, readOnly: memory().readOnly, entries: memory().list().sort((a, b) => b.updated - a.updated).map((e) => (e.project ? { ...e, projectName: projectById(e.project)?.name || '' } : e)) });
 const memoryEdited = () => require('./ai/agent').memoryEdited(); // the user changed it: open chats' prompts follow at their next request
 // The chat's row and /memory (the sidebar and the chat page).
@@ -15358,10 +15364,20 @@ ipcMain.handle('ai-changes:undo', (_e, token) => (aiPrefsLog ? require('./ai/pre
 // The chat's Undo for whatever was saved: a token's first letter says whose it is (m: memory, p: a site playbook). What else Lumen learns to
 // save by itself adds its letter here, so the chat needs no channel of its own for it.
 const savedUndos = new Map([['p', (token) => playbooks().undo(token)]]);
+// (One channel for a memory row's token: Undo's (m…) takes a change back; [corrections] an offered note's (o…) is its card's Save, answered with
+// the "Remembered" row to show, { error } when it can't be kept, or false when the offer is over or Memory was turned off.)
 ipcMain.handle('memory:undo', (_e, raw) => {
   const token = String(raw ?? '').slice(0, 20);
   const own = savedUndos.get(token[0]);
   if (own) { try { return own(token) === true; } catch { return false; } }
+  if (token.startsWith('o')) {
+    if (!memoryOn()) return false;
+    let r;
+    try { r = memory().accept(token); } catch (err) { return { error: String(err?.message || err).slice(0, 300) }; }
+    if (!r) return false;
+    memoryEdited();
+    return { action: r.merged ? 'update' : 'add', id: r.entry.id, text: r.entry.text, token: r.token };
+  }
   const ok = memory().undo(token);
   if (ok) memoryEdited();
   return ok;
@@ -16129,6 +16145,7 @@ const aiAgents = setupAiAgents({
   desktopTools: (chat) => agent.cliDesktopToolDefs(chat), // [desktop apps] the desktop tool, to a run whose chat may use other apps (agent.js cliDesktopNote)
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
+  memoryTools: (chat, opts) => agent.cliMemoryToolDefs(chat, opts), // [memory] the shared saved memory, for the CLI engines
   skillTools: (chat) => [...agent.cliSkillToolDefs(chat), ...agent.cliSiteNotesDefs(chat)], // [engine parity] use_skill, to a run whose chat lists the user's skills; [site playbooks] site_notes once a site has some
   askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat), ...agent.cliPlanToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works; [plan mode] propose_plan to a message sent in plan mode
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them

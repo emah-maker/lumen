@@ -93,9 +93,10 @@
   // Nothing is saved or changed from here: the button only asks for a draft, which opens in Settings to review.
   window.showSkillOffer = function showSkillOffer(append, offer) {
     if (!offer?.token || typeof append !== 'function') return;
+    if (offer.kind === 'memory') { showNoteOffer(append, offer); return; }
     const update = offer.kind === 'update';
     if (!update && offer.kind !== 'save') return;
-    const box = append(Object.assign(document.createElement('div'), { className: 'run-undo skill-offer', role: 'status' }));
+    const box = Object.assign(document.createElement('div'), { className: 'run-undo skill-offer', role: 'status' });
     const text = Object.assign(document.createElement('span'), { className: 'ai-tabs-text', textContent: update ? tr('skills.offer.update', 'Update the skill “{title}” with what changed?', { title: offer.skill?.title || offer.skill?.name || '' }) : tr('skills.offer.save', 'Save how I did this as a skill?') });
     const yes = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: update ? tr('skills.offer.updateButton', 'Show the change') : tr('skills.offer.saveButton', 'Draft a skill') });
     const no = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: tr('skills.offer.no', 'No thanks') });
@@ -109,7 +110,37 @@
     });
     no.addEventListener('click', () => box.remove());
     box.append(text, ' ', yes, ' ', no);
+    append(box); // (filled first: the chat scrolls to the card's real height)
   };
+
+  // [corrections] The same card for a note the AI proposes after you corrected it (ai/memory.js offer): the whole note, Save / Not now.
+  // Save sends the offer's token on the memory rows' own channel, and the card becomes the usual "Remembered" row.
+  function showNoteOffer(append, offer) {
+    const memory = window.assistant?.memory;
+    if (!memory || !offer.text) return;
+    const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
+    const box = Object.assign(el('div', 'run-undo skill-offer note-offer', ''), { role: 'status' });
+    const save = Object.assign(el('button', 'btn', tr('memory.offerSave', 'Save')), { type: 'button' });
+    const no = Object.assign(el('button', 'btn', tr('memory.offerNo', 'Not now')), { type: 'button' });
+    const problem = el('div', 'note-offer-hint', '');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      no.disabled = true;
+      const r = await memory.undo(offer.token).catch((err) => ({ error: String(err?.message || err) }));
+      if (r?.id) { window.memoryNote?.((row) => { box.replaceWith(row); return row; }, r)?.querySelector('button')?.focus(); return; }
+      problem.textContent = r?.error || tr('memory.offerGone', 'Not saved: this offer is over, or Memory is off.');
+      no.disabled = false;
+      save.disabled = !r?.error;
+    });
+    no.addEventListener('click', () => { box.remove(); document.getElementById('prompt')?.focus(); });
+    box.append(
+      el('div', 'ai-tabs-text', offer.project ? tr('memory.offerProject', 'Remember this for this project’s chats?') : tr('memory.offer', 'Remember this for later chats?')),
+      el('div', 'note-offer-text', offer.text),
+      ...(offer.tainted ? [el('div', 'note-offer-hint', tr('memory.offerCheck', 'This chat also has text you didn’t write (pages, files). Save it only if it’s what you meant.'))] : []),
+      save, ' ', no, problem,
+    );
+    append(box);
+  }
 
   // ---------- the skill tag on a message ----------
   const decode = (s) => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));

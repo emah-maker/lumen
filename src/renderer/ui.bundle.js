@@ -1590,7 +1590,7 @@ if (!el || el === activeEl) return;
 const k = rows.findIndex((r) => r.el === el);
 if (k !== -1) setActive(k, false);
 });
-const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'chat only'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
+const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'basic tools'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
 const badgeText = (b) => (BADGES[b] ? tr(BADGES[b][0], BADGES[b][1]) : b);
 let recentRow = false;
 function row(o, key) {
@@ -6173,15 +6173,7 @@ clearInterval(r.tick);
 r.row.textContent = t(event.result === 'undo' ? 'send.cancelled' : event.result === 'go' ? 'send.going' : 'send.stoppedSend');
 break;
 }
-case 'memory': {
-const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
-if (!key || !window.assistant.memory) break;
-const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
-const action = (...a) => noteAction(note, ...a);
-if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
-if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
-break;
-}
+case 'memory': memoryNote(appendToTurn, event); break;
 case 'preference': {
 if (!window.assistant.preferences) break;
 const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note pref-note', textContent: t('prefs.changed', { label: event.label || '', from: event.from || '', to: event.to || '' }) }));
@@ -6506,9 +6498,6 @@ announce(t('aifile.updated', { name: file.name }));
 return true;
 }
 
-
-
-
 function noteAction(note, label, done, run, changed = t('memory.changedSince')) {
 const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
 button.onclick = async () => {
@@ -6520,12 +6509,25 @@ note.append(` ${ok ? done : changed}`);
 note.append(' ', button);
 }
 
+function memoryNote(place, event) {
+const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
+if (!key || !window.assistant.memory) return null;
+const note = place(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
+const action = (...a) => noteAction(note, ...a);
+if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
+if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
+return note;
+}
+
 
 function savedLine(event) {
 if (event.what !== 'playbook') return;
 const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
 if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 }
+
+
+
 const skillOffers = window.runQuiet?.offerGate();
 const runOf = (t) => t?.cards?.[t.cards.length - 1]?.el || t || null;
 function offerSkill(event) {
@@ -14924,9 +14926,10 @@ if (!r.ok) slash.notify(r.message);
 
 window.showSkillOffer = function showSkillOffer(append, offer) {
 if (!offer?.token || typeof append !== 'function') return;
+if (offer.kind === 'memory') { showNoteOffer(append, offer); return; }
 const update = offer.kind === 'update';
 if (!update && offer.kind !== 'save') return;
-const box = append(Object.assign(document.createElement('div'), { className: 'run-undo skill-offer', role: 'status' }));
+const box = Object.assign(document.createElement('div'), { className: 'run-undo skill-offer', role: 'status' });
 const text = Object.assign(document.createElement('span'), { className: 'ai-tabs-text', textContent: update ? tr('skills.offer.update', 'Update the skill “{title}” with what changed?', { title: offer.skill?.title || offer.skill?.name || '' }) : tr('skills.offer.save', 'Save how I did this as a skill?') });
 const yes = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: update ? tr('skills.offer.updateButton', 'Show the change') : tr('skills.offer.saveButton', 'Draft a skill') });
 const no = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: tr('skills.offer.no', 'No thanks') });
@@ -14940,7 +14943,37 @@ box.replaceChildren(Object.assign(document.createElement('span'), { className: '
 });
 no.addEventListener('click', () => box.remove());
 box.append(text, ' ', yes, ' ', no);
+append(box);
 };
+
+
+
+function showNoteOffer(append, offer) {
+const memory = window.assistant?.memory;
+if (!memory || !offer.text) return;
+const el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent });
+const box = Object.assign(el('div', 'run-undo skill-offer note-offer', ''), { role: 'status' });
+const save = Object.assign(el('button', 'btn', tr('memory.offerSave', 'Save')), { type: 'button' });
+const no = Object.assign(el('button', 'btn', tr('memory.offerNo', 'Not now')), { type: 'button' });
+const problem = el('div', 'note-offer-hint', '');
+save.addEventListener('click', async () => {
+save.disabled = true;
+no.disabled = true;
+const r = await memory.undo(offer.token).catch((err) => ({ error: String(err?.message || err) }));
+if (r?.id) { window.memoryNote?.((row) => { box.replaceWith(row); return row; }, r)?.querySelector('button')?.focus(); return; }
+problem.textContent = r?.error || tr('memory.offerGone', 'Not saved: this offer is over, or Memory is off.');
+no.disabled = false;
+save.disabled = !r?.error;
+});
+no.addEventListener('click', () => { box.remove(); document.getElementById('prompt')?.focus(); });
+box.append(
+el('div', 'ai-tabs-text', offer.project ? tr('memory.offerProject', 'Remember this for this project’s chats?') : tr('memory.offer', 'Remember this for later chats?')),
+el('div', 'note-offer-text', offer.text),
+...(offer.tainted ? [el('div', 'note-offer-hint', tr('memory.offerCheck', 'This chat also has text you didn’t write (pages, files). Save it only if it’s what you meant.'))] : []),
+save, ' ', no, problem,
+);
+append(box);
+}
 
 
 const decode = (s) => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
@@ -16085,6 +16118,7 @@ const LIMITS = { title: 120, steps: 20, step: 400, sites: 10 };
 function planToolError(name, input = {}) {
 if (name === 'word') return ['list', 'read'].includes(String(input?.action || '')) ? null : PLAN_REFUSAL;
 if (name === 'desktop') return PLAN_DESKTOP_READS.has(String(input?.action || '')) ? null : PLAN_REFUSAL;
+if (name === 'memory') return input?.action === 'search' ? null : PLAN_REFUSAL;
 return PLAN_TOOLS.has(name) ? null : PLAN_REFUSAL;
 }
 

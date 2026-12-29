@@ -549,6 +549,7 @@ function create(deps) {
       setAlwaysAllowed: () => {},
     } : undefined;
     return {
+      memory: deps.memory ? { on: deps.memory.on, store: () => ({ search: deps.memory.search }) } : undefined, // [memory] search only: the store it sees has nothing that writes
       background: true, // a task's own one-tab browser: agent.ownNavigationTab must not open the sidebar chat's background tab here
       externalTools: ext,
       connectors: task.routine ? deps.connectors : undefined, // a routine reads the services the user connected (Gmail, Canvas…): reads go through; it is offered no writes, and agent.js refuses one
@@ -670,7 +671,7 @@ function create(deps) {
         rt.agent = agent;
         agent.baseHosts = new Set(task.allowedSites);
         agent.approvedHosts = new Set(task.allowedSites);
-        agent.messages.settings = { model: task.model, adhdMode: false, noMemory: true }; // [memory] unattended runs never read or write saved memory
+        agent.messages.settings = { model: task.model, adhdMode: false, noMemory: true, memorySearch: true, ...(task.projectId ? { projectId: task.projectId } : {}) }; // (projectId: its project's notes too) [memory] unattended runs never write saved memory and don't get it up front; they can search it
         agent.messages.tainted = true; // every site outside the allowed ones asks first
         agent.onUsage = (engine, data) => deps.reportUsage?.(engine, data);
         const allowedNav = (url) => {
