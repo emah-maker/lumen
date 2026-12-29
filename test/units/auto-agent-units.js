@@ -190,6 +190,100 @@ const notices = (log) => log.events.filter((e) => e.type === 'notice').map((e) =
     check('an ordinary error: no second model, the error shows', log.turns.length === 1 && log.events.some((e) => e.type === 'error'), J(log.events.map((e) => e.type)));
   }
 
+  // 10b) the same step failing twice: Auto moves up one tier in the middle of the run, with every tool result kept
+  {
+    const CLAUDE = OPTS.filter((o) => /^claude-/.test(o.id));
+    // The model repeats `ask(n)` (one turn's tool calls) for `turns` turns, then answers. `run(name, input, agent)`: what the tool does.
+    const play = async ({ pick = 'auto', options = CLAUDE, ask = () => [['click', { text: 'Save' }]], turns = 3, run, browser = {}, text = 'hi' }) => {
+      fallback.shared.clear();
+      const { agent, log } = makeAgent({ options });
+      Object.assign(agent.browser, browser);
+      Object.assign(agent, { approvalSeq: 0, pendingApprovals: new Map(), pendingUploads: new Map(), interactAsks: new WeakMap(), openAsks: new WeakMap() });
+      const ran = [];
+      const seen = [];
+      let turn = 0;
+      agent.scripted = async (model, messages) => {
+        log.turns.push(model);
+        const lib = require('../../src/ai/agent');
+        seen.push({ model, messages: structuredClone(lib.historyFor(messages, model)) });
+        if (turn >= turns) return { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', model };
+        const uses = ask(turn++).map(([name, input], i) => ({ type: 'tool_use', id: `t${turn}-${i}`, name, input }));
+        return { content: [{ type: 'thinking', thinking: 'x', signature: 's' }, ...uses], stop_reason: 'tool_use', model };
+      };
+      agent.execute = async function (name, input) { ran.push(name); return run.call(this, name, input, ran.length); };
+      const messages = fresh(pick);
+      await agent.runOnce(text, (e) => { log.events.push(e); }, [], {}, null, messages);
+      return { log, messages, ran, seen, tiers: log.turns.map(tier), ups: notices(log).filter((t) => /failed twice/.test(t)) };
+    };
+    const broken = () => { throw new Error('Nothing on the page matches "Save".'); };
+    // (every tool call has exactly one result, in the message right after it)
+    const paired = (messages) => messages.every((m, i) => { const ids = m.role === 'assistant' && Array.isArray(m.content) ? m.content.filter((b) => b.type === 'tool_use').map((b) => b.id) : []; return !ids.length || J(ids) === J((messages[i + 1]?.content || []).filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id)); });
+
+    let r = await play({ run: broken });
+    check('the same step fails twice: the next request goes to a model one tier up', J(r.tiers) === J(['fast', 'fast', 'balanced', 'balanced']), J(r.log.turns));
+    check('...said once, in plain words', r.ups.length === 1 && /^Auto: moved up to Sonnet 5 because the same step failed twice\.$/.test(r.ups[0]), J(r.ups));
+    check('...no tool ran again by itself, and the new model gets the whole history', r.ran.length === 3 && r.seen[2].messages.length === r.seen[1].messages.length + 2, J(r.ran));
+    check('...every tool call still has its result, and the other model\'s thinking is not sent on', paired(r.seen[2].messages) && !J(r.seen[2].messages).includes('"thinking"'));
+    check('...the pick is still Auto and the label names the new model', r.messages.settings.autoFrom === 'auto' && r.messages.settings.autoLast.id === 'claude-sonnet-5' && r.log.events.filter((e) => e.type === 'auto').length === 2);
+    r = await play({ run: broken, turns: 5 });
+    check('the step goes on failing: one move only, no climb', J([...new Set(r.tiers)]) === J(['fast', 'balanced']) && r.ups.length === 1, J(r.log.turns));
+    r = await play({ run: broken, turns: 6, ask: (n) => [['click', { text: n < 3 ? 'Save' : 'Send it' }]] });
+    check('another step failing later in the same message: still one move', !r.tiers.includes('strong') && r.ups.length === 1, J(r.log.turns));
+    r = await play({ run: broken, options: CLAUDE, text: `/think ${HEAVY}` });
+    check('already the strongest: the run goes on as it was', new Set(r.log.turns).size === 1 && r.tiers[0] === 'strong' && r.ups.length === 0, J(r.log.turns));
+    r = await play({ run: broken, pick: 'claude-haiku-5-5' });
+    check('a model the user picked is never changed', r.log.turns.length === 4 && r.log.turns.every((m) => m === 'claude-haiku-5-5') && r.ups.length === 0, J(r.log.turns));
+
+    // what is the same step, and what is not
+    r = await play({ run: broken, turns: 2, ask: (n) => [['type_text', { element_id: 4, text: n ? '3/4/2026' : '2026-03-04' }]] });
+    check('another text into the same field is the same step', r.tiers[2] === 'balanced', J(r.log.turns));
+    r = await play({ run: broken, ask: (n) => [['click', { text: `Item ${n}` }]] });
+    check('three different steps failing once each: no move', new Set(r.log.turns).size === 1, J(r.log.turns));
+    r = await play({ turns: 3, run: (_n, _i, k) => { if (k !== 2) throw new Error('no'); return 'Clicked.'; } });
+    check('it worked in between: the count starts again', new Set(r.log.turns).size === 1, J(r.log.turns));
+    r = await play({ turns: 3, ask: (n) => (n === 1 ? [['find', { query: 'save' }]] : [['click', { text: n ? ' save ' : 'Save' }]]), run: (n) => { if (n === 'click') throw new Error('no'); return 'found'; } });
+    check('another step that worked in between does not reset it, nor does spacing or case', r.tiers[3] === 'balanced', J(r.log.turns));
+    r = await play({ turns: 1, ask: () => [['click', { text: 'Save' }], ['click', { text: 'Save' }]], run: broken });
+    check('twice in one turn is one failure (the model had not seen the first)', new Set(r.log.turns).size === 1, J(r.log.turns));
+    r = await play({ turns: 2, ask: () => [['click', { element_id: 'x'.repeat(3) }]], run: () => 'never' });
+    check('the same call refused as invalid input twice counts', r.ran.length === 0 && r.tiers[2] === 'balanced', J(r.log.turns));
+
+    // not the model's failure: never counted
+    const no = (e, agent) => { if (e.type === 'approval') setImmediate(() => agent.resolveApproval(e.approvalId, false)); };
+    r = await play({ run: async function () { if (!(await this.askApproval('shop.test', (e) => no(e, this), new AbortController().signal))) throw new Error('nope'); return 'ok'; } });
+    check('the user said no to the card: not counted', r.ran.length === 3 && new Set(r.log.turns).size === 1, J(r.log.turns));
+    r = await play({ run: function (name, input) { return Agent.prototype.executeRaw.call(this, name, input); }, browser: { aiOff: () => true, activeTab: () => ({ id: 1, webContents: { getURL: () => 'https://bank.test/', isDestroyed: () => false } }) } });
+    check('a site with AI off: not counted', r.log.events.filter((e) => e.type === 'tool_done' && /turned off AI/.test(e.error)).length === 3 && new Set(r.log.turns).size === 1, J(r.log.events));
+    {
+      fallback.shared.clear();
+      const { agent, log } = makeAgent({ options: CLAUDE });
+      agent.ensureAllowed = async () => { throw new Error('refused before it ran'); };
+      let n = 0;
+      agent.scripted = async (model) => { log.turns.push(model); return n++ < 3 ? { content: [{ type: 'tool_use', id: `g${n}`, name: 'click', input: { text: 'Save' } }], stop_reason: 'tool_use', model } : { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', model }; };
+      await once(agent, fresh(), 'hi', log);
+      check('a call the approval step refused: not counted', log.turns.length === 4 && new Set(log.turns).size === 1, J(log.turns));
+    }
+    {
+      r = await play({ run: async function (_n, _i, k) { await new Promise(setImmediate); if (k === 2) this.controller.abort(); throw new Error('no'); } });
+      check('Stop: no move', r.ran.length === 2 && r.ups.length === 0 && new Set(r.log.turns).size === 1, J(r.log.turns));
+    }
+
+    // steps inside batch (it reports text) and fill_form are the loop's to count too
+    const inner = (steps) => async function (name) { for (const s of steps) this.noteStep(...s); if (name === 'fill_form') throw new Error('1 of 2 fields failed'); return '1. FAILED'; };
+    r = await play({ turns: 2, ask: (n) => (n ? [['click', { text: 'Save' }]] : [['batch', { steps: [{ do: 'click', text: 'Save' }] }]]), run: async function (name) { if (name === 'click') throw new Error('no'); return inner([['click', { text: 'Save' }, false]]).call(this, name); } });
+    check('a click that failed in a batch, then by itself: the same step twice', r.tiers[2] === 'balanced', J(r.log.turns));
+    r = await play({ turns: 2, ask: (n) => [['fill_form', { fields: n ? [{ label: 'Date', value: 'b' }] : [{ label: 'Name', value: 'x' }, { label: 'Date', value: 'a' }] }]], run: inner([['fill_form', { label: 'Name' }, true], ['fill_form', { label: 'Date' }, false]]) });
+    check('one field of a form failing twice, whatever else was filled with it', r.tiers[2] === 'balanced', J(r.log.turns));
+
+    // the new model is another provider's: the history it is sent is valid there
+    const mixed = [{ id: 'openai:gpt-6.1-sol', label: 'GPT-6.1 Sol', name: 'GPT-6.1 Sol', group: 'OpenAI' }, CLAUDE[2]];
+    r = await play({ options: mixed, run: broken, turns: 2 });
+    const chat = require('../../src/ai/providers').toChatMessages('system', r.seen[2].messages, { provider: 'openai', model: 'gpt-6.1-sol' });
+    check('Claude to OpenAI mid-run: the turn moves and each call keeps its result', r.log.turns[2] === 'openai:gpt-6.1-sol' && paired(r.seen[2].messages), J(r.log.turns));
+    check('...as OpenAI\'s own tool messages too', chat.filter((m) => m.tool_calls).every((m) => { const i = chat.indexOf(m); return m.tool_calls.every((c, k) => chat[i + 1 + k]?.role === 'tool' && chat[i + 1 + k].tool_call_id === c.id); }) && chat.some((m) => m.tool_calls), J(chat).slice(0, 600));
+    fallback.shared.clear();
+  }
+
   // 11) a skill's own model, and images
   {
     fallback.shared.clear();

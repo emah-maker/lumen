@@ -1,6 +1,7 @@
 // Pure helpers for the agent's tool loop (no Electron, unit-tested in test/units/units.js):
 // - RepeatDetector: notices a model repeating the same failing (or pointless) action and returns a
 //   note that tells it to change strategy. The note is appended to the tool result, nothing is blocked.
+// - StepFailures: counts how often the same step failed, for Auto's move to a stronger model.
 // - withNote: appends a text note to a tool result (string or content blocks).
 // - trimToolResults: shortens old tool results for providers without server-side context editing.
 // - cacheLastTool: puts the prompt-cache breakpoint on the last tool definition.
@@ -39,6 +40,45 @@ class RepeatDetector {
     if (ok && STATIC_READS.has(name) && same >= 3) return `NOTE: you have made this same ${name} call ${same} times with the same input and nothing has changed. Use what you already have, act on it, or try something different.`;
     if (ok && !BENIGN.has(name) && same >= 3) return `REPEAT: you have made this same call ${same} times with the same input. It is not making progress. ${fix} If the task is already done, stop and answer.`;
     return null;
+  }
+}
+
+// [auto model] "The same step": the same tool aimed at the same thing on the same page. What it is aimed at is the target fields below (another
+// text typed into the same field is still that step); a tool with none listed is compared by its whole input. fill_form is compared per field.
+const STEP_TARGET = { click: ['element_id', 'text'], type_text: ['element_id'], hover: ['element_id'], fill_form: ['label'], navigate: ['url'], open_tab: ['url'], switch_tab: ['tab_id'] };
+const stepValue = (v) => {
+  if (typeof v === 'string') return v.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (Array.isArray(v)) return v.map(stepValue);
+  if (!v || typeof v !== 'object') return v ?? null;
+  const out = {};
+  for (const k of Object.keys(v).sort()) { const x = stepValue(v[k]); if (k !== 'observe' && x !== null && x !== '') out[k] = x; } // (observe: only what the result says)
+  return out;
+};
+// page: where it was tried ('' for a tool that works in no page).
+function stepKey(name, input, page = '') {
+  const all = stepValue(input && typeof input === 'object' ? input : {});
+  const aimed = Object.fromEntries((STEP_TARGET[name] || []).filter((k) => k in all).map((k) => [k, all[k]]));
+  return JSON.stringify([name, page, Object.keys(aimed).length ? aimed : all]);
+}
+
+// Counts a step's failures in one run. round() takes what one model turn's calls came to, in order ([{ key, ok, excused }]), and returns the key of a
+// step that has now failed `limit` times with no success of it in between, else null. One turn counts once per step (the model had not
+// seen the first failure yet). excused: it failed for a reason that is not the model's (the user said no, AI is off there): not counted, and no success either.
+class StepFailures {
+  constructor(limit = 2) { this.limit = limit; this.counts = new Map(); }
+
+  round(results) {
+    const failed = new Set();
+    for (const r of results) {
+      if (r.ok) { this.counts.delete(r.key); failed.delete(r.key); } else if (!r.excused) failed.add(r.key);
+    }
+    let stuck = null;
+    for (const key of failed) {
+      const n = (this.counts.get(key) || 0) + 1;
+      this.counts.set(key, n);
+      if (n >= this.limit) stuck ??= key;
+    }
+    return stuck;
   }
 }
 
@@ -324,4 +364,4 @@ function isPictureQuestion(text, imageCount = 0) {
   return imageCount > 0 && t.length <= 240 && !NEEDS_BROWSER_PICTURE.test(t);
 }
 
-module.exports = { isPictureQuestion, stubOldImages, OLD_IMAGE_NOTE, RunBudget, UNLIMITED, STEP_CHOICES, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, turnLimitHit, isSimpleQuestion, RepeatDetector, ToolCallCache, CACHEABLE, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS, withNote, trimToolResults, cacheLastTool, BENIGN, PARALLEL_READS, isParallelRead, LANE_TOOLS, toolLane, mayOverlap, runToolUses };
+module.exports = { isPictureQuestion, stubOldImages, OLD_IMAGE_NOTE, RunBudget, UNLIMITED, STEP_CHOICES, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, turnLimitHit, isSimpleQuestion, RepeatDetector, stepKey, StepFailures, ToolCallCache, CACHEABLE, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS, withNote, trimToolResults, cacheLastTool, BENIGN, PARALLEL_READS, isParallelRead, LANE_TOOLS, toolLane, mayOverlap, runToolUses };

@@ -185,7 +185,7 @@ async function boardTool(input, deps) {
     case 'quote': {
       const s = board.byNumber(b, input.n);
       if (!s) throw new Error(`No source [${input.n}] on the board. Add it first.`);
-      if (!visible(s)) throw new Error(`The user turned off AI on this source's site.`);
+      if (!visible(s)) throw Object.assign(new Error(`The user turned off AI on this source's site.`), { excused: true }); // (excused: agent.js excuse)
       const text = String(input.quote ?? '').trim();
       if (!text) throw new Error('quote needs the exact words.');
       const check = board.verifyQuote(text, s.url, board.collectTexts(chat), { doi: s.doi });
