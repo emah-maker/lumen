@@ -178,7 +178,7 @@ const toggleSidebar = async (rig, n) => {
   for (let i = 0; i < n; i++) { await rig.ui.evaluate(() => document.getElementById('toggle-sidebar').click()); await sleep(450); }
 };
 
-// A fake model that streams for a while (cf. test/e2e/sidebar-keeps-run.js fakeModel).
+// A fake model that streams for a while (cf. test/e2e/sidebar-chats.js fakeModel).
 const streamingModel = (app) => app.evaluate(() => {
   global.__agent.getClient = () => ({ beta: { messages: { stream: () => {
     const text = Array.from({ length: 200 }, (_, i) => `word${i} `).join('');

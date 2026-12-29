@@ -76,8 +76,12 @@
       },
     }));
   }
-  api.menu().then(register).catch(() => {});
-  api.onChanged(() => api.menu().then(register).catch(() => {}));
+  let listed = ''; // what is registered now
+  const refresh = () => api.menu().then((list) => { const now = JSON.stringify(list); if (now === listed) return; listed = now; register(list); slash.refresh?.(); }).catch(() => {});
+  refresh();
+  api.onChanged(refresh);
+  // [auto-saved] A skill Lumen saved by itself is listed on its own site only, and the tab may have moved on: asked again as the menu opens.
+  document.getElementById('prompt')?.addEventListener('input', (e) => { if (e.target.value === '/') refresh(); });
 
   // "Run skill" on selected text (the page's right-click menu): the sidebar opens and the skill runs on that selection.
   api.onRun?.(async ({ id, selection } = {}) => {

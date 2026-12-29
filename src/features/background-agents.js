@@ -278,7 +278,7 @@ const newTaskId = () => crypto.randomBytes(8).toString('hex');
 const ID_RE = /^[a-f0-9]{16}$/;
 
 // A new task from what the dialog collected. Throws with a message for the user when something is off.
-function makeTask({ title, prompt, model, schedule, allowedSites, signedIn = false, allowMcp = false, pageUrl = '', startUrl = '', now = Date.now(), id = newTaskId() }) {
+function makeTask({ title, prompt, model, schedule, allowedSites, signedIn = false, allowMcp = false, pageUrl = '', startUrl = '', enabled = true, now = Date.now(), id = newTaskId() }) {
   const text = clip(String(prompt || '').trim(), LIMITS.prompt);
   const sched = normalizeSchedule(schedule || { type: 'now' }, now);
   if (!text && sched.type !== 'watch') throw new Error('Say what the task should do.');
@@ -299,7 +299,7 @@ function makeTask({ title, prompt, model, schedule, allowedSites, signedIn = fal
     allowedSites: [...new Set(sites)].slice(0, LIMITS.sites),
     signedIn: Boolean(signedIn),
     allowMcp: Boolean(allowMcp),
-    enabled: true,
+    enabled: enabled !== false,
     status: sched.type === 'routine' ? 'scheduled' : 'queued',
     createdAt: now,
     updatedAt: now,
@@ -327,7 +327,8 @@ function sanitizeTask(raw) {
   if (!raw || typeof raw !== 'object' || !ID_RE.test(String(raw.id))) return null;
   let schedule;
   try { schedule = normalizeSchedule(raw.schedule); } catch { return null; }
-  const status = STATUSES.includes(raw.status) ? raw.status : 'interrupted';
+  const learned = schedule.type === 'routine' && raw.routine?.learned === true; // [auto-saved] a routine Lumen made by itself: off and never started until the user makes it theirs, whatever the file says
+  const status = learned ? 'scheduled' : STATUSES.includes(raw.status) ? raw.status : 'interrupted';
   const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
   const steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(-LIMITS.steps).map((s) => ({
     name: cleanLine(s?.name, 40), label: cleanLine(s?.label, 160), at: num(s?.at), ok: s?.ok === true ? true : s?.ok === false ? false : null, error: cleanLine(s?.error, 160),
@@ -347,7 +348,7 @@ function sanitizeTask(raw) {
     allowedSites: (Array.isArray(raw.allowedSites) ? raw.allowedSites : []).map((s) => cleanLine(s, 120).toLowerCase()).filter(Boolean).slice(0, LIMITS.sites),
     signedIn: raw.signedIn === true,
     allowMcp: raw.allowMcp === true,
-    enabled: raw.enabled !== false,
+    enabled: raw.enabled !== false && !learned,
     status,
     createdAt: num(raw.createdAt, Date.now()),
     updatedAt: num(raw.updatedAt, Date.now()),
@@ -421,7 +422,7 @@ function summarize(task, now = Date.now(), pending = [], info = {}) {
     cost: describeUsage(task.usage), stepCount: task.stepCount, error: task.error, notice: task.notice, allowedSites: task.allowedSites,
     signedIn: task.signedIn, allowMcp: task.allowMcp, currentUrl: task.currentUrl, pending,
     watching: task.watch ? { holding: task.watch.holding, checkedAt: task.watch.checkedAt, changedAt: task.watch.changedAt } : null,
-    routine: task.routine ? { startUrl: task.routine.startUrl, template: task.routine.template || '', runs: task.routine.history.length, lastStatus: task.routine.history[task.routine.history.length - 1]?.status || null } : null,
+    routine: task.routine ? { startUrl: task.routine.startUrl, template: task.routine.template || '', runs: task.routine.history.length, lastStatus: task.routine.history[task.routine.history.length - 1]?.status || null, learned: task.routine.learned === true, site: task.routine.site || '' } : null,
   };
 }
 

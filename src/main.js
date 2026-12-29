@@ -11287,6 +11287,11 @@ const skillsFeature = require('./features/skills').create({
   emitUpdate: (update) => { for (const t of tabs) if (t.settings && alive(t)) t.view.webContents.send('skills:update', update); },
   settings: () => readSettings(),
   homeDir: () => app.getPath('home'),
+  learned: { // [auto-saved] features/learned-skills.js, loaded only once there is something in it
+    list: (taken) => (learnedThere() ? learnedSkills().list(taken) : []),
+    edit: (id, input, taken) => learnedSkills().edit(id, input, taken),
+    remove: (id) => learnedSkills().remove(id),
+  },
   transcript: () => agent.transcript(),
   complete: (args) => (TEST && global.__skillsComplete ? global.__skillsComplete(args) : completeSkillJson(args)),
 });
@@ -13224,6 +13229,9 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
   const homeTab = fromChatPage ? null : goingAt ? goingTab : steered ? ownTab : activeId;
   if (homeTab != null) chatBind.bind(homeTab, runChat);
   const run = { chatId: runChat, messages, runId, startedAt: Date.now(), rec: goingAt ? goingAt.rec : curRec, sender: event.sender, pending: new Map(), log: require('./features/run-replay').createRunLog(), reply: '', error: null, stopped: false, deleted: false, tabId: null, queued: false, homeTab, fromPage: fromChatPage, text: askText, waitReason: null, startLen: messages.length, details: { thinking: '', thinkingMs: 0, thinkingSince: 0, tools: [], auto: null, touched: [], written: [] } };
+  // [auto-saved] The user's own words, when this message began the chat, was typed by hand (the composer vouches: chat-drafts.js createOwnWords)
+  // and carried nothing else: all a skill Lumen saves by itself may be made of (features/learned-skills.js).
+  run.ownWords = askOpts?.typed === true && !messages.length && !askOpts.reply && !askOpts.plan && !askOpts.approvedPlan && !images?.length && !attachedFiles.length && !fileRefs?.length && !tabIds?.length ? askText : '';
   chatRuns.set(runChat, run);
   unreadChats.delete(runChat);
   bumpChat(runChat); // sending is activity: the chat moves to the top of every list now
@@ -13341,17 +13349,15 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
       const used = skillsFeature.autoSkills().find((x) => x.name === String(msg.input?.name || '').trim().toLowerCase());
       if (used) skillsFeature.learning.used(runChat, { id: used.id, name: used.name });
     }
+    const learned = msg.type === 'done' && !run.deleted ? learnFromRun(run, runChat) : null; // [site playbooks] [auto-saved] what worked is kept by itself, with one quiet Saved line and Undo; then no card offers to save the same
+    if (learned?.what) sendOut({ type: 'saved', ...learned });
     if (msg.type === 'done' && !run.deleted && run.noteOffer) { // [corrections] one card a reply: the note goes first, and a skill's corrections wait for the next reply
       const { token, text, project, tainted } = run.noteOffer;
       run.noteOffer = null;
       sendOut({ type: 'skill_offer', kind: 'memory', token, text, project, tainted });
     } else if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
-      const offer = skillsFeature.learning.done(runChat, { enabled: readSettings().skillsSuggest === true, ok: !run.error && !run.stopped, toolNames: run.details.tools.filter((x) => x.id).map((x) => x.name), skillInfo: (id) => skillsFeature.findAny(id) });
+      const offer = skillsFeature.learning.done(runChat, { saved: autoSkillsOn() && Boolean(learned), enabled: readSettings().skillsSuggest === true, ok: !run.error && !run.stopped, toolNames: run.details.tools.filter((x) => x.id).map((x) => x.name), skillInfo: (id) => skillsFeature.findAny(id) });
       if (offer) sendOut({ type: 'skill_offer', ...offer });
-    }
-    if (msg.type === 'done') { // [site playbooks] what worked on a site is kept by itself, with a quiet Saved line and Undo
-      const learned = learnFromRun(run, runChat);
-      if (learned && !run.deleted) sendOut({ type: 'saved', ...learned });
     }
     if (msg.type === 'done') {
       if (!run.deleted) (isOpen() ? saveChat() : saveChatOf(runChat, run.messages));
@@ -13368,6 +13374,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
     else if (msg.type === 'error' && msg.signInExpired) { cliLoginValid = false; client = null; modelsChanged(); }
   };
   const skillRun = skillsFeature.takeRun(askText);
+  if (skillRun) run.ownWords = '';
   skillsFeature.learning.ask(runChat, askText, skillRun ? { id: skillRun.id, name: skillRun.name } : null); // [skills] a "/" run, or a follow-up that may correct one
   const tabsPicked = tabsAsk.cleanIds(tabIds);
   const start = () => {
@@ -15370,9 +15377,16 @@ function aiPrefsFor(project) {
 }
 ipcMain.handle('ai-changes:list', (_e, projectId) => (aiPrefsLog ? aiPrefsLog.list({ projectId: String(projectId ?? ''), app: true }) : []));
 ipcMain.handle('ai-changes:undo', (_e, token) => (aiPrefsLog ? require('./ai/preferences').undo(String(token ?? '').slice(0, 20), { log: aiPrefsLog, read: aiPrefsRead, write: aiPrefsWrite }) : 'gone'));
-// The chat's Undo for whatever was saved: a token's first letter says whose it is (m: memory, p: a site playbook). What else Lumen learns to
-// save by itself adds its letter here, so the chat needs no channel of its own for it.
-const savedUndos = new Map([['p', (token) => playbooks().undo(token)]]);
+// The chat's Undo for whatever was saved: a token's first letter says whose it is (m: memory, p: a site playbook, s: a skill or routine, with
+// the playbook of the same line after it: "s4p7"). What else Lumen learns to save by itself adds its letter here, so the chat needs no channel
+// of its own for it.
+const savedUndos = new Map([['p', (token) => playbooks().undo(token)], ['s', (token) => {
+  const [, skill, notes] = /^(s\d+)(p\d+)?$/.exec(token) || [];
+  if (!skill) return false;
+  const ok = learnedSkills().undo(skill);
+  if (ok) skillsFeature.changed();
+  return (notes ? playbooks().undo(notes) : false) || ok;
+}]]);
 // (One channel for a memory row's token: Undo's (m…) takes a change back; [corrections] an offered note's (o…) is its card's Save, answered with
 // the "Remembered" row to show, { error } when it can't be kept, or false when the offer is over or Memory was turned off.)
 ipcMain.handle('memory:undo', (_e, raw) => {
@@ -15411,6 +15425,28 @@ function playbooks() {
     available: () => secretBox.available(),
   }));
 }
+// [auto-saved] The skills and routines Lumen keeps by itself (features/learned-skills.js; docs/skills.md): one encrypted file, learned-skills.json,
+// loaded on first use. The same chats as playbooks, never the others.
+let learnedStore = null;
+const learnedFile = () => path.join(app.getPath('userData'), 'learned-skills.json');
+function learnedSkills() {
+  return (learnedStore ||= require('./features/learned-skills').createStore({
+    file: learnedFile(),
+    encrypt: (text) => secretBox.encrypt(text),
+    decrypt: (b64) => secretBox.decrypt(b64),
+    available: () => secretBox.available(),
+    routines: bgTasks.learnedRoutines,
+    now: TEST ? () => Date.now() + (global.__clockOffset || 0) : undefined, // (tests move the clock forward, as for background tasks)
+  }));
+}
+const learnedThere = () => Boolean(learnedStore) || fs.existsSync(learnedFile());
+const autoSkillsOn = () => readSettings().autoSaveSkills !== false;
+const learnedForAI = () => autoSkillsOn() && readSettings().skillsAutoUse !== false && learnedThere(); // may the AI look them up?
+const learnedView = () => ({ on: autoSkillsOn(), count: learnedThere() ? learnedSkills().list().filter((s) => s.auto).length : 0, readOnly: learnedThere() && learnedSkills().readOnly });
+ipcMain.handle('skills:learned', () => learnedView());
+ipcMain.handle('skills:learned-delete-all', () => { if (learnedThere()) { learnedSkills().removeAll(); skillsFeature.changed(); } return learnedView(); });
+ipcMain.handle('skills:learned-start-over', () => { if (learnedThere()) { learnedSkills().startOver(); skillsFeature.changed(); } return learnedView(); }); // the file can't be read: set aside as learned-skills.json.bad, start empty
+if (TEST) global.__learnedSkills = { store: () => learnedSkills(), file: learnedFile };
 const playbooksOn = () => readSettings().sitePlaybooks !== false;
 const playbooksThere = () => Boolean(playbookStore) || fs.existsSync(playbooksFile());
 // A chat that may leave something behind: a sidebar chat of the user's, not a temporary one. (A background task has no chat id.)
@@ -15421,25 +15457,36 @@ function learnsFrom(messages, id = chatIdOfMessages(messages)) {
 // (a function, so the agent's setup far above can call it; nothing in it runs before a chat does)
 function siteLearningFor() {
   return {
-    record: (messages) => (playbooksOn() && learnsFrom(messages) ? require('./features/site-learning').createTrail() : null),
-    readable: (messages) => playbooksOn() && learnsFrom(messages),
-    any: () => playbooksThere() && playbooks().list().length > 0,
-    has: (url) => playbooksThere() && playbooks().has(url),
-    lookup: (url, query) => {
+    record: (messages) => ((playbooksOn() || autoSkillsOn()) && learnsFrom(messages) ? require('./features/site-learning').createTrail() : null),
+    readable: (messages) => (playbooksOn() || learnedForAI()) && learnsFrom(messages),
+    any: () => (playbooksOn() && playbooksThere() && playbooks().list().length > 0) || (learnedForAI() && learnedSkills().entries().length > 0),
+    has: (url) => (playbooksOn() && playbooksThere() && playbooks().has(url)) || (learnedForAI() && learnedSkills().has(url)),
+    lookup: (url, query) => { // the user's saved skills for this site (their own words), then its playbooks (page text, in the untrusted block)
       const { siteKey } = require('./features/site-learning');
-      return require('./features/site-playbooks').render(playbooksThere() ? playbooks().lookup(url, query) : [], siteKey(url)?.site || '');
+      const skills = learnedForAI() ? require('./features/learned-skills').render(learnedSkills().forUrl(url, skillsFeature.all()), query) : '';
+      const notes = playbooksOn() && playbooksThere() ? playbooks().lookup(url, query) : [];
+      return [skills, notes.length || !skills ? require('./features/site-playbooks').render(notes, siteKey(url)?.site || '') : ''].filter(Boolean).join('\n\n');
     },
   };
 }
-// The end of a sidebar run -> the chat's Saved line, { what, update, site, token }, or null. The setting and the chat are asked again: either
-// can have changed while it ran.
+// The end of a sidebar run -> the chat's one Saved line for all it left, { what, update, site, name, token }; {} when the task is known (or the
+// user took it back before) and there is nothing to say; null when nothing was kept. The settings and the chat are asked again: either can have
+// changed while it ran.
 function learnFromRun(run, id) { // (id: its chat, which is no longer among the running ones by now)
   const trail = agent.takeTrail(run.messages);
-  if (!trail || run.deleted || !playbooksOn() || !learnsFrom(run.messages, id)) return null;
+  if (!trail || run.deleted || !learnsFrom(run.messages, id)) return null;
+  const end = { trail, ok: !run.error && !run.stopped, stopped: run.stopped === true, aiOff: (url) => aiSites.isOff(url) };
+  let notes = null;
+  let kept = null;
+  try { if (playbooksOn()) notes = require('./features/site-playbooks').learn({ ...end, store: playbooks() }); } catch (err) { console.error('[site playbooks] not saved:', err && err.message); } // (no keychain, or a file that can't be read)
   try {
-    const out = require('./features/site-playbooks').learn({ trail, ok: !run.error && !run.stopped, stopped: run.stopped === true, store: playbooks(), aiOff: (url) => aiSites.isOff(url) });
-    return out && { what: 'playbook', update: out.update, site: out.sites.join(', '), token: out.token };
-  } catch (err) { console.error('[site playbooks] not saved:', err && err.message); return null; } // (no keychain, or a file that can't be read)
+    const words = run.details.tools.some((x) => x.name === 'use_skill') ? '' : run.ownWords; // (a skill did it: it is saved already)
+    if (autoSkillsOn()) kept = require('./features/learned-skills').learn({ ...end, words, store: learnedSkills() });
+    if (kept) skillsFeature.changed();
+  } catch (err) { console.error('[auto-saved skills] not saved:', err && err.message); }
+  if (kept?.token) return { what: notes ? (kept.kind === 'routine' ? 'playbookRoutine' : 'playbookSkill') : kept.kind, update: false, site: [...new Set([...kept.sites, ...(notes?.sites || [])])].join(', '), name: kept.name, token: `${kept.token}${notes?.token || ''}` };
+  if (notes) return { what: 'playbook', update: notes.update, site: notes.sites.join(', '), token: notes.token };
+  return kept && {};
 }
 const playbooksView = () => ({ on: playbooksOn(), ...(playbooksThere() ? require('./features/site-playbooks').view(playbooks()) : { sites: [], readOnly: false }) });
 ipcMain.handle('settings:playbooks-list', () => playbooksView());
@@ -15448,9 +15495,13 @@ ipcMain.handle('settings:playbooks-delete-site', (_e, site) => { playbooks().rem
 ipcMain.handle('settings:playbooks-delete-all', () => { if (playbooksThere()) playbooks().clear(); return playbooksView(); });
 ipcMain.handle('settings:playbooks-start-over', () => { if (playbooksThere()) playbooks().startOver(); return playbooksView(); }); // the file can't be read: set aside as site-playbooks.json.bad, start empty
 // A site's data or history cleared takes its playbooks along: { site } or { since } (Clear browsing data's time range; 0: all of them).
+// The skills and routines Lumen saved there by itself go the same way; the ones the user made or edited stay.
 function forgetPlaybooks({ site, since }) {
-  if (!playbooksThere()) return;
-  try { if (site) playbooks().removeSite(String(site).toLowerCase()); else if (Number.isFinite(since)) playbooks().clear(since); } catch (err) { console.error('[site playbooks] not cleared:', err && err.message); }
+  for (const [there, store, name] of [[playbooksThere, playbooks, 'site playbooks'], [learnedThere, learnedSkills, 'auto-saved skills']]) {
+    if (!there()) continue;
+    try { if (site) store().removeSite(String(site).toLowerCase()); else if (Number.isFinite(since)) store().clear(since); } catch (err) { console.error(`[${name}] not cleared:`, err && err.message); }
+  }
+  if (learnedThere()) skillsFeature.changed();
 }
 if (TEST) global.__sitePlaybooks = { store: () => playbooks(), file: playbooksFile };
 // ---- [schedule] The user's schedule (ai/schedule.js; docs/schedule.md): classes, deadlines, events, routines and reminders the user tells the

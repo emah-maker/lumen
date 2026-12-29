@@ -29,6 +29,8 @@ const OFFERS = [
   // ---- 0.5.152
   // [site playbooks] features/site-playbooks.js: after a task works on a site, the steps are saved for that site and the AI looks them up there (on by default: the card says it is there)
   { id: 'sitePlaybooks', key: 'sitePlaybooks', since: '0.5.152', kind: 'toggle', section: 'memory' },
+  // [auto-saved] features/learned-skills.js: a task that worked on a site is saved as a skill there, and as a switched-off routine once it worked on two days (on by default: the card says it is there)
+  { id: 'autoSaveSkills', key: 'autoSaveSkills', since: '0.5.152', kind: 'toggle', section: 'skills' },
   // ---- 0.5.146
   // [schedule] ai/schedule.js: the AI keeps the classes, deadlines and routines the user tells it, reminds them, and /assistant opens one ongoing chat for it (on by default: the card says it is there)
   { id: 'aiSchedule', key: 'aiSchedule', since: '0.5.146', kind: 'toggle', section: 'memory' },
