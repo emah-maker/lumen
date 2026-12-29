@@ -841,15 +841,6 @@ public static class LumenDirect {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
   public static long RootOf(long h) { return GetAncestor(new IntPtr(h), 2).ToInt64(); }
 
-  [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
-  // UI Automation keeps the "set focus first" choice of the first use in the process: the managed client used above would fix it on, so this
-  // comes before it (the managed client goes on focusing as before).
-  public static bool Prime() {
-    bool ok = false;
-    Thread t = new Thread(delegate() { try { IAuto u = (IAuto)new CUIAutomation8(); u.SetAutoSetFocus(0); u.SetTransactionTimeout(2000); ok = u.ElementFromHandle(GetDesktopWindow()) != null; } catch { } });
-    t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start(); if (!t.Join(3000)) return false; return ok;
-  }
-
   static bool Same(int[] a, int[] b) { if (a == null || b == null || a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
 
   // Acts on one element with UI Automation's "set focus first" turned off. chain: the runtime ids from the element of the window hwnd down to
@@ -898,14 +889,8 @@ function Ensure-Direct {
   if ($script:directOk -eq $null) { try { Add-Type -TypeDefinition $DIRECT_CS; $script:directOk = $true } catch { $script:directOk = $false } }
   return $script:directOk
 }
-# Before the first request (not at start, which has its own time limit): see LumenDirect.Prime.
-$script:primed = $null
-function Prime-Direct {
-  if ($script:primed -ne $null) { return }
-  $script:primed = [bool]((Ensure-Direct) -and [LumenDirect]::Prime())
-}
 function Use-Direct($req, $t) {
-  if ($req['direct'] -and $script:primed) { $script:direct = @{ pids = [int[]]$t.pids; hwnd = [int64]$req['hwnd']; req = $req; t = $t } }
+  if ($req['direct']) { $script:direct = @{ pids = [int[]]$t.pids; hwnd = [int64]$req['hwnd']; req = $req; t = $t } }
 }
 # The item's runtime ids from the nearest real window down to it, so the native client finds that very item and searches only each parent's children.
 function Get-Chain($e) {
@@ -1378,7 +1363,6 @@ function Cmd-Launch($req) {
 function Handle($req) {
   $script:prevFg = 0
   $script:direct = $null
-  Prime-Direct
   try { return (Handle-Cmd $req) } finally { if ($script:prevFg -and @('keys', 'settext', 'invoke', 'typefocus', 'mouse') -contains [string]$req['cmd']) { Restore-Fg $req } else { $script:prevFg = 0 } }
 }
 
