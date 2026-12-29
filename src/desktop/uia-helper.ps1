@@ -532,11 +532,14 @@ function Cmd-Probe($req) {
   $pids = @([long]$req['pid']); if ($req['hpid']) { $pids += [long]$req['hpid'] }
   $windows = [LumenNative]::Windows([long[]]$pids)
   if ($windows -notcontains $hwnd) { return @{ gone = $true; windows = $windows } }
-  $t = Get-Target $req
+  # While an earlier search that ran out of time is still going, the program answers nothing else through UI Automation: asking would wait
+  # behind it, past the probe's limit. Such a probe says "not searched" from what Windows alone tells, and nothing is sent on it.
+  $busy = [bool]($req['dialogs'] -and $script:scan -and -not $script:scan.IsCompleted -and -not $script:scan.AsyncWaitHandle.WaitOne(1500))
+  if (-not $busy) { $t = Get-Target $req }
   # Dialog-like elements drawn inside the window (they open no window): by UI Automation control type or the window pattern, never by words.
   # Their runtime ids, so a dialog that replaced another is seen; $null when the search did not finish.
   $dialogs = $null
-  if ($req['dialogs']) {
+  if ($req['dialogs'] -and -not $busy) {
     $limit = 3000 # (the probe's own limit is 6 s: past that the client replaces the helper)
     if ($TEST -and $req['test'] -and $req['test'].ContainsKey('scanMs')) { $limit = [int]$req['test']['scanMs'] }
     $dialogs = Find-Dialogs $t.el $limit
