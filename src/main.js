@@ -1540,7 +1540,21 @@ const quitFlushes = [
 ];
 app.on('before-quit', () => { for (const flush of quitFlushes) { try { flush(); } catch { /* nothing pending or started */ } } });
 // [temporary chat] Quitting leaves it. On will-quit, not before-quit: a quit that is called off keeps the chat and its conversation.
-app.on('will-quit', () => { try { if (temporaryChats.size) require('./ai/chat-homes').sweepTemporaryChats(app.getPath('userData')); } catch { /* the next start */ } });
+// The AI engines are told to stop by a later listener of this event, and a process still up holds its folder (and may write to it
+// again): the quit waits for them (2 s at most), then removes the folders. The notes stay, so the next start looks once more.
+let temporarySwept = false;
+app.on('will-quit', (event) => {
+  if (temporarySwept || !temporaryChats.size) return;
+  temporarySwept = true;
+  event.preventDefault();
+  setImmediate(async () => {
+    try {
+      await require('./ai/cli-utils').killedExited(2000);
+      require('./ai/chat-homes').sweepTemporaryChats(app.getPath('userData'), [], { keepNotes: true });
+    } catch { /* the next start */ }
+    app.exit(0);
+  });
+});
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
   const r = await screenRecorder().start({ kind, wc, mic: recordOptions.mic, sound: recordOptions.sound, format: recordOptions.mp4 && recordMp4 === true ? 'mp4' : 'webm' });
@@ -7302,13 +7316,26 @@ function switchChat(id, { ensure = false, quiet = false, loaded = null } = {}) {
 }
 
 // [temporary chat] What a command-line AI kept for one (its conversation, with the pictures it saw) goes when the user leaves it;
-// a reply still running is let finish first.
+// a reply still running is let finish first. Nothing is removed inside the switch itself (a quiet switch and back is not leaving), and
+// each pass looks again right before it deletes, so a chat the user came back to keeps its files.
+const temporaryErases = new Map(); // chat id -> its pending pass
 function leftTemporaryChat(id) {
-  if (!id || !temporaryChats.has(id) || id === chatId || chatRuns.has(id)) return;
-  warmChatLeft(id, { now: true }); // its kept engine process first: it holds files in that folder
-  const erase = () => require('./ai/chat-homes').removeTemporaryChatHomes(app.getPath('userData'), id);
-  erase();
-  setTimeout(erase, 5000).unref?.(); // (a process that was still closing)
+  if (id && temporaryChats.has(id) && id !== chatId) eraseTemporaryLater(id, 0, 2); // (a second pass: a process that was still closing)
+}
+function eraseTemporaryLater(id, ms, passes) {
+  clearTimeout(temporaryErases.get(id));
+  const timer = setTimeout(() => {
+    temporaryErases.delete(id);
+    if (id === chatId) return; // back in it: leaving it again starts over
+    // Still replying, or another window's sidebar shows it: look again later.
+    if (chatRuns.has(id) || [...winRecs].some((rec) => rcAlive(rec) && shownChat.get(rec.win.webContents) === id)) { eraseTemporaryLater(id, 5000, 2); return; }
+    warmChatLeft(id, { now: true }); // its kept engine process first: it holds files in that folder
+    // (Synchronous: no message can start between the look above and the delete.)
+    const gone = require('./ai/chat-homes').removeTemporaryChatHomes(app.getPath('userData'), id);
+    if (!gone || passes > 1) eraseTemporaryLater(id, 5000, passes - 1);
+  }, ms);
+  timer.unref?.();
+  temporaryErases.set(id, timer);
 }
 
 // `live`: the chat is still running (it was left mid-reply): the sidebar picks the run up, with any

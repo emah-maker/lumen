@@ -31,24 +31,32 @@ function noteTemporaryChat(userData, chatId) {
   } catch { /* leaving the chat still removes its homes */ }
 }
 
-// The user left it: its homes go now (the note stays for the sweep, in case a process still held one).
-function removeTemporaryChatHomes(userData, chatId) { return removeChatHomes(userData, chatId); }
+// Removes one key's homes; true when both are really gone (a process still holding one: false).
+function removeHomes(userData, key) {
+  let gone = true;
+  for (const dir of HOME_DIRS) {
+    const home = path.join(userData, dir, key);
+    try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }); } catch { /* in use: next time */ }
+    if (fs.existsSync(home)) gone = false;
+  }
+  return gone;
+}
 
-// Synchronous (it runs while Lumen quits). `open`: temporary chats still in use. A note stays until both folders are really gone.
+// The user left it: its homes go now, synchronously (the caller has just checked that no one uses them). The note stays for the
+// sweep, in case a process still held one.
+function removeTemporaryChatHomes(userData, chatId) { return removeHomes(userData, keyOf(chatId)); }
+
+// Synchronous (it runs while Lumen quits). `open`: temporary chats still in use. A note stays until both folders are really gone,
+// and past that with `keepNotes` (at quit: a process on its way out could still write, so the next start looks again).
 // Returns the keys cleared.
-function sweepTemporaryChats(userData, open = []) {
+function sweepTemporaryChats(userData, open = [], { keepNotes = false } = {}) {
   const busy = new Set([...open].filter(Boolean).map(keyOf));
   let notes;
   try { notes = fs.readdirSync(temporaryDir(userData)); } catch { return []; }
   return notes.filter((key) => {
     if (busy.has(key)) return false;
-    let gone = true;
-    for (const dir of HOME_DIRS) {
-      const home = path.join(userData, dir, key);
-      try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* in use: next time */ }
-      if (fs.existsSync(home)) gone = false;
-    }
-    if (gone) { try { fs.rmSync(path.join(temporaryDir(userData), key), { force: true }); } catch { /* next time */ } }
+    const gone = removeHomes(userData, key);
+    if (gone && !keepNotes) { try { fs.rmSync(path.join(temporaryDir(userData), key), { force: true }); } catch { /* next time */ } }
     return gone;
   });
 }

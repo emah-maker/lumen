@@ -31,7 +31,8 @@ function argsOf(args) {
 // The one file a file read names; null when it names none; false when its arguments are not ones Lumen knows (refused).
 function readTarget(args) {
   const entries = Object.entries(argsOf(args));
-  if (!entries.every(([k]) => FILE_KEYS.includes(k) || FILE_EXTRAS.has(k))) return false;
+  // (An argument not listed may only be a number or a switch: neither can name a file.)
+  if (!entries.every(([k, v]) => FILE_KEYS.includes(k) || FILE_EXTRAS.has(k) || typeof v === 'number' || typeof v === 'boolean')) return false;
   const files = entries.filter(([k]) => FILE_KEYS.includes(k));
   if (!files.length) return null;
   const p = files[0][1];

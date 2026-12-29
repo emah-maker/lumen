@@ -48,8 +48,26 @@ const make = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync
   const swept = homes.sweepTemporaryChats(t, new Set(['open']));
   check('temporary: the sweep removes what was left, with no chat history needed', engines.every(([, e]) => !fs.existsSync(e.chatHomeFor(t, 'left'))) && !fs.existsSync(noteFile('left')) && !fs.existsSync(noteFile('never sent')) && swept.includes('left'), JSON.stringify(swept));
   check('temporary: one still in use stays, and so does a normal chat', engines.every(([, e]) => fs.existsSync(e.chatHomeFor(t, 'open')) && fs.existsSync(e.chatHomeFor(t, 'normal'))) && fs.existsSync(noteFile('open')));
-  homes.sweepTemporaryChats(t);
+  homes.sweepTemporaryChats(t, [], { keepNotes: true });
   check('temporary: quitting removes the one still open', engines.every(([, e]) => !fs.existsSync(e.chatHomeFor(t, 'open')) && fs.existsSync(e.chatHomeFor(t, 'normal'))));
+  check('temporary: at quit its note stays, so the next start looks again', fs.existsSync(noteFile('open')));
+  homes.sweepTemporaryChats(t);
+  check('temporary: the next start drops the note once the folders are gone', !fs.existsSync(noteFile('open')));
+
+  // the quit waits for the processes it stopped, and never longer than its limit
+  const { killTree, killedExited } = require('../../src/ai/cli-utils');
+  const { EventEmitter } = require('events');
+  const fake = () => Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, killed: false, pid: 1, kill() {} });
+  const took = async (ms) => { const from = Date.now(); await killedExited(ms); return Date.now() - from; };
+  const quiet = () => Object.assign(new EventEmitter(), { on() {} });
+  const slow = fake();
+  killTree(slow, { platform: 'win32', run: quiet });
+  setTimeout(() => slow.emit('exit', 0), 150);
+  const waited = await took(3000);
+  check('temporary: the wait ends when a stopped process has exited', waited >= 100 && waited < 2500, waited);
+  killTree(fake(), { platform: 'win32', run: quiet });
+  const bounded = await took(200);
+  check('temporary: a process that never exits holds the wait no longer than its limit', bounded >= 150 && bounded < 2000, bounded);
   check('temporary: a profile with none is not an error', JSON.stringify(homes.sweepTemporaryChats(path.join(tmp, 'empty'))) === '[]');
 
   fs.rmSync(tmp, { recursive: true, force: true });

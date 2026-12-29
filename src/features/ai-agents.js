@@ -1025,7 +1025,7 @@ function setupAiAgents(deps) {
     agentCards: () => pendingApprovals.list(),
     // [warm per chat] A chat was deleted, or its last tab closed: its own warm Claude Code process (and MCP token) ends,
     // now or when its message in flight ends.
-    chatGone: (chatId) => { if (chatId != null) { warmChats.drop(String(chatId)); try { codex?.keepWarm?.dropChat(chatId); } catch {} try { agyWarm?.dropChat(chatId); } catch {} } },
+    chatGone: (chatId) => { if (chatId != null) { warmChats.drop(String(chatId)); try { codex?.keepWarm?.dropChat(chatId); } catch {} try { agyWarm?.dropChat(chatId); } catch {} if (antigravity) antigravity.prepared = null; } }, // (prepared: a set-up whose files may be about to be removed is made again)
     // [keep connected] A chat left Lumen's tabs or was deleted: its kept Grok Build process ends. sessionOf() is asked only
     // when a process is kept (it may read the chat from disk).
     grokChatGone(sessionOf) {
