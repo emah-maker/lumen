@@ -115,6 +115,14 @@ async function main() {
       find(read.tree);
       const said = await seam.call('settext', { ...target, el: field, text: 'abc', submit: true, test: { states: [{ fgPid: 1, focusPid: 1 }] } }, { timeoutMs: 15000 }).then((x) => J(x), (e) => e.message);
       check('a field that was set, then an Enter that was refused: only the Enter is reported as not sent', /The text was sent, but Enter was not/.test(said) && !/NOT typed|Nothing was changed/.test(said), said);
+      // the person moves to another window between the text and the Enter: no Enter, and the app is not pulled back in front of them
+      const left = () => ({ sink: true, states: [{ hwnd: ent.hwnd }, { hwnd: 0 }] });
+      for (const [what, cmd, more] of [['typing at the focus', 'typefocus', {}], ['typing into a field key by key', 'settext', { el: field, forceKeys: true }]]) {
+        const got = await seam.call(cmd, { ...target, ...more, text: 'a', submit: true, raise: true, test: left() }, { timeoutMs: 15000 }).then((x) => J(x), (e) => e.message);
+        check(`${what}, then the person leaves: the Enter is not sent and the window is not raised again`, /The text was sent, but Enter was not/.test(got) && /\[raised: 1\]/.test(got), got);
+      }
+      const once = await seam.call('settext', { ...target, el: field, text: 'abc', submit: true, raise: true, test: { states: [{ hwnd: 0 }] } }, { timeoutMs: 15000 }).then((x) => J(x), (e) => e.message);
+      check('a field set without the window: it is brought forward once for the Enter', /\[raised: 1\]/.test(once), once);
     } finally { seam.destroy(); }
 
     // ---- programs with very many items: the search for a dialog is bounded, says when it did not finish, and never costs the helper

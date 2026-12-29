@@ -725,6 +725,7 @@ function Split-Text([string]$text) {
 # field gets the focus. The guard below is unchanged: if the user takes the foreground while it types, it still stops.
 function Bring-Forward($req) {
   if (-not $req['raise'] -or -not $req['hwnd']) { return }
+  if ($TEST -and $req['test']) { $script:raises++ } # (test runs only: how often a call asked the window to the front)
   if ($TEST -and $req['test'] -and $req['test']['states']) { return }   # (a test's scripted foreground)
   Ensure-Native
   Wait-User
@@ -939,14 +940,18 @@ function Cmd-Invoke($req) {
 }
 
 # The Enter after text that has gone in, the guarded way: whatever stops it is of the Enter alone, never "nothing was typed".
-function Send-Enter($req, $pids, $el) {
+# $raise: only when this call has not brought the window forward yet. A person who left it between the text and the Enter is not pulled back,
+# and the guard below then refuses the Enter.
+function Send-Enter($req, $pids, $el, [bool]$raise) {
   try {
-    Bring-Forward $req
-    if ($el) { $el.SetFocus(); Start-Sleep -Milliseconds 60 }
+    if ($raise) { Bring-Forward $req }
+    # (focusing an item can bring its window forward too: only when this call may raise, or the program already has the front)
+    if ($el -and -not (Test-Scripted $req)) { Ensure-Native; if ($raise -or $pids -contains [int][LumenNative]::ForegroundPid()) { $el.SetFocus(); Start-Sleep -Milliseconds 60 } }
     Refuse-Partial (Send-Guarded @(@{ keys = '{ENTER}'; n = 1 }) $pids $req)
   } catch {
     $why = ''; if ($_.Exception.Message -match 'password field') { $why = ' (the keyboard focus is now in a password field, which the AI never types into)' }
-    throw "The text was sent, but Enter was not$why. Do not type the text again; read the app, then press Enter if it is still needed."
+    $tail = ''; if ($TEST -and $req['test']) { $tail = " [raised: $($script:raises)]" }
+    throw "The text was sent, but Enter was not$why. Do not type the text again; read the app, then press Enter if it is still needed.$tail"
   }
 }
 
@@ -957,6 +962,8 @@ function Cmd-SetText($req) {
   $at = Frac-Of $e $t.el
   $vp = $null
   $script:typed = -1
+  $script:raises = 0
+  $raised = $false
   $forceKeys = ($TEST -and $req['forceKeys'])
   if (-not $forceKeys -and $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -and -not $vp.Current.IsReadOnly) {
     if ($req['append']) { $text = [string]$vp.Current.Value + $text }
@@ -969,10 +976,9 @@ function Cmd-SetText($req) {
     if ((User-Busy) -or (Test-Background $req $t.pids)) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
     if ($posted) { $method = 'post'; $res = @{ method = $method } }
     else {
-      if (-not (Test-Scripted $req)) {
-        Bring-Forward $req
-        $e.SetFocus()
-      }
+      Bring-Forward $req
+      $raised = $true
+      if (-not (Test-Scripted $req)) { $e.SetFocus() }
       Start-Sleep -Milliseconds 100
       $r = Send-Guarded (Split-Text $text) $t.pids $req
       Refuse-Partial $r
@@ -983,7 +989,7 @@ function Cmd-SetText($req) {
   if ($method -eq 'post' -and (Note-Typed $req $res)) { $res['closed'] = $true }
   elseif ($req['submit']) {
     if (Post-Enter $req $t.pids) { }
-    else { Send-Enter $req $t.pids $e }
+    else { Send-Enter $req $t.pids $e (-not $raised) }
   }
   $res['fx'] = $at.fx; $res['fy'] = $at.fy
   return $res
@@ -1059,6 +1065,7 @@ function Cmd-TypeFocus($req) {
   $text = [string]$req['text']
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
   $script:typed = -1
+  $script:raises = 0
   if (Try-PostText $req $t.pids $text) {
     $answer = @{ method = 'post' }
     if (-not (Note-Typed $req $answer) -and $req['submit'] -and -not (Post-Enter $req $t.pids)) {
@@ -1070,7 +1077,7 @@ function Cmd-TypeFocus($req) {
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
   Refuse-Partial $r
-  if ($req['submit']) { Send-Enter $req $t.pids $null }
+  if ($req['submit']) { Send-Enter $req $t.pids $null $false }
   return @{ method = 'keys'; sink = $r.sink }
 }
 
