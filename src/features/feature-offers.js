@@ -26,6 +26,9 @@
 // on the card first), setup ("Set up…": opens `section`; nothing is changed here), tip (a new thing to know about, with
 // no setting: just the line). `section`: where the setting lives in Settings ("More in Settings" opens it).
 const OFFERS = [
+  // ---- 0.5.152
+  // [site playbooks] features/site-playbooks.js: after a task works on a site, the steps are saved for that site and the AI looks them up there (on by default: the card says it is there)
+  { id: 'sitePlaybooks', key: 'sitePlaybooks', since: '0.5.152', kind: 'toggle', section: 'memory' },
   // ---- 0.5.146
   // [schedule] ai/schedule.js: the AI keeps the classes, deadlines and routines the user tells it, reminds them, and /assistant opens one ongoing chat for it (on by default: the card says it is there)
   { id: 'aiSchedule', key: 'aiSchedule', since: '0.5.146', kind: 'toggle', section: 'memory' },

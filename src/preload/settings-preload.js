@@ -106,6 +106,14 @@ if (location.protocol === 'file:' && /\/renderer\/settings\.html$/.test(location
       removeAll: call('settings:memory-delete-all'),
       startOver: call('settings:memory-start-over'),
     },
+    // [site playbooks] Settings → AI → Instructions and memory → Site playbooks (features/site-playbooks.js): read and deleted here, never edited
+    playbooks: {
+      list: call('settings:playbooks-list'),
+      remove: call('settings:playbooks-delete'),
+      removeSite: call('settings:playbooks-delete-site'),
+      removeAll: call('settings:playbooks-delete-all'),
+      startOver: call('settings:playbooks-start-over'),
+    },
     // [schedule] Settings → AI → Instructions and memory → Schedule (ai/schedule.js): the saved items, edited and deleted here
     schedule: {
       list: call('settings:schedule-list'),
