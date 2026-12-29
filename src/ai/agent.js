@@ -2397,7 +2397,7 @@ class Agent {
   // `log` (sidebar runs) collects what the run changed, for Undo (see recordActions).
   // `meta` rides on the scope (a sidebar run's approved sites, skill and window: see run()).
   inTask(tabId, signal, fn, chat = null, log = null, meta = null) {
-    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log };
+    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log, ownRun: meta?.ownRun || (chat && this.runs?.get(chat)) || null }; // (ownRun: the chat's run this work began in; a later call is that run's, never a newer one's)
     this.scopes.add(scope);
     // [held dialog] a confirm/prompt held for this run goes to the user when it is stopped or ends. An outside agent's calls are each a run
     // of their own, but its confirm/prompt has to outlive the call that opened it (handle_dialog is the next call): those belong to the
@@ -4150,11 +4150,13 @@ class Agent {
             emit: (event) => { if (event.type === 'reply_complete') rec.settling = true; emit(event); },
           });
           await this.finishClaudeCodeTurn(messages, out, { routed, spawn, emit, engine, startedAt });
-        }, messages, this.newActionLog(), { hosts: rec.hosts, aboutPage: false });
+        }, messages, this.newActionLog(), { hosts: rec.hosts, aboutPage: false, ownRun: rec });
       } catch (err) {
         if (controller.signal.aborted) emit({ type: 'notice', text: 'Stopped.', stopped: true });
         else emit({ type: 'error', ...describeError(err, this.browser.anthropicAuth?.()) });
       } finally {
+        this.desktopFinish(controller.signal); // [desktop apps] as at the end of run(): the banner goes with the turn
+        try { this.wordController?.finishRun(controller.signal); } catch { /* none */ }
         emit({ type: 'done', model: settings?.model });
       }
     })();
@@ -8826,7 +8828,10 @@ ${CLI_DESKTOP_RULE}`;
     const hosts = gate.hosts;
     // Stop and the banner belong to the chat's run that is using the app (its helpers included), never to whichever chat is open.
     const chat = taskScope.getStore()?.chat;
-    const rec = chat ? this.runs.get(chat) : null;
+    const own = taskScope.getStore()?.ownRun || null;
+    // A call that outlived its reply (stopped, finished, or a helper left working in the background) does not get the app.
+    if (gate.signal?.aborted || (own && (own.controller.signal.aborted || this.runs.get(chat) !== own))) throw new Error('The reply this call belongs to has ended or was stopped, so it can no longer use other apps.');
+    const rec = own || (chat ? this.runs.get(chat) : null);
     const signal = rec?.controller.signal || gate.signal;
     const ctx = {
       emit: gate.emit, signal,
@@ -8837,6 +8842,7 @@ ${CLI_DESKTOP_RULE}`;
     };
     return this.desktop().run(input, ctx);
   }
+  desktopPaused() { return this.desktopCtl?.paused?.() === true; }
   desktopCards(messages) { const signal = this.runs.get(messages)?.controller.signal; return signal ? this.desktopCtl?.cardsOf?.(signal) || [] : []; } // (main.js chatView: a chat opened mid-run)
   desktopFinish(signal) { try { this.desktopCtl?.finishRun(signal); } catch { /* nothing to end */ } }
   // ---- [/desktop apps]
@@ -9188,6 +9194,8 @@ ${CLI_DESKTOP_RULE}`;
   // [ai controls] Also checks the per-site AI switch before and after the tool (the page may have
   // moved to such a site), and records what the outermost call changed in a sidebar run's log.
   async execute(name, input) {
+    // [desktop apps] A run that has gone on to other work is no longer using the app: the Stop button on the bar leaves its reply alone.
+    if (this.desktopCtl && name !== 'desktop' && name !== 'wait') { const run = taskScope.getStore(); this.desktopCtl.movedOn?.(run?.ownRun?.controller.signal || run?.signal); }
     // [tab acting] the tab a step acts in is marked in the tab strip while it runs (main.js setActing): the outermost call only
     let marked = null;
     if (ACT_MARK.has(name) && !nestedCall.getStore() && this.browser.setActing) { try { marked = this.taskTab()?.id ?? null; } catch { marked = null; } if (marked != null) { try { this.browser.setActing(marked, true); } catch { marked = null; } } }

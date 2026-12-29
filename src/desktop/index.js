@@ -162,7 +162,7 @@ function createDesktop(deps = {}) {
     stats.sessions++;
     session = {
       id: ++seq, signal: ctx.signal, emit: ctx.emit, users: new Map(), target: null, card: null, label: '', paused: false, stopped: false, busy: false, calls: 0, busyUntil: 0,
-      escSince: 0, timers: [], thumbBusy: false, thumbSig: '', resume: [], once: ctx.once, lastCall: now(),
+      escSince: 0, timers: [], thumbBusy: false, thumbSig: '', resume: [], flying: new Set(), once: ctx.once, lastCall: now(),
     };
     const s = session;
     if (deps.live) startLive(s);
@@ -181,7 +181,7 @@ function createDesktop(deps = {}) {
       s.users.set(key, u);
       ctx.signal?.addEventListener('abort', () => leave(s, key, 'stopped'), { once: true });
     }
-    Object.assign(u, { emit: ctx.emit, once: ctx.once, stopRun: ctx.stopRun || deps.stopRun, own: Boolean(ctx.stopRun) });
+    Object.assign(u, { emit: ctx.emit, once: ctx.once, stopRun: ctx.stopRun || deps.stopRun, own: Boolean(ctx.stopRun), moved: false });
     Object.assign(s, { emit: u.emit, signal: u.signal, once: u.once });
     return u;
   }
@@ -190,15 +190,26 @@ function createDesktop(deps = {}) {
     if (session !== s || s.stopped) return;
     const u = s.users.get(key);
     if (!u) return;
+    // Its action is still in the helper: it ends now, also when other runs go on. (Another run's waiting call is cut with it, and says so.)
+    if ([...s.flying].some((f) => f.key === key)) { try { client?.abort?.('Stopped by the user.'); } catch { /* gone */ } }
     if (s.users.size === 1) { endSession(s, status); return; }
     s.users.delete(key);
     for (const w of s.resume.slice()) if (w.key === key) w.done(false);
     if (u.card) cardEvent(s, status, {}, u.card);
-    if (s.card === u.card) {
-      const next = [...s.users.values()].pop();
-      Object.assign(s, { card: next.card, emit: next.emit, signal: next.signal, once: next.once, thumbSig: '' });
-    }
+    if (s.card === u.card || (u.target && s.target === u.target)) retarget(s);
   }
+  // The run the banner and the takeover check were following is gone: they follow one that is still here (its own window, or nothing).
+  function retarget(s) {
+    const left = [...s.users.values()];
+    const next = left.filter((x) => x.target).pop() || left.pop();
+    Object.assign(s, { card: next.card, emit: next.emit, signal: next.signal, once: next.once, target: next.target || null, win: next.win || null, label: next.label || '', approvedTitle: null, thumbSig: '' });
+    hideCursor(s);
+    if (!s.target) { try { deps.banner?.hide(); } catch { /* gone */ } return; }
+    s.live?.kick({ fresh: true });
+    Promise.resolve(deps.banner?.show(s.target.name, { paused: s.paused })).catch(() => {});
+  }
+  // A run that has gone on to other work (a web page, a file) since its last call here is no longer using the app.
+  function movedOn(signal) { const u = session?.users.get(signal || null); if (u) u.moved = true; }
 
   // A session with no call for a while ends. One the person took over waits for Resume as long as a call does (no call comes while it is paused:
   // ending it at 90 s hid the banner and left Resume with nothing to resume, and the AI's waiting call was told the person had not let it carry on).
@@ -214,6 +225,7 @@ function createDesktop(deps = {}) {
   }
   // A run's card as it stands now, for a chat opened again mid-run: what its replay log holds may be a turn or a pause behind.
   function cardsOf(signal) {
+    // (null: a session with no signal, only in tests)
     const u = session && !session.stopped ? session.users.get(signal || null) : null;
     return u?.card ? [cardPayload(session, session.paused ? 'paused' : 'working', u.card)] : [];
   }
@@ -231,6 +243,7 @@ function createDesktop(deps = {}) {
     const moved = !s.target || s.target.hwnd !== win.hwnd || s.target.pid !== win.pid;
     s.target = { hwnd: win.hwnd, pid: win.pid, hpid: win.hpid || 0, start: win.start || 0, app: win.app, name: win.name, title: win.title, exe: win.exe };
     s.win = win; // (everything the policy looks at; the live picture asks it again with the window's current title)
+    Object.assign(u, { target: s.target, win, label: s.label });
     try { s.tag = deps.tag?.() || null; } catch { s.tag = null; } // (asked inside the call: which helper's cursor this is)
     if (moved) { s.approvedTitle = null; hideCursor(s); }
     s.live?.kick({ fresh: moved });
@@ -248,6 +261,7 @@ function createDesktop(deps = {}) {
       Promise.resolve(deps.icon?.(win.exe)).then((icon) => { if (icon && session === s && u.card?.id === id) { u.card.icon = icon; cardEvent(s, s.paused ? 'paused' : 'working', {}, u.card); } }).catch(() => {});
     } else { s.card.title = win.title; s.card.hwnd = win.hwnd; cardEvent(s, s.paused ? 'paused' : 'working'); }
     try { await deps.banner?.show(win.name, { paused: s.paused }); } catch { /* the banner is a courtesy: the run goes on */ }
+    if (s.stopped || stoppedRun(ctx)) throw new Error('Stopped by the user.'); // (stopped while the banner was loading: nothing is sent)
     return s;
   }
 
@@ -272,6 +286,11 @@ function createDesktop(deps = {}) {
     if (!s) return false;
     stats.stops++;
     s.stopped = true;
+    // The Stop button ends the runs still using an app; one that has gone on to other work keeps its reply (Esc and Ctrl+Alt+Esc end all).
+    const busy = new Set([...s.flying, ...s.resume].map((x) => x.key));
+    const all = [...s.users];
+    const using = why === 'banner' || why === 'card' ? all.filter(([k, u]) => !u.moved || busy.has(k)) : all;
+    if (using.length) for (const [k, u] of all) if (!using.some(([key]) => key === k)) { if (u.card) cardEvent(s, 'completed', {}, u.card); s.users.delete(k); }
     for (const u of [...s.users.values()]) { // the runs using the app, never whichever chat happens to be open
       if (u.signal && u.own) halted.add(u.signal); // (a run with a stop of its own: if that did not end it, it still gets no app back)
       try { u.stopRun?.(); } catch { /* the run may already be over */ }
@@ -407,17 +426,20 @@ function createDesktop(deps = {}) {
   // A command-line engine gives up on a tool call after its own time limit (Codex 10 minutes, others sooner), so the wait is reported like an
   // unanswered approval card (ai/approval-wait.js): before that limit the engine is told to call again, the same call is kept, and Resume still
   // has a call to carry on.
-  const pausedText = (name, tool) => `Paused: the user took over ${name}, so this call is waiting for them to press Resume (on the bar at the top of the screen, or on the card in the chat). It has not failed and nothing is lost. Call ${tool} again now with the same input to keep waiting: it runs once, never twice. Do not end your reply while waiting, because that takes Resume away.`;
-  async function gate(s, key) {
+  const pausedText = (name, tool) => `Paused: the user took over ${name}, so this call is waiting for them to press Resume (on the bar at the top of the screen, or on the card in the chat). It has not failed and nothing is lost. Call ${tool} again now with the same input to keep waiting; a second copy is never made. Do not end your reply while waiting, because that takes Resume away.`;
+  // -> true when the call had to wait. `key`: the run's signal (null when it has none); leaving it out is a mistake, since no Stop could then end the wait.
+  async function gate(s, key, { acting = false } = {}) {
+    if (key === undefined) throw new Error('desktop gate: pass the call\'s signal (null when it has none).');
     if (s.stopped || key?.aborted) throw new Error('Stopped by the user.');
-    if (!s.paused) return;
+    if (!s.paused) return false;
+    if (acting && s.resume.some((w) => w.key === key && w.acting)) throw new Error('Not run: an earlier action of yours is still waiting because the user took over the app. Call desktop with that same input again to keep waiting; send nothing different until it has answered.');
     const name = s.target?.name || 'the app';
     const closed = approvalWait.opened(`You took over ${name}. Resume?`, { message: (tool) => pausedText(name, tool) });
     let ok;
     try {
       ok = await new Promise((resolve) => {
         let t = null;
-        const w = { key, done: (v) => { clearTimeout(t); const i = s.resume.indexOf(w); if (i >= 0) s.resume.splice(i, 1); resolve(v); } };
+        const w = { key, acting, done: (v) => { clearTimeout(t); const i = s.resume.indexOf(w); if (i >= 0) s.resume.splice(i, 1); resolve(v); } };
         s.resume.push(w);
         t = setTimeout(() => w.done(false), PAUSE_WAIT_MS);
         t.unref?.();
@@ -425,23 +447,36 @@ function createDesktop(deps = {}) {
     } finally { closed(); }
     if (s.stopped || key?.aborted) throw new Error('Stopped by the user.');
     if (!ok) throw new Error('The user took over the app and did not let the AI carry on. Ask them what they want next.');
+    return true;
   }
 
-  async function act(s, fn) {
-    const key = s.signal; // the run this call belongs to
-    await gate(s, key);
-    let counted = true; s.calls++; s.busy = true; // (busy while any call runs: two chats' calls can overlap, and the first to finish must not expose the other's own keys as the person's)
+  // One helper action of the run `ctx` belongs to. `stale`: it names items, keys or pixels from an earlier look at the window.
+  async function act(s, ctx, fn, { stale = false } = {}) {
+    if (!ctx) throw new Error('desktop act: pass the call\'s context.');
+    const key = ctx.signal || null; // (the call's own run: the session's may be another chat's by now)
+    const still = () => {
+      if (s.stopped || stoppedRun(ctx)) throw new Error('Stopped by the user.');
+      if (session !== s) throw new Error('The use of the app ended before this could run. Read the app again.');
+    };
+    still();
+    const waited = await gate(s, key, { acting: stale });
+    still();
+    // (The person had the app meanwhile: what the call was aimed at may have moved.)
+    if (waited && stale) throw new Error('The user took over the app while this was waiting and has now pressed Resume. Nothing was done. Read the app again, then carry on with the task.');
+    const flight = { key };
+    let counted = true; s.flying.add(flight); s.calls++; s.busy = true; // (busy while any call runs: two chats' calls can overlap, and the first to finish must not expose the other's own keys as the person's)
     try { return await fn(); } catch (err) {
-      if (err?.aborted && s.stopped) throw new Error('Stopped by the user.');
+      if (err?.aborted && (s.stopped || key?.aborted)) throw new Error('Stopped by the user.');
+      if (err?.aborted && !s.paused) throw new Error('This was cut off because another reply using apps was stopped. It may have partly happened: read the app again, then carry on.');
       if (err?.aborted) {
         // The person took over mid-call. The call waits here for Resume (banner or card) or Stop, so the run is still there to carry on:
         // returning at once ended the AI's turn with "you took over", and a later Resume had nothing left to resume.
-        counted = false; s.busy = --s.calls > 0;
+        counted = false; s.flying.delete(flight); s.busy = --s.calls > 0;
         await gate(s, key);
         throw new Error('The user took over the app while this was running, so it was cut off, and has now pressed Resume. It may have partly happened: read the app again, then carry on with the task.');
       }
       throw err;
-    } finally { if (counted) s.calls--; s.busy = s.calls > 0; s.busyUntil = now() + 250; s.lastCall = now(); if (session === s) { if (s.live?.active()) s.live.kick(); else if (!s.card?.thumb) setImmediate(() => thumb(s)); } }
+    } finally { s.flying.delete(flight); if (counted) s.calls--; s.busy = s.calls > 0; s.busyUntil = now() + 250; s.lastCall = now(); if (session === s) { if (s.live?.active()) s.live.kick(); else if (!s.card?.thumb) setImmediate(() => thumb(s)); } }
   }
 
   // ---- the actions
@@ -466,7 +501,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('focus_app', { name: win.name }));
-    const r = await act(s, () => getClient().call('focus', { ...targetOf(win), raise: true }));
+    const r = await act(s, ctx, () => getClient().call('focus', { ...targetOf(win), raise: true }));
     list.at = 0;
     return unwrap(`Switched to ${win.name} ("${treeLib.clip(win.title, 100)}")${r.foreground ? '' : '. It could not take the keyboard (another window kept it): reading and clicking still work, typing keys may not.'}`, win.name);
   }
@@ -476,7 +511,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('read_app', {}, win.name));
-    const r = await act(s, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }));
+    const r = await act(s, ctx, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }));
     s.readHwnd = win.hwnd;
     s.ids = new Set(treeLib.prune(r.tree).ids);
     const text = treeLib.render({ title: win.title, proc: win.proc, name: win.name }, r.tree);
@@ -501,7 +536,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `${action} ${el}` });
     const s = await useWindow(win, ctx, policy.stepLabel(action, { element: el }, win.name));
     keysForward(); // (only a path that sends keys brings the app forward: a UI Automation click leaves the foreground alone)
-    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, raise: true }, { timeoutMs: 20000 }));
+    const r = await act(s, ctx, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, raise: true }, { timeoutMs: 20000 }), { stale: true });
     pointAt(s, r, { kind: action === 'click' ? 'click' : 'point' }); // (where the item is, as the helper measured it: UI Automation never moves the pointer)
     return r;
   }
@@ -531,7 +566,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
-    const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
+    const r = await act(s, ctx, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }), { stale: true });
     return `Pressed ${parsed.shown} in ${win.name}${r?.method === 'post' ? ' (in the background; if nothing changed, focus_app then press again)' : ''}.`;
   }
 
@@ -540,7 +575,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('screenshot_app', {}, win.name));
-    const r = await act(s, () => getClient().call('shot', { ...targetOf(win), w: SHOT_W, q: 70 }, { timeoutMs: 20000 }));
+    const r = await act(s, ctx, () => getClient().call('shot', { ...targetOf(win), w: SHOT_W, q: 70 }, { timeoutMs: 20000 }));
     if (!r.image) throw new Error(`${win.name} could not be captured (it may be minimized). Use focus_app first.`);
     const sized = r.w > 0 && r.h > 0 && r.rw > 0 && r.rh > 0;
     s.shot = sized ? { hwnd: win.hwnd, pid: win.pid, w: r.w, h: r.h, rw: r.rw, rh: r.rh } : null; // what click_at / drag / scroll map their x, y through
@@ -589,7 +624,7 @@ function createDesktop(deps = {}) {
     let restored = null;
     const call = { ...targetOf(win), ...req, points, pw: shot.w, ph: shot.h, rw: shot.rw, rh: shot.rh };
     try {
-      await act(s, async () => {
+      await act(s, ctx, async () => {
         for (const via of routes) {
           if (via !== 'real') {
             const r = await getClient().call('mouse', { ...call, via }, { timeoutMs: 15000 });
@@ -608,7 +643,7 @@ function createDesktop(deps = {}) {
           } finally { restored = putBack(w, home, endAt(w, win.hwnd, frac(points[points.length - 1])) || done?.at?.[done.at.length - 1]); }
           return;
         }
-      });
+      }, { stale: true });
     } finally { if (s.pointing) setTimeout(() => { if (!s.busy) s.pointing = false; }, 300).unref?.(); } // (the button bits the AI set are cleared by the polls meanwhile)
     if (!done) throw new Error(`${what} could not be done without taking your mouse (${skipped.join('; ') || 'no way fit'}). Nothing was clicked. Try a read_app item id with click, or pass real_mouse: true to use the real pointer (it waits until you stop using the mouse, then puts it back).`);
     list.at = 0;
@@ -649,7 +684,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `type ${text.length} character${text.length === 1 ? '' : 's'}` });
     const s = await useWindow(win, ctx, policy.stepLabel('type', {}, win.name));
     keysForward();
-    await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }));
+    await act(s, ctx, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }), { stale: true });
     return `Typed ${text.length} character${text.length === 1 ? '' : 's'} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}`;
   }
 
@@ -668,7 +703,7 @@ function createDesktop(deps = {}) {
     const before = new Set((await apps(true)).map((w) => w.hwnd));
     await authorize(probe, ctx, { acting: true, what: opening ? `open ${found.name} with the file ${require('path').basename(opening.file)}` : `open ${found.name}`, file: opening ? opening.file : '' }); // blocked programs are refused before anything starts; the rest ask
     // Taken over: nothing is started until Resume, and nothing at all after Stop. (The run joins the session for its Stop to end the wait.)
-    if (session && !session.stopped && session.paused) { const s = session; join(s, ctx); await gate(s, ctx.signal || null); }
+    if (session && !session.stopped && session.paused) { const s = session; join(s, ctx); await gate(s, ctx.signal || null, { acting: true }); }
     if (stoppedRun(ctx)) throw new Error('Stopped by the user.');
     await getClient().call('launch', { key: found.key, ...(opening ? { file: opening.file } : {}) }, { timeoutMs: 15000 });
     const stamp = now();
@@ -736,7 +771,7 @@ function createDesktop(deps = {}) {
   }
 
   // The run ended (agent.js): the banner goes and the card says Completed.
-  function finishRun(signal) { if (!session) return; if (signal) leave(session, signal, 'completed'); else endSession(session, 'completed'); }
+  function finishRun(signal) { if (signal) halted.add(signal); if (!session) return; if (signal) leave(session, signal, 'completed'); else endSession(session, 'completed'); } // (an ended run is not given the app again)
 
   // The card's "Open": bring that window forward (only one the AI used in this session of Lumen). -> { ok } or { ok: false, message }.
   // The helper is a background process, which Windows does not let take the foreground: Lumen, which has it at the click, lets it, and raises
@@ -756,7 +791,7 @@ function createDesktop(deps = {}) {
   }
 
   return {
-    run, stop, resume, finishRun, openCard, apps, cardsOf,
+    run, stop, resume, finishRun, openCard, apps, cardsOf, movedOn,
     paused: () => Boolean(session?.paused),
     active: () => Boolean(session),
     session: () => (session ? { app: session.target?.name || '', paused: session.paused, card: session.card?.id || null } : null),
@@ -766,6 +801,7 @@ function createDesktop(deps = {}) {
     // tests
     _poll: () => session && poll(session),
     _idle: () => session && idleEnd(session),
+    _gate: (...args) => gate(session, ...args),
     _thumb: () => (session ? thumb(session) : null),
     liveStats: () => session?.live?.stats() || null,
     _live: () => session?.live || null, // (tests)

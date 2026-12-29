@@ -634,9 +634,11 @@ function setupAiAgents(deps) {
     // client's time limit (ai/approval-wait.js), and is parked with its card open: the same call again (same tool, same input) joins it.
     const aw = require('../ai/approval-wait');
     const testWait = require('../test-mode').isTest() && Number(global.__approvalWaitMs) > 0 ? Number(global.__approvalWaitMs) : 0;
-    const limit = testWait || (owner?.kind === 'claudecode' ? aw.ENGINE_TOOL_TIMEOUT_MS - 60000 : owner?.kind === 'codex' ? 550000 : aw.OUTSIDE_WAIT_MS); // (claude-code.js mcpConfigFor's timeout; codex.js tool_timeout_sec 600)
+    const limit = testWait || (owner?.kind === 'claudecode' || owner?.kind === 'grokbuild' ? aw.ENGINE_TOOL_TIMEOUT_MS - 60000 : owner?.kind === 'codex' ? 550000 : aw.OUTSIDE_WAIT_MS); // (claude-code.js mcpConfigFor's timeout; grok-build.js and codex.js tool_timeout_sec; Antigravity documents none)
     const parks = (session.parkedCalls ||= new Map());
-    const parkKey = `${name} ${JSON.stringify(args)}`;
+    // (Key order never matters: the same call written the other way round is the same call.)
+    const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+    const parkKey = `${name} ${JSON.stringify(sorted(args))}`;
     const settle = async (entry, from) => {
       const others = [...parks.values()].filter((p) => p !== entry).map((p) => ({ w: p.watch, from: Date.now(), mine: false })); // (an earlier parked call this one may queue behind)
       const got = await aw.race(entry.running, [{ w: entry.watch, from }, ...others], limit);
@@ -647,7 +649,17 @@ function setupAiAgents(deps) {
       entry.running.then(() => { entry.timer = setTimeout(() => { if (parks.get(parkKey) === entry) parks.delete(parkKey); }, aw.PARK_MS); entry.timer.unref?.(); });
       return { content: [{ type: 'text', text: aw.waitingText(name, got.waiting, Date.now() - got.waiting.since, got.mine) }], isError: true };
     };
-    const parked = parks.get(parkKey);
+    // [desktop apps] A waiting desktop call belongs to its own message: once that ends or is stopped it is dropped, so the same call later really runs.
+    let parked = parks.get(parkKey);
+    if (parked && name === 'desktop' && (parked.signal !== signal || signal.aborted)) { parks.delete(parkKey); clearTimeout(parked.timer); parked = null; }
+    // One acting desktop call waits at a time: a changed one must not queue up behind it, or Resume would run both.
+    const desktopActs = name === 'desktop' && !['list_apps', 'read_app', 'screenshot_app', 'focus_app'].includes(args?.action);
+    const waitingActs = (session.desktopActing ||= new Set());
+    if (!parked && desktopActs && [...waitingActs].some((e) => e.signal === signal && e.key !== parkKey && (parks.has(e.key) || runAgent.desktopPaused?.()))) {
+      const text = 'Not run: an earlier desktop action of yours is still waiting because the user took over the app (or is still running). Call desktop with that same input again to keep waiting; send nothing different until it has answered.';
+      toUi({ type: 'tool_done', id: stepId, ok: false, error: text });
+      return { content: [{ type: 'text', text }], isError: true };
+    }
     if (parked) { // the same call again: its answer, or still waiting (this row ends either way; the parked call's own row ends when it does)
       parks.delete(parkKey);
       clearTimeout(parked.timer);
@@ -676,7 +688,9 @@ function setupAiAgents(deps) {
       }
     };
     const watch = aw.watch();
-    return settle({ watch, running: aw.within(watch, runCall), timer: null }, 0);
+    const running = aw.within(watch, runCall);
+    if (desktopActs) { const e = { key: parkKey, signal }; waitingActs.add(e); running.finally(() => waitingActs.delete(e)).catch(() => {}); }
+    return settle({ watch, running, timer: null, signal }, 0);
   }
 
   // Only listens while "Allow AI agents to connect" is on (it is by default); turning it on later

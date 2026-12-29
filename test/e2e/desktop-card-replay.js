@@ -68,12 +68,14 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; 
       const steps = document.querySelectorAll('#messages .step').length;
       return { steps, cards: cards.length, stop: cards.filter((c) => shown(c.querySelector('.act-stop, .dc-stop'))).length, resume: cards.filter((c) => shown(c.querySelector('.act-resume, .dc-resume'))).length, working: Boolean(document.querySelector('#messages .working')), user: document.querySelector('#messages .msg.user')?.textContent.trim() || '', html: cards.map((c) => c.className + ':' + (c.dataset.surface || '')).join(' / ') };
     })()`;
-    const press = (name) => `(() => { const b = [...document.querySelectorAll('#messages .act-${name}, #messages .dc-${name}')].find((x) => !x.hidden); if (!b) return false; b.click(); return true; })()`;
+    // Where a card's button is on screen, so it can be pressed with input events (not element.click()): nothing over it, really clickable.
+    const where_ = (name) => `(() => { const b = [...document.querySelectorAll('#messages .act-${name}, #messages .dc-${name}')].find((x) => !x.hidden); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2); return r.width && b.contains(document.elementFromPoint(x, y)) ? { x, y } : null; })()`;
     const controller = () => app.evaluate(() => ({ active: global.__dp.w.controller.active(), paused: global.__dp.w.controller.paused(), frames: global.__dp.frames() }));
     const send = (inPage, text) => inPage(`(() => { const p = document.getElementById('prompt'); p.value = ${J(text)}; p.dispatchEvent(new Event('input')); document.getElementById('composer').requestSubmit(); return true; })()`);
     const live = async () => { const c = await controller(); return c.active ? c : null; };
 
-    const scenario = async (where, inPage, leave, comeBack) => {
+    const scenario = async (where, inPage, click, leave, comeBack) => {
+      const press = async (name) => { await sleep(200); const at = await inPage(where_(name)); if (!at) return false; await click(at); return true; };
       const state = () => inPage(cardState);
       const reopen = async () => {
         await leave();
@@ -101,7 +103,7 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; 
       await sleep(300);
       s = await reopen();
       check(`${where}: opened again while paused, one card with Resume and Stop`, s.cards === 1 && s.stop === 1 && s.resume === 1, J(s));
-      const resumed = await inPage(press('resume'));
+      const resumed = await press('resume');
       await sleep(400);
       let c = await controller();
       check(`${where}: that Resume works`, resumed === true && c.active && !c.paused, J([resumed, c, await state()]));
@@ -112,11 +114,11 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; 
       await sleep(300);
       s = await reopen();
       check(`${where}: opened again in a follow-up turn, paused: Resume and Stop at once`, s.stop === 1 && s.resume === 1, J(s));
-      check(`${where}: ...and that Resume works`, (await inPage(press('resume'))) === true && (await sleep(400), !(await controller()).paused), J([await controller(), await state()]));
+      check(`${where}: ...and that Resume works`, (await press('resume')) === true && (await sleep(400), !(await controller()).paused), J([await controller(), await state()]));
 
       // Stop from a restored card ends the run
       s = await reopen();
-      const stopped = await inPage(press('stop'));
+      const stopped = await press('stop');
       await app.evaluate(() => { global.__release?.(); global.__hold = null; });
       const idle = await waitFor(async () => { c = await controller(); return !c.active ? c : null; }, 8000);
       check(`${where}: Stop on a restored card ends the use of the app`, stopped === true && Boolean(idle), J([stopped, c, s]));
@@ -134,7 +136,7 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; 
     const otherId = await app.evaluate(async () => global.__agent.browser.openTab('about:blank')?.id ?? null) ?? (await tabIds()).find((id) => id !== firstTab);
     const switchTo = (id) => app.evaluate((_e, t) => global.__chatPage.switchTab(t), id);
     await switchTo(firstTab);
-    await scenario('sidebar', (code) => ui.evaluate(code), () => switchTo(otherId), () => switchTo(firstTab));
+    await scenario('sidebar', (code) => ui.evaluate(code), (at) => ui.mouse.click(at.x, at.y), () => switchTo(otherId), () => switchTo(firstTab));
 
     // ---- lumen://chat: left with New chat, reopened from its list
     await ui.evaluate(() => document.getElementById('open-chat-page').click());
@@ -143,7 +145,8 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; 
     await chatEval('document.getElementById("new-chat").click(), true');
     await sleep(500);
     let openId = null;
-    await scenario('lumen://chat', chatEval,
+    const chatClick = (at) => app.evaluate(async (_e, p) => { const wc = global.__chatPage.contents(global.__chatPage.tabs().find((x) => x.chat).id); for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: p.x, y: p.y, button: 'left', clickCount: 1 }); }, at);
+    await scenario('lumen://chat', chatEval, chatClick,
       async () => { openId = await chatEval('window.assistant.state().then((s) => s.view.id)'); await chatEval('document.getElementById("new-chat").click(), true'); },
       () => chatEval(`(() => { const row = document.querySelector('[data-id=${J(openId || '')}]'); if (!row) return false; (row.querySelector('button, a') || row).click(); return true; })()`));
   } catch (err) {

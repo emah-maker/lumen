@@ -13,6 +13,8 @@ let failures = 0;
 const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 500)}`}`); };
 const J = JSON.stringify;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A wait that may never end on broken code fails by its own check instead of hanging the suite.
+const inTime = (p, ms = 4000) => Promise.race([p, new Promise((r) => { const t = setTimeout(r, ms, { hung: true, ok: false, v: 'still waiting' }); t.unref?.(); })]);
 const settle = (p) => p.then((v) => ({ ok: true, v }), (e) => ({ ok: false, v: e.message }));
 
 const word = { hwnd: 1, pid: 10, start: 1, proc: 'WINWORD', title: 'Report - Word', exe: 'C:\\Office\\WINWORD.EXE', description: 'Microsoft Word' };
@@ -105,7 +107,7 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     await sleep(60);
     check(`open_app while paused (${end}): nothing is started`, r.d.paused() && launched === 0, J([launched, r.d.paused()]));
     if (end === 'resume') r.d.resume(); else if (end === 'stop') r.d.stop('banner'); else b.ctrl.abort();
-    const out = await opening;
+    const out = await inTime(opening);
     if (end === 'resume') check('open_app: after Resume it starts, once', launched === 1 && out.ok, J([launched, out]));
     else check(`open_app: after ${end === 'stop' ? 'Stop on the bar' : 'the chat\'s own Stop'} nothing is started`, launched === 0 && !out.ok && /Stopped by the user/.test(out.v), J([launched, out]));
     r.d.stop('test');
@@ -125,7 +127,8 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     check('paused: nothing was sent to the app', !r.calls.includes('keys'), J(r.calls));
     r.d.resume();
     const got = await approvalWait.race(running, [{ w: watch, from: Date.now() }], 1000);
-    check('paused: after Resume the kept call runs, once', got.result?.v.ok === true && r.calls.filter((c) => c === 'keys').length === 1 && watch.cards.size === 0, J([got, r.calls]));
+    check('paused: after Resume the kept call answers once, sends nothing aimed at the old window, and says to read again', got.result?.v.ok === false && /Read the app again/.test(got.result.v.v) && !r.calls.includes('keys') && watch.cards.size === 0, J([got, r.calls]));
+    check('paused: the call made after reading again runs', (await a.call('press_keys', { keys: 'enter' })).ok && r.calls.filter((c) => c === 'keys').length === 1, J(r.calls));
   }
 
   // ---- taken over between two calls; and once the run is over there is nothing to resume, so nothing is offered
@@ -140,8 +143,8 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     await sleep(30);
     check('between calls: the next call waits', done === null && !r.calls.includes('keys'));
     r.d.resume();
-    await next;
-    check('between calls: Resume and the run carries on', done?.ok === true && r.calls.includes('keys') && a.last().status === 'working', J(done));
+    done = await inTime(next).then(() => done);
+    check('between calls: Resume and the run carries on (the waiting keys are not sent; the next call is)', done?.ok === false && /Read the app again/.test(done.v) && !r.calls.includes('keys') && a.last().status === 'working' && (await a.call('press_keys', { keys: 'enter' })).ok && r.calls.includes('keys'), J(done));
     takeOver(r);
     r.d.finishRun(a.ctx.signal);
     check('the run ends while paused: the banner goes and the card stops offering Resume', !r.d.active() && !r.banner.shown && a.last().status === 'completed');
@@ -228,6 +231,166 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     controller.banner.press('resume');
     check('wire: Resume with no session hides the bar', !controller.banner.visible());
     controller.destroy();
+  }
+
+  // ---- [review] two chats: one chat's own Stop while its action is in the helper
+  {
+    const r = rig();
+    let aborts = 0; let fail = [];
+    const plain = r.client.call.bind(r.client);
+    let hold = false;
+    r.client.call = async (cmd, args, o) => (cmd === 'tree' && hold ? new Promise((_res, rej) => fail.push(rej)) : plain(cmd, args, o));
+    r.client.abort = () => { aborts++; for (const f of fail.splice(0)) f(Object.assign(new Error('killed'), { aborted: true })); };
+    const shown = [];
+    r.banner.show = async function (app, o) { this.shown = true; this.paused = Boolean(o?.paused); shown.push(app); };
+    const a = r.run(); const b = r.run();
+    await b.call('read_app', { id: 'w2' });
+    await a.call('read_app', { id: 'w1' });
+    hold = true;
+    const pending = a.call('read_app', { id: 'w1' });
+    await sleep(30);
+    a.ctrl.abort(); // that chat's own Stop
+    const out = await inTime(pending, 1500);
+    check('two chats: a chat\'s own Stop ends its action in the helper, and it says stopped, not taken over', aborts === 1 && /Stopped by the user/.test(out.v), J([aborts, out]));
+    check('two chats: the banner and the takeover check move to the other chat\'s app', r.d.active() && r.d.session().app === 'SOLIDWORKS' && shown.at(-1) === 'SOLIDWORKS', J([r.d.session(), shown]));
+    hold = false;
+    takeOver(r, cad);
+    check('two chats: taking over the remaining app pauses', r.d.paused());
+    r.d.stop('test');
+    // the other way round: B's action is in the helper when A stops: B's is not A's to end
+    const s = rig();
+    let n = 0; const waits = [];
+    const plain2 = s.client.call.bind(s.client);
+    let hold2 = false;
+    s.client.call = async (cmd, args, o) => (cmd === 'tree' && hold2 ? new Promise((res) => waits.push(res)) : plain2(cmd, args, o));
+    s.client.abort = () => { n++; };
+    const c = s.run(); const e = s.run();
+    await c.call('read_app', { id: 'w1' }); await e.call('read_app', { id: 'w2' });
+    hold2 = true;
+    const other = e.call('read_app', { id: 'w2' });
+    await sleep(30);
+    c.ctrl.abort();
+    check('two chats: a Stop in one does not end the other\'s action', n === 0, n);
+    waits.forEach((f) => f({ tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }));
+    check('two chats: ...which finishes', (await inTime(other)).ok);
+    s.d.stop('test');
+  }
+
+  // ---- [review] stopped while its banner was loading, another chat calls meanwhile: nothing is sent
+  {
+    const r = rig();
+    const a = r.run(); const b = r.run();
+    await a.call('read_app', { id: 'w2' }); await b.call('read_app', { id: 'w1' });
+    let open; const gate = new Promise((x) => { open = x; });
+    r.banner.show = async function () { this.shown = true; await gate; };
+    const pa = a.call('press_keys', { id: 'w2', keys: 'enter' }); await sleep(20);
+    const pb = b.call('read_app', { id: 'w1' }); await sleep(20);
+    r.calls.length = 0;
+    a.ctrl.abort(); open();
+    const out = await inTime(pa);
+    check('a call whose run was stopped while the banner loaded sends nothing, though another chat called since', /Stopped by the user/.test(out.v) && !r.calls.includes('keys'), J([out, r.calls]));
+    await inTime(pb);
+    r.d.stop('test');
+  }
+
+  // ---- [review] a call that outlived its reply
+  {
+    let ctx = null; let finished = [];
+    const agent = new Agent({ desktop: () => ({ run: async (_i, c) => { ctx = c; return 'ok'; }, finishRun: (s) => finished.push(s), movedOn() {} }) });
+    const chat = []; agent.messages = chat;
+    const old = new AbortController(); const neu = new AbortController();
+    const use = async (signal, meta) => agent.inTask(null, signal, async () => {
+      await agent.ensureAllowed('desktop', () => {}, signal, { hosts: new Set(), who: 'Claude' });
+      return agent.desktopTool({ action: 'list_apps' });
+    }, chat, null, meta).then(() => 'used', (e) => e.message);
+    const rec = { controller: old };
+    agent.runs.set(chat, rec);
+    check('the run\'s own call uses apps', (await use(old.signal)) === 'used' && ctx.signal === old.signal);
+    agent.runs.set(chat, { controller: neu }); // a newer reply of the same chat
+    ctx = null;
+    check('a call of an earlier reply (it ended, never stopped) is refused, not handed to the newer one', /has ended or was stopped/.test(await use(old.signal, { ownRun: rec })) && ctx === null, J(Boolean(ctx)));
+    agent.runs.delete(chat);
+    check('...also when no newer reply runs (a helper left in the background)', /has ended or was stopped/.test(await use(old.signal, { ownRun: rec })) && ctx === null);
+    old.abort(); agent.runs.set(chat, { controller: neu });
+    check('a call of a stopped run is refused', /has ended or was stopped/.test(await use(old.signal)) && !neu.signal.aborted && ctx === null);
+
+    // Claude Code's follow-up turn after a background helper: it may use apps, and its end takes the banner with it
+    let during = '';
+    const followChat = Object.assign([], { settings: { model: 'x' } });
+    agent.runs.clear(); finished = [];
+    agent.finishClaudeCodeTurn = async () => {};
+    const engine = { run: async () => { await sleep(10); during = await agent.inTask(null, agent.runs.get(followChat).controller.signal, async () => { await agent.ensureAllowed('desktop', () => {}, undefined, { hosts: new Set(), who: 'Claude' }); return agent.desktopTool({ action: 'list_apps' }); }, followChat).then(() => 'used', (e) => e.message); return {}; } };
+    await inTime(agent.claudeFollowUp(followChat, { engine, proc: {}, spawn: {}, routed: {}, emit: () => {}, hosts: new Set(), scope: null }));
+    check('follow-up turn: it may use apps', during === 'used', during);
+    check('follow-up turn: when it ends, the use of the app ends with it', finished.length === 1 && finished[0] === ctx.signal, finished.length);
+  }
+
+  // ---- [review] a run that ended is not given the app again, and the wait at the pill cannot be entered without a way to stop it
+  {
+    const r = rig();
+    const a = r.run(); const b = r.run();
+    await a.call('read_app', { id: 'w1' });
+    r.d.finishRun(a.ctx.signal);
+    const late = await a.call('read_app', { id: 'w1' });
+    check('after its run finished, a late call brings no banner back', !late.ok && !r.d.active(), J(late));
+    await b.call('read_app', { id: 'w1' });
+    takeOver(r);
+    let why = '';
+    await inTime(Promise.resolve().then(() => r.d._gate()).catch((e) => { why = e.message; }), 500);
+    check('the wait for Resume refuses a caller that names no run', /signal/.test(why), why || 'it waited');
+    r.d.stop('test');
+  }
+
+  // ---- [review] one waiting action per run
+  {
+    const r = rig();
+    const a = r.run();
+    await a.call('read_app', { id: 'w1' });
+    takeOver(r);
+    const first = a.call('press_keys', { keys: 'enter' });
+    await sleep(30);
+    const second = await inTime(a.call('press_keys', { keys: 'tab' }), 800);
+    check('paused: a second, different action of the same run is refused while one waits', !second.hung && !second.ok && /earlier action of yours is still waiting/.test(second.v), J(second));
+    r.d.resume();
+    await inTime(first);
+    check('...and Resume sends neither', !r.calls.includes('keys'), J(r.calls));
+    r.d.stop('test');
+  }
+
+  // ---- [review] the Stop button and a chat that has moved on from the app
+  {
+    const r = rig();
+    const a = r.run(); const b = r.run();
+    await a.call('read_app', { id: 'w1' }); await b.call('read_app', { id: 'w2' });
+    r.d.movedOn?.(a.ctx.signal); // (that reply is reading web pages now)
+    r.d.stop('banner');
+    check('banner Stop: a reply that has gone on to other work is left going, its card finished', !a.ctrl.signal.aborted && a.last().status === 'completed' && b.ctrl.signal.aborted && b.last().status === 'stopped', J([a.last(), b.last()]));
+    const k = rig();
+    const c = k.run(); const e = k.run();
+    await c.call('read_app', { id: 'w1' }); await e.call('read_app', { id: 'w2' });
+    k.d.movedOn?.(c.ctx.signal);
+    k.d.stop('esc');
+    check('Esc held stops every reply that used an app', c.ctrl.signal.aborted && e.ctrl.signal.aborted);
+    const one = rig();
+    const f = one.run();
+    await f.call('read_app', { id: 'w1' });
+    one.d.movedOn?.(f.ctx.signal);
+    one.d.stop('banner');
+    check('banner Stop with only such a reply stops it (the button never does nothing)', f.ctrl.signal.aborted && !one.d.active());
+    let moved = 0;
+    const agent = new Agent({ desktop: () => ({ movedOn: () => { moved++; } }) });
+    agent.desktopCtl = { movedOn: () => { moved++; } };
+    agent.executeRaw = async () => 'ok';
+    await agent.inTask(null, new AbortController().signal, () => agent.execute('read_page', {}), null);
+    check('agent: a web step marks the run as gone on', moved === 1, moved);
+  }
+
+  // ---- [review] engines' own time limits
+  {
+    const grok = require('../../src/ai/grok-build');
+    check('grok: its config gives a tool call the long limit a paused call relies on', /\[mcp_servers\.lumen\][^[]*tool_timeout_sec = 1800/.test(grok.grokConfig({ gate: 'gate.cmd' })));
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'features', 'ai-agents.js'), 'utf8');
+    check('a waiting call is parked just under each engine\'s limit where it has a known one (Claude Code and Grok 30 min, Codex 10 min)', /kind === 'claudecode' \|\| owner\?\.kind === 'grokbuild' \? aw\.ENGINE_TOOL_TIMEOUT_MS - 60000 : owner\?\.kind === 'codex' \? 550000 : aw\.OUTSIDE_WAIT_MS/.test(src));
   }
 
   console.log(failures ? `${failures} failed` : 'all passed');
