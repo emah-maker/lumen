@@ -1792,17 +1792,26 @@ function clusterPass(entries, { threshold = TOPIC_THRESHOLD, categories = false 
   const link = (x, y) => { let s = 0; for (const i of x) for (const j of y) s += sim[i][j]; return s / (x.length * y.length); };
   const agglomerate = (indices, at) => {
     const out = indices.map((i) => [i]);
+    // Each pair is scored once, and again only when one of its two clusters grows (every round used to re-add all of them: cubic).
+    const score = out.map((x) => out.map((y) => link(x, y)));
     for (;;) {
       let best = null;
       for (let i = 0; i < out.length; i++) {
         for (let j = i + 1; j < out.length; j++) {
-          const s = link(out[i], out[j]);
+          const s = score[i][j];
           if (s >= at && (!best || s > best.s)) best = { i, j, s };
         }
       }
       if (!best) return out;
       out[best.i] = out[best.i].concat(out[best.j]);
       out.splice(best.j, 1);
+      score.splice(best.j, 1);
+      for (const row of score) row.splice(best.j, 1);
+      // (the order of the two arguments is kept, so the sums round as they always did)
+      for (let k = 0; k < out.length; k++) {
+        if (k < best.i) score[k][best.i] = link(out[k], out[best.i]);
+        else if (k > best.i) score[best.i][k] = link(out[best.i], out[k]);
+      }
     }
   };
   let clusters = agglomerate(docs.map((_d, i) => i), threshold);

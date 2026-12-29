@@ -66,6 +66,8 @@ const path = require('path');
   check('the toolbar shows the time left', Boolean(bar) && /left/.test(bar.label), JSON.stringify(await toolbar()));
 
   // 3. A listed page is blocked before it loads; others load.
+  // The favicon of /before is asked for after the page: let it arrive, so it is not counted against the blocked load.
+  await waitFor(async () => visits.includes('blocked.test/favicon.ico'));
   visits.length = 0;
   await load(at('blocked.test', '/video'));
   const page = await onBlockPage();
