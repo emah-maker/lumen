@@ -204,7 +204,7 @@ const learn = (trail, store, extra = {}) => P.learn({ trail, ...END, store, ...e
   const agentSrc = src('src/ai/agent.js');
   const main = src('src/main.js');
   const bare = (siteLearning, background) => { const a = Object.create(Agent.prototype); a.browser = { siteLearning, background }; a.trailUrl = () => 'https://example.com/x'; return a; };
-  const on = { readable: () => true, has: (u) => u.includes('example.com'), any: () => true };
+  const on = { readable: () => true, has: (u) => u === 'https://example.com/x', any: () => true };
   const chat = () => ({ settings: {} });
   check('tool: listed once the tab is on a site with notes', bare(on).siteNotesOffered(chat()) === true && bare({ ...on, has: () => false }).siteNotesOffered(chat()) === false);
   check('tool: not in a temporary chat or with the setting off, for a background task, or outside a chat', !bare({ ...on, readable: () => false }).siteNotesOffered(chat()) && !bare(on, true).siteNotesOffered(chat()) && !bare(on).siteNotesOffered(null) && bare({ ...on, readable: () => false }).cliSiteNotesDefs(chat()).length === 0);
