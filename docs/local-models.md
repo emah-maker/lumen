@@ -30,7 +30,7 @@ These only talk to the LM Studio address you saved, under the same rules as chat
 
 ## Tools
 
-A model that supports tools can click, type and read in your tabs like any other model. A model that does not gets a basic set from Lumen, described in its instructions (read and click pages, type, tabs, web search, saved memory); it is less reliable, and approval cards work the same. The model list marks each one: **Can use tools**, **Basic tools**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen switches that message to basic tools and marks the model.
+A model that supports tools can click, type and read in your tabs like any other model. A model that does not gets tools from Lumen, described in its instructions: a basic set (read and click pages, type, tabs, web search, saved memory), or every tool when it is an OpenRouter model with a large context; it is less reliable, and approval cards work the same. The model list marks each one: **Can use tools**, **Basic tools**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen switches that message to basic tools and marks the model.
 
 ## What local models don't do
 
