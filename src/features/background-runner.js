@@ -549,7 +549,7 @@ function create(deps) {
       setAlwaysAllowed: () => {},
     } : undefined;
     return {
-      memory: deps.memory ? { on: deps.memory.on, store: () => ({ search: deps.memory.search }) } : undefined, // [memory] search only: the store it sees has nothing that writes
+      memory: deps.memory ? { on: deps.memory.on, store: () => ({ recall: deps.memory.recall }) } : undefined, // [memory] search only: the store it sees has nothing that writes
       background: true, // a task's own one-tab browser: agent.ownNavigationTab must not open the sidebar chat's background tab here
       externalTools: ext,
       connectors: task.routine ? deps.connectors : undefined, // a routine reads the services the user connected (Gmail, Canvas…): reads go through; it is offered no writes, and agent.js refuses one
