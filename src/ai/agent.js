@@ -1088,7 +1088,7 @@ function scheduleBlockFor(settings) {
   return text;
 }
 function memoryEdited() { memoryGen++; }
-function memoryBlockFor(settings, full = false) { // full: a model without tools is given the entries, since it can't search them
+function memoryBlockFor(settings) {
   if (!memorySource || !settings || settings.noMemory) return '';
   let on;
   try { on = Boolean(memorySource.on()); } catch { on = false; }
@@ -1096,14 +1096,14 @@ function memoryBlockFor(settings, full = false) { // full: a model without tools
   const seen = memoryBlocks.get(settings);
   const project = typeof settings.projectId === 'string' ? settings.projectId : null; // [project workspace] a project's chats also see what was saved for it
   const query = typeof settings.memoryQuery === 'string' ? settings.memoryQuery : ''; // [project memory] the chat's first message, which ranks the project's entries
-  if (seen && seen.key === memoryGen && seen.project === project && seen.query === query && seen.full === full) return seen.text;
+  if (seen && seen.key === memoryGen && seen.project === project && seen.query === query) return seen.text;
   let text;
-  try { text = String(memorySource.text(project, query, full) || ''); } catch { text = ''; } // (unreadable now: the chat goes on without it)
-  memoryBlocks.set(settings, { key: memoryGen, project, query, full, text });
+  try { text = String(memorySource.text(project, query) || ''); } catch { text = ''; } // (unreadable now: the chat goes on without it)
+  memoryBlocks.set(settings, { key: memoryGen, project, query, text });
   return text;
 }
 
-function systemFor(settings, { fullMemory = false } = {}) {
+function systemFor(settings) {
   // A Grok Build pick ('grokbuild:…') has no provider of its own, so splitModel reads it as Claude's:
   // it is told it is Grok instead (its model is named in GROK_BUILD_NOTE, see grokBuildNote).
   const onGrokBuild = String(settings.model || '').startsWith('grokbuild:');
@@ -1122,7 +1122,7 @@ ${manners.HANDS_OFF_PROMPT}` : style; // [ai manners] fixed per conversation, li
   // Settings → AI → Instructions and memory (ai/custom-instructions.js): the user's standing notes, delimited as preferences.
   const withCustom = settings.customInstructions ? `${withManners}\n\n${settings.customInstructions}` : withManners;
   // [memory] Settings → AI → Instructions and memory: the saved entries (ai/memory.js block), after the user's own instructions.
-  const saved = [memoryBlockFor(settings, fullMemory), scheduleBlockFor(settings)].filter(Boolean).join('\n\n'); // ([schedule] what is coming up, after the saved memory)
+  const saved = [memoryBlockFor(settings), scheduleBlockFor(settings)].filter(Boolean).join('\n\n'); // ([schedule] what is coming up, after the saved memory)
   const withMemory = saved ? `${withCustom}\n\n${saved}` : withCustom;
   // [projects] The chat's project instructions (ai/project-instructions.js), set by main from the chat's project.
   const withProject = settings.projectInstructions ? `${withMemory}\n\n${settings.projectInstructions}` : withMemory;
@@ -3394,10 +3394,6 @@ class Agent {
       const scope = taskScope.getStore();
       if (watch.limited || scope?.wrapped || scope?.planMode || this.skillRun?.mode === 'no-tools') return null; // [plan mode] a plan handed to the user is the answer
       const model = String(messages.settings?.model || '');
-      if (!/^(claudecode|grokbuild|antigravity|codex):/.test(model)) {
-        const pick = providers.splitModel(model);
-        if (!providers.canUseTools(pick.provider, pick.model)) return null;
-      }
       const verdict = handoff.classify(handoff.finalReply(messages), userText, { captcha, signIn: this.signInEvidence(messages), signInTool: this.signInOffered(messages) }); // [sign-in evidence]
       return verdict.handoff ? verdict : null;
     } catch { return null; }
@@ -5067,11 +5063,10 @@ ${prompt}` : prompt), historyImages: [] };
     const { provider, model } = providers.splitModel(messages.settings.model);
     const apiKey = this.getKey(provider);
     if (!apiKey) throw new Error(`Add your ${providers.PROVIDERS[provider].label} API key to use this model.`);
-    // Some OpenRouter models can't call tools: they chat about the page but can't act in tabs.
-    const toolsOk = providers.canUseTools(provider, model);
-    if (!toolsOk && messages.chatOnlyNoted !== model) {
+    // Some OpenRouter and local models have no tool support of their own: providers.js gives them the core tools in text.
+    if (!providers.canUseTools(provider, model) && messages.chatOnlyNoted !== model) {
       messages.chatOnlyNoted = model;
-      emit({ type: 'notice', text: provider === 'local' ? `${model} can't use tools, so it answers as plain chat: it can read the page you're on but can't click or type in your tabs. Browser actions need a tool-capable local model (Settings → AI → Local shows which ones are).` : `${model} is chat only: it can read the page you're on but can't click or type in your tabs. Pick a model without "(chat only)" for that.` });
+      emit({ type: 'notice', text: `${model} has no tool support of its own, so Lumen gives it basic tools. It may be less reliable at acting in tabs than other models.` });
     }
     // A model known to be text-only gets the chat without its images: said once, not dropped silently.
     const blind = fallback.capsOf(messages.settings.model, this.fallbackOptionsList()).vision === false;
@@ -5085,12 +5080,12 @@ ${prompt}` : prompt), historyImages: [] };
       model,
       apiKey,
       effort: this.effortFor(provider, messages.settings), // Settings → AI → AI providers (only models that take it: ai/effort.js)
-      system: systemFor(messages.settings, { fullMemory: !toolsOk }) + (toolsOk ? (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : '') : '\n\nYou have no tools in this chat. If the user asks you to act in the browser, explain that this model is chat only and they can pick another model to let you act.'),
+      system: systemFor(messages.settings) + (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : ''),
       // Old tool results are shrunk once, in providers.js (toChatMessages), so earlier turns stay
       // byte-identical and the provider's prefix cache keeps hitting; a second, moving trim here
       // rewrote a turn deep in the history on every call.
       messages: (blind ? withoutImages : (m) => m)(historyFor(fitContext(pagesFor(messages), budget), messages.settings.model)),
-      tools: toolsOk ? [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.memoryReadOnly(messages) ? [OTHER_MEMORY_SEARCH] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.signInOffered(messages) ? [OTHER_SIGN_IN] : []), ...(this.jobRunsOffered(messages) ? [OTHER_JOB_RUNS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(this.scheduleOffered(messages) ? [OTHER_SCHEDULE] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))] : [], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
+      tools: [...(this.helpersOffered(messages) ? OTHER_TOOLS_DELEGATE : OTHER_TOOLS_BOARD), ...(this.desktopOffered(messages) ? [withAppsNote(OTHER_DESKTOP, 'desktop', this.filesInApps())] : []), ...(this.wordOffered(messages) ? [withAppsNote(OTHER_WORD, 'word', this.filesInApps())] : []), ...(this.pdfOffered(messages) ? [OTHER_SAVE_PDF] : []), ...(this.planning() ? [OTHER_PLAN] : []), ...(this.memoryOffered(messages) ? [OTHER_MEMORY] : []), ...(this.memoryReadOnly(messages) ? [OTHER_MEMORY_SEARCH] : []), ...(this.projectOffered(messages) ? [OTHER_PROJECT] : []), ...(this.applicationsOffered(messages) ? [OTHER_APPLICATIONS] : []), ...(this.signInOffered(messages) ? [OTHER_SIGN_IN] : []), ...(this.jobRunsOffered(messages) ? [OTHER_JOB_RUNS] : []), ...(this.preferencesOffered(messages) ? [OTHER_PREFERENCES] : []), ...(this.readingOffered(messages) ? [OTHER_READING] : []), ...(this.notesOffered(messages) ? [OTHER_NOTES] : []), ...(this.scheduleOffered(messages) ? [OTHER_SCHEDULE] : []), ...(skillsBlockOf(messages.settings) ? [OTHER_SKILL] : []), ...(this.actingHelpersOn() && !this.planning() ? [OTHER_PARALLEL] : []), ...(this.askOffered() ? [otherAsk()] : []), ...(await this.externalToolDefs(emit))], // [mcp client] [desktop apps] [plan mode] [memory] [skills] [acting helpers]
       signal,
       emit,
       noTools,

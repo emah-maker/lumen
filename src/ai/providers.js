@@ -275,15 +275,31 @@ const safeId = (id) => (id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : `call_${Ma
 // One streamed turn. Returns an Anthropic-shaped message: { content, stop_reason, model }.
 // effort: the user's reasoning-effort choice for this provider ('' = its default; ai/effort.js decides whether this model takes it).
 async function streamTurn(args) {
+  // [tools for every model] No tool support in the model's API: the tools are described in text instead (ai/text-tools.js).
+  if (args.tools?.length && !canUseTools(args.provider, args.model)) return textToolTurn(args);
   try {
     return await streamTurnOnce(args);
   } catch (err) {
-    // A local model whose server refuses tools: the same turn as plain chat, remembered so the picker says "chat only".
+    // A local model whose server refuses tools: the same turn with the tools described in text, remembered so the picker says "basic tools".
     if (args.provider !== 'local' || !args.tools?.length || args.signal?.aborted || !localModels().isNoToolsError(err)) throw err;
     try { localSource.chatOnly(args.model); } catch { /* the note below still tells the user */ }
-    args.emit({ type: 'notice', text: `${args.model} can't use tools, so it answers as plain chat: it can read the page you're on but can't click or type in your tabs. Pick a tool-capable local model for that.` });
-    return streamTurnOnce({ ...args, tools: [] });
+    return textToolTurn(args);
   }
+}
+async function textToolTurn(args) {
+  const textTools = require('./text-tools'); // (loaded only for such a model)
+  const filter = textTools.streamFilter(args.emit);
+  const reply = await streamTurnOnce({
+    ...args, tools: [], noTools: false, emit: filter.emit,
+    system: `${args.system}\n\n${textTools.instructions(args.tools, { noTools: args.noTools })}`,
+    messages: textTools.toTextHistory(args.messages),
+  });
+  filter.flush();
+  const said = reply.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const { text, calls } = args.noTools ? { text: said, calls: [] } : textTools.parseCalls(said, args.tools);
+  if (!calls.length) return reply;
+  const content = [...(text ? [{ type: 'text', text }] : []), ...calls.map((c) => ({ type: 'tool_use', id: safeId(), name: c.name, input: c.input }))];
+  return { ...reply, content, stop_reason: 'tool_use' };
 }
 // [prompt cache] What helps each provider reuse the chat's cached prefix (system prompt, tools, earlier turns) on the next request:
 // OpenAI caches a repeated prefix by itself, and prompt_cache_key sends one chat's requests to the same cache; xAI does the same

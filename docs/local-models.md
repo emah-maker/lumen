@@ -28,9 +28,9 @@ These only talk to the LM Studio address you saved, under the same rules as chat
 - Chat uses the OpenAI-compatible chat completions endpoint both servers offer (`/v1/chat/completions`, streamed).
 - **Detect** reads the server's own list: `/api/tags` (and `/api/show` for what each model can do) for Ollama, `/v1/models` (and `/api/v0/models`) for LM Studio. Lumen does not ask the server for anything at startup; the list is the one Detect last saved. Opening the Local section with no models saved tries both usual addresses once (see **Found by itself**).
 
-## Tools and plain chat
+## Tools
 
-A model that supports tools can click, type and read in your tabs like any other model. The model list marks each one: **Can use tools**, **Chat only**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen says so in the chat, answers that message as plain chat, and marks the model **Chat only**. A chat-only model can still read the page you are on. Browser actions need a tool-capable model.
+A model that supports tools can click, type and read in your tabs like any other model. A model that does not gets a basic set from Lumen, described in its instructions (read and click pages, type, tabs, web search, saved memory); it is less reliable, and approval cards work the same. The model list marks each one: **Can use tools**, **Basic tools**, or **Tools not known yet** (an older server doesn't say; Lumen tries tools on the first message). If a server refuses tools for a model, Lumen switches that message to basic tools and marks the model.
 
 ## What local models don't do
 

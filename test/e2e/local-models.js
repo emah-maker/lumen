@@ -86,7 +86,7 @@ const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; 
   await inSettings(`(() => { document.getElementById('local-url').value = ${JSON.stringify(base)}; document.getElementById('local-detect').click(); })()`);
   await waitFor(async () => (await inSettings("document.querySelectorAll('#local-models .item').length")) === 3);
   const listed = await inSettings("[...document.querySelectorAll('#local-models .item')].map((i) => i.dataset.model + '=' + i.querySelector('.note').textContent).join(';')");
-  check('Detect lists the installed models with what each can do', listed === 'llama3.2:latest=Can use tools;toolless:latest=Chat only;chatty:latest=Can use tools', listed);
+  check('Detect lists the installed models with what each can do', listed === 'llama3.2:latest=Can use tools;toolless:latest=Basic tools;chatty:latest=Can use tools', listed);
   check('Detect says what it found', /Found 3 models on Ollama/.test(await inSettings("document.getElementById('local-status').textContent")), await inSettings("document.getElementById('local-status').textContent"));
   check('Detect read the server\'s own list and asked for no key', requests.some((r) => r.url === '/api/tags') && requests.filter((r) => r.url === '/api/show').length === 3);
 
@@ -118,7 +118,7 @@ const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; 
   check('the request was streamed, with tools, to the local server', first && first.stream === true && first.tools?.some((t) => t.function.name === 'read_page'), JSON.stringify(first).slice(0, 300));
   check('the tool result went back as a tool message', chats().some((r) => r.body.messages.some((m) => m.role === 'tool' && m.tool_call_id === 'call_local1')));
 
-  // ---- A model without tools: the same chat, as plain chat, and it says so.
+  // ---- A model without tool support: basic tools described in text, and the chat says so.
   await app.evaluate(() => { global.__agent.reset(); });
   await ui.evaluate(() => document.getElementById('new-chat').click());
   await ui.selectOption('#model', 'local:toolless:latest');
@@ -126,9 +126,9 @@ const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; let v; 
   await ui.press('#prompt', 'Enter');
   await ui.waitForFunction(() => !document.getElementById('send').classList.contains('stop'), null, { timeout: 20000 }).catch(() => {});
   const plain = await ui.evaluate(() => document.getElementById('messages')?.textContent || document.body.textContent);
-  check('a model without tools answers as plain chat and the chat says so', /Local answer from toolless:latest/.test(plain) && /Browser actions need a tool-capable local model/.test(plain), plain.slice(-400));
+  check('a model without tool support answers, and the chat says it gets basic tools', /Local answer from toolless:latest/.test(plain) && /basic tools/.test(plain), plain.slice(-400));
   const toolless = chats().filter((r) => r.body.model === 'toolless:latest');
-  check('no tools were sent to it', toolless.length >= 1 && toolless.every((r) => !r.body.tools), JSON.stringify(toolless.map((r) => Boolean(r.body.tools))));
+  check('the tools went in text, never as tools', toolless.every((r) => !r.body.tools) && toolless.some((r) => /<tool_call>/.test(JSON.stringify(r.body.messages[0]))), JSON.stringify(toolless.map((r) => JSON.stringify(r.body.messages[0]).slice(0, 120))));
 
   // ---- A stopped server: the chat says so and stays local.
   await new Promise((r) => server.close(r));
