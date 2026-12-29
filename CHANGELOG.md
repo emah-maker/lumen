@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Resume and Stop work while the AI uses another app.** On the bar at the top of the screen, a press that moved the pointer a few pixels was taken as a drag and did nothing; now a button is only dragged once the pointer leaves it, and it shows at once that it was pressed. Stop (bar, card, Esc and Ctrl+Alt+Esc) stops the reply that is using the app, not the one in the chat you have open, and two chats using apps no longer end or pause each other. A pause lasts through the time limits of Claude Code, Codex, Grok Build and Antigravity, so Resume still has something to carry on. On a Mac, pressing the bar no longer counts as taking over, and the first click on it counts. The bar no longer stays up after Stop with buttons that do nothing, and a Word card no longer shows a Stop that had nothing to stop. New tests: `test/units/desktop-pill-units.js`, `test/e2e/desktop-pill.js`.
+
 ## 0.5.152 (2026-12-29)
 
 - **Usage saver, and long chats by default.** Chats now go on longer before their earlier part is summarized, so the AI remembers more of a long one word for word, and each message in a long chat uses more of your plan or credits. Turn on **Usage saver** (Settings → AI, or the switch at the bottom of the model menu) to go back to summarizing every chat at about 100k tokens. It is one setting for all chats and replaces the **Long memory** switch each chat had. Background tasks and routines keep the 100k limit. Tests: `test/units/compact-window-units.js`, `test/units/compact-ahead-units.js`, `test/e2e/usage-saver.js`.

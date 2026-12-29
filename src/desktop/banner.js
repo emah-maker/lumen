@@ -1,9 +1,9 @@
 // [desktop apps] The "The AI is using Word · Stop" banner: a small always-on-top window near the top of the screen while the AI operates another
 // app. Frameless, see-through, never focused, and just the size of the bar, so it takes every click on it (and hardly gets in the way of the app below).
-// It can be dragged anywhere by its text, and made small (the "–" button) into a pill with just the dot, the app's name and Stop; a click on
+// It can be dragged anywhere by its text (or by a button, once the pointer has left it), and made small (the "–" button) into a pill with just the dot, the app's name and Stop; a click on
 // the pill makes it full size again. Where it was put and how big it is are kept until Lumen quits, so the next run shows it the same way.
 // Created on first use, hidden between runs. In a test run (LUMEN_TEST_BACKGROUND) it is never shown on screen; a test presses its buttons
-// through press().
+// through press(), or loads the page unshown (load()) and clicks it (test/e2e/desktop-pill.js).
 'use strict';
 
 const path = require('path');
@@ -26,6 +26,8 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta h
   #name { display: none; }
   button { font: inherit; color: #fff; border: 0; border-radius: 14px; padding: 6px 12px; cursor: pointer; background: rgba(255, 255, 255, .16); flex: none; }
   button:hover { background: rgba(255, 255, 255, .28); }
+  button:active { transform: scale(.94); filter: brightness(.85); }
+  button:disabled { opacity: .55; cursor: default; }
   button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
   #stop { background: #dc2626; }
   #stop:hover { background: #ef4444; }
@@ -49,8 +51,9 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta h
   let inside = false;
   bar.addEventListener('mouseenter', () => { inside = true; api.hover(true); });
   bar.addEventListener('mouseleave', () => { inside = false; if (!drag) api.hover(false); });
-  // A press anywhere on the bar can start a drag, the buttons included (Resume, Stop, the small button): on a button the drag starts only once the
-  // pointer has moved a few pixels, so a plain press is still a click; after a drag the click that follows is swallowed.
+  // A press anywhere on the bar can start a drag, the buttons included (Resume, Stop, the small button). On a button the drag starts only once the
+  // pointer has left that button: a press that wobbles inside it is a click (a few pixels of movement used to start a drag and swallow the
+  // click, so Resume and Stop seemed dead). After a drag the click that follows is swallowed.
   let press = null;
   let swallow = false;
   const begin = (e) => {
@@ -63,11 +66,14 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta h
     if (e.button !== 0) return;
     swallow = false;
     press = { x: e.screenX, y: e.screenY, moved: false, onButton: Boolean(e.target.closest('button')) };
+    press.button = e.target.closest('button');
     if (!press.onButton) begin(e);
   });
-  bar.addEventListener('pointermove', (e) => {
+  window.addEventListener('pointermove', (e) => { // (the window, not the bar: a press on a button may first move somewhere off the bar)
     if (!press) return;
-    if (Math.abs(e.screenX - press.x) + Math.abs(e.screenY - press.y) >= ${DRAG_PX}) press.moved = true;
+    const r = press.button && !drag && press.button.getBoundingClientRect();
+    const inside = r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (!inside && Math.abs(e.screenX - press.x) + Math.abs(e.screenY - press.y) >= ${DRAG_PX}) press.moved = true;
     if (press.moved && !drag) begin(e);
     if (drag && drag.moved) api.drag('move', e.screenX, e.screenY);
   });
@@ -82,13 +88,17 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta h
     if (!was.moved && bar.classList.contains('small')) api.size(false); // a click on the pill: full size again
     if (!inside) api.hover(false);
   };
-  bar.addEventListener('pointerup', end);
-  bar.addEventListener('pointercancel', end);
-  document.getElementById('stop').addEventListener('click', () => api.action('stop'));
-  document.getElementById('resume').addEventListener('click', () => api.action('resume'));
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  // A press shows at once; main answers with the state as it then is (or hides the bar), which gives the buttons back.
+  const buttons = () => document.querySelectorAll('#resume, #stop');
+  const act = (what, saying) => { text.textContent = saying; name.textContent = saying; for (const b of buttons()) b.disabled = true; api.action(what); };
+  document.getElementById('stop').addEventListener('click', () => act('stop', 'Stopping\u2026'));
+  document.getElementById('resume').addEventListener('click', () => act('resume', 'Resuming\u2026'));
   document.getElementById('small').addEventListener('click', () => api.size(true));
   api.onState((s) => {
     text.textContent = s.text; name.textContent = s.app;
+    for (const b of buttons()) b.disabled = false;
     bar.classList.toggle('paused', Boolean(s.paused)); bar.classList.toggle('small', Boolean(s.small));
     bar.title = s.small ? 'Click to make bigger, drag to move' : 'Drag to move';
   });
@@ -124,7 +134,7 @@ function createBanner(deps) {
     if (listener) return;
     listener = (event, what) => {
       if (!own(event)) return;
-      if (what === 'stop' || what === 'resume') deps.onAction?.(what);
+      if (what === 'stop' || what === 'resume') { deps.onAction?.(what); push(); } // (whatever came of it, the page shows how things are now)
     };
     ipcMain.on('desktop-banner:action', listener);
     ipcMain.on('desktop-banner:hover', (event, on) => {
@@ -154,7 +164,7 @@ function createBanner(deps) {
     listen();
     win = new BrowserWindow({
       width: width(), height: HEIGHT, show: false, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
-      fullscreenable: false, focusable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, title: 'Lumen: the AI is using an app',
+      fullscreenable: false, focusable: false, acceptFirstMouse: true, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, title: 'Lumen: the AI is using an app',
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, spellcheck: false, backgroundThrottling: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
@@ -163,6 +173,13 @@ function createBanner(deps) {
     win.setIgnoreMouseEvents(false);
     BANNERS.add(win.webContents); // [ipc gate] main.js lets only these pages send desktop-banner:* (isBanner)
     win.on('closed', () => { win = null; loaded = null; grab = null; });
+    const made = win;
+    win.webContents.on?.('render-process-gone', () => { // a dead page's buttons do nothing: a new one takes its place
+      if (win !== made) return;
+      win = null; loaded = null; grab = null;
+      try { made.destroy(); } catch { /* gone */ }
+      if (state.visible) Promise.resolve(banner.show(state.app, { paused: state.paused })).catch(() => {});
+    });
     loaded = win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML)}`).catch(() => {});
     return loaded;
   }
@@ -190,25 +207,25 @@ function createBanner(deps) {
     if (state.small === small) return;
     const before = width();
     state = { ...state, small };
-    if (hidden || !win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed()) return;
     let at = null;
     try { const [x, y] = win.getPosition(); at = clamp(x + (before - width()) / 2, y); } catch { /* place() below */ }
     if (at) { if (spot) spot = at; try { win.setBounds({ x: at.x, y: at.y, width: width(), height: HEIGHT }, false); } catch { /* gone */ } } else place();
     push();
   }
 
-  return {
+  const banner = {
     async show(app, { paused = false } = {}) {
       state = { ...state, visible: true, app, paused, text: words(app, paused) };
-      if (hidden) return;
+      if (hidden) { push(); return; } // (a test may have loaded the page)
       await ensure();
+      if (!state.visible || !win || win.isDestroyed()) return; // hidden while the page was still loading: showing it now would leave buttons with nothing behind them
       if (!win.isVisible()) place(); // (a run going on keeps the bar where it is)
       push();
       if (!win.isVisible()) win.showInactive();
     },
     async update({ app = state.app, paused = state.paused } = {}) {
       state = { ...state, app, paused, text: words(app, paused) };
-      if (hidden) return;
       push();
     },
     hide() {
@@ -222,10 +239,19 @@ function createBanner(deps) {
       if (what === 'stop' || what === 'resume') deps.onAction?.(what);
       else if (what === 'small' || what === 'big') resize(what === 'small');
     },
+    // Tests: the page loaded and up to date in its window, which is not shown. -> the window.
+    async load() { await ensure(); push(); return win; },
+    // Is this screen point (DIP) on the bar as it shows now?
+    covers(p) {
+      if (!p || !win || win.isDestroyed() || !win.isVisible()) return false;
+      const b = win.getBounds();
+      return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+    },
     state: () => ({ ...state, spot: spot ? { ...spot } : null }),
     visible: () => state.visible,
     destroy() { try { if (win && !win.isDestroyed()) win.destroy(); } catch { /* gone */ } win = null; loaded = null; },
   };
+  return banner;
 }
 
 const BANNERS = new WeakSet(); // every banner page's webContents

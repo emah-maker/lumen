@@ -10534,7 +10534,7 @@ function setTabActing(id, on) {
 // switched to it. Only this Agent gets it: background tasks and outside agents (MCP) read signed out.
 // [desktop apps] src/desktop/ is loaded on first use: the AI's desktop tool, or a click on the Computer card. The Settings list needs only its small settings module.
 let desktopWired = null;
-const desktopLazy = () => (desktopWired ||= require('./desktop/wire').wire({ electron: require('electron'), readSettings, writeSettings, stopRun: () => agent.stop(), hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
+const desktopLazy = () => (desktopWired ||= require('./desktop/wire').wire({ electron: require('electron'), readSettings, writeSettings, hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
   foreground: { allow: () => wordWinapi()?.allowForeground?.(), raise: (hwnd) => wordWinapi()?.raise?.(hwnd) }, openPath: (p) => require('electron').shell.openPath(p), // "Show in Word" (word/card.js): Lumen has the foreground at the click; a document Word no longer has opens in the app set for it
   live: { visible: () => thumbsVisible(), light: () => (TEST && typeof global.__desktopLight === 'boolean' ? global.__desktopLight : graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false) } })); // (tests choose the mode) the Computer card's live picture: only while a card is on screen (the shared 'agent:thumbs-visible'), slower in Light graphics
 const desktopSettings = () => require('./desktop/settings').createDesktopSettings({ readSettings, writeSettings });

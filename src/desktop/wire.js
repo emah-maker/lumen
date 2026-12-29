@@ -2,7 +2,7 @@
 // process, the banner, the key checks, the global Stop shortcut and the app icon. Tests build their own from the parts.
 'use strict';
 
-function wire({ electron, readSettings, writeSettings, stopRun, hidden = false, live = null }) {
+function wire({ electron, readSettings, writeSettings, hidden = false, live = null }) {
   const { createDesktop } = require('./index');
   const { createDesktopSettings } = require('./settings');
   const { createBanner } = require('./banner');
@@ -13,7 +13,10 @@ function wire({ electron, readSettings, writeSettings, stopRun, hidden = false, 
   const banner = createBanner({
     electron,
     hidden,
-    onAction: (what) => { if (what === 'stop') controller?.stop('banner'); else if (what === 'resume') controller?.resume(); },
+    onAction: (what) => {
+      if (what === 'stop') controller?.stop('banner'); else if (what === 'resume') controller?.resume();
+      if (!controller?.active()) banner.hide(); // (nothing behind the buttons: the bar does not stay up)
+    },
   });
   const cursor = createCursor({ electron, hidden }); // the AI's pointer drawn over the app (never the system one)
   const tag = () => require('../features/agent-tags').current(); // a helper's call: its own color and name, as its cursor in web pages
@@ -40,7 +43,7 @@ function wire({ electron, readSettings, writeSettings, stopRun, hidden = false, 
     openSettings: (url) => (/^x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_[A-Za-z]+$/.test(url) ? electron.shell.openExternal(url) : null),
   } : {};
   const exe = require('./platforms').backendFor(process.platform)?.lumenExe(process.execPath) || process.execPath;
-  controller = createDesktop({ settings, banner, cursor, tag, shortcut, icon, stopRun, live: liveDeps, lumen: { pid: process.pid, exe }, profile: electron.app.getPath('userData'), ...mac });
+  controller = createDesktop({ settings, banner, cursor, tag, shortcut, icon, live: liveDeps, lumen: { pid: process.pid, exe }, profile: electron.app.getPath('userData'), ...mac });
   controller.banner = banner;
   controller.cursor = cursor;
   controller.shortcut = shortcut;

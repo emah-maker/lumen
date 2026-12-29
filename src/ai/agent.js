@@ -8824,8 +8824,13 @@ ${CLI_DESKTOP_RULE}`;
     const gate = taskScope.getStore()?.gate;
     if (!gate || gate.external || gate.noAsk) throw new Error('Using other apps needs the user in the chat to approve each app, so it is not available here.');
     const hosts = gate.hosts;
+    // Stop and the banner belong to the chat's run that is using the app (its helpers included), never to whichever chat is open.
+    const chat = taskScope.getStore()?.chat;
+    const rec = chat ? this.runs.get(chat) : null;
+    const signal = rec?.controller.signal || gate.signal;
     const ctx = {
-      emit: gate.emit, signal: gate.signal,
+      emit: gate.emit, signal,
+      stopRun: () => { if (rec) rec.controller.abort(); else if (this.controller && this.controller.signal === signal) this.controller.abort(); }, // (a run started outside run(): a background task's)
       tainted: () => { const h = taintHolder(gate.run); return Boolean(h?.tainted && !h.appOnly); }, // read a page, an email or a connector's answer earlier: acting calls ask a card every time (text from apps is tracked per app, in src/desktop)
       once: { has: (app) => hosts.has(`app:${app}`), add: (app) => hosts.add(`app:${app}`) }, // Once: for this chat (the chat's approved set; never saved)
       ask: (card) => this.askApproval(card.title, gate.emit, gate.signal, { action: 'app', who: gate.who, title: card.title, args: card.args, noAlways: card.noAlways === true, upload: { detail: card.detail, allowLabel: card.allowLabel } }),

@@ -298,7 +298,7 @@
     if (where && !card.shot2.hidden) { const name = tr('desktopcard.show', { app: where }); card.shot2.setAttribute('role', 'button'); card.shot2.tabIndex = 0; card.shot2.title = name; card.shot2.setAttribute('aria-label', name); } // (the picture is a real button: Enter / Space, a focus ring, a name)
     else if (card.shot2.getAttribute('role') === 'button') { for (const a of ['role', 'tabindex', 'aria-label', 'title']) card.shot2.removeAttribute(a); }
     card.head.classList.toggle('act-go', Boolean(where));
-    const appLive = card.surface === 'app' && card.app && (card.app.status === 'working' || card.app.status === 'paused');
+    const appLive = card.surface === 'app' && card.app && !card.app.word && (card.app.status === 'working' || card.app.status === 'paused'); // (Resume and Stop belong to another program's session; Word work has none, and the chat's own Stop ends it)
     card.resumeBtn.hidden = !(appLive && card.app.status === 'paused');
     card.stopBtn.hidden = !appLive;
     const saying = (state === 'working' || state === 'helper') && Boolean(card.sayText); // ([quiet run] what a turn said while the run goes on stays up)
@@ -989,7 +989,7 @@
     }
     if (event.frame && card.surface === 'app' && card.app?.id === event.id && typeof event.thumbnail === 'string' && IMAGE.test(event.thumbnail)) { setShot2(card, event.thumbnail); return true; } // a live picture: only the picture changes
     setSurface(card, 'app', event.word === true ? 'word' : 'desktop');
-    card.app = { id: event.id, name: String(event.app || ''), title: String(event.title || '').slice(0, 200), status: event.status || 'working', path: typeof event.path === 'string' ? event.path.slice(0, 1000) : '' }; // (path: a Word card's document, so Show in Word still opens it after a restart)
+    card.app = { id: event.id, name: String(event.app || ''), title: String(event.title || '').slice(0, 200), status: event.status || 'working', word: event.word === true, path: typeof event.path === 'string' ? event.path.slice(0, 1000) : '' }; // (path: a Word card's document, so Show in Word still opens it after a restart)
     if (event.word === true) card.word = { doc: String(event.doc || '').slice(0, 200) };
     if (event.status === 'working' && event.task) card.latest = String(event.task);
     if (event.word === true && event.page && Array.isArray(event.page.lines) && !(typeof event.thumbnail === 'string' && IMAGE.test(event.thumbnail))) { card.img2.removeAttribute('src'); setPage(card, event.page); } // (Word's window cannot be shown: the page around the change)
