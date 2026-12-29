@@ -613,7 +613,7 @@ const PARALLEL_TASKS_TOOL = {
 // so the default request costs nothing. Not listed to outside MCP clients; the CLI engines (Claude Code, Codex...) get it as an extra of a sidebar chat's run (cliDesktopToolDefs), on the same terms.
 const DESKTOP_TOOL = {
   name: 'desktop',
-  description: 'Operate other apps on this computer. args: name|id, element (e3 from read_app), text, keys, path (open_app a file); x, y, to_x, to_y, dy, button, double: screenshot_app pixels. Prefer read_app to screenshot_app; CAD: click_at/drag/scroll. type, no element: at focus. Asks per app. steps runs up to 10: args.steps [{action,...}], also wait (ms); shot: picture.',
+  description: 'Operate other computer apps. args: name|id, element (read_app e3), text, keys, path (open_app); x, y, to_x, to_y, dy, button, double: screenshot_app pixels. read_app over screenshot_app; CAD: click_at/drag/scroll. type, no element: at focus. Asks per app. steps runs up to 10: args.steps [{action,...}], also wait (ms); shot: picture. Pixel step only first.',
   input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['list_apps', 'focus_app', 'read_app', 'click', 'type', 'press_keys', 'screenshot_app', 'open_app', 'click_at', 'drag', 'scroll', 'steps'] }, args: { type: 'object' } }, required: ['action'] },
   eager_input_streaming: true,
 };

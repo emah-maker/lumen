@@ -32,7 +32,7 @@ function rig({ allowed = [{ app: policy.exeKey(APP) }] } = {}) {
       const own = on[cmd] ? await on[cmd](args) : undefined;
       if (own !== undefined) return own;
       if (cmd === 'apps') return { apps: [{ ...WIN }] };
-      if (cmd === 'probe') return { title: WIN.title, size: '800x600', windows: [WIN.hwnd], responds: true, userTyping: false };
+      if (cmd === 'probe') return { title: WIN.title, size: '800x600', windows: [WIN.hwnd], responds: true, userTyping: false, ...(args.dialogs ? { dialogs: [] } : {}) };
       if (cmd === 'tree') return { tree: TREE };
       if (cmd === 'invoke') return { method: 'invoke' };
       if (cmd === 'settext') return { method: 'value' };

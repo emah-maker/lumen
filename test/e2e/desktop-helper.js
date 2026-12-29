@@ -62,7 +62,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     {
       const f = await open('closes');
       const r = await call('keys', { ...f.T, chords: ['a', 'b'], specs: [{ key: 'a', mods: [] }, { key: 'b', mods: [] }], test: { background: true } });
-      check('a key that closes the window is reported as sent (1 of 2) and the window as closed', gone(r) && r.sent === 1, JSON.stringify(r));
+      check('a key that closes the window is reported as sent (1 of 2), the other as not sent, and the window as closed', gone(r) && r.sent === 1 && r.unsent === 1, JSON.stringify(r));
     }
 
     // A pop-up that was not in the screenshot, one that has closed since, and another one in the same place.

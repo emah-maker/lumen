@@ -125,17 +125,18 @@ function createSteps(d) {
     const { action, args, pointer } = step;
     const item = () => { const l = labels?.get(args.element); return `item ${args.element}${l ? ` (${l.t}${l.n ? ` ${quote(l.n, 60)}` : ''})` : ''}`; };
     if (action === 'click') return `click ${item()}`;
-    if (action === 'type') return `type ${treeLib.visible(JSON.stringify(String(args.text)))} ${args.element ? `into ${item()}${args.append === true ? ', after what is there' : ''}` : 'where the keyboard focus is'}${args.submit === true ? ', then press Enter' : ''}`;
+    // (what changes what a step does comes before the text a narrow line cuts off)
+    if (action === 'type') return `type${args.submit === true ? ', then press Enter:' : ''} ${treeLib.visible(JSON.stringify(String(args.text)))} ${args.element ? `into ${item()}${args.append === true ? ', after what is there' : ''}` : 'where the keyboard focus is'}`;
     if (action === 'press_keys') return `press ${treeLib.visible(step.shown)}`;
     if (action === 'wait') return `wait ${args.ms} ms`;
     const { req, points } = pointer;
     const [at, to] = points.map((p) => p.join(', '));
-    const real = args.real_mouse === true ? ', with your real mouse pointer' : '';
+    const real = args.real_mouse === true ? 'with your real mouse pointer, ' : '';
     const button = req.button === 'left' ? '' : `${req.button}-button `;
-    if (action === 'click_at') return `${req.double ? 'double-' : ''}${button}click at ${at} of the screenshot${real}`;
-    if (action === 'drag') return `${button}drag from ${at} to ${to} of the screenshot${real}`;
+    if (action === 'click_at') return `${real}${req.double ? 'double-' : ''}${button}click at ${at} of the screenshot`;
+    if (action === 'drag') return `${real}${button}drag from ${at} to ${to} of the screenshot`;
     const notches = [req.dy ? `${Math.abs(req.dy)} notches ${req.dy > 0 ? 'down' : 'up'}` : '', req.dx ? `${Math.abs(req.dx)} notches ${req.dx > 0 ? 'right' : 'left'}` : ''].filter(Boolean).join(' and ');
-    return `scroll ${notches} at ${at} of the screenshot${real}`;
+    return `${real}scroll ${notches} at ${at} of the screenshot`;
   }
 
   // The card's text: every step on a line of its own first, so a long one cannot push the later ones out of sight; long ones in full below.
@@ -171,6 +172,8 @@ function createSteps(d) {
 
   return async function steps(args, ctx) {
     // ---- before anything runs
+    let carded = false; // an approval card was shown: a stop before the first step then says it happened while the card was up
+    const asking = { ...ctx, onCard: () => { carded = true; } };
     let win = await d.windowFor(args.name || args.app || args.id || args.window ? args : {});
     const list = check(args.steps, win, d.session());
     // What the list was checked against, and what the card names: another read or screenshot (a parallel call, another chat) replaces it.
@@ -183,19 +186,23 @@ function createSteps(d) {
     const opts = d.policyOpts(ctx);
     const decided = policy.decide(win, opts);
     if (decided.status === 'blocked') throw new Error(`${decided.name}: ${decided.reason}`);
-    if (decided.status === 'off') await d.offerSwitch(ctx);
+    if (decided.status === 'off') await d.offerSwitch(asking);
     let before = await probe(win, acting); // (the window as it was before any card: what the model and the person are answering about)
     if (before.gone) throw new Error('That window is not open any more. Call list_apps.');
     win = { ...win, title: before.title || win.title };
-    const dialogs = before.dialogs;
+    // Windows: the dialog-like items drawn inside the window now, by their runtime ids. A search that did not finish never counts as "none".
+    const dialogCheck = d.platform === 'win32';
+    const unchecked = 'the window could not be checked for a dialog drawn inside it (it has too many items, or the program is slow)';
+    if (acting && dialogCheck && !Array.isArray(before.dialogs)) throw new Error(`${unchecked[0].toUpperCase()}${unchecked.slice(1)}, so no list is run in it. Nothing was run. Do the actions one at a time.`);
+    let dialogs = before.dialogs;
     const n = list.length;
     const listed = cardList(list, seen.labels, args.shot === true);
     const scroll = `The box lists all ${n} step${n === 1 ? '' : 's'}: scroll it to see them.`;
     // The app's own card first (once, unless it is already allowed), showing the list: a list card never stands in for it.
-    await d.authorize(win, ctx, { list: listed, listNote: `It asks to do ${n === 1 ? 'the step' : `the ${n} steps`} shown below now. Always allows the app, not this list. ${scroll}` });
+    await d.authorize(win, asking, { list: listed, listNote: `It asks to do ${n === 1 ? 'the step' : `the ${n} steps`} shown below now. Always allows the app, not this list. ${scroll}` });
     let covered = '';
     if (Boolean(ctx.tainted?.()) || d.readElsewhere(ctx, win)) {
-      const ok = await d.ask(ctx, {
+      const ok = await d.ask(asking, {
         title: `The AI read content earlier in this chat. Allow these ${n} action${n === 1 ? '' : 's'} in ${treeLib.visible(decided.name)}?`,
         detail: `Text it read (a web page, an email, a connector, or another app) could have been written to make it do this. Allow only if you asked for all of it. This answer covers exactly this list, in this window, once. The AI reads the window afterwards. ${scroll}`,
         args: `${listed}\n\n${treeLib.visible(decided.name)}\nProgram: ${treeLib.visible(win.exe || '(unknown)')}\nWindow: ${quote(win.title, 120)}`,
@@ -227,7 +234,7 @@ function createSteps(d) {
 
     for (let i = 0; i < list.length && !stopped; i++) {
       const step = list[i];
-      const stop = (why) => { stopped = { at: i + 1, why }; };
+      const stop = (why) => { stopped = { at: i + 1, why: i === 0 && carded && !halted() ? `${why} It happened while the approval card was up, so nothing of the list was run: look at the app, then send the list again.` : why }; };
       const public_ = { action: step.action, args: { ...step.args } };
       if (ctx.beforeStep) {
         let no;
@@ -242,9 +249,16 @@ function createSteps(d) {
       try {
         const now = await probe(win, step.action !== 'wait');
         const diff = changed(before, now);
-        const appeared = step.action !== 'wait' && dialogs !== undefined && !now.gone && !(now.dialogs >= 0 && now.dialogs <= dialogs);
+        let appeared = ''; // (a dialog is new when its id was not there at the probe before: closing one and opening another counts)
+        if (step.action !== 'wait' && dialogCheck && !now.gone) {
+          if (!Array.isArray(now.dialogs)) appeared = `${unchecked} before this step.`;
+          else {
+            if (now.dialogs.some((id) => !dialogs.includes(id))) appeared = 'a dialog appeared inside the window before this step.';
+            dialogs = now.dialogs;
+          }
+        }
         if (diff) stop(`${diff} before this step.`);
-        else if (appeared) stop(now.dialogs < 0 ? 'the window could not be checked for a dialog before this step.' : 'a dialog appeared inside the window before this step.');
+        else if (appeared) stop(appeared);
         else if (why()) stop(why()); // (the person, Stop, or a new read while the probe was on its way)
         else {
           win = { ...win, title: now.title || win.title };

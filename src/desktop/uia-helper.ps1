@@ -498,6 +498,32 @@ function Cmd-Focus($req) {
   return @{ foreground = ($fg -eq [int64]$req['hwnd']) }
 }
 
+# The search runs on a thread of its own: UI Automation cannot be interrupted, so one that takes too long is left to finish there and
+# reported as not finished. While it is still going, the next one is not started.
+$script:scan = $null
+$script:scanSpace = $null
+function Find-Dialogs($el, [int]$ms) {
+  if ($script:scan -and -not $script:scan.IsCompleted) { return $null }
+  if (-not $script:scanSpace) { $script:scanSpace = [runspacefactory]::CreateRunspace(); $script:scanSpace.ApartmentState = 'MTA'; $script:scanSpace.Open() }
+  $ps = [PowerShell]::Create()
+  $ps.Runspace = $script:scanSpace
+  [void]$ps.AddScript({
+    param($el)
+    $ErrorActionPreference = 'Stop' # (a search that failed part way must not look like "no dialogs")
+    $A = [System.Windows.Automation.AutomationElement]
+    $isWindow = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+    $isModal = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.WindowPattern]::IsModalProperty, $true)
+    foreach ($d in $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.OrCondition($isWindow, $isModal)))) { $d.GetRuntimeId() -join '.' }
+  }).AddArgument($el)
+  $script:scan = $ps.BeginInvoke()
+  if (-not $script:scan.AsyncWaitHandle.WaitOne($ms)) { return $null }
+  try {
+    $ids = [string[]]@($ps.EndInvoke($script:scan))
+    if ($ps.HadErrors) { return $null }
+    return , $ids
+  } catch { return $null } finally { $ps.Dispose() }
+}
+
 # ---- between the steps of a step list: the pinned window is still the approved program's, its title and size now, the program's windows, and
 # whether it answers. userTyping: the person used the keyboard or mouse in this program's window just now.
 function Cmd-Probe($req) {
@@ -508,13 +534,12 @@ function Cmd-Probe($req) {
   if ($windows -notcontains $hwnd) { return @{ gone = $true; windows = $windows } }
   $t = Get-Target $req
   # Dialog-like elements drawn inside the window (they open no window): by UI Automation control type or the window pattern, never by words.
+  # Their runtime ids, so a dialog that replaced another is seen; $null when the search did not finish.
   $dialogs = $null
   if ($req['dialogs']) {
-    try {
-      $isWindow = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
-      $isModal = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.WindowPattern]::IsModalProperty, $true)
-      $dialogs = $t.el.FindAll($TS::Descendants, (New-Object System.Windows.Automation.OrCondition($isWindow, $isModal))).Count
-    } catch { $dialogs = -1 }
+    $limit = 3000 # (the probe's own limit is 6 s: past that the client replaces the helper)
+    if ($TEST -and $req['test'] -and $req['test'].ContainsKey('scanMs')) { $limit = [int]$req['test']['scanMs'] }
+    $dialogs = Find-Dialogs $t.el $limit
   }
   $rect = [LumenNative]::Rect($hwnd)
   $size = ''; if ($rect -ne $null) { $size = "$($rect[2] - $rect[0])x$($rect[3] - $rect[1])" }
@@ -730,12 +755,21 @@ function Wait-User {
 # Posted text and keys go to whatever holds the keyboard inside a program that is in the background, where Windows' focused element is someone
 # else's. Outside Win32 a password box is not a window of its own (WPF, browsers, Electron), so they are posted only to what is verified not to
 # be one: a Win32 edit box, or a focused element that says it is an Edit and not a password. Anything else takes the guarded way.
-function Test-PostSafe([int64]$focus) {
+# The control found last keeps being asked whether it still has the keyboard: one question, where a search of a big window can outlast the call.
+# $noSearch: between pieces of text already being sent, a control that lost the keyboard is the answer; nothing else is looked for.
+$script:postEl = $null
+$script:postAt = 0
+function Test-PostSafe([int64]$focus, [bool]$noSearch = $false) {
   try {
-    $e = Win-Element $focus
     # $script:postKey: which control the text would go to (inside a framework's window it can change while the window stays the same)
-    if ([LumenNative]::ClassOf($focus) -match '^(Edit|RichEdit\w*|WindowsForms10\.(EDIT|RichEdit\w*)\..*)$') { $script:postKey = "h$focus"; return (-not (Test-PwElement $e)) }
-    $f = $e.FindFirst($TS::Subtree, (New-Object System.Windows.Automation.PropertyCondition($A::HasKeyboardFocusProperty, $true)))
+    if ([LumenNative]::ClassOf($focus) -match '^(Edit|RichEdit\w*|WindowsForms10\.(EDIT|RichEdit\w*)\..*)$') { $script:postKey = "h$focus"; return (-not (Test-PwElement (Win-Element $focus))) }
+    $f = $null
+    if ($script:postEl -ne $null -and $script:postAt -eq $focus) { try { if ($script:postEl.Current.HasKeyboardFocus) { $f = $script:postEl } } catch { } }
+    if ($f -eq $null) {
+      if ($noSearch) { return $false }
+      $f = (Win-Element $focus).FindFirst($TS::Subtree, (New-Object System.Windows.Automation.PropertyCondition($A::HasKeyboardFocusProperty, $true)))
+      $script:postEl = $f; $script:postAt = $focus
+    }
     if ($f -eq $null -or $f.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
     $script:postKey = ($f.GetRuntimeId() -join '.')
     return (-not (Test-PwElement $f))
@@ -761,6 +795,7 @@ function Try-PostText($req, $pids, [string]$text) {
   if (-not $faked -and -not (Test-PostSafe $f)) { return $false }
   $key = $script:postKey
   $sent = 0
+  $spent = [System.Diagnostics.Stopwatch]::StartNew()
   $many = $text.Length
   if ($TEST -and $req['test'] -and $req['test']['closeAfter'] -and $text -ne "`r") { $many = [int]$req['test']['closeAfter'] }
   # In pieces of 16, the focused control checked again before each (a field that hands the focus on when full must not feed the next one).
@@ -768,7 +803,9 @@ function Try-PostText($req, $pids, [string]$text) {
     if ($sent -and -not $faked) {
       Start-Sleep -Milliseconds 60
       if (-not [LumenNative]::Alive($f)) { break }
-      if ([LumenNative]::FocusOf([int64]$req['hwnd']) -ne $f -or -not (Test-PostSafe $f) -or $script:postKey -ne $key) { throw "Stopped: the keyboard focus moved while the text was being sent in the background: $sent of $($text.Length) characters were sent. Read the app before typing the rest." }
+      # (the client gives a call 20 s: a slow program's text stops in time to say how much of it went)
+      if ($spent.ElapsedMilliseconds -gt 9000) { throw "Stopped: the program is too slow to take the rest of the text in the background: $sent of $($text.Length) characters were sent. Read the app before typing the rest." }
+      if ([LumenNative]::FocusOf([int64]$req['hwnd']) -ne $f -or -not (Test-PostSafe $f $true) -or $script:postKey -ne $key) { throw "Stopped: the keyboard focus moved while the text was being sent in the background: $sent of $($text.Length) characters were sent. Read the app before typing the rest." }
     }
     $len = [Math]::Min(16, $many - $sent)
     if ($sent + $len -lt $text.Length -and [char]::IsHighSurrogate($text[$sent + $len - 1])) { $len++ }
@@ -978,7 +1015,9 @@ function Cmd-Keys($req) {
         $n++
       }
       if ($specs[$specs.Count - 1]['key'] -eq 'tab') { Start-Sleep -Milliseconds 150 } # (so the next call finds where the focus went)
-      return (Busy-Note $req @{ sent = $n; method = 'post' })
+      $answer = @{ sent = $n; method = 'post' }
+      if ($n -lt $specs.Count) { $answer['unsent'] = $specs.Count - $n } # (what they went to closed part-way)
+      return (Busy-Note $req $answer)
     }
   }
   if (-not (Test-Scripted $req)) {

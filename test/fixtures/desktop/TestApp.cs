@@ -12,7 +12,8 @@
 // pop-up with a black square in it (a CAD program's overlay); "closechar" closes itself on the first character posted to it.
 // For test/e2e/desktop-steps.js: "dialog" (Greet also opens a box of its own), "greet-closes" (Greet closes the window), "inside" (ticking
 // "I agree" shows a dialog drawn inside the window), "hiddendesk-advance" (the name box hands the keyboard to the password box once 16
-// characters are in it), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
+// characters are in it), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box. "swap" has a
+// dialog inside the window that ticking "I agree" replaces with another; "big" adds as many items as the fourth argument says.
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -149,6 +150,12 @@ class TestApp {
       go.Click += delegate { new Window { Title = "Are you sure?", Width = 220, Height = 100, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 40, Top = w.Top + 40, Owner = w }.Show(); };
     }
     if (mode == "inside") agree.Checked += delegate { panel.Children.Add(new DialogBox { Content = new Button { Content = "Delete it", IsDefault = true } }); };
+    if (mode == "swap") { // (one dialog closes and another opens: as many as before)
+      DialogBox first = new DialogBox { Content = new Button { Content = "Keep it" } };
+      panel.Children.Add(first);
+      agree.Checked += delegate { panel.Children.Remove(first); panel.Children.Add(new DialogBox { Content = new Button { Content = "Delete it", IsDefault = true } }); };
+    }
+    if (mode == "big") for (int i = 0; i < int.Parse(args[3]); i++) panel.Children.Add(new TextBlock { Text = "Row " + i }); // (test/e2e/desktop-steps.js: a program with very many items)
     if (mode == "greet-closes") go.Click += delegate { w.Close(); };
     w.Content = panel;
     app.Run(w);

@@ -32,7 +32,7 @@ function rig({ apps = [win()], allowed = [{ app: policy.exeKey(APP) }], terminal
       const own = on[cmd] ? await on[cmd](args) : undefined;
       if (own !== undefined) return own;
       if (cmd === 'apps') return { apps: store.apps.map((w) => ({ ...w })) };
-      if (cmd === 'probe') return store.windows.includes(args.hwnd) ? { title: store.title, size: store.size, windows: [...store.windows], responds: store.responds, userTyping: store.userTyping } : { gone: true, windows: [...store.windows] };
+      if (cmd === 'probe') return store.windows.includes(args.hwnd) ? { title: store.title, size: store.size, windows: [...store.windows], responds: store.responds, userTyping: store.userTyping, ...(args.dialogs ? { dialogs: [] } : {}) } : { gone: true, windows: [...store.windows] };
       if (cmd === 'tree') return { tree: TREE };
       if (cmd === 'invoke') return { method: 'invoke' };
       if (cmd === 'settext') return { method: 'value' };
@@ -195,7 +195,7 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     const res = await r.steps([TYPE, { ...TYPE, text: 'line one\nline two', submit: true }, ENTER, CLICK]);
     const card = r.asked[0];
     check('after untrusted content was read: one card for the whole list, never one a step', r.asked.length === 1 && /Ran 4 of 4/.test(res.text), J([r.asked.length, res.text]));
-    check('the card names every step in order: items as they were read, all typed text, the keys', /1\. type "Ada" into item e2 \(Edit "Your name"\)\n2\. type "line one[^\n]*\u2026\n3\. press enter\n4\. click item e3 \(Button "Greet"\)/.test(card.args) && /In full:\n2\. type "line one\\nline two" into item e2 \(Edit "Your name"\), then press Enter/.test(card.args) && /Program: C:\\Windows\\notepad\.exe/.test(card.args) && card.noAlways === true && /4 actions/.test(card.title), J(card));
+    check('the card names every step in order: items as they were read, all typed text, the keys', /1\. type "Ada" into item e2 \(Edit "Your name"\)\n2\. type, then press Enter: "line one[^\n]*\u2026\n3\. press enter\n4\. click item e3 \(Button "Greet"\)/.test(card.args) && /In full:\n2\. type, then press Enter: "line one\\nline two" into item e2 \(Edit "Your name"\)/.test(card.args) && /Program: C:\\Windows\\notepad\.exe/.test(card.args) && card.noAlways === true && /4 actions/.test(card.title), J(card));
     await r.steps([CLICK]);
     check('the answer is not kept: the next list asks again, and so does a single action', r.asked.length === 2);
     await r.run('click', { element: 'e3' });
@@ -359,18 +359,133 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     check('a program that is not answering before a step: nothing is sent', stuck.sent().length === 0 && /not answering before this step/.test(res.text), res.text);
   }
   {
-    const inside = async (count) => {
+    const inside = async (first, then) => {
       const r = rig();
       await r.read();
-      let dialogs = 0;
+      let dialogs = first;
       r.on.probe = (a) => ({ title: 'My Form', size: '800x600', windows: [100], responds: true, ...(a.dialogs ? { dialogs } : {}) });
-      r.on.invoke = () => { dialogs = count; return undefined; };
-      return { r, res: await r.steps([CLICK, ENTER]) };
+      r.on.invoke = () => { dialogs = then; return undefined; };
+      let res;
+      try { res = await r.steps([CLICK, ENTER]); } catch (err) { res = { text: err.message }; }
+      return { r, res };
     };
-    for (const [label, count] of [['a dialog appeared inside the window', 1], ['the window could not be checked for a dialog', -1]]) {
-      const { r, res } = await inside(count);
-      check(`${label}: Enter is not sent`, J(r.sent()) === J(['invoke']) && res.text.includes(`Stopped at step 2: ${label}`), res.text);
+    for (const [label, first, then, said] of [
+      ['a dialog appeared inside the window', [], ['42.1'], /Stopped at step 2: a dialog appeared inside the window/],
+      ['one dialog closed and another opened', ['42.1'], ['42.2'], /Stopped at step 2: a dialog appeared inside the window/],
+      ['the search did not finish', [], null, /Stopped at step 2: the window could not be checked for a dialog/],
+    ]) {
+      const { r, res } = await inside(first, then);
+      check(`${label}: Enter is not sent`, J(r.sent()) === J(['invoke']) && said.test(res.text), res.text);
     }
+    const closed = await inside(['42.1', '42.2'], ['42.2']);
+    check('a dialog that only closed does not stop the list', /Ran 2 of 2/.test(closed.res.text), closed.res.text);
+    const never = await inside(null, null);
+    check('a window that cannot be searched at all: nothing runs and nothing is asked', never.r.sent().length === 0 && never.r.asked.length === 0 && /could not be checked for a dialog.*Nothing was run/.test(never.res.text), never.res.text);
+  }
+  { // a read that is still running has already renumbered the items in the helper
+    for (const [what, act] of [
+      ['a single click', (r) => r.run('click', { element: 'e3' })],
+      ['a list', (r) => r.steps([CLICK])],
+    ]) {
+      const r = rig();
+      await r.read();
+      let answer;
+      r.on.tree = () => (answer ? undefined : new Promise((res) => { answer = res; })); // (the first read hangs)
+      const reading = r.run('read_app', { id: 'w100' });
+      await new Promise((res) => setTimeout(res, 20));
+      const said = await rejects(act(r));
+      check(`${what} while the app is being read again is refused`, said !== '' && !r.sent().includes('invoke'), J([said, r.sent()]));
+      answer({ tree: TREE });
+      await reading;
+    }
+    const r = rig({ tainted: true });
+    await r.read();
+    let answer;
+    r.on.tree = () => (answer ? undefined : new Promise((res) => { answer = res; })); // (the first read hangs)
+    let reading;
+    r.ctx.ask = async () => { reading = r.d.run({ action: 'read_app', args: { id: 'w100' } }, { ...r.ctx, tainted: () => false }); await new Promise((res) => setTimeout(res, 20)); return true; };
+    const said = await rejects(r.run('click', { element: 'e3' }));
+    check('a click waiting on its card when a new read starts is not sent', /read again/.test(said) && !r.sent().includes('invoke'), J([said, r.sent()]));
+    answer({ tree: TREE });
+    await reading;
+  }
+  { // single actions by id tell the helper what the item was
+    const r = rig();
+    await r.read();
+    await r.run('click', { element: 'e3' });
+    await r.run('type', { element: 'e2', text: 'Ada' });
+    const got = r.calls.filter(([c]) => c === 'invoke' || c === 'settext').map(([, a]) => a.expect);
+    check('a single click and a single type send what the item was', got[0]?.t === 'Button' && got[1]?.t === 'Edit' && got[1]?.n === 'Your name', J(got));
+  }
+  { // what changes what a step does is before the text that gets cut, and the list is before the program's path
+    const r = rig({ tainted: true });
+    await r.read();
+    await r.run('screenshot_app', { id: 'w100' });
+    await r.steps([{ action: 'click_at', x: 5, y: 5, real_mouse: true }, { ...TYPE, text: 'y'.repeat(300), submit: true }]);
+    const [one, two] = [1, 2].map((i) => r.asked[0].args.split('\n').find((l) => l.startsWith(`${i}. `)));
+    check('the cut line still says real pointer and Enter', /with your real mouse pointer/.test(one) && /then press Enter/.test(two) && two.endsWith('\u2026'), J([one, two]));
+    const fresh = rig({ allowed: [] });
+    fresh.ctx.ask = async (card) => { fresh.asked.push(card); return 'once'; };
+    await fresh.run('read_app', { id: 'w100' });
+    fresh.asked.length = 0;
+    fresh.ctx.once.clear();
+    await fresh.steps([CLICK]);
+    const args = fresh.asked[0]?.args || '';
+    check('the app card shows the steps above the program path', args.indexOf('1. click') >= 0 && args.indexOf('1. click') < args.indexOf('Program:'), args);
+  }
+  { // a stop caused while the card was up says so
+    const r = rig({ tainted: true });
+    await r.read();
+    r.ctx.ask = async () => { r.store.title = 'Another'; return true; };
+    const res = await r.steps([CLICK]);
+    check('a change while the card was up: the message says that is when', r.sent().length === 0 && /while the approval card was up/.test(res.text), res.text);
+    const plain = rig();
+    await plain.read();
+    plain.on.probe = (() => { let n = 0; return (a) => ({ title: (n += 1) > 1 ? 'Another' : 'My Form', size: '800x600', windows: [100], responds: true, ...(a.dialogs ? { dialogs: [] } : {}) }); })();
+    const other = await plain.steps([CLICK]);
+    check('and with no card it does not', /title changed/.test(other.text) && !/card was up/.test(other.text), other.text);
+  }
+  { // another chat's unanswered card does not keep this chat's session alive
+    let clock = 1000;
+    const r = rig({ deps: { now: () => clock } });
+    await r.read();
+    const other = { ...r.ctx, signal: new AbortController().signal, once: new Set(), tainted: () => true, ask: () => new Promise(() => {}) };
+    r.d.run({ action: 'click', args: { element: 'e3' } }, other).catch(() => {}); // (it waits on its card for ever)
+    await new Promise((res) => setTimeout(res, 30));
+    clock += 3600e3;
+    r.d._idle();
+    check('an unanswered card of another chat: this session still ends when idle', !r.d.active(), J(r.d.active()));
+  }
+  { // keys whose control closed part-way are reported as not sent
+    const two = { action: 'press_keys', keys: 'ctrl+a ctrl+c' };
+    const r = rig();
+    await r.read();
+    r.on.keys = () => ({ sent: 1, unsent: 1, method: 'post' });
+    const one = String(await r.run('press_keys', { id: 'w100', keys: two.keys }));
+    check('press_keys says how many went and that the rest did not', /Sent 1 of 2 key presses/.test(one) && /not sent/.test(one), one);
+    const res = await r.steps([two, CLICK]);
+    check('and a list stops there', /Stopped at step 1: Sent 1 of 2/.test(res.text) && !r.sent().includes('invoke'), res.text);
+  }
+  { // the step's own check is asked again before the window is taken, and between the ways of a pixel step
+    const r = rig();
+    const said = await rejects(r.d._useWindow({ ...win(), app: 'x', name: 'X' }, { ...r.ctx, still: () => { throw new Error('stale step'); } }, 'x'));
+    check('a stale step does not take the window', said === 'stale step' && !r.d.active(), J([said, r.d.active()]));
+    const px = rig();
+    await px.read();
+    await px.run('screenshot_app', { id: 'w100' });
+    px.on.mouse = async (a) => { if (a.via !== 'uia') return undefined; await px.run('screenshot_app', { id: 'w100' }); return { skip: 'no pattern' }; };
+    const res = await px.steps([{ action: 'click_at', x: 5, y: 5 }]);
+    const vias = px.calls.filter(([c]) => c === 'mouse').map(([, a]) => a.via);
+    check('a new screenshot after the first way: the next way is not tried', J(vias) === J(['uia']) && /new screenshot/.test(res.text), J([vias, res.text]));
+  }
+  { // Stop in the waiting chat, pressed after its window was taken, while another chat owns the session
+    const mine = new AbortController();
+    let armed = false;
+    const r = rig({ deps: { banner: { async show() { if (armed) mine.abort(); }, async update() {}, hide() {} } } });
+    await r.read();
+    armed = true;
+    const said = await rejects(r.d.run({ action: 'click', args: { element: 'e3' } }, { ...r.ctx, signal: mine.signal }));
+    check('a chat stopped just before its call sends nothing, though the session is another chat\'s', /Stopped by the user/.test(said) && !r.sent().includes('invoke') && r.d.active(), J([said, r.sent()]));
   }
 
   // ---- defences under the list
@@ -392,11 +507,13 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     const { createClient } = require('../../src/desktop/client');
     const seen = [];
     const was = process.env.LUMEN_DESKTOP_TEST;
-    process.env.LUMEN_DESKTOP_TEST = '1';
+    delete process.env.LUMEN_DESKTOP_TEST;
+    process.env.Lumen_Desktop_Test = '1'; // (Windows reads the name in any letter case)
     const c = createClient({ platform: 'win32', testRun: false, scriptFile: () => 'x.ps1', spawn: (f, a, o) => { seen.push(o); throw new Error('no'); } });
     await rejects(c.call('apps'));
-    if (was === undefined) delete process.env.LUMEN_DESKTOP_TEST; else process.env.LUMEN_DESKTOP_TEST = was;
-    check('the helper test seam is not inherited from the environment', seen[0]?.env && !('LUMEN_DESKTOP_TEST' in seen[0].env), J(Object.keys(seen[0] || {})));
+    delete process.env.Lumen_Desktop_Test;
+    if (was !== undefined) process.env.LUMEN_DESKTOP_TEST = was;
+    check('the helper test seam is not inherited from the environment, in any letter case', seen[0]?.env && !Object.keys(seen[0].env).some((k) => k.toUpperCase() === 'LUMEN_DESKTOP_TEST'), J(Object.keys(seen[0] || {}).filter((k) => /desktop/i.test(k))));
   }
 
   // ---- words

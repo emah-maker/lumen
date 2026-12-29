@@ -47,9 +47,9 @@ async function main() {
       const t0 = Date.now();
       try { const v = await desktop.run({ action, args }, ctx); return { ok: true, v: textOf(v) }; } catch (err) { return { ok: false, v: err.message }; } finally { times.push(`${action} ${Date.now() - t0} ms`); }
     };
-    const open = async (tag, mode) => {
+    const open = async (tag, mode, ...more) => {
       const title = `Lumen steps ${process.pid} ${tag}`;
-      const child = cp.spawn(exe, [title, '100,100', ...(mode ? [mode] : [])], { stdio: 'ignore' });
+      const child = cp.spawn(exe, [title, '100,100', ...(mode ? [mode] : []), ...more], { stdio: 'ignore' });
       apps.push(child);
       let found = null;
       for (let i = 0; i < 60 && !found; i++) { await sleep(150); found = (await desktop.apps(true)).find((w) => w.pid === child.pid && w.title.startsWith(title)); }
@@ -91,10 +91,41 @@ async function main() {
     const it = await ids(i);
     const drawn = await run('steps', { id: i.id, steps: [{ action: 'click', element: it.agree }, { action: 'press_keys', keys: 'enter' }] });
     check('a dialog drawn inside the window after step 1: Enter is not sent', /Ran 1 of 2\.\nStopped at step 2: a dialog appeared inside the window/.test(drawn.v), drawn.v);
+    const sw = await open('S', 'swap');
+    const st = await ids(sw);
+    const swapped = await run('steps', { id: sw.id, steps: [{ action: 'click', element: st.agree }, { action: 'press_keys', keys: 'enter' }] });
+    check('one dialog inside the window closes and another opens: Enter is not sent into the new one', /Ran 1 of 2\.\nStopped at step 2: a dialog appeared inside the window/.test(swapped.v), swapped.v);
     // (the probe checks whose window it is, not only that the handle still exists)
     const raw2 = (await desktop.apps(true)).find((w) => w.hwnd === i.hwnd);
     const stale = await client.call('probe', { hwnd: raw2.hwnd, pid: raw2.pid, hpid: 0, start: raw2.start + 1 }).then(() => 'answered', (e) => e.message);
     check('the probe refuses a window that is no longer the approved process', /different program/.test(stale), stale);
+
+    // ---- programs with very many items: the search for a dialog is bounded, says when it did not finish, and never costs the helper
+    const probing = createClient({ testRun: true, scriptFile: () => scriptFile({ tmp: work }) });
+    try {
+      for (const count of [3000, 20000]) {
+        const big = await open(`G${count}`, 'big', String(count));
+        await sleep(1500);
+        const w = (await desktop.apps(true)).find((x) => x.hwnd === big.hwnd);
+        const target = { hwnd: w.hwnd, pid: w.pid, hpid: 0, start: w.start };
+        await probing.call('probe', target); // (the helper's own start is not the search's cost)
+        const pid = probing.pid();
+        const took = [];
+        let found;
+        for (let n = 0; n < 3; n++) {
+          const t0 = Date.now();
+          found = await probing.call('probe', { ...target, dialogs: true }, { timeoutMs: 6000 }).catch((e) => ({ error: e.message }));
+          took.push(Date.now() - t0);
+        }
+        say(`      probe with the dialog search, ${count} items: ${took.join(', ')} ms -> ${found.error || (Array.isArray(found.dialogs) ? `${found.dialogs.length} dialogs` : 'did not finish')}`);
+        check(`${count} items: the probe answers inside its limit and the helper lives on`, !found.error && Math.max(...took) < 6000 && probing.pid() === pid, `${took} ${found.error || ''}`);
+        if (count === 3000) {
+          const cut = await probing.call('probe', { ...target, dialogs: true, test: { scanMs: 0 } }, { timeoutMs: 6000 });
+          check('a search that does not finish in time is not reported as "no dialogs"', cut.dialogs === null && probing.pid() === pid, JSON.stringify(cut));
+        }
+        big.child.kill();
+      }
+    } finally { probing.destroy(); }
 
     // ---- a step that closes its window
     const c = await open('C', 'greet-closes');
