@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Correct the AI once, and it can offer to remember it.** When you correct it in a way later chats need ("no, prices in euros"), a small card under the reply shows the exact note with **Save** and **Not now**. Nothing is kept until you click Save, with Auto-allow and Bypass permissions too, and a note you turn down isn't offered again in that chat. Part of Memory (Settings → AI → Instructions and memory, off by default), so never in temporary chats. Tests: `test/units/memory-offer-units.js`, `test/e2e/memory-offer.js`.
 - **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
 - **Organizing many tabs is faster.** Grouping scores only the group that just changed instead of every pair again, with the same groups as before.
 

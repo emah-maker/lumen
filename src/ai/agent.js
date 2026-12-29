@@ -5678,6 +5678,13 @@ ${prompt}` : prompt), historyImages: [] };
       searchChats: m.chatSearch?.() ? (q) => m.searchChats(q, chatId) : null,
       changed: (ev) => { try { emit({ type: 'memory', ...ev }); } catch { /* a closed view: the change stands */ } },
       read: () => this.markTainted(scope), // past chats hold what pages said, too
+      // [corrections] suggest: no approval card and no save, so Auto-allow and Bypass permissions have nothing to answer; main shows it under the
+      // reply once the run ends (skill_offer), and only the user's Save writes it. The card says so when the chat holds text the user didn't write
+      // (a command-line engine may have read things Lumen never saw).
+      offered: scope.noteOffered || scope.helper || !scope.gate || scope.gate.noAsk || scope.gate.external ? null : (ev) => {
+        scope.noteOffered = true;
+        emit({ type: 'memory', action: 'offer', ...ev, tainted: Boolean(taintHolder(scope)?.tainted) || /^(claudecode|codex|antigravity|grokbuild):/.test(String(chat.settings?.model || '')) });
+      },
       place: m.place ? (location, label) => m.place(chat.settings?.projectId, location, label) : null, // [project places] where a document, folder or site of the project is
     });
   }
