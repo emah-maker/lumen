@@ -3,10 +3,14 @@
 // report real UI Automation types and patterns (Edit, Button, CheckBox) and a PasswordBox reports IsPassword. With "popup" it also has what a
 // CAD program has: a custom-drawn surface UI Automation cannot see into, and an open menu that is a window of its own (untitled, owned, reaching
 // past the main window). It is a plain window, not a real Win32 menu: that would take the keyboard and mouse of whoever is using the computer.
+// Modes for test/e2e/desktop-helper.js, driven only by window messages posted to this window: "late" shows that pop-up on a left click and
+// closes it on a middle click; "closes" closes itself on the first key or button press, as a dialog does; "shadow" has a see-through pop-up
+// with padding and a drop shadow, as a WPF drop-down list has.
 using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 class Surface : FrameworkElement { // no automation peer: only its pixels say what it is
   protected override void OnRender(System.Windows.Media.DrawingContext dc) { dc.DrawRectangle(System.Windows.Media.Brushes.SteelBlue, null, new Rect(0, 0, ActualWidth, ActualHeight)); }
@@ -42,15 +46,30 @@ class TestApp {
       t.Tick += delegate { n++; ticker.Text = "Tick " + n; ticker.Foreground = (n % 2 == 0) ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.Red; w.Title = title + " - tick " + n; }; // (the title bar is painted by Windows itself and shows in a capture even when the display is asleep or the window is parked off every screen; the client area then stops updating)
       t.Start();
     }
-    if (args.Length > 2 && args[2] == "popup") {
+    string mode = args.Length > 2 ? args[2] : "";
+    Window menu = null;
+    Action open = delegate {
+      Button item = new Button { Content = "Popup item", Background = System.Windows.Media.Brushes.Orange };
+      menu = new Window { Title = "", Width = 180, Height = 90, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 300, Top = w.Top + 60, Owner = w, Content = item };
+      item.Click += delegate { w.Title = title + " - popup item chosen"; };
+      menu.Show();
+    };
+    if (mode == "popup") {
       panel.Children.Insert(0, new Surface { Height = 30, Width = 220, HorizontalAlignment = HorizontalAlignment.Left });
-      w.Loaded += delegate {
-        Button item = new Button { Content = "Popup item", Background = System.Windows.Media.Brushes.Orange };
-        Window menu = new Window { Title = "", Width = 180, Height = 90, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 300, Top = w.Top + 60, Owner = w, Content = item };
-        item.Click += delegate { w.Title = title + " - popup item chosen"; };
-        menu.Show();
-      };
+      w.Loaded += delegate { open(); };
     }
+    if (mode == "shadow") w.Loaded += delegate {
+      Border box = new Border { Background = System.Windows.Media.Brushes.Orange, Margin = new Thickness(40), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16 } };
+      new Window { Title = "", Width = 200, Height = 160, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 100, Top = w.Top + 80, Owner = w, Content = box }.Show();
+    };
+    if (mode == "late" || mode == "closes") w.SourceInitialized += delegate {
+      HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+        if (mode == "closes" && (msg == 0x0100 || msg == 0x0201)) { handled = true; w.Close(); }
+        if (mode == "late" && msg == 0x0201 && menu == null) open();
+        if (mode == "late" && msg == 0x0207 && menu != null) { menu.Close(); menu = null; }
+        return IntPtr.Zero;
+      });
+    };
     w.Content = panel;
     app.Run(w);
   }
