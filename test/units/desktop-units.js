@@ -165,7 +165,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (cmd === 'settext') return { ok: true, method: 'value' };
         if (cmd === 'keys') { if (store.hangKeys) return new Promise((resolve, reject) => { pending.add(reject); store.rejectKeys = reject; }); return { ok: true, sent: true }; }
         if (cmd === 'focus') return { ok: true, foreground: store.focusForeground !== false };
-        if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080 };
+        if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080, ...(store.shot || {}) };
         if (cmd === 'mouse') { if (store.mouseHook) await store.mouseHook(args); const r = store.mouseRoute?.(args); return { ok: true, at: [], ...(r || {}) }; }
         if (cmd === 'typefocus') return { ok: true, method: 'keys' };
         if (cmd === 'resolve') return { ok: true, found: store.found || [] };
@@ -877,6 +877,58 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const helper = read('src/desktop/uia-helper.ps1');
     check('helper: mouse takes via uia | post | real; uia and post never call SendInput; post writes to the approved window\'s own child (ChildWindowFromPointEx from its handle) and refuses another program\'s', /\$via = \[string\]\$req\['via'\]/.test(helper) && /function Mouse-Uia/.test(helper) && /function Mouse-Post/.test(helper) && !/Mouse-(Uia|Post)[\s\S]*?\[LumenNative\]::(Move|Button|Wheel)\(/.test(helper.slice(helper.indexOf('function Mouse-Uia'), helper.indexOf('function Cmd-Frame'))) && /ChildWindowFromPointEx\(h, p, 0x0001 \| 0x0004\)/.test(helper) && /OwnerPid\(\$h\)\) \{ return @\{ skip = 'the window at the point belongs to another program' \}/.test(helper));
     check('helper: UI Automation acts only where the app shows at the point, never on a password field, with Invoke / Toggle / Select (click) or ScrollPattern (scroll); Store-app input sites go to the real mouse', /if \(& \$covered\) \{ \$el = \$t\.el \} else \{ try \{ \$el = \$A::FromPoint/.test(helper) && /if \(Test-PwElement \$el\) \{ return @\{ skip = 'a password field' \} \}/.test(helper) && /ScrollPattern\]::Pattern/.test(helper) && /\$REALONLY = @\('Windows\.UI\.Core\.CoreWindow'/.test(helper));
+  }
+
+  // ---- input that cannot reach an app: the result says what happened, and "administrator" only when that was read
+  {
+    const at = (rights) => {
+      const app = { ...word, rights };
+      const rig = makeRig({ apps: [app], allowed: allowWord });
+      const go = (action, args) => rig.d.run({ action, args }, rig.ctx);
+      return { rig, go, sent: () => rig.calls.filter(([c]) => ['mouse', 'keys', 'invoke', 'settext', 'typefocus'].includes(c)) };
+    };
+    const admin = at('higher');
+    const listed = await admin.go('list_apps', {});
+    await admin.go('screenshot_app', { name: 'word' });
+    const errs = [
+      await rejects(() => admin.go('click_at', { x: 10, y: 20 })),
+      await rejects(() => admin.go('press_keys', { keys: 'ctrl+s' })),
+      await rejects(() => admin.go('type', { text: 'hi' })),
+    ];
+    await admin.go('read_app', { name: 'word' });
+    errs.push(await rejects(() => admin.go('click', { element: 'e2' })));
+    check('administrator app: every acting call is refused before anything is sent, naming the real cause and the remedy (restart the app normally, never Lumen as administrator)', errs.every((m) => /Nothing was sent/.test(m) && /is running as administrator/.test(m) && /start it again normally/.test(m) && /Do not suggest running Lumen as administrator/.test(m)) && admin.sent().length === 0 && admin.rig.asked.length === 0, J([errs, admin.sent()]));
+    check('administrator app: list_apps says so', /runs as administrator: Windows blocks input/.test(listed), listed);
+
+    const same = at('same');
+    await same.go('screenshot_app', { name: 'word' });
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post' });
+    const posted = await same.go('click_at', { x: 10, y: 20 });
+    check('not elevated: a click sent as window messages says it was only sent, and rules out an administrator / UIPI block', /^Sent: /.test(posted) && /does not confirm/.test(posted) && /does not run with higher rights/.test(posted) && /do not tell the user it is/.test(posted), posted);
+    same.rig.store.mouseRoute = () => { throw Object.assign(new Error('Windows did not take the mouse input (SendInput inserted nothing).'), { fromHelper: true }); };
+    const zero = await rejects(() => same.go('click_at', { x: 10, y: 20, real_mouse: true }));
+    check('SendInput inserting 0: the call fails (no "Did:"), with the facts that it is not an administrator block', /SendInput inserted nothing/.test(zero) && /does not run with higher rights/.test(zero), zero);
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post', busy: true });
+    const busy = await same.go('click_at', { x: 10, y: 20 });
+    check('a busy app: the AI is told it has probably not acted yet', /not answering Windows right now/.test(busy), busy);
+
+    const unknown = at('unknown');
+    await unknown.go('screenshot_app', { name: 'word' });
+    unknown.rig.store.mouseRoute = () => ({ skip: 'nothing fits' });
+    const none = await rejects(() => unknown.go('click_at', { x: 10, y: 20 }));
+    check('rights unreadable: nothing is refused for it, and the AI is told not to say it is an administrator app', /could not check whether .* runs as administrator/.test(none) && !/is running as administrator/.test(none) && unknown.sent().length === 2, none);
+  }
+  {
+    // an open menu that reaches past the window: the picture is larger than the window, and the helper is told which part of the screen it shows
+    const { rig } = routeRig({ route: () => ({ method: 'uia-invoke' }) });
+    rig.store.shot = { w: 720, h: 510, rw: 570, rh: 510, ox: 0, oy: 0, uw: 720, uh: 510, pops: [450, 90, 720, 225] };
+    const shot = await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
+    await rig.d.run({ action: 'click_at', args: { x: 700, y: 150 } }, rig.ctx);
+    const sent = rig.calls.filter(([c]) => c === 'mouse').pop()[1];
+    check('open menu: the picture says it is in it, and a click on it carries the picture\'s place and the menu\'s', /with its open menu or pop-up/.test(shot[1].text) && sent.uw === 720 && sent.rw === 570 && J(sent.pops) === J([450, 90, 720, 225]), J([shot[1].text, sent]));
+    const helper = read('src/desktop/uia-helper.ps1');
+    check('helper: the program\'s menus and untitled owned pop-ups are read, pictured and clicked, never a titled or click-through window', /#32768/.test(helper) && /Title\(h\.ToInt64\(\)\)\.Length != 0\) return true/.test(helper) && /& 0x20\) != 0\) return true; \/\/ WS_EX_TRANSPARENT/.test(helper) && /Popups\(\[int64\]\$req\['hwnd'\], \[long\[\]\]\$t\.pids\)/.test(helper));
+    check('helper: what SendInput and PostMessage answer is checked, and rights unreadable is "unknown"', /== 1; \}/.test(helper) && /\$rc -eq 0\) \{ \$why = 'refused'/.test(helper) && /if \(-not \$ok\) \{ throw/.test(helper) && /if \(\$err\) \{/.test(helper) && /if \(\$level -lt 0 -or \$script:ownLevel -lt 0\) \{ return 'unknown' \}/.test(helper) && !/runas|uiAccess/i.test(helper));
   }
 
   // ---- the AI's cursor over the app (cursor.js), from the controller

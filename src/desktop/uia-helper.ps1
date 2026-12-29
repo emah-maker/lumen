@@ -57,6 +57,57 @@ public static class LumenNative {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, System.Text.StringBuilder name, ref uint size);
   // The image path through QueryFullProcessImageName: works where Process.MainModule is refused (elevated or other-bitness programs).
   public static string ImagePath(long pid) { IntPtr h = OpenProcess(0x1000, false, (uint)pid); if (h == IntPtr.Zero) return ""; try { System.Text.StringBuilder sb = new System.Text.StringBuilder(1024); uint n = 1024; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : ""; } finally { CloseHandle(h); } }
+  // ---- who may send input to whom: a program's integrity level (0x2000 normal, 0x3000 run as administrator). -1 when it cannot be read.
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr info, int length, out int needed);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+  public static int Integrity(long pid) {
+    IntPtr p = OpenProcess(0x1000, false, (uint)pid); if (p == IntPtr.Zero) return -1;
+    IntPtr token = IntPtr.Zero; IntPtr buf = IntPtr.Zero;
+    try {
+      if (!OpenProcessToken(p, 0x0008, out token)) return -1;
+      int need; GetTokenInformation(token, 25, IntPtr.Zero, 0, out need); if (need <= 0) return -1; // 25 = TokenIntegrityLevel
+      buf = Marshal.AllocHGlobal(need);
+      if (!GetTokenInformation(token, 25, buf, need, out need)) return -1;
+      IntPtr sid = Marshal.ReadIntPtr(buf);
+      int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+      return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
+    } finally { if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf); if (token != IntPtr.Zero) CloseHandle(token); CloseHandle(p); }
+  }
+  // ---- the program's open menus and pop-ups: top-level windows of their own, so a picture, a read or a click of the main window alone misses them.
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  // Topmost first. A menu (#32768) of the program, or a window with no title that the approved window owns (a flyout, a drop-down list): a window
+  // with a title is one of its own, listed and judged by itself. Never a click-through overlay, a shadow or a tooltip.
+  public static long[] Popups(long hwnd, long[] pids) {
+    var found = new System.Collections.Generic.List<long>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (found.Count >= 8) return false;
+      if (h.ToInt64() == hwnd || !IsWindowVisible(h) || IsIconic(h)) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid); if (Array.IndexOf(pids, (long)pid) < 0) return true;
+      int cloaked = 0; try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+      if (cloaked != 0 || (GetWindowLongPtr(h, -20).ToInt64() & 0x20) != 0) return true; // WS_EX_TRANSPARENT
+      string cls = ClassOf(h.ToInt64());
+      if (cls == "SysShadow" || cls == "IME" || cls == "MSCTFIME UI" || cls == "tooltips_class32") return true;
+      if (cls != "#32768") {
+        if (Title(h.ToInt64()).Length != 0) return true;
+        IntPtr o = GetWindow(h, 4); int i = 0; // GW_OWNER
+        while (o != IntPtr.Zero && o.ToInt64() != hwnd && i++ < 16) o = GetWindow(o, 4);
+        if (o.ToInt64() != hwnd) return true;
+      }
+      // (thin windows are borders and shadows; a layered window as large as the app is an overlay, whose picture would paint over it)
+      RECT r, m; if (!GetWindowRect(h, out r) || r.R - r.L < 24 || r.B - r.T < 16) return true;
+      if (cls != "#32768" && (GetWindowLongPtr(h, -20).ToInt64() & 0x80000) != 0 && GetWindowRect(new IntPtr(hwnd), out m) && r.L <= m.L && r.T <= m.T && r.R >= m.R && r.B >= m.B) return true;
+      found.Add(h.ToInt64());
+      return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
+  }
+  // Whether the program's window is answering Windows (WM_NULL changes nothing in it): posted input waits in line while it is not.
+  [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  public static bool Responds(long hwnd, int ms) { IntPtr r; return SendMessageTimeout(new IntPtr(hwnd), 0, IntPtr.Zero, IntPtr.Zero, 0x2, (uint)ms, out r) != IntPtr.Zero; }
   public static long ForegroundPid() { uint p; IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return 0; GetWindowThreadProcessId(h, out p); return p; }
   public static void Init() { try { SetProcessDPIAware(); } catch { } }
   public static long Foreground() { return GetForegroundWindow().ToInt64(); }
@@ -116,14 +167,15 @@ public static class LumenNative {
     k.flags = 0x0008u | (ext ? 0x0001u : 0u) | (up ? 0x0002u : 0u); // KEYEVENTF_SCANCODE (| EXTENDEDKEY) (| KEYUP)
     return k;
   }
-  public static bool SendChord(string key, bool ctrl, bool shift, bool alt) {
-    int vk = VkOf(key); if (vk == 0) return false;
+  // 1 sent, -1 this key has no code (SendKeys is used instead), 0 Windows did not take all of it.
+  public static int SendChord(string key, bool ctrl, bool shift, bool alt) {
+    int vk = VkOf(key); if (vk == 0) return -1;
     var seq = new System.Collections.Generic.List<KINPUT>();
     if (ctrl) seq.Add(Kb(0x11, false)); if (shift) seq.Add(Kb(0x10, false)); if (alt) seq.Add(Kb(0x12, false));
     seq.Add(Kb(vk, false)); seq.Add(Kb(vk, true));
     if (alt) seq.Add(Kb(0x12, true)); if (shift) seq.Add(Kb(0x10, true)); if (ctrl) seq.Add(Kb(0x11, true));
     KINPUT[] a = seq.ToArray();
-    return SendKeyInput((uint)a.Length, a, Marshal.SizeOf(typeof(KINPUT))) == (uint)a.Length;
+    return SendKeyInput((uint)a.Length, a, Marshal.SizeOf(typeof(KINPUT))) == (uint)a.Length ? 1 : 0;
   }
   // Characters posted to that control (WM_CHAR): nothing is brought forward and the person's keyboard is not used. Works for ordinary text controls.
   public static bool PostText(long focus, string text) { bool ok = true; foreach (char c in text) ok &= PostMessage(new IntPtr(focus), 0x0102, (IntPtr)c, IntPtr.Zero); return ok; }
@@ -180,20 +232,43 @@ public static class LumenNative {
     }
   }
   // A picture of the window: the JPEG, its size, and the window's size when it was taken (click_at maps the picture's pixels back onto the window with them).
-  public class Shot { public string Image; public int W, H, RW, RH; }
-  public static Shot Capture(long hwnd, int maxW, long quality) {
+  // OX, OY, UW, UH: the part of the screen the picture shows, from the window's top left corner (the window itself, grown to hold its open menus
+  // and pop-ups); Pops: where each of those was, as left, top, right, bottom in the same coordinates.
+  public class Shot { public string Image; public int W, H, RW, RH, OX, OY, UW, UH; public int[] Pops; }
+  public static Shot Capture(long hwnd, int maxW, long quality, long[] popups) {
     IntPtr h = new IntPtr(hwnd); RECT r;
     if (!GetWindowRect(h, out r)) return null;
     int w = r.R - r.L, ht = r.B - r.T;
     if (w <= 0 || ht <= 0 || IsIconic(h)) return null;
-    using (Bitmap full = new Bitmap(w, ht, PixelFormat.Format24bppRgb)) {
-      using (Graphics g = Graphics.FromImage(full)) { IntPtr dc = g.GetHdc(); bool ok = PrintWindow(h, dc, 2); g.ReleaseHdc(dc); if (!ok) return null; }
-      int nw = Math.Min(w, Math.Max(80, maxW)); int nh = Math.Max(1, (int)Math.Round((double)ht * nw / w));
+    int ul = r.L, ut = r.T, ur = r.R, ub = r.B;
+    var pops = new System.Collections.Generic.List<int>();
+    foreach (long p in popups) {
+      RECT q; if (!GetWindowRect(new IntPtr(p), out q)) continue;
+      ul = Math.Min(ul, q.L); ut = Math.Min(ut, q.T); ur = Math.Max(ur, q.R); ub = Math.Max(ub, q.B);
+      pops.Add(q.L - r.L); pops.Add(q.T - r.T); pops.Add(q.R - r.L); pops.Add(q.B - r.T);
+    }
+    int uw = ur - ul, uh = ub - ut;
+    using (Bitmap full = new Bitmap(uw, uh, PixelFormat.Format24bppRgb)) {
+      using (Graphics g = Graphics.FromImage(full)) {
+        g.Clear(Color.Gray);
+        using (Bitmap main = new Bitmap(w, ht, PixelFormat.Format24bppRgb)) {
+          using (Graphics gm = Graphics.FromImage(main)) { IntPtr dc = gm.GetHdc(); bool ok = PrintWindow(h, dc, 2); gm.ReleaseHdc(dc); if (!ok) return null; }
+          g.DrawImageUnscaled(main, r.L - ul, r.T - ut);
+        }
+        for (int i = popups.Length - 1; i >= 0; i--) { // (topmost last)
+          RECT q; IntPtr ph = new IntPtr(popups[i]); if (!GetWindowRect(ph, out q) || q.R <= q.L || q.B <= q.T) continue;
+          using (Bitmap pop = new Bitmap(q.R - q.L, q.B - q.T, PixelFormat.Format24bppRgb)) {
+            bool ok; using (Graphics gp = Graphics.FromImage(pop)) { IntPtr dc = gp.GetHdc(); ok = PrintWindow(ph, dc, 2); gp.ReleaseHdc(dc); }
+            if (ok) g.DrawImageUnscaled(pop, q.L - ul, q.T - ut);
+          }
+        }
+      }
+      int nw = Math.Min(uw, Math.Max(80, maxW)); int nh = Math.Max(1, (int)Math.Round((double)uh * nw / uw));
       using (Bitmap small = new Bitmap(nw, nh, PixelFormat.Format24bppRgb)) {
         using (Graphics g2 = Graphics.FromImage(small)) { g2.InterpolationMode = InterpolationMode.Bilinear; g2.DrawImage(full, 0, 0, nw, nh); }
         ImageCodecInfo jpg = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
         EncoderParameters ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-        using (MemoryStream ms = new MemoryStream()) { small.Save(ms, jpg, ep); return new Shot { Image = Convert.ToBase64String(ms.ToArray()), W = nw, H = nh, RW = w, RH = ht }; }
+        using (MemoryStream ms = new MemoryStream()) { small.Save(ms, jpg, ep); return new Shot { Image = Convert.ToBase64String(ms.ToArray()), W = nw, H = nh, RW = w, RH = ht, OX = ul - r.L, OY = ut - r.T, UW = uw, UH = uh, Pops = pops.ToArray() }; }
       }
     }
   }
@@ -208,15 +283,15 @@ public static class LumenNative {
   public static int[] Rect(long hwnd) { IntPtr h = new IntPtr(hwnd); RECT r; if (!IsWindow(h) || IsIconic(h) || !GetWindowRect(h, out r)) return null; return new int[] { r.L, r.T, r.R, r.B }; }
   // The program whose top-level window is at this screen point (GA_ROOT), so a click is only sent where the approved program would get it.
   public static long PidAt(int x, int y) { POINT p; p.X = x; p.Y = y; IntPtr w = WindowFromPoint(p); if (w == IntPtr.Zero) return 0; IntPtr root = GetAncestor(w, 2); uint pid; GetWindowThreadProcessId(root == IntPtr.Zero ? w : root, out pid); return pid; }
-  static void Send(uint flags, int dx, int dy, uint data) { INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].mi.dx = dx; i[0].mi.dy = dy; i[0].mi.flags = flags; i[0].mi.data = data; SendInput(1, i, Marshal.SizeOf(typeof(INPUT))); }
-  public static void Move(int x, int y) { // absolute, over the whole virtual desktop (every monitor)
+  static bool Send(uint flags, int dx, int dy, uint data) { INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].mi.dx = dx; i[0].mi.dy = dy; i[0].mi.flags = flags; i[0].mi.data = data; return SendInput(1, i, Marshal.SizeOf(typeof(INPUT))) == 1; }
+  public static bool Move(int x, int y) { // absolute, over the whole virtual desktop (every monitor)
     int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
-    Send(0x0001 | 0x8000 | 0x4000, (int)Math.Round((x - vx) * 65535.0 / (vw - 1)), (int)Math.Round((y - vy) * 65535.0 / (vh - 1)), 0);
+    return Send(0x0001 | 0x8000 | 0x4000, (int)Math.Round((x - vx) * 65535.0 / (vw - 1)), (int)Math.Round((y - vy) * 65535.0 / (vh - 1)), 0);
   }
-  public static void Button(string b, bool down) { uint f = b == "right" ? (down ? 0x0008u : 0x0010u) : b == "middle" ? (down ? 0x0020u : 0x0040u) : (down ? 0x0002u : 0x0004u); Send(f, 0, 0, 0); }
-  public static void Wheel(int delta, bool horizontal) { Send(horizontal ? 0x01000u : 0x0800u, 0, 0, unchecked((uint)delta)); }
+  public static bool Button(string b, bool down) { uint f = b == "right" ? (down ? 0x0008u : 0x0010u) : b == "middle" ? (down ? 0x0020u : 0x0040u) : (down ? 0x0002u : 0x0004u); return Send(f, 0, 0, 0); }
+  public static bool Wheel(int delta, bool horizontal) { return Send(horizontal ? 0x01000u : 0x0800u, 0, 0, unchecked((uint)delta)); }
   // ---- without the system pointer: window messages posted to the window at a point (the person's mouse never moves)
-  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, POINT p, uint flags);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int max);
@@ -230,8 +305,9 @@ public static class LumenNative {
   public static string ClassOf(long hwnd) { System.Text.StringBuilder sb = new System.Text.StringBuilder(256); GetClassName(new IntPtr(hwnd), sb, 256); return sb.ToString(); }
   static IntPtr Pack(int x, int y) { return new IntPtr(unchecked((int)(((uint)(y & 0xffff) << 16) | (uint)(x & 0xffff)))); }
   // Button and move messages carry the point in the window's client coordinates; the wheel carries it in screen coordinates.
-  public static bool PostClient(long hwnd, uint msg, uint wp, int sx, int sy) { IntPtr h = new IntPtr(hwnd); POINT p; p.X = sx; p.Y = sy; ScreenToClient(h, ref p); return PostMessage(h, msg, new IntPtr((long)wp), Pack(p.X, p.Y)); }
-  public static bool PostScreen(long hwnd, uint msg, uint wp, int sx, int sy) { return PostMessage(new IntPtr(hwnd), msg, new IntPtr((long)wp), Pack(sx, sy)); }
+  // Each answers 0, or the Windows error when the message was not accepted (5 = access denied).
+  public static int PostClient(long hwnd, uint msg, uint wp, int sx, int sy) { IntPtr h = new IntPtr(hwnd); POINT p; p.X = sx; p.Y = sy; ScreenToClient(h, ref p); return PostMessage(h, msg, new IntPtr((long)wp), Pack(p.X, p.Y)) ? 0 : Math.Max(1, Marshal.GetLastWin32Error()); }
+  public static int PostScreen(long hwnd, uint msg, uint wp, int sx, int sy) { return PostMessage(new IntPtr(hwnd), msg, new IntPtr((long)wp), Pack(sx, sy)) ? 0 : Math.Max(1, Marshal.GetLastWin32Error()); }
 }
 '@
   [LumenNative]::Init()
@@ -240,7 +316,7 @@ public static class LumenNative {
 
 # Who a process really is: its image path, the name inside the file, its start time. Cached by pid AND start time, so a reused pid is never taken for the old program.
 function Proc-Info($procId) {
-  $info = @{ proc = ''; exe = ''; description = ''; original = ''; company = ''; start = 0 }
+  $info = @{ proc = ''; exe = ''; description = ''; original = ''; company = ''; start = 0; rights = 'unknown' }
   try {
     $p = [System.Diagnostics.Process]::GetProcessById([int]$procId)
     $info.start = [int64]([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() # (milliseconds: small enough to cross JSON as an exact number)
@@ -250,9 +326,24 @@ function Proc-Info($procId) {
     try { $info.exe = $p.MainModule.FileName } catch { }
     if (-not $info.exe) { try { Ensure-Native; $info.exe = [LumenNative]::ImagePath([int64]$procId) } catch { } }
     if ($info.exe) { try { $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($info.exe); $info.description = [string]$vi.FileDescription; $info.original = [string]$vi.OriginalFilename; $info.company = [string]$vi.CompanyName } catch { } }
+    $info.rights = Rights-Of $procId
     $script:procs[$key] = $info
   } catch { }
   return $info
+}
+
+# Whether a program runs with higher rights than Lumen (and so than this helper), which makes Windows block Lumen's input to it: 'higher',
+# 'same' (not higher), or 'unknown' when its rights cannot be read. Unknown is never reported as administrator.
+$script:ownLevel = -2
+function Rights-Of($procId) {
+  try {
+    Ensure-Native
+    if ($script:ownLevel -eq -2) { $script:ownLevel = [LumenNative]::Integrity([int64]$PID) }
+    $level = [LumenNative]::Integrity([int64]$procId)
+    if ($level -lt 0 -or $script:ownLevel -lt 0) { return 'unknown' }
+    if ($level -gt $script:ownLevel) { return 'higher' }
+    return 'same'
+  } catch { return 'unknown' }
 }
 
 # A top-level window's program. A packaged (UWP) app's window belongs to ApplicationFrameHost; the program is the one that owns the
@@ -288,7 +379,7 @@ function Cmd-Apps($req) {
       $pi = $rw.info
       $min = $false
       try { $wp = $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); $min = ($wp.Current.WindowVisualState -eq 'Minimized') } catch { }
-      [void]$list.Add(@{ hwnd = $h; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $c.Name; minimized = $min })
+      [void]$list.Add(@{ hwnd = $h; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; rights = $pi.rights; title = $c.Name; minimized = $min })
       # Dialogs the program owns (Save As, Find and Replace, a check-out prompt) are not root windows in UI Automation: they sit under their owner.
       try {
         if (-not $min) {
@@ -297,7 +388,7 @@ function Cmd-Apps($req) {
             $dc = $d.Current
             $dh = [int64]$dc.NativeWindowHandle
             if ($dh -eq 0 -or -not $dc.Name -or $dc.IsOffscreen) { continue }
-            [void]$list.Add(@{ hwnd = $dh; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; title = $dc.Name; minimized = $false })
+            [void]$list.Add(@{ hwnd = $dh; pid = $rw.pid; hpid = $rw.hpid; frame = $rw.frame; start = $pi.start; proc = $pi.proc; exe = $pi.exe; original = $pi.original; company = $pi.company; description = $pi.description; rights = $pi.rights; title = $dc.Name; minimized = $false })
           }
         }
       } catch { }
@@ -361,6 +452,7 @@ function Pat($el, $pattern) {
   try { return $el.GetCurrentPattern($pattern) } catch { return $null }
 }
 
+$script:skip = @()
 function Walk-Node($el, $depth, $walker) {
   if ($script:nodeBudget -le 0 -or [DateTime]::UtcNow -gt $script:deadline) { $script:truncated = $true; return $null }
   $c = $el.Cached
@@ -409,7 +501,8 @@ function Walk-Node($el, $depth, $walker) {
     try {
       $k = $walker.GetFirstChild($el, $script:cr)
       while ($k -ne $null) {
-        $child = Walk-Node $k ($depth + 1) $walker
+        $child = $null
+        if (-not $script:skip.Count -or $script:skip -notcontains [int64]$k.Cached.NativeWindowHandle) { $child = Walk-Node $k ($depth + 1) $walker } # (a pop-up is read once, at the top)
         if ($child -ne $null) { [void]$kids.Add($child) }
         if ($script:nodeBudget -le 0) { break }
         $k = $walker.GetNextSibling($k, $script:cr)
@@ -421,7 +514,9 @@ function Walk-Node($el, $depth, $walker) {
 }
 
 function Cmd-Tree($req) {
-  $null = Get-Target $req
+  $t = Get-Target $req
+  Ensure-Native
+  $popups = @([LumenNative]::Popups([int64]$req['hwnd'], [long[]]$t.pids))
   $script:els = @{}
   $script:seq = 0
   $script:nodeBudget = [int]$req['max']; if ($script:nodeBudget -le 0) { $script:nodeBudget = 700 }
@@ -429,12 +524,21 @@ function Cmd-Tree($req) {
   $script:truncated = $false
   $script:cr = New-Object System.Windows.Automation.CacheRequest
   $cr = $script:cr
-  foreach ($p in @($A::NameProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty, $A::IsOffscreenProperty, $A::AutomationIdProperty, $A::IsInvokePatternAvailableProperty, $A::IsValuePatternAvailableProperty, $A::IsTogglePatternAvailableProperty, $A::IsSelectionItemPatternAvailableProperty, $A::IsExpandCollapsePatternAvailableProperty)) { $cr.Add($p) }
+  foreach ($p in @($A::NameProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty, $A::IsOffscreenProperty, $A::AutomationIdProperty, $A::IsInvokePatternAvailableProperty, $A::IsValuePatternAvailableProperty, $A::IsTogglePatternAvailableProperty, $A::IsSelectionItemPatternAvailableProperty, $A::IsExpandCollapsePatternAvailableProperty, $A::NativeWindowHandleProperty)) { $cr.Add($p) }
   $cr.TreeScope = $TS::Element
   $scope = $cr.Activate()
   try {
     $root = Win-Element $req['hwnd']
-    $tree = Walk-Node $root 0 ([System.Windows.Automation.TreeWalker]::ControlViewWalker)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $script:skip = $popups
+    $tree = Walk-Node $root 0 $walker
+    $script:skip = @()
+    if ($popups.Count -and $tree -ne $null -and -not $tree.pw) {
+      $script:nodeBudget = [Math]::Max($script:nodeBudget, 150); $script:deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+      $open = New-Object System.Collections.ArrayList
+      foreach ($p in $popups) { try { $n = Walk-Node (Win-Element $p) 1 $walker; if ($n -ne $null) { [void]$open.Add($n) } } catch { } }
+      if ($open.Count) { $kids = @($open.ToArray()); if ($tree['c']) { $kids += @($tree['c']) }; $tree['c'] = $kids }
+    }
   } finally { $scope.Dispose() }
   return @{ tree = $tree; truncated = $script:truncated }
 }
@@ -523,7 +627,14 @@ function Try-PostText($req, $pids, [string]$text) {
   if (-not $f) { return $false }
   if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
   if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
-  return [LumenNative]::PostText($f, $text)
+  if (-not [LumenNative]::PostText($f, $text)) { throw 'Windows did not accept the text as window messages, so it was not all typed. Read the app again before trying once more.' }
+  return $true
+}
+# Says so when the program is not answering: posted input waits in line, so nothing may have happened yet.
+function Busy-Note($req, $answer) {
+  if ($TEST -and $req['test'] -and $req['test']['busy']) { $answer['busy'] = $true }
+  elseif (-not ($TEST -and $req['test'] -and $req['test']['sink']) -and -not [LumenNative]::Responds([int64]$req['hwnd'], 2000)) { $answer['busy'] = $true }
+  return $answer
 }
 # After a call that had to bring the app forward: the window the person was in goes back in front (unless they moved on, or it is the app's own).
 function Restore-Fg($req) {
@@ -549,7 +660,15 @@ function Send-Guarded($pieces, $pids, $req) {
     if ($pids -notcontains [int]$st.fgPid) { $why = 'focus'; break }
     if ($pids -notcontains [int]$st.focusPid) { $why = 'focus'; break }
     if ($st.password) { $why = 'password'; break }
-    if ($TEST -and $req['test'] -and $req['test']['sink']) { [void]$sink.Add($p.keys) } elseif ($p.spec -and [LumenNative]::SendChord([string]$p.spec['key'], (@($p.spec['mods']) -contains 'ctrl'), (@($p.spec['mods']) -contains 'shift'), (@($p.spec['mods']) -contains 'alt'))) { } else { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
+    if ($TEST -and $req['test'] -and $req['test']['sink']) {
+      if ($req['test']['refuse']) { $why = 'refused'; break }
+      [void]$sink.Add($p.keys)
+    } else {
+      $rc = -1
+      if ($p.spec) { $rc = [LumenNative]::SendChord([string]$p.spec['key'], (@($p.spec['mods']) -contains 'ctrl'), (@($p.spec['mods']) -contains 'shift'), (@($p.spec['mods']) -contains 'alt')) }
+      if ($rc -eq 0) { $why = 'refused'; break }
+      if ($rc -lt 0) { [System.Windows.Forms.SendKeys]::SendWait($p.keys) }
+    }
     $sent += $p.n
     Note-Own
     if ($TEST -and $req['test'] -and $req['test']['delay']) { Start-Sleep -Milliseconds ([int]$req['test']['delay']) }
@@ -560,6 +679,7 @@ function Refuse-Partial($r) {
   $tail = ''
   if ($TEST) { $tail = ' [sink: ' + ($r.sink -join '') + ']' } # (test runs only: what would have been typed, so a test can see the rest was not)
   if ($r.stopped -eq 'password') { throw "Stopped: the keyboard focus moved to a password field, which the AI never types into. $($r.sent) of $($r.total) characters were typed before that. The rest was NOT typed.$tail" }
+  if ($r.stopped -eq 'refused') { throw "Windows did not take the keys (SendInput inserted nothing or only part): another program may be blocking input, or the screen is locked or showing a security prompt. $($r.sent) of $($r.total) were sent before that. The rest was NOT sent.$tail" }
   if ($r.stopped) { throw "Stopped: the keyboard focus left the app (the user or another window took it). $($r.sent) of $($r.total) characters were typed before that. The rest was NOT typed. Use focus_app and check the app before trying again.$tail" }
 }
 
@@ -667,10 +787,12 @@ function Cmd-Keys($req) {
       $n = 0
       foreach ($s in $req['specs']) {
         $mods = @($s['mods'])
-        [void][LumenNative]::PostChord([int64]$req['hwnd'], $f, [string]$s['key'], ($mods -contains 'ctrl'), ($mods -contains 'shift'), ($mods -contains 'alt'))
+        # A posted shortcut's Ctrl / Alt / Shift are held only for a moment: a program that is not answering would read the bare key later.
+        if ($mods.Count -and -not [LumenNative]::Responds([int64]$req['hwnd'], 500)) { throw "The app is busy (it is not answering Windows), so the shortcut was not sent: it could have arrived as a plain key. $n of $(@($req['specs']).Count) were sent. Wait, then try again." }
+        if (-not [LumenNative]::PostChord([int64]$req['hwnd'], $f, [string]$s['key'], ($mods -contains 'ctrl'), ($mods -contains 'shift'), ($mods -contains 'alt'))) { throw "Windows did not accept the key as a window message. $n of $(@($req['specs']).Count) were sent." }
         $n++
       }
-      return @{ sent = $n; method = 'post' }
+      return (Busy-Note $req @{ sent = $n; method = 'post' })
     }
   }
   Bring-Forward $req
@@ -684,11 +806,12 @@ function Cmd-Keys($req) {
 }
 
 function Cmd-Shot($req) {
-  $null = Get-Target $req
+  $t = Get-Target $req
   Ensure-Native
-  $s = [LumenNative]::Capture([int64]$req['hwnd'], [int]$req['w'], [int64]$req['q'])
+  $popups = [long[]]@([LumenNative]::Popups([int64]$req['hwnd'], [long[]]$t.pids))
+  $s = [LumenNative]::Capture([int64]$req['hwnd'], [int]$req['w'], [int64]$req['q'], $popups)
   if ($s -eq $null) { return @{ image = $null } }
-  return @{ image = $s.Image; w = $s.W; h = $s.H; rw = $s.RW; rh = $s.RH }
+  return @{ image = $s.Image; w = $s.W; h = $s.H; rw = $s.RW; rh = $s.RH; ox = $s.OX; oy = $s.OY; uw = $s.UW; uh = $s.UH; pops = $s.Pops }
 }
 
 # Typing into whatever has the keyboard focus in the approved program (a field the AI clicked with click_at, which UI Automation may not list).
@@ -699,7 +822,7 @@ function Cmd-TypeFocus($req) {
   if ($text.Length -gt 500) { throw 'Typing without an item id is limited to 500 characters a call. Type it in smaller parts.' }
   if (Try-PostText $req $t.pids $text) {
     if ($req['submit']) { [void](Try-PostText $req $t.pids "`r") }
-    return @{ method = 'post' }
+    return (Busy-Note $req @{ method = 'post' })
   }
   Bring-Forward $req   # (the focus inside the app stays where click_at put it)
   $r = Send-Guarded (Split-Text $text) $t.pids $req
@@ -723,12 +846,23 @@ function Cmd-Mouse($req) {
   if ([Math]::Abs($w - [int]$req['rw']) -gt 2 -or [Math]::Abs($h - [int]$req['rh']) -gt 2) { throw 'The window changed size since the last screenshot_app, so the point would be wrong. Take a new screenshot first.' }
   $pw = [double]$req['pw']; $ph = [double]$req['ph']
   if ($pw -le 0 -or $ph -le 0) { throw 'Take a screenshot_app first.' }
+  # The picture may be larger than the window (an open menu that reaches past it): ox, oy, uw, uh say which part of the screen it showed.
+  $ox = [int]$req['ox']; $oy = [int]$req['oy']; $uw = [int]$req['uw']; $uh = [int]$req['uh']
+  if ($uw -le 0 -or $uh -le 0) { $ox = 0; $oy = 0; $uw = $w; $uh = $h }
+  $popups = @(); foreach ($ph0 in @([LumenNative]::Popups($hwnd, [long[]]$t.pids))) { $pr = [LumenNative]::Rect($ph0); if ($pr -ne $null) { $popups += @{ h = $ph0; r = $pr } } }
+  $old = @($req['pops'])
   $pts = New-Object System.Collections.ArrayList
+  $on = New-Object System.Collections.ArrayList # per point: the open menu or pop-up it is on, 0 for the window itself
   foreach ($p in $req['points']) {
-    $sx = $r[0] + [int][Math]::Floor(([double]$p[0] + 0.5) * $w / $pw)
-    $sy = $r[1] + [int][Math]::Floor(([double]$p[1] + 0.5) * $h / $ph)
-    $sx = [Math]::Min([Math]::Max($sx, $r[0]), $r[2] - 1); $sy = [Math]::Min([Math]::Max($sy, $r[1]), $r[3] - 1)
-    [void]$pts.Add(@($sx, $sy))
+    $sx = $r[0] + $ox + [int][Math]::Floor(([double]$p[0] + 0.5) * $uw / $pw)
+    $sy = $r[1] + $oy + [int][Math]::Floor(([double]$p[1] + 0.5) * $uh / $ph)
+    $sx = [Math]::Min([Math]::Max($sx, $r[0] + $ox), $r[0] + $ox + $uw - 1); $sy = [Math]::Min([Math]::Max($sy, $r[1] + $oy), $r[1] + $oy + $uh - 1)
+    $pop = 0; foreach ($q in $popups) { if ($sx -ge $q.r[0] -and $sx -lt $q.r[2] -and $sy -ge $q.r[1] -and $sy -lt $q.r[3]) { $pop = $q.h; break } }
+    if (-not $pop) {
+      for ($i = 0; $i + 3 -lt $old.Count; $i += 4) { if ($sx - $r[0] -ge $old[$i] -and $sy - $r[1] -ge $old[$i + 1] -and $sx - $r[0] -lt $old[$i + 2] -and $sy - $r[1] -lt $old[$i + 3]) { throw 'The menu or pop-up that was at that point in the screenshot has closed or moved, so nothing was sent. Take a new screenshot first.' } }
+      if ($sx -lt $r[0] -or $sx -ge $r[2] -or $sy -lt $r[1] -or $sy -ge $r[3]) { throw 'That point is outside the app''s window and its open menus, so nothing was sent. Take a new screenshot first.' }
+    }
+    [void]$pts.Add(@($sx, $sy)); [void]$on.Add($pop)
   }
   $covered = { foreach ($q in $pts) { if ($t.pids -notcontains [int][LumenNative]::PidAt($q[0], $q[1])) { return $true } }; return $false }
   $button = [string]$req['button']; if (@('left', 'right', 'middle') -notcontains $button) { $button = 'left' }
@@ -738,12 +872,16 @@ function Cmd-Mouse($req) {
   # Three ways, tried in this order by Lumen (src/desktop/index.js), one call each: 'uia' and 'post' never move the person's pointer;
   # 'real' does, and Lumen puts it back. A way that does not fit answers skip (with why) and nothing is sent.
   $via = [string]$req['via']; if (@('uia', 'post', 'real') -notcontains $via) { $via = 'real' }
-  if ($via -eq 'uia') { return Mouse-Uia $req $t $pts $button $covered }
-  if ($via -eq 'post') { return Mouse-Post $req $t $pts $button $sink $sinking }
+  if ($via -eq 'uia') { return Mouse-Uia $req $t $pts $button $covered $on[0] }
+  if ($via -eq 'post') { return Mouse-Post $req $t $pts $button $sink $sinking $on[0] }
   Wait-User   # (the real pointer is the person's: never while they are using it)
-  if (& $covered) { if (-not $script:prevFg) { $script:prevFg = [LumenNative]::Foreground() }; [void][LumenNative]::Raise($hwnd); Start-Sleep -Milliseconds 150 }
+  if (& $covered) { if (-not $script:prevFg) { $script:prevFg = [LumenNative]::Foreground() }; [void][LumenNative]::RaiseHard($hwnd); Start-Sleep -Milliseconds 150 }
   if (& $covered) { throw 'Another window covers that point, so nothing was clicked. Use focus_app to bring the app forward, then take a new screenshot.' }
-  $do = { param($op, $a, $b) if ($sinking) { [void]$sink.Add("$op $a $b") } else { switch ($op) { 'move' { [LumenNative]::Move($a, $b) } 'down' { [LumenNative]::Button($a, $true) } 'up' { [LumenNative]::Button($a, $false) } 'wheel' { [LumenNative]::Wheel($a, $b) } }; Note-Own } }
+  $do = { param($op, $a, $b)
+    $ok = $true
+    if ($sinking) { if ($req['test']['refuse']) { $ok = $false } else { [void]$sink.Add("$op $a $b") } } else { switch ($op) { 'move' { $ok = [LumenNative]::Move($a, $b) } 'down' { $ok = [LumenNative]::Button($a, $true) } 'up' { $ok = [LumenNative]::Button($a, $false) } 'wheel' { $ok = [LumenNative]::Wheel($a, $b) } }; Note-Own }
+    if (-not $ok) { throw 'Windows did not take the mouse input (SendInput inserted nothing): another program may be blocking input, or the screen is locked or showing a security prompt. The action was not completed.' }
+  }
   switch ([string]$req['op']) {
     'click' {
       & $do 'move' $p0[0] $p0[1]; Start-Sleep -Milliseconds 40
@@ -754,9 +892,10 @@ function Cmd-Mouse($req) {
       $p1 = $pts[1]
       & $do 'move' $p0[0] $p0[1]; Start-Sleep -Milliseconds 40
       & $do 'down' $button 0; Start-Sleep -Milliseconds 80
-      for ($i = 1; $i -le 12; $i++) { & $do 'move' ([int]($p0[0] + ($p1[0] - $p0[0]) * $i / 12)) ([int]($p0[1] + ($p1[1] - $p0[1]) * $i / 12)); Start-Sleep -Milliseconds 16 }
-      Start-Sleep -Milliseconds 60
-      & $do 'up' $button 0
+      try {
+        for ($i = 1; $i -le 12; $i++) { & $do 'move' ([int]($p0[0] + ($p1[0] - $p0[0]) * $i / 12)) ([int]($p0[1] + ($p1[1] - $p0[1]) * $i / 12)); Start-Sleep -Milliseconds 16 }
+        Start-Sleep -Milliseconds 60
+      } finally { & $do 'up' $button 0 } # (the button is never left down)
     }
     'scroll' {
       & $do 'move' $p0[0] $p0[1]; Start-Sleep -Milliseconds 40
@@ -773,7 +912,7 @@ function Cmd-Mouse($req) {
 # 'uia': a single left click, or a scroll, done through UI Automation on the element at the point (the person's pointer never moves).
 # Only where the approved program is what shows at the point, never on a password field, and only Invoke / Toggle / Select for a click
 # (a text field is left to 'post', which puts the caret where the click is) and ScrollPattern for a scroll. Anything else: skip.
-function Mouse-Uia($req, $t, $pts, $button, $covered) {
+function Mouse-Uia($req, $t, $pts, $button, $covered, $popup) {
   $op = [string]$req['op']
   if ($op -eq 'drag') { return @{ skip = 'a drag has no UI Automation pattern' } }
   if ($op -eq 'click' -and ($button -ne 'left' -or $req['double'])) { return @{ skip = 'only a single left click has a UI Automation pattern' } }
@@ -783,6 +922,7 @@ function Mouse-Uia($req, $t, $pts, $button, $covered) {
   # Another window in front of the point (the person is working in it): the element is found inside the app's own window instead of at the screen
   # point, so the app can be worked in the background.
   if (& $covered) { $el = $t.el } else { try { $el = $A::FromPoint($pt) } catch { } }
+  if ($popup -and (& $covered)) { try { $el = Win-Element $popup } catch { $el = $null } }
   if ($el -eq $null) { return @{ skip = 'no element at the point' } }
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   # FromPoint can stop at a host pane (a WinUI island such as Windows 11 Notepad's tab strip): go down to the deepest child whose rectangle holds the point.
@@ -831,15 +971,24 @@ $REALONLY = @('Windows.UI.Core.CoreWindow', 'ApplicationFrameInputSinkWindow', '
 
 # 'post': the click, drag or wheel as window messages posted to the approved window's own child at the point (found from the app's window
 # down, so it reaches the app even under another window, and never another program). The person's pointer never moves.
-function Mouse-Post($req, $t, $pts, $button, $sink, $sinking) {
+function Mouse-Post($req, $t, $pts, $button, $sink, $sinking, $popup) {
   $hwnd = [int64]$req['hwnd']
   $p0 = $pts[0]
+  if ($popup) {
+    # An open menu reads where the real pointer is, not where a posted message says.
+    if ([LumenNative]::ClassOf($popup) -eq '#32768') { return @{ skip = 'an open menu takes only the real pointer: click its item by id from read_app, or use real_mouse' } }
+    $hwnd = [int64]$popup
+  }
   $h = [LumenNative]::DeepChild($hwnd, $p0[0], $p0[1])
   if ($t.pids -notcontains [int][LumenNative]::OwnerPid($h)) { return @{ skip = 'the window at the point belongs to another program' } }
   $cls = [LumenNative]::ClassOf($h)
   if ($REALONLY -contains $cls) { return @{ skip = "this app takes only real mouse input ($cls)" } }
   $msg = @{ left = @(0x0201, 0x0202, 0x0203, 0x0001); right = @(0x0204, 0x0205, 0x0206, 0x0002); middle = @(0x0207, 0x0208, 0x0209, 0x0010) }[$button]
-  $post = { param($m, $wp, $x, $y, $screen) if ($sinking) { [void]$sink.Add("post $m $wp $x $y") } elseif ($screen) { [void][LumenNative]::PostScreen($h, $m, $wp, $x, $y) } else { [void][LumenNative]::PostClient($h, $m, $wp, $x, $y) } }
+  $post = { param($m, $wp, $x, $y, $screen)
+    $err = 0
+    if ($sinking) { if ($req['test']['refuse']) { $err = 5 } else { [void]$sink.Add("post $m $wp $x $y") } } elseif ($screen) { $err = [LumenNative]::PostScreen($h, $m, $wp, $x, $y) } else { $err = [LumenNative]::PostClient($h, $m, $wp, $x, $y) }
+    if ($err) { $why = "error $err"; if ($err -eq 5) { $why = 'access denied' }; throw "Windows did not accept the window message ($why), so the action was not done." }
+  }
   switch ([string]$req['op']) {
     'click' {
       & $post 0x0200 0 $p0[0] $p0[1] $false
@@ -861,7 +1010,7 @@ function Mouse-Post($req, $t, $pts, $button, $sink, $sinking) {
     default { throw "Unknown mouse action $($req['op'])" }
   }
   Start-Sleep -Milliseconds 120
-  return @{ method = 'post'; at = $pts.ToArray(); sink = $sink.ToArray() }
+  return (Busy-Note $req @{ method = 'post'; at = $pts.ToArray(); sink = $sink.ToArray() })
 }
 
 # The card's live picture. The caller names the window, the program it was approved for and the title it was approved with. Every call checks

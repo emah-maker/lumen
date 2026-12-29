@@ -177,6 +177,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('live: nothing more is captured after that', (await frames()) === z0);
     } finally { try { cp.spawnSync('taskkill', ['/PID', String(testApp3.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } }
 
+    // a custom-drawn surface and an open menu that is a window of its own, as in a CAD program (nothing here uses the real pointer or keyboard)
+    const testApp4 = cp.spawn(exe, [`${title} D`, '-3000,1300', 'popup'], { stdio: 'ignore', windowsHide: false });
+    try {
+      await sleep(1800);
+      const id4 = await app.evaluate(async (_e, pid) => { const x = (await global.__da.w.controller.apps(true)).find((w) => w.pid === pid && / D$/.test(w.title)); return x ? { id: 'w' + x.hwnd, rights: x.rights } : null; }, testApp4.pid);
+      check('rights: a program at the same level as Lumen is read as such (not administrator)', id4?.rights === 'same', JSON.stringify(id4));
+      const shot4 = await app.evaluate(async (_e, h) => { const c = global.__da.w.controller; const w = (await c.apps(true)).find((x) => 'w' + x.hwnd === h); const r = await c.client().call('shot', { hwnd: w.hwnd, pid: w.pid, hpid: 0, start: w.start, w: 1280, q: 60 }); return { rw: r.rw, uw: r.uw, pops: r.pops }; }, id4.id);
+      check('popup: the picture grows to hold the open menu that reaches past the window', shot4.uw > shot4.rw && shot4.pops.length === 4, JSON.stringify(shot4));
+      const read4 = await run('read_app', { id: id4.id });
+      const item = (/\[(e\d+)\] Button "Popup item"/.exec(read4.v) || [])[1];
+      check('popup: read_app lists the open menu\'s item, once', Boolean(item) && read4.v.split('Button "Popup item"').length === 2, read4.v);
+      check('popup: clicking that item works', (await run('click', { element: item })).ok);
+      await sleep(300);
+      check('popup: the program got the click', (await run('read_app', { id: id4.id })).v.includes('popup item chosen'));
+    } finally { try { cp.spawnSync('taskkill', ['/PID', String(testApp4.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } }
+
     // the banner and Stop (test hook)
     await run('read_app', { id: `w${hwnd}` }); // (a new session on the first test window)
     const st = await state();

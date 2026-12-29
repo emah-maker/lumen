@@ -1,10 +1,16 @@
 // A tiny WPF window for test/e2e/desktop-apps.js: a textbox, a button, a label, a checkbox and a password box. Built by the test with csc and run
 // by PID; it is never activated (ShowActivated = false, no taskbar button) and sits off the user's screen area. WPF, because its controls
-// report real UI Automation types and patterns (Edit, Button, CheckBox) and a PasswordBox reports IsPassword.
+// report real UI Automation types and patterns (Edit, Button, CheckBox) and a PasswordBox reports IsPassword. With "popup" it also has what a
+// CAD program has: a custom-drawn surface UI Automation cannot see into, and an open menu that is a window of its own (untitled, owned, reaching
+// past the main window). It is a plain window, not a real Win32 menu: that would take the keyboard and mouse of whoever is using the computer.
 using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+
+class Surface : FrameworkElement { // no automation peer: only its pixels say what it is
+  protected override void OnRender(System.Windows.Media.DrawingContext dc) { dc.DrawRectangle(System.Windows.Media.Brushes.SteelBlue, null, new Rect(0, 0, ActualWidth, ActualHeight)); }
+}
 
 class TestApp {
   [STAThread] static void Main(string[] args) {
@@ -35,6 +41,15 @@ class TestApp {
       System.Windows.Threading.DispatcherTimer t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
       t.Tick += delegate { n++; ticker.Text = "Tick " + n; ticker.Foreground = (n % 2 == 0) ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.Red; w.Title = title + " - tick " + n; }; // (the title bar is painted by Windows itself and shows in a capture even when the display is asleep or the window is parked off every screen; the client area then stops updating)
       t.Start();
+    }
+    if (args.Length > 2 && args[2] == "popup") {
+      panel.Children.Insert(0, new Surface { Height = 30, Width = 220, HorizontalAlignment = HorizontalAlignment.Left });
+      w.Loaded += delegate {
+        Button item = new Button { Content = "Popup item", Background = System.Windows.Media.Brushes.Orange };
+        Window menu = new Window { Title = "", Width = 180, Height = 90, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 300, Top = w.Top + 60, Owner = w, Content = item };
+        item.Click += delegate { w.Title = title + " - popup item chosen"; };
+        menu.Show();
+      };
     }
     w.Content = panel;
     app.Run(w);
