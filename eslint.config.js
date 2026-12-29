@@ -38,7 +38,7 @@ module.exports = [
   // settings-sync.js is loaded before settings.js and uses its helpers (called later, from its builder).
   { files: ['src/renderer/settings-sync.js'], languageOptions: { globals: { S: 'readonly', h: 'readonly', tr: 'readonly', row: 'readonly', status: 'readonly', flash: 'readonly', armedButton: 'readonly', withKeywords: 'readonly' } } },
   // settings-skills.js is loaded before settings.js and uses its helpers.
-  { files: ['src/renderer/settings-skills.js'], languageOptions: { globals: { h: 'readonly', row: 'readonly', flash: 'readonly', tr: 'readonly', toggle: 'readonly' } } },
+  { files: ['src/renderer/settings-skills.js'], languageOptions: { globals: { h: 'readonly', armedButton: 'readonly', row: 'readonly', flash: 'readonly', tr: 'readonly', toggle: 'readonly' } } },
   // settings-routines.js is loaded before settings.js and uses its helpers (called later, from its builder).
   { files: ['src/renderer/settings-routines.js'], languageOptions: { globals: { h: 'readonly', row: 'readonly', stackRow: 'readonly', armedButton: 'readonly', flash: 'readonly', tr: 'readonly' } } },
   // settings-macros.js is loaded before settings.js and uses its helpers (called later, from its builder).

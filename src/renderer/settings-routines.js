@@ -41,6 +41,7 @@
     return {
       title: r.title,
       schedule: scheduleText(r.schedule, T),
+      from: r.learned ? T('settings.routines.learned', { site: r.site }) : r.site || '', // [auto-saved] where it came from; the site stays once it is the user's
       next: !r.enabled ? T('settings.routines.off') : (r.nextRun ? T('settings.routines.next', { time: clock(r.nextRun) }) : ''),
       last: lastText,
       late,
@@ -134,6 +135,7 @@ async function buildRoutines(card) {
     del.button.dataset.focus = `delete-${r.id}`;
 
     const meta = h('div', { class: 'rt-meta' },
+      m.from ? h('span', { class: 'rt-from', text: m.from }) : null,
       h('span', { class: 'rt-schedule', text: m.schedule }),
       m.next ? h('span', { class: `rt-next${r.enabled ? '' : ' rt-off'}`, text: m.next }) : null,
       h('span', { class: `rt-last${m.late ? ' late' : ''}`, text: m.last }),

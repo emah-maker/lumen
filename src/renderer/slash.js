@@ -237,6 +237,7 @@
     },
     unregister(name) { commands.delete(name); if (active?.cmd.name === name) setChip(null); },
     list: () => [...commands.values()],
+    refresh() { if (open) { const p = window.slashMatch.parse(promptEl.value, (name) => commands.has(name)); if (p.kind === 'menu') openMenu(p.query); } }, // the commands changed while the menu is open
     setContextLoader(fn) { loader = fn; },
     activate(name, extra) {
       const cmd = commands.get(name);

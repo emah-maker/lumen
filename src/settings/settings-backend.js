@@ -232,6 +232,7 @@ const DEFAULTS = {
   skillsAutoUse: true, // [skills] skills marked "AI can use this on its own" are listed in the system prompt and loaded with use_skill (features/skills.js)
   skillsFromClaudeCode: false, // [skills] also list ~/.claude/skills/*/SKILL.md, read-only (features/skill-md.js)
   skillsSuggest: false, // [skills] offer "Save how I did this as a skill?" after a long run and "Update the skill?" after corrections; never saves by itself
+  autoSaveSkills: true, // [auto-saved] Settings → Skills: a task that worked on a site is saved as a skill for it, and as a switched-off routine once it worked on two days (features/learned-skills.js; encrypted)
   aiMemory: false, // [ai] Settings → AI → Instructions and memory: the sidebar AI keeps short notes between chats and gets them in its system prompt (ai/memory.js); never in temporary chats
   aiMemoryChatSearch: true, // [ai] ...and, while Memory is on, may search the titles and text of your saved chats (the memory tool's search_chats)
   sitePlaybooks: true, // [site playbooks] Settings → AI → Instructions and memory: after a task works on a site, the steps that worked are saved for that site (encrypted) and the AI can look them up there (features/site-playbooks.js)

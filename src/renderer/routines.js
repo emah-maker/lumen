@@ -47,7 +47,8 @@
       out.push(h('ul', { className: 'chat-items task-items routine-items' }, items.map((task) => {
         const toggle = h('input', { type: 'checkbox', className: 'routine-toggle', checked: task.enabled !== false, onchange: (e) => api.enable(task.id, e.target.checked).then(core.refresh) });
         toggle.setAttribute('aria-label', T('routines.enabled.for', { name: task.title }));
-        const meta = [scheduleText(task.schedule), task.enabled === false ? T('tasks.schedule.paused') : (task.nextRun ? T('tasks.next', { time: clock(task.nextRun) }) : ''),
+        const from = task.routine?.learned ? T('settings.routines.learned', { site: task.routine.site }) : task.routine?.site || ''; // [auto-saved]
+        const meta = [from, scheduleText(task.schedule), task.enabled === false ? T('tasks.schedule.paused') : (task.nextRun ? T('tasks.next', { time: clock(task.nextRun) }) : ''),
           ['running', 'waiting-approval', 'queued'].includes(task.status) || task.lastRun ? statusText(task.status) : T('tasks.never')].filter(Boolean).join(' · ');
         const row = h('button', { type: 'button', className: `task-row${task.unseen ? ' unseen' : ''}`, onclick: () => core.openTask(task.id) },
           h('span', { className: `task-dot ${task.status}`, 'aria-hidden': 'true' }),
