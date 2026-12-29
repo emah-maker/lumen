@@ -3329,6 +3329,7 @@ function showContentLossApproval(approvalId, host, { title: heading, detail: tex
 function showToolApproval(approvalId, host, { title: heading, args, tainted, terminal = false, detail: ownDetail, noAlways = false, allowLabel, alwaysLabel = '', alwaysTitle = '', denyLabel, warn = '', app = false, note = '', fields = null, alwaysFor = null }) {
   const card = document.createElement('div');
   card.className = terminal ? 'approval approval-tool approval-terminal' : 'approval approval-tool';
+  if (app) card.classList.add('approval-app');
   card.tabIndex = 0;
   card.setAttribute('role', 'group');
   card.setAttribute('aria-label', heading || t('approval.tool.use', { host }));
