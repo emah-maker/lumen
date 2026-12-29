@@ -970,6 +970,9 @@ function create(deps) {
       defaultMonospaceFontSize: Math.round(p.fontSize * 0.8125),
       ...(p.minimumFontSize ? { minimumFontSize: p.minimumFontSize } : {}),
       spellcheck: p.spellcheck,
+      // Chromium gives a page the keyboard on every navigation by default, which pulled it out of the address bar while the
+      // user typed. Lumen focuses the page itself where the user asked to go there (goFromAddress, openTab, Back...).
+      focusOnNavigation: false,
       plugins: true, // Widevine CDM registers as a Pepper plugin; needed for DRM playback (castlabs ECS)
       disableBlinkFeatures: 'AutomationControlled', // navigator.webdriver stays false in every renderer, whatever the process-wide switch did (ai-agents.js prepareAutomation)
       ...(privileged ? { preload: SETTINGS_PRELOAD } : {}),

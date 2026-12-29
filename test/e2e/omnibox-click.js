@@ -46,7 +46,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the new tab has the address bar focused, its end buttons faded', await ui.evaluate(() => document.getElementById('address').matches(':focus') && getComputedStyle(document.querySelector('#omnibox .omnibox-end')).pointerEvents === 'none'), 'not focused');
     const siteUrl = require('url').pathToFileURL(site).href;
     const opened = await app.evaluate(({ webContents }, url) => {
-      const page = webContents.getAllWebContents().filter((w) => w.getType() === 'window' && /newtab/i.test(w.getURL())).sort((a, b) => b.id - a.id)[0];
+      const page = global.__agent.browser.activeTab()?.webContents; // (the tab itself, not a spare new-tab page)
       if (!page) return false;
       page.focus();
       page.sendInputEvent({ type: 'mouseDown', x: 5, y: 5, button: 'left', clickCount: 1 }); // (a real click: Lumen's own page focus after a load doesn't count)
