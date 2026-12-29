@@ -14,7 +14,7 @@ const http = require('http');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await Promise.resolve(fn()).catch(() => null); if (v) return v; await sleep(100); } return v; };
 
-// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-newchat.js.)
+// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-chats.js.)
 const launch = async (profile) => {
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
