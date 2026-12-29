@@ -12,7 +12,7 @@ const MAX_CHARS = 4_000_000; // the same for its size (a long reply's text, step
 // Not drawn again from the log: approval cards come from the run's pending set (live.approvals); a send countdown and the run's status
 // line are only true at the moment; done / reply_complete never come while a run is still running; only the newest picture of the tab
 // is kept (each frame is a whole image).
-const SKIP = new Set(['approval', 'approval_done', 'send_pending', 'send_pending_done', 'status', 'done', 'reply_complete', 'ai_tabs_closed', 'skill_offer', 'followup_start']);
+const SKIP = new Set(['approval', 'approval_done', 'send_pending', 'send_pending_done', 'status', 'done', 'reply_complete', 'ai_tabs_closed', 'skill_offer', 'followup_start', 'saved']);
 
 function createRunLog({ maxEvents = MAX_EVENTS, maxChars = MAX_CHARS } = {}) {
   let list = []; // [{ ev, size }]

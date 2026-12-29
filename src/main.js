@@ -1037,6 +1037,7 @@ function togglePictureInPicture(wc) {
 // The lock (or "Not secure") next to the address opens the site's page info (features/page-info.js).
 const pageInfo = lazy(() => require('./features/page-info').createPageInfo({
   t,
+  forgetSite: (host) => forgetPlaybooks({ site: host }), // [site playbooks]
   decisions: () => permissionDecisions, // (declared further down)
   savePermissions: () => settingsBackend.savePermissions(permissionDecisions),
   permissionDefault: (p) => settingsBackend.permissionDefault(p),
@@ -10779,6 +10780,7 @@ const agent = new Agent({
     searchChats: (query, exclude) => memorySearchChats(query, exclude),
     place: (project, location, label) => { if (!memoryOn() || !projectById(String(project))) throw new Error('Memory is off.'); const p = places().note(String(project), { loc: location, label }); return p; }, // [project places] the memory tool's place
   },
+  siteLearning: siteLearningFor(), // [site playbooks] what a finished run may leave for its site, and the site_notes tool (features/site-playbooks.js)
   preferences: { forChat: (messages) => aiPrefsFor(projectForChat(chatIdOfMessages(messages))) }, // [ai preferences] the preferences tool (ai/preferences.js)
   projectPlaces: (project, call) => recordPlaces(project, call), // [project places] a tool call in a project's chat touched these
   notes: { store: () => notesStore(), changed: () => pushNotes() }, // [notes] the notes tool (ai/notes.js)
@@ -12058,6 +12060,7 @@ function relaunchLumen(safe) {
   app.quit();
 }
 const settingsBackend = settingsPage.create({
+  forgetPlaybooks: (what) => forgetPlaybooks(what), // [site playbooks] a site's data cleared, or Clear browsing data with history
   forgetBlockerLookups: () => adblock.forgetCname(), // [cname] Clear browsing data (history or cache) also forgets the ad blocker's CNAME answers
   refreshAccent: () => accentCss?.refreshAll(), // [look] the accent changed: every page of Lumen's own swaps its sheet
   passkeys, // [passkeys] Settings → Privacy and security
@@ -13345,6 +13348,10 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
     } else if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
       const offer = skillsFeature.learning.done(runChat, { enabled: readSettings().skillsSuggest === true, ok: !run.error && !run.stopped, toolNames: run.details.tools.filter((x) => x.id).map((x) => x.name), skillInfo: (id) => skillsFeature.findAny(id) });
       if (offer) sendOut({ type: 'skill_offer', ...offer });
+    }
+    if (msg.type === 'done') { // [site playbooks] what worked on a site is kept by itself, with a quiet Saved line and Undo
+      const learned = learnFromRun(run, runChat);
+      if (learned && !run.deleted) sendOut({ type: 'saved', ...learned });
     }
     if (msg.type === 'done') {
       if (!run.deleted) (isOpen() ? saveChat() : saveChatOf(runChat, run.messages));
@@ -15363,10 +15370,15 @@ function aiPrefsFor(project) {
 }
 ipcMain.handle('ai-changes:list', (_e, projectId) => (aiPrefsLog ? aiPrefsLog.list({ projectId: String(projectId ?? ''), app: true }) : []));
 ipcMain.handle('ai-changes:undo', (_e, token) => (aiPrefsLog ? require('./ai/preferences').undo(String(token ?? '').slice(0, 20), { log: aiPrefsLog, read: aiPrefsRead, write: aiPrefsWrite }) : 'gone'));
+// The chat's Undo for whatever was saved: a token's first letter says whose it is (m: memory, p: a site playbook). What else Lumen learns to
+// save by itself adds its letter here, so the chat needs no channel of its own for it.
+const savedUndos = new Map([['p', (token) => playbooks().undo(token)]]);
 // (One channel for a memory row's token: Undo's (m…) takes a change back; [corrections] an offered note's (o…) is its card's Save, answered with
 // the "Remembered" row to show, { error } when it can't be kept, or false when the offer is over or Memory was turned off.)
 ipcMain.handle('memory:undo', (_e, raw) => {
   const token = String(raw ?? '').slice(0, 20);
+  const own = savedUndos.get(token[0]);
+  if (own) { try { return own(token) === true; } catch { return false; } }
   if (token.startsWith('o')) {
     if (!memoryOn()) return false;
     let r;
@@ -15386,6 +15398,61 @@ ipcMain.handle('settings:memory-update', (_e, id, text) => { memory().update(Str
 ipcMain.handle('settings:memory-delete', (_e, id) => { memory().forget(String(id ?? '').slice(0, 20)); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-delete-all', () => { memory().clear(); memoryEdited(); return memoryView(); });
 ipcMain.handle('settings:memory-start-over', () => { memory().reset({ discard: true }); memoryEdited(); return memoryView(); }); // the file can't be read: set aside as memory.json.bad, start empty
+// ---- [site playbooks] What worked on a site, saved after a task there and looked up the next time (features/site-playbooks.js;
+// docs/site-playbooks.md). On by default (sitePlaybooks); never in temporary chats, private windows, background tasks, for outside agents, or
+// on a site with AI off. One encrypted file in the profile, site-playbooks.json, loaded on first use: nothing of it at startup.
+let playbookStore = null;
+const playbooksFile = () => path.join(app.getPath('userData'), 'site-playbooks.json');
+function playbooks() {
+  return (playbookStore ||= require('./features/site-playbooks').createStore({
+    file: playbooksFile(),
+    encrypt: (text) => secretBox.encrypt(text),
+    decrypt: (b64) => secretBox.decrypt(b64),
+    available: () => secretBox.available(),
+  }));
+}
+const playbooksOn = () => readSettings().sitePlaybooks !== false;
+const playbooksThere = () => Boolean(playbookStore) || fs.existsSync(playbooksFile());
+// A chat that may leave something behind: a sidebar chat of the user's, not a temporary one. (A background task has no chat id.)
+function learnsFrom(messages, id = chatIdOfMessages(messages)) {
+  if (!messages?.settings || messages.settings.noMemory) return false;
+  return Boolean(id) && !temporaryChats.has(id);
+}
+// (a function, so the agent's setup far above can call it; nothing in it runs before a chat does)
+function siteLearningFor() {
+  return {
+    record: (messages) => (playbooksOn() && learnsFrom(messages) ? require('./features/site-learning').createTrail() : null),
+    readable: (messages) => playbooksOn() && learnsFrom(messages),
+    any: () => playbooksThere() && playbooks().list().length > 0,
+    has: (url) => playbooksThere() && playbooks().has(url),
+    lookup: (url, query) => {
+      const { siteKey } = require('./features/site-learning');
+      return require('./features/site-playbooks').render(playbooksThere() ? playbooks().lookup(url, query) : [], siteKey(url)?.site || '');
+    },
+  };
+}
+// The end of a sidebar run -> the chat's Saved line, { what, update, site, token }, or null. The setting and the chat are asked again: either
+// can have changed while it ran.
+function learnFromRun(run, id) { // (id: its chat, which is no longer among the running ones by now)
+  const trail = agent.takeTrail(run.messages);
+  if (!trail || run.deleted || !playbooksOn() || !learnsFrom(run.messages, id)) return null;
+  try {
+    const out = require('./features/site-playbooks').learn({ trail, ok: !run.error && !run.stopped, stopped: run.stopped === true, store: playbooks(), aiOff: (url) => aiSites.isOff(url) });
+    return out && { what: 'playbook', update: out.update, site: out.sites.join(', '), token: out.token };
+  } catch (err) { console.error('[site playbooks] not saved:', err && err.message); return null; } // (no keychain, or a file that can't be read)
+}
+const playbooksView = () => ({ on: playbooksOn(), ...(playbooksThere() ? require('./features/site-playbooks').view(playbooks()) : { sites: [], readOnly: false }) });
+ipcMain.handle('settings:playbooks-list', () => playbooksView());
+ipcMain.handle('settings:playbooks-delete', (_e, id) => { playbooks().remove(String(id ?? '').slice(0, 20)); return playbooksView(); });
+ipcMain.handle('settings:playbooks-delete-site', (_e, site) => { playbooks().removeSite(String(site ?? '').slice(0, 255)); return playbooksView(); });
+ipcMain.handle('settings:playbooks-delete-all', () => { if (playbooksThere()) playbooks().clear(); return playbooksView(); });
+ipcMain.handle('settings:playbooks-start-over', () => { if (playbooksThere()) playbooks().startOver(); return playbooksView(); }); // the file can't be read: set aside as site-playbooks.json.bad, start empty
+// A site's data or history cleared takes its playbooks along: { site } or { since } (Clear browsing data's time range; 0: all of them).
+function forgetPlaybooks({ site, since }) {
+  if (!playbooksThere()) return;
+  try { if (site) playbooks().removeSite(String(site).toLowerCase()); else if (Number.isFinite(since)) playbooks().clear(since); } catch (err) { console.error('[site playbooks] not cleared:', err && err.message); }
+}
+if (TEST) global.__sitePlaybooks = { store: () => playbooks(), file: playbooksFile };
 // ---- [schedule] The user's schedule (ai/schedule.js; docs/schedule.md): classes, deadlines, events, routines and reminders the user tells the
 // AI. On by default (aiSchedule); never in temporary chats or background tasks (agent.js scheduleOn). One encrypted file in the profile,
 // schedule.json, loaded on first use: nothing of it at startup (test/e2e/perf-budget.js counts modules), and the reminders' first look waits
@@ -16088,7 +16155,7 @@ const aiAgents = setupAiAgents({
   wordTools: (chat) => agent.cliWordToolDefs(chat), // [word] the word tool, to a run whose chat is about a Word document (agent.js cliWordNote)
   helperTools: (kind, engine) => agent.cliHelperToolDefs(kind, engine), // [cli helpers] delegate for Claude Code / Codex / Antigravity chats (agent.js)
   memoryTools: (chat, opts) => agent.cliMemoryToolDefs(chat, opts), // [memory] the shared saved memory, for the CLI engines
-  skillTools: (chat) => agent.cliSkillToolDefs(chat), // [engine parity] use_skill, to a run whose chat lists the user's skills
+  skillTools: (chat) => [...agent.cliSkillToolDefs(chat), ...agent.cliSiteNotesDefs(chat)], // [engine parity] use_skill, to a run whose chat lists the user's skills; [site playbooks] site_notes once a site has some
   askTools: (chat) => [...agent.cliAskToolDefs(), ...agent.cliSignInToolDefs(chat), ...agent.cliPlanToolDefs(chat)], // [ask options] ask_user, to every sidebar CLI run; [AI sign-in] sign_in while Save passwords works; [plan mode] propose_plan to a message sent in plan mode
   mcpServerTools: (chat) => agent.cliExternalToolDefs(chat), // [engine parity] the tools of the MCP servers the user added, where the chat's project allows them
   validateToolInput,

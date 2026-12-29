@@ -129,6 +129,7 @@ function createPageInfo(deps) {
       });
       if (!ok) return null;
     }
+    deps.forgetSite?.(site.host); // [site playbooks] what the AI learned there goes with it
     let removed = 0;
     for (const c of await ses.cookies.get({ url: site.origin }).catch(() => [])) {
       const domain = String(c.domain || '').replace(/^\./, '');
