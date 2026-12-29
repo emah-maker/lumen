@@ -46,6 +46,7 @@ function rightsNote(win) {
 const withNote = (text, win) => { const note = rightsNote(win); return note ? `${text} ${note}` : text; };
 // Posted text that did not all go, or an Enter that did not follow it, because the window closed: what did go, and that the rest is unknown.
 const cutText = (r, total, where) => (r.typed !== undefined ? `Windows accepted ${r.typed} of ${total} characters for ${where} before its window closed; the rest was not sent, and how much it handled is unknown.` : `Sent ${total} character${total === 1 ? '' : 's'} to ${where}, but Enter was not sent: the window closed first.`) + ' Take a new screenshot_app and check before repeating anything.';
+const cutShort = (ctx, said) => { if (ctx.out) ctx.out.cut = said; return said; }; // (a step list stops on it)
 // (a flyout that dismisses itself may close before it handles the input: sent is all that is known)
 const CLOSED_TEXT = ' It was sent, and the window it went to has closed since. Take a new screenshot_app and check the result before repeating anything.';
 const busyText = (name) => ` ${name} is not answering Windows right now (it is busy), so it has probably not acted yet: wait, then take a new screenshot_app before doing anything else.`;
@@ -520,7 +521,7 @@ function createDesktop(deps = {}) {
     if (text.length > MAX_TYPE) throw new Error(`Too much text for one call (limit ${MAX_TYPE} characters). Type it in parts.`);
     const r = await elementCall('type', args, ctx, 'settext', { text, append: args.append === true, submit: args.submit === true });
     const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
-    if (r.typed !== undefined || r.enter === false) return cutText(r, text.length, args.element);
+    if (r.typed !== undefined || r.enter === false) return cutShort(ctx, cutText(r, text.length, args.element));
     if (r.method === 'post') return `Sent ${chars} to ${args.element} in the background as window messages${args.submit ? ', then Enter' : ''}; the app does not confirm them. Read the app again to check.`;
     return `Typed ${chars} into ${args.element} (${r.method === 'value' ? 'set the field' : 'keyboard'}).${args.submit ? ' Pressed Enter.' : ''}`;
   }
@@ -671,7 +672,7 @@ function createDesktop(deps = {}) {
     const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }), ctx);
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
-    if (r?.typed !== undefined || r?.enter === false) return cutText(r, text.length, win.name);
+    if (r?.typed !== undefined || r?.enter === false) return cutShort(ctx, cutText(r, text.length, win.name));
     if (r?.method !== 'post') return `Typed ${chars} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}`;
     return `Sent ${chars} to where the keyboard focus is in ${win.name}, as window messages${args.submit ? ', then Enter' : ''}; the app does not confirm them.${r.closed ? CLOSED_TEXT : r.busy ? busyText(win.name) : ' Take a screenshot_app to check.'}`;
   }

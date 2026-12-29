@@ -28,6 +28,7 @@ One tool, `desktop(action, args)`, with twelve actions:
 - the program stops answering, or a click is still running;
 - a dialog appears inside the window (Windows: an item whose UI Automation type is a window, or that is modal);
 - the app is read again, or a new screenshot replaces the one the list's pixels come from;
+- a step's text went in only partly, or the Enter after it did not go;
 - you press Stop or take over (also while a step is being prepared), or a step fails;
 - 30 seconds of work have passed (waiting on a card or a pause does not count).
 

@@ -415,6 +415,23 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     check('posted keys too, checked again before each one', /\(\$faked -or \(Test-PostSafe \$f\)\)/.test(body('Cmd-Keys')) && /if \(\$n -and -not \$faked\) \{[^}]*Test-PostSafe/.test(body('Cmd-Keys')) && /\$faked = \[bool\]\(-not \$f -and \$TEST\)/.test(body('Cmd-Keys')));
   }
 
+  { // the text went in only partly, or its Enter did not follow: the list stops there and says so
+    for (const [name, cmd, step, answer, said] of [
+      ['part of a field', 'settext', TYPE, { method: 'post', typed: 1 }, /accepted 1 of 3 characters/],
+      ['a field without its Enter', 'settext', { ...TYPE, submit: true }, { method: 'post', enter: false }, /Enter was not sent/],
+      ['part of the focused text', 'typefocus', { action: 'type', text: 'Ada' }, { method: 'post', typed: 2 }, /accepted 2 of 3 characters/],
+      ['the focused text without its Enter', 'typefocus', { action: 'type', text: 'Ada', submit: true }, { method: 'post', enter: false }, /Enter was not sent/],
+    ]) {
+      for (const rest of [[CLICK], []]) {
+        const r = rig();
+        await r.read();
+        r.on[cmd] = () => answer;
+        const { text } = await r.steps([step, ...rest]);
+        check(`${name}${rest.length ? '' : ', last step'}: stops and says so`, said.test(text) && /Ran 0 of \d\.\nStopped at step 1: /.test(text) && /1\. .*: partly done/.test(text) && r.sent().length === 1, text);
+      }
+    }
+  }
+
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((err) => { console.error(err); process.exit(1); });

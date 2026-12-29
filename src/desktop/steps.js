@@ -254,21 +254,27 @@ function createSteps(d) {
             await perform(step, win, runCtx, out, { labels: seen.labels, still });
             if (d.session()) s = d.session(); // (a session that had gone idle during a long card starts again)
           }
-          ok = true;
-          ran++;
-          status[i] = out.sent === 'post' || out.pending ? 'sent (the app does not confirm it)' : 'done';
-          const after = await settle(win);
-          const rest = list.length - i - 1;
-          if (rest) {
-            if (after.gone) stopped = { at: i + 2, why: `the window closed after step ${i + 1}.` };
-            else {
-              const why = out.pending ? 'the app is still working or a dialog is waiting for an answer'
-                : out.busy || after.responds === false ? 'the program is not answering yet'
-                  : changed(before, after);
-              if (why) stopped = { at: i + 2, why: `${why} after step ${i + 1}.` };
+          if (out.cut) { // (the text went in only partly, or its Enter did not go: nothing after it may run)
+            status[i] = 'partly done';
+            message = out.cut;
+            stop(out.cut);
+          } else {
+            ok = true;
+            ran++;
+            status[i] = out.sent === 'post' || out.pending ? 'sent (the app does not confirm it)' : 'done';
+            const after = await settle(win);
+            const rest = list.length - i - 1;
+            if (rest) {
+              if (after.gone) stopped = { at: i + 2, why: `the window closed after step ${i + 1}.` };
+              else {
+                const why = out.pending ? 'the app is still working or a dialog is waiting for an answer'
+                  : out.busy || after.responds === false ? 'the program is not answering yet'
+                    : changed(before, after);
+                if (why) stopped = { at: i + 2, why: `${why} after step ${i + 1}.` };
+              }
             }
+            before = { ...after, title: after.gone ? before.title : after.title, userTyping: false };
           }
-          before = { ...after, title: after.gone ? before.title : after.title, userTyping: false };
         }
       } catch (err) {
         message = err?.message || String(err);
