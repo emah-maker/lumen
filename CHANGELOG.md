@@ -4,7 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
-- **Every agent in Lumen now shares the same memory.** With Memory on (Settings → AI → Instructions and memory), Claude Code, Codex, Grok Build and Antigravity can search, save and update it like the API models (their saves always ask first). Helpers, background tasks and routines can search it, but never change it.
+- **Every agent in Lumen now shares the same memory.** Saved notes are no longer sent at the start of every chat: agents search them when a task needs them. With Memory on (Settings → AI → Instructions and memory), Claude Code, Codex, Grok Build and Antigravity can search, save and update it like the API models (their saves always ask first). Helpers, background tasks and routines can search it, but never change it.
 
 ## 0.5.151 (2026-12-25)
 

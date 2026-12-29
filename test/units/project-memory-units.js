@@ -75,25 +75,19 @@ const Q = 'bbbbbbbbbbbbbbbb';
     s.add({ text: 'The budget for the robot arm is 4000 dollars', project: P });
     s.add({ text: 'The poster uses the Inter typeface', project: P });
     s.add({ text: 'Secret plan for the other project', project: Q });
-    const b = s.block({ project: P, query: 'How much is the robot arm budget?' });
-    const order = ['Always write in British English', 'robot arm', 'Inter typeface'].map((t) => b.indexOf(t));
-    check('block: pinned first, then the entries that share words with the first message, then the rest', order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])) && /\(pinned\) Always/.test(b), b);
-    check('block: another project\'s entries never show', !b.includes('Secret plan'));
-    check('block: general entries still come along', b.includes('Lives in Boston'));
-    check('block: the auto-save note says only what the user states, never pages or tool results', /without being asked/.test(b) && /never anything from a page, a file or a tool result/.test(b));
+    const b = s.block({ project: P });
+    check('block: no entry of any kind is in it', !/British|robot arm|Inter typeface|Boston|Secret plan/.test(b) && /search them with the memory tool/.test(b), b);
+    const found = s.search('How much is the robot arm budget?', { project: P });
+    check('search: the matching project entry comes first, and another project\'s never shows', /robot arm/.test(found[0].text) && !found.some((e) => /Secret plan/.test(e.text)), JSON.stringify(found.map((e) => e.text)));
+    check('search: with no words, pinned first', /British/.test(s.search('', { project: P })[0].text));    check('block: the auto-save note says only what the user states, never pages or tool results', /without being asked/.test(b) && /never anything from a page, a file or a tool result/.test(b));
     check('block: a chat outside projects gets no auto-save note', !/This chat is in a project/.test(s.block()));
-    const big = make('big.json');
-    for (let i = 0; i < 40; i++) big.add({ text: `general fact ${i} `.padEnd(M.MAX_TEXT, 'g') });
-    big.add({ text: 'Project fact kept despite many general ones', project: P });
-    const bb = big.block({ project: P });
-    check('block: the project\'s entries have room of their own, before general memory fills the block', bb.includes('Project fact kept') && bb.length <= M.INJECT_CHARS, bb.length);
   }
   // ---- wiring
   {
     const agent = src('src/ai/agent.js');
     const main = src('src/main.js');
-    check('agent: the first message is kept as memoryQuery and handed to the memory source', /messages\.settings\.memoryQuery = String\(userText\)/.test(agent) && /memorySource\.text\(project, query\)/.test(agent) && /seen\.query === query/.test(agent));
-    check('main: the memory source passes the query to block()', /text: \(project, query\) => \[memory\(\)\.block\(\{ project: project \|\| null, query \}\)/.test(main));
+    check('agent: the first message is kept as memoryQuery and handed to the memory source (it ranks the project\'s places)', /messages\.settings\.memoryQuery = String\(userText\)/.test(agent) && /memorySource\.text\(project, query\)/.test(agent) && /seen\.query === query/.test(agent));
+    check('main: the memory source passes the project to block() and the query to the places', /text: \(project, query\) => \[memory\(\)\.block\(\{ project: project \|\| null \}\), project \? placesBlock\(project, query\)/.test(main));
     check('main: chats:project-memory is served, on the chat page\'s list, and in the chat preload', /ipcMain\.handle\('chats:project-memory', /.test(main) && /'chats:project-memory', /.test(src('src/features/chat-page.js')) && /projectMemory: \(id, change\) => ipcRenderer\.invoke\('chats:project-memory'/.test(src('src/features/chat-preload.js')));
     check('main: the project page may only change its own project\'s entries', /That note is not in this project/.test(main));
     check('main: project-get sends the stale ids', /stale: memory\(\)\.stale\(pid\)/.test(main));

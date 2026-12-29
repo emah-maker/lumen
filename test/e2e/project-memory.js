@@ -84,8 +84,7 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
     await send('Where is the demo again?');
     await settled();
     const sys = (await lastRequest()).system;
-    const at = ['Always answer in metric units', 'Snell Library', 'gripper'].map((t) => sys.indexOf(t));
-    check('the next project chat: pinned first, then the note that matches the first message, then the rest', at.every((n, i) => n > 0 && (i === 0 || n > at[i - 1])), JSON.stringify(at));
+    check('the next project chat is told to search its memory, and gets none of the notes up front', /search them with the memory tool/.test(sys) && !/metric units|Snell Library|gripper/.test(sys), sys.slice(-1500));
     check('...and it is asked to save the project\'s lasting facts on its own', /This chat is in a project/.test(sys));
     await inPage("document.getElementById('new-chat').click()");
     await sleep(400);
