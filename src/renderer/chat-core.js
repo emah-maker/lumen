@@ -736,6 +736,22 @@ jump.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" st
 jump.setAttribute('aria-label', t('chat.jumpLatest'));
 jump.title = t('chat.jumpLatest');
 let jumping = 0; // (a jump's own scroll events don't count as the user scrolling away)
+let lastTop = 0; // (where the last scroll left the view: which way the next one went)
+// The floating controls never cover a card that waits for an answer: "Jump to latest" not its buttons, the running pill not the card.
+function clearOfCards() {
+  const cards = [...messages.querySelectorAll('.approval:not(.resolved):not(.answered)')];
+  for (const [el, part] of [[jump, '.approval-actions'], [document.querySelector('.run-pill'), null]]) {
+    if (!el) continue;
+    el.classList.remove('over-card');
+    if (el.hidden || !cards.length) continue;
+    const r = el.getBoundingClientRect();
+    const over = cards.some((card) => {
+      const c = (part ? card.querySelector(part) : card)?.getBoundingClientRect();
+      return c && c.height > 0 && c.top < r.bottom && r.top < c.bottom && c.left < r.right && r.left < c.right;
+    });
+    el.classList.toggle('over-card', over);
+  }
+}
 const catchUp = () => { if (stuck && jumping) messages.scrollTop = messages.scrollHeight; };
 // The user scrolling (wheel, touch, keys) during a jump takes over: the jump no longer holds the view.
 for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) messages.addEventListener(type, (e) => { if (type === 'keydown' && e.target !== messages) return; if (jumping) { jumping = 0; messages.removeEventListener('scrollend', catchUp); } }, { passive: true });
@@ -790,6 +806,7 @@ const runPill = (() => {
     pill.dataset.side = next;
     pill.style.top = next === 'top' ? (messages.offsetTop + 8) + 'px' : '';
     paint();
+    clearOfCards();
     if (!tickTimer) tickTimer = setTimeout(tick, 1000);
   }
   function watch(next) {
@@ -855,6 +872,7 @@ const notePlace = () => {
 const keepReading = () => {
   keepReadingNow();
   notePlace();
+  clearOfCards();
 };
 const keepReadingNow = () => {
   if (holdingView() && !restoring && !document.hidden) { // (a place just given back: the stand-ins around it took their size)
@@ -862,19 +880,28 @@ const keepReadingNow = () => {
     if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
     return;
   }
+  if (stuck) { // (following the bottom: whatever grew, on an append or later, the end stays in view; not while the reader's hand is on it)
+    if (!restoring && !pendingView && !document.hidden && messages.clientHeight > 0 && Date.now() - jumping >= 700 && performance.now() >= reading.holdUntil) messages.scrollTop = messages.scrollHeight;
+    return;
+  }
   const el = reading.el;
-  if (!el || stuck || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
+  if (!el || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
   const drift = el.getBoundingClientRect().top - viewTop() - reading.offset;
   if (Math.abs(drift) > 1) messages.scrollTop += drift;
 };
 const sizeWatch = new ResizeObserver(keepReading);
+sizeWatch.observe(messages);
 for (const el of messages.children) sizeWatch.observe(el);
 new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) sizeWatch.observe(n); }).observe(messages, { childList: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) requestAnimationFrame(keepReading); });
 messages.addEventListener('scroll', () => {
-  if (Date.now() - jumping < 700) { stuck = true; return; } // (a smooth jump's own scrolling)
-  stuck = atBottom();
+  if (Date.now() - jumping < 700) { stuck = true; lastTop = messages.scrollTop; return; } // (a smooth jump's own scrolling)
+  // Only a scroll upwards leaves the bottom: content that grows under a view that follows (a live card, its picture) also moves it, down.
+  const up = messages.scrollTop < lastTop - 1;
+  lastTop = messages.scrollTop;
+  stuck = atBottom() || (stuck && !up);
   jump.hidden = stuck || !messages.querySelector('.msg');
+  clearOfCards();
   noteReading();
   notePlace(); // [sidebar keeps its chat]
 }, { passive: true });
@@ -3254,7 +3281,7 @@ function showApprovalCard(approvalId, host, { action, title: openTitle, query, a
 
   actions.append(deny, always, allow);
   card.append(title, detail, actions);
-  append(card, { force: true }); // waiting for you: always in view
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, { card, host });
   // Never focused for the user: Enter on the card means Allow, and a card that grabbed focus while
   // someone was typing a follow-up turned their Enter into an approval. Keyboard users Tab to it.
@@ -3290,7 +3317,7 @@ function showContentLossApproval(approvalId, host, { title: heading, detail: tex
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); answer(false); } });
   actions.append(no, yes);
   card.append(title, detail, actions);
-  append(card, { force: true }); // waiting for you: always in view
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, { card, host });
   scrollToBottom();
 }
@@ -3351,12 +3378,41 @@ function showToolApproval(approvalId, host, { title: heading, args, tainted, ter
     else if (e.key === 'Escape' && !/^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) { e.preventDefault(); answer(false); } // (Escape in a box being edited keeps the card and its edits)
   });
   actions.append(...[deny, always, allow].filter(Boolean));
+  const more = app ? moreBelow(pre) : null; // [desktop apps] a list cut at the box's edge says so
   const warning = warn ? Object.assign(document.createElement('p'), { className: 'approval-warn', role: 'alert', textContent: String(warn) }) : null; // [connectors] a send to an address the user didn't type
-  card.append(title, ...(warning ? [warning] : []), detail, ...(editing && !fields.fixed ? [] : [pre]), ...boxes.map((b) => b.label), actions);
-  append(card, { force: true }); // waiting for you: always in view
+  card.append(title, ...(warning ? [warning] : []), detail, ...(editing && !fields.fixed ? [] : [pre]), ...(more ? [more] : []), ...boxes.map((b) => b.label), actions);
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, { card, host, tool: true });
+  if (more) { fitBox(pre); card.addEventListener('animationend', () => fitBox(pre), { once: true }); } // (again once its entry has settled)
   scrollToBottom();
 }
+
+// [desktop apps] The cue under an app card's box while some of it is below the edge: a click shows the next part.
+function moreBelow(pre) {
+  const more = Object.assign(document.createElement('button'), { type: 'button', className: 'approval-more', textContent: t('approval.moreBelow'), hidden: true });
+  more.dataset.h = '36';
+  const paint = () => {
+    const below = pre.scrollHeight - pre.scrollTop - pre.clientHeight > 2;
+    more.hidden = !below;
+    pre.classList.toggle('cut', below);
+  };
+  more.onclick = () => pre.scrollBy({ top: pre.clientHeight - 24 });
+  pre.addEventListener('scroll', paint, { passive: true });
+  new ResizeObserver(paint).observe(pre);
+  return more;
+}
+// ...and the box takes the room the chat has, so the whole card with its buttons is on screen: more on a tall window, less on a narrow sidebar.
+function fitBox(pre) {
+  const card = pre.closest('.approval');
+  if (!card || !messages.clientHeight) return;
+  // What is under the card when the chat is at its end (the working row, the composer's room) and the fade at the chat's top are not the card's.
+  const under = messages.scrollHeight - messages.scrollTop - (card.getBoundingClientRect().bottom - messages.getBoundingClientRect().top);
+  const room = messages.clientHeight - Math.max(0, under) - 32;
+  const more = pre.nextElementSibling;
+  const rest = card.offsetHeight - pre.offsetHeight + (more?.hidden ? more.dataset.h | 0 : 0); // (the cue's line, before it shows)
+  pre.style.maxHeight = `${Math.round(Math.max(96, Math.min(480, room - rest)))}px`;
+}
+new ResizeObserver(() => { for (const pre of messages.querySelectorAll('.approval:not(.resolved):not(.answered) .approval-more')) fitBox(pre.previousElementSibling); }).observe(messages);
 
 // [signed-in sites] read_urls as_user (features/signed-in-sites.js): may the AI read `host` with the
 // user's own signed-in session? No is the default (Enter and Escape both mean No); "Always" is left off
@@ -3391,7 +3447,7 @@ function showSignInApproval(approvalId, host, { noAlways = false } = {}) {
   });
   actions.append(...[always, once, deny].filter(Boolean));
   card.append(title, detail, actions);
-  append(card, { force: true }); // waiting for you: always in view
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, { card, host, signin: true });
   scrollToBottom();
 }
@@ -3425,7 +3481,7 @@ function showFileApproval(approvalId, host, { title: heading } = {}) {
   always.onclick = () => answer('always');
   actions.append(deny, always, once);
   card.append(title, detail, actions);
-  append(card, { force: true }); // waiting for you: always in view
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, { card, host, file: true });
   scrollToBottom();
 }
@@ -3485,7 +3541,7 @@ function showUploadApproval(approvalId, host, { action, upload = {} }) {
   });
   actions.append(deny, go);
   card.append(actions);
-  append(card, { force: true }); // waiting for you: always in view
+  append(card); // waiting for you: in view while the chat follows its end; a reader who scrolled away stays put
   approvals.set(approvalId, entry);
   scrollToBottom();
 }

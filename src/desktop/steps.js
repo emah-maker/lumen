@@ -120,13 +120,20 @@ function createSteps(d) {
     });
   }
 
-  // What one step does, for the approval card: item ids named as they were read, all typed text as it will be typed.
-  function describe(step, labels) {
+  // What one step does, for the approval card: item ids named as they were read, all typed text as it will be typed. What it acts on comes
+  // before what is typed, so a cut line still says it (and Enter); `max` cuts the typed text to fit the list's one line.
+  function describe(step, labels, max = Infinity) {
     const { action, args, pointer } = step;
     const item = () => { const l = labels?.get(args.element); return `item ${args.element}${l ? ` (${l.t}${l.n ? ` ${quote(l.n, 60)}` : ''})` : ''}`; };
     if (action === 'click') return `click ${item()}`;
-    // (what changes what a step does comes before the text a narrow line cuts off)
-    if (action === 'type') return `type${args.submit === true ? ', then press Enter:' : ''} ${treeLib.visible(JSON.stringify(String(args.text)))} ${args.element ? `into ${item()}${args.append === true ? ', after what is there' : ''}` : 'where the keyboard focus is'}`;
+    if (action === 'type') {
+      const l = args.element ? labels?.get(args.element) : null;
+      // (in the one-line list the item's name stands for it; in full it keeps its id and kind)
+      const target = !args.element ? 'where the keyboard focus is' : max < Infinity && l?.n ? `into ${quote(l.n, 24)}` : `into ${item()}`;
+      const head = `type ${target}${args.append === true && args.element ? ', after what is there' : ''}${args.submit === true ? ', then press Enter' : ''}: `;
+      const typed = treeLib.visible(JSON.stringify(String(args.text)));
+      return head.length + typed.length > max ? `${head}${typed.slice(0, Math.max(8, max - head.length - 2))}\u2026"` : head + typed;
+    }
     if (action === 'press_keys') return `press ${treeLib.visible(step.shown)}`;
     if (action === 'wait') return `wait ${args.ms} ms`;
     const { req, points } = pointer;
@@ -142,10 +149,11 @@ function createSteps(d) {
   // The card's text: every step on a line of its own first, so a long one cannot push the later ones out of sight; long ones in full below.
   function cardList(list, labels, shot) {
     const full = list.map((step) => describe(step, labels));
+    const short = list.map((step) => describe(step, labels, SUMMARY));
     const long = full.map((text, i) => (text.length > SUMMARY ? `${i + 1}. ${text}` : '')).filter(Boolean);
     return [
       `${list.length} step${list.length === 1 ? '' : 's'}:`,
-      ...full.map((text, i) => `${i + 1}. ${text.length > SUMMARY ? `${text.slice(0, SUMMARY - 1)}\u2026` : text}`),
+      ...short.map((text, i) => `${i + 1}. ${full[i].length > SUMMARY && list[i].action !== 'type' ? `${text.slice(0, SUMMARY - 1)}\u2026` : text}`),
       ...(shot ? ['Then a picture of the window is taken.'] : []),
       ...(long.length ? ['', 'In full:', ...long] : []),
     ].join('\n');
@@ -198,7 +206,7 @@ function createSteps(d) {
     let dialogs = before.dialogs;
     const n = list.length;
     const listed = cardList(list, seen.labels, args.shot === true);
-    const scroll = `The box lists all ${n} step${n === 1 ? '' : 's'}: scroll it to see them.`;
+    const scroll = `The box lists all ${n} step${n === 1 ? '' : 's'}.`;
     // The app's own card first (once, unless it is already allowed), showing the list: a list card never stands in for it.
     await d.authorize(win, asking, { list: listed, listNote: `It asks to do ${n === 1 ? 'the step' : `the ${n} steps`} shown below now. Always allows the app, not this list. ${scroll}` });
     let covered = '';

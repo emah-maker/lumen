@@ -195,7 +195,7 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     const res = await r.steps([TYPE, { ...TYPE, text: 'line one\nline two', submit: true }, ENTER, CLICK]);
     const card = r.asked[0];
     check('after untrusted content was read: one card for the whole list, never one a step', r.asked.length === 1 && /Ran 4 of 4/.test(res.text), J([r.asked.length, res.text]));
-    check('the card names every step in order: items as they were read, all typed text, the keys', /1\. type "Ada" into item e2 \(Edit "Your name"\)\n2\. type, then press Enter: "line one[^\n]*\u2026\n3\. press enter\n4\. click item e3 \(Button "Greet"\)/.test(card.args) && /In full:\n2\. type, then press Enter: "line one\\nline two" into item e2 \(Edit "Your name"\)/.test(card.args) && /Program: C:\\Windows\\notepad\.exe/.test(card.args) && card.noAlways === true && /4 actions/.test(card.title), J(card));
+    check('the card names every step in order: items as they were read, all typed text, the keys', /1\. type into "Your name": "Ada"\n2\. type into "Your name", then press Enter: "line[^\n]*\u2026"\n3\. press enter\n4\. click item e3 \(Button "Greet"\)/.test(card.args) && /In full:\n2\. type into item e2 \(Edit "Your name"\), then press Enter: "line one\\nline two"/.test(card.args) && /Program: C:\\Windows\\notepad\.exe/.test(card.args) && card.noAlways === true && /4 actions/.test(card.title), J(card));
     await r.steps([CLICK]);
     check('the answer is not kept: the next list asks again, and so does a single action', r.asked.length === 2);
     await r.run('click', { element: 'e3' });
@@ -335,7 +335,7 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     const many = await shown([{ action: 'type', element: 'e2', text: 'long '.repeat(300) }, ...Array.from({ length: 9 }, () => ENTER)]);
     const top = many.split('\n').slice(0, 11);
     check('a long first step does not push the later ones away: the count and a line for every step come first', top[0] === '10 steps:' && top.slice(1).every((l, i) => l.startsWith(`${i + 1}. `) && l.length <= 60) && many.includes('long '.repeat(300)), J(top));
-    check('the card says the box holds them all', /lists all 10 steps: scroll/.test(r.asked[0].detail), r.asked[0].detail);
+    check('the card says the box holds them all', /lists all 10 steps\./.test(r.asked[0].detail), r.asked[0].detail);
   }
   {
     let clock = 1e6;
@@ -424,7 +424,7 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     await r.run('screenshot_app', { id: 'w100' });
     await r.steps([{ action: 'click_at', x: 5, y: 5, real_mouse: true }, { ...TYPE, text: 'y'.repeat(300), submit: true }]);
     const [one, two] = [1, 2].map((i) => r.asked[0].args.split('\n').find((l) => l.startsWith(`${i}. `)));
-    check('the cut line still says real pointer and Enter', /with your real mouse pointer/.test(one) && /then press Enter/.test(two) && two.endsWith('\u2026'), J([one, two]));
+    check('the cut line still says real pointer and Enter', /with your real mouse pointer/.test(one) && /then press Enter/.test(two) && two.endsWith('\u2026"'), J([one, two]));
     const fresh = rig({ allowed: [] });
     fresh.ctx.ask = async (card) => { fresh.asked.push(card); return 'once'; };
     await fresh.run('read_app', { id: 'w100' });

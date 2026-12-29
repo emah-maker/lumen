@@ -180,7 +180,8 @@ function createDesktop(deps = {}) {
     const answer = await ask(ctx, {
       title: `Allow the AI to use ${treeLib.visible(d.name)}?`,
       detail: `${file ? `It will start with the file ${file}. ` : ''}It can read what is in the app (and take a picture of its window, which can show things a password mask does not hide), and click and type in it, while a banner shows and Stop works. Once allows it for this chat; Always adds it to Settings → AI → Apps the AI can use. It never reads or fills password fields. ${d.warn || ''} ${listNote}`.trim(),
-      args: steps ? `${steps}\n\n${where}` : where, // (the list first: the program's path must not push steps out of sight)
+      // (a list's card: which program and window first, then the list, then the path, so neither the steps nor the window need scrolling for)
+      args: steps ? `${treeLib.visible(`${d.name}\nWindow: "${treeLib.clip(win.title, 120)}"`)}\n\n${steps}\n\n${where}` : where,
     });
     if (!answer) throw new Error(`The user did not let the AI use ${d.name}. Ask them what to do instead.`);
     if (answer === 'always') S.allow(d.app, d.name); else ctx.once?.add(d.app);

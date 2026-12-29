@@ -68,7 +68,7 @@ async function main() {
     asked.length = 0;
     const three = await run('steps', { id: a.id, steps: [{ action: 'type', element: at.edit, text: 'Ada' }, { action: 'click', element: at.agree }, { action: 'click', element: at.greet }] });
     check('three steps in one call: typed, ticked, greeted, and the outline afterwards shows it', three.ok && /^Ran 3 of 3\./.test(three.v) && /Text "Hello, Ada"/.test(three.v) && /CheckBox "I agree" \(checked\)/.test(three.v), three.v);
-    check('one approval card for the list (the program is not a document program), naming each step and the typed text', asked.length === 1 && /3 actions/.test(asked[0].title) && /1\. type "Ada" into item e\d+ \(Edit "Your name"\)/.test(asked[0].args) && /3\. click item e\d+ \(Button "Greet"\)/.test(asked[0].args), JSON.stringify(asked));
+    check('one approval card for the list (the program is not a document program), naming each step and the typed text', asked.length === 1 && /3 actions/.test(asked[0].title) && /1\. type into "Your name": "Ada"/.test(asked[0].args) && /3\. click item e\d+ \(Button "Greet"\)/.test(asked[0].args), JSON.stringify(asked));
     at = await ids(a);
     const titled = await run('steps', { id: a.id, steps: [{ action: 'type', element: at.edit, text: 'Grace' }, { action: 'click', element: at.greet }, { action: 'click', element: at.agree }] });
     check('the window\'s title changes after step 2: the list stops there', /^<?Ran 2 of 3\.\nStopped at step 3: the window's title changed after step 2\./.test(titled.v), titled.v);
