@@ -124,15 +124,17 @@ function createSteps(d) {
   // before what is typed, so a cut line still says it (and Enter); `max` cuts the typed text to fit the list's one line.
   function describe(step, labels, max = Infinity) {
     const { action, args, pointer } = step;
+    const twin = (name) => [...(labels?.values() || [])].filter((o) => o.n && quote(o.n, 24) === quote(name, 24)).length > 1;
     const item = () => { const l = labels?.get(args.element); return `item ${args.element}${l ? ` (${l.t}${l.n ? ` ${quote(l.n, 60)}` : ''})` : ''}`; };
     if (action === 'click') return `click ${item()}`;
     if (action === 'type') {
       const l = args.element ? labels?.get(args.element) : null;
-      // (in the one-line list the item's name stands for it; in full it keeps its id and kind)
-      const target = !args.element ? 'where the keyboard focus is' : max < Infinity && l?.n ? `into ${quote(l.n, 24)}` : `into ${item()}`;
+      // (in the one-line list the item's name stands for it, with its id and kind when another item reads the same; in full it keeps both)
+      const target = !args.element ? 'where the keyboard focus is' : max < Infinity && l?.n ? `into ${quote(l.n, 24)}${twin(l.n) ? ` (${l.t} ${args.element})` : ''}` : `into ${item()}`;
       const head = `type ${target}${args.append === true && args.element ? ', after what is there' : ''}${args.submit === true ? ', then press Enter' : ''}: `;
       const typed = treeLib.visible(JSON.stringify(String(args.text)));
-      return head.length + typed.length > max ? `${head}${typed.slice(0, Math.max(8, max - head.length - 2))}\u2026"` : head + typed;
+      const keep = Math.max(8, max - head.length - 2); // (the opening quote and that many characters; the ellipsis says more was left out)
+      return head.length + typed.length > max && typed.length - 1 > keep ? `${head}${typed.slice(0, keep)}\u2026"` : head + typed;
     }
     if (action === 'press_keys') return `press ${treeLib.visible(step.shown)}`;
     if (action === 'wait') return `wait ${args.ms} ms`;

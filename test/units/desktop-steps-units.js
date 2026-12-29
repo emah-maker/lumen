@@ -585,6 +585,19 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     check('both submit paths go through the Enter-only message', (ps.match(/Send-Enter \$req \$t\.pids/g) || []).length === 2 && /throw "The text was sent, but Enter was not\$why/.test(ps));
   }
 
+  { // the one-line list: no ellipsis on text that is whole; an item whose name another one shares keeps its id
+    const r = rig({ tainted: true });
+    const long = 'A field with a very long label indeed';
+    r.on.tree = () => ({ tree: { t: 'ControlType.Window', n: 'F', i: 'e1', c: [{ t: 'ControlType.Edit', n: long, i: 'e2', p: 'v' }, { t: 'ControlType.Edit', n: 'Name', i: 'e3', p: 'v' }, { t: 'ControlType.Edit', n: 'Name', i: 'e4', p: 'v' }, { t: 'ControlType.Edit', n: 'City', i: 'e5', p: 'v' }] } });
+    await r.read();
+    r.ctx.ask = async (card) => { r.asked.push(card); return false; };
+    await rejects(r.steps([{ action: 'type', element: 'e2', text: 'yes', submit: true }, { action: 'type', element: 'e3', text: 'Ada' }, { action: 'type', element: 'e4', text: 'Bo' }, { action: 'type', element: 'e5', text: 'Rome' }]));
+    const lines = r.asked[0].args.split('\n');
+    const line = (i) => lines.find((l) => l.startsWith(`${i}. `));
+    check('a short typed text after a long label is whole, with no ellipsis', line(1).endsWith(': "yes"'), line(1));
+    check('two items with one name keep their ids in the list; a unique one does not', line(2) === '2. type into "Name" (Edit e3): "Ada"' && line(3) === '3. type into "Name" (Edit e4): "Bo"' && line(4) === '4. type into "City": "Rome"', J([line(2), line(3), line(4)]));
+  }
+
   // ---- [pill merge] a list under the pill's rules: it is one acting call of its own reply
   {
     const tick = (ms = 150) => new Promise((res) => setTimeout(res, ms));

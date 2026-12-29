@@ -118,7 +118,7 @@ const waitFor = async (fn, ms = 30000) => { const end = Date.now() + ms; let v; 
     const clear = (m) => Boolean(m) && m.buttons.length >= 2 && m.buttons.every((b) => b.inside && b.painted && !b.under.length);
     const brief = (m) => J(m && { view: [m.view.top, m.view.bottom], card: [m.card.top, m.card.bottom], fromBottom: m.fromBottom, buttons: m.buttons.map((b) => [b.text, b.box.top, b.box.bottom, b.painted, b.under]), over: m.over.map((o) => [o.name, o.top, o.bottom]) });
 
-    const surface = async (name, inPage, kinds) => {
+    const surface = async (name, inPage, kinds, short = null) => {
       for (const [kind, msg] of kinds) {
         await inPage(`(() => { const p = document.getElementById('prompt'); p.value = ${J(msg)}; p.dispatchEvent(new Event('input')); document.getElementById('composer').requestSubmit(); return true; })()`);
         const came = await waitFor(() => inPage(`Boolean(${PENDING})`));
@@ -128,6 +128,22 @@ const waitFor = async (fn, ms = 30000) => { const end = Date.now() + ms; let v; 
         check(`${name}, ${kind} card, as it arrives: the whole card is on screen, its title too`, Boolean(m) && m.title.top >= m.view.top && m.card.bottom <= m.view.bottom, brief(m));
         check(`${name}, ${kind} card: no floating bar covers its title`, Boolean(m) && !m.onCard.length, J(m && m.onCard));
         if (process.env.DCL_SHOTS) await shot(name, `${kind}-as-arrived`);
+        // "Scroll for more", pressed to the end while the chat is not at its own end: nothing moves under the pointer
+        const moved = await inPage(`(async () => {
+          const c = ${PENDING}; const more = c.querySelector('.approval-more'); if (!more || more.hidden) return 'no cue';
+          const x = document.getElementById('messages'); x.dispatchEvent(new WheelEvent('wheel')); x.scrollTop = x.scrollHeight - x.clientHeight - 70;
+          const wait = () => new Promise((r) => setTimeout(r, 120));
+          await wait();
+          const at = () => [...c.querySelectorAll('.approval-actions .btn')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left)]; }).join(' ');
+          const before = at(); const spot = more.getBoundingClientRect(); const seen = [before];
+          for (let i = 0; i < 60 && more.checkVisibility({ visibilityProperty: true }); i++) { more.click(); await wait(); seen.push(at()); }
+          await wait(); seen.push(at());
+          const under = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
+          const out = { moved: [...new Set(seen)], cueGone: !more.checkVisibility({ visibilityProperty: true }), onButton: Boolean(under?.closest('.approval-actions .btn')) };
+          c.querySelector('.approval-args').scrollTop = 0; x.scrollTop = x.scrollHeight;
+          return out;
+        })()`);
+        if (moved !== 'no cue') check(`${name}, ${kind} card: "Scroll for more" to the end moves no button, and no button takes its place`, moved.cueGone && moved.moved.length === 1 && !moved.onButton, J(moved));
         // scrolled up a little, "Jump to latest" shows: it covers no button
         const bad = [];
         for (const up of [60, 90, 130, 180]) {
@@ -141,6 +157,49 @@ const waitFor = async (fn, ms = 30000) => { const end = Date.now() + ms; let v; 
         await inPage(`(() => { ${PENDING}.querySelector('.approval-actions .btn').click(); return true; })()`);
         await waitFor(() => inPage(`!(${PENDING})`));
         await sleep(1200);
+      }
+      // a window too short for the whole card, read from its top: the buttons are off screen, so the bar that says an answer is needed stays
+      if (short) {
+        await app.evaluate(() => { global.__slow = 0; });
+        await inPage(`(() => { const p = document.getElementById('prompt'); p.value = 'finish the part once more'; p.dispatchEvent(new Event('input')); document.getElementById('composer').requestSubmit(); return true; })()`);
+        await waitFor(() => inPage(`Boolean(${PENDING})`));
+        await sleep(1200);
+        await short(430);
+        await inPage(`(() => { const x = document.getElementById('messages'); x.dispatchEvent(new WheelEvent('wheel')); x.scrollTop += ${PENDING}.getBoundingClientRect().top - x.getBoundingClientRect().top + 4; return true; })()`);
+        await sleep(700);
+        const s = await inPage(`(() => { const c = ${PENDING}; const p = document.querySelector('.run-pill'); const a = c.querySelector('.approval-actions').getBoundingClientRect(); const limit = Math.min(document.getElementById('composer').getBoundingClientRect().top, document.getElementById('messages').getBoundingClientRect().bottom);
+          return { buttonsOff: a.top >= limit, pill: !p.hidden && getComputedStyle(p).visibility !== 'hidden', text: p.querySelector('.run-pill-text').textContent }; })()`);
+        check(`${name}: scrolled up with the card's buttons off screen, the bar still says an answer is needed`, s.buttonsOff && s.pill && /needs/i.test(s.text), J(s));
+        await short(800);
+        await inPage(`(() => { ${PENDING}.querySelector('.approval-actions .btn').click(); return true; })()`);
+        await sleep(1500);
+        // a block opened at the end of a quiet chat: a later resize does not jump to the end
+        const at = await inPage(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const x = document.getElementById('messages'); x.scrollTop = x.scrollHeight; await wait(600);
+          const block = Object.assign(document.createElement('details'), { innerHTML: '<summary>more</summary><div style="height:600px"></div>' });
+          x.append(block); await wait(100); x.scrollTop = x.scrollHeight; await wait(600);
+          block.querySelector('summary').click(); await wait(900);
+          const before = Math.round(x.scrollTop);
+          block.querySelector('div').style.height = '640px'; await wait(600); // (any later change of size)
+          const after = Math.round(x.scrollTop); block.remove();
+          return { before, after };
+        })()`);
+        check(`${name}: a block opened at the end of a quiet chat stays where it was read when something resizes later`, Math.abs(at.after - at.before) <= 2, J(at));
+        // two cards waiting: each box keeps its room
+        const boxes = await inPage(`(async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const x = document.getElementById('messages'); x.scrollTop = x.scrollHeight;
+          const args = Array.from({ length: 60 }, (_, i) => (i + 1) + '. press tab').join('\\n');
+          showApproval('layout-1', '', { action: 'app', title: 'One?', args }); showApproval('layout-2', '', { action: 'app', title: 'Two?', args }); await wait(500);
+          const size = () => [...x.querySelectorAll('.approval-app:not(.resolved) .approval-args')].slice(-2).map((p) => p.offsetHeight);
+          const alone = size()[1];
+          x.style.marginBottom = '1px'; await wait(600); x.style.marginBottom = ''; await wait(600);
+          const out = { alone, after: size() };
+          [...x.querySelectorAll('.approval-app:not(.resolved)')].slice(-2).forEach((c) => c.remove());
+          return out;
+        })()`);
+        check(`${name}: with two cards waiting, a resize does not shrink the first one's box`, boxes.after[0] >= boxes.alone - 4 && boxes.after[1] >= boxes.alone - 4, J(boxes));
       }
       // a reader who scrolled far up is not pulled down by an arriving card
       await app.evaluate(() => { global.__slow = 2500; }); // (the card comes well after the reader has left the end)
@@ -167,7 +226,8 @@ const waitFor = async (fn, ms = 30000) => { const end = Date.now() + ms; let v; 
       await width(w);
       await ui.evaluate(() => document.getElementById('new-chat')?.click());
       await sleep(800);
-      const { away, inPage } = await surface(`sidebar ${w}`, uiEval, KINDS);
+      const tall = async (h) => { await app.evaluate(({ BrowserWindow }, y) => { BrowserWindow.getAllWindows().sort((a, b) => b.getBounds().width - a.getBounds().width)[0].setContentSize(1280, y); }, h); await sleep(700); };
+      const { away, inPage } = await surface(`sidebar ${w}`, uiEval, KINDS, tall);
       check(`sidebar ${w}: a reader who scrolled to the top is not pulled down when a card arrives`, Boolean(away) && away.scrollTop < 40, brief(away));
       await inPage(`(() => { ${PENDING}.querySelector('.approval-actions .btn').click(); return true; })()`);
       await sleep(1500);

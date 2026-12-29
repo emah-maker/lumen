@@ -4636,18 +4636,24 @@ jump.title = t('chat.jumpLatest');
 let jumping = 0;
 let lastTop = 0;
 
+
 function clearOfCards() {
 const cards = [...messages.querySelectorAll('.approval:not(.resolved):not(.answered)')];
-for (const [el, part] of [[jump, '.approval-actions'], [document.querySelector('.run-pill'), null]]) {
+const pill = document.querySelector('.run-pill');
+for (const el of [jump, pill]) {
 if (!el) continue;
 el.classList.remove('over-card');
 if (el.hidden || !cards.length) continue;
 const r = el.getBoundingClientRect();
-const over = cards.some((card) => {
-const c = (part ? card.querySelector(part) : card)?.getBoundingClientRect();
-return c && c.height > 0 && c.top < r.bottom && r.top < c.bottom && c.left < r.right && r.left < c.right;
-});
-el.classList.toggle('over-card', over);
+const hits = (c) => c && c.height > 0 && c.top < r.bottom && r.top < c.bottom && c.left < r.right && r.left < c.right;
+const view = messages.getBoundingClientRect();
+const end = Math.min(view.bottom, $('composer').getBoundingClientRect().top);
+el.classList.toggle('over-card', cards.some((card) => {
+const a = card.querySelector('.approval-actions')?.getBoundingClientRect();
+if (hits(a)) return true;
+const middle = a ? (a.top + a.bottom) / 2 : -1;
+return el === pill && middle > view.top && middle < end && hits(card.getBoundingClientRect());
+}));
 }
 }
 const catchUp = () => { if (stuck && jumping) messages.scrollTop = messages.scrollHeight; };
@@ -4772,12 +4778,16 @@ keepReadingNow();
 notePlace();
 clearOfCards();
 };
+
+let openedAt = -1e9;
+messages.addEventListener('click', (e) => { if (e.target.closest?.('summary, [aria-expanded]')) openedAt = performance.now(); }, { capture: true });
 const keepReadingNow = () => {
 if (holdingView() && !restoring && !document.hidden) {
 const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
 if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
 return;
 }
+if (stuck && !running && performance.now() - openedAt < 1000 && !atBottom()) { stuck = false; jump.hidden = false; noteReading(); }
 if (stuck) {
 if (!restoring && !pendingView && !document.hidden && messages.clientHeight > 0 && Date.now() - jumping >= 700 && performance.now() >= reading.holdUntil) messages.scrollTop = messages.scrollHeight;
 return;
@@ -7291,8 +7301,12 @@ function moreBelow(pre) {
 const more = Object.assign(document.createElement('button'), { type: 'button', className: 'approval-more', textContent: t('approval.moreBelow'), hidden: true });
 more.dataset.h = '36';
 const paint = () => {
-const below = pre.scrollHeight - pre.scrollTop - pre.clientHeight > 2;
-more.hidden = !below;
+const over = pre.scrollHeight - pre.clientHeight > 2;
+const below = over && pre.scrollHeight - pre.scrollTop - pre.clientHeight > 2;
+
+more.hidden = !over;
+more.classList.toggle('spent', !below);
+pre.classList.toggle('over', over);
 pre.classList.toggle('cut', below);
 };
 more.onclick = () => pre.scrollBy({ top: pre.clientHeight - 24 });
@@ -7305,7 +7319,9 @@ function fitBox(pre) {
 const card = pre.closest('.approval');
 if (!card || !messages.clientHeight) return;
 
-const under = messages.scrollHeight - messages.scrollTop - (card.getBoundingClientRect().bottom - messages.getBoundingClientRect().top);
+
+const last = [...messages.querySelectorAll('.approval:not(.resolved):not(.answered)')].pop() || card;
+const under = messages.scrollHeight - messages.scrollTop - (last.getBoundingClientRect().bottom - messages.getBoundingClientRect().top);
 const room = messages.clientHeight - Math.max(0, under) - 32;
 const more = pre.nextElementSibling;
 const rest = card.offsetHeight - pre.offsetHeight + (more?.hidden ? more.dataset.h | 0 : 0);
