@@ -32,7 +32,7 @@ const HEAVY = ['Refactor the checkout flow across the codebase and debug why the
 
   // Fake engines. `failNext`: the next request to that model fails with that error (once).
   await app.evaluate(() => {
-    const fake = global.__fake = { used: [], prompts: [], fail: {}, n: 0 };
+    const fake = global.__fake = { used: [], prompts: [], fail: {}, n: 0, steps: [], sent: [] }; // (steps: tool calls the Claude fake makes, one turn each, before it answers; sent: the messages of those turns)
     const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((b) => b.text || '').join(' '));
     global.__agent.getClient = () => ({ beta: { messages: { stream: (params) => {
       fake.used.push(`anthropic:${params.model}`);
@@ -40,6 +40,12 @@ const HEAVY = ['Refactor the checkout flow across the codebase and debug why the
       const key = fake.fail[`anthropic:${params.model}`] ? `anthropic:${params.model}` : '*'; // ('*': whichever model gets the next request)
       const failure = fake.fail[key];
       if (failure) { delete fake.fail[key]; return { async *[Symbol.asyncIterator]() { throw Object.assign(new Error(failure.message), { status: failure.status }); }, finalMessage: async () => { throw Object.assign(new Error(failure.message), { status: failure.status }); } }; }
+      const calls = fake.steps.shift();
+      if (calls || fake.sent.length) fake.sent.push(JSON.parse(JSON.stringify(params.messages)));
+      if (calls) {
+        const turn = { role: 'assistant', model: params.model, stop_reason: 'tool_use', content: calls.map(([name, input]) => ({ type: 'tool_use', id: `toolu_${++fake.n}`, name, input })), usage: { input_tokens: 10, output_tokens: 5 } };
+        return { async *[Symbol.asyncIterator]() {}, finalMessage: async () => turn };
+      }
       const message = { role: 'assistant', model: params.model, stop_reason: 'end_turn', content: [{ type: 'text', text: `Reply ${++fake.n}.` }], usage: { input_tokens: 10, output_tokens: 5 } };
       return { async *[Symbol.asyncIterator]() { yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: message.content[0].text } }; }, finalMessage: async () => message };
     } } } });
@@ -93,7 +99,8 @@ const HEAVY = ['Refactor the checkout flow across the codebase and debug why the
   // ---- routing per message
   let u = await send('hi');
   check('"hi": a small, fast model answers', u.length === 1 && tierOf(u[0]) === 'fast', JSON.stringify(u));
-  check('the reply is labelled "Auto · …" with the reason as its tooltip', await waitFor(() => ui.evaluate(() => { const el = [...document.querySelectorAll('.reply-model')].pop(); return Boolean(el) && /^Auto · /.test(el.textContent) && /^Auto: /.test(el.title); })), await ui.evaluate(() => [...document.querySelectorAll('.reply-model')].map((e) => `${e.textContent} | ${e.title}`).join(' ; ')));
+  check('the reply is labelled "Auto · …" with the reason as its tooltip', await waitFor(() => ui.evaluate(() => { const el = [...document.querySelectorAll('.reply-model')].pop(); return Boolean(el) && /^Auto · /.test(el.textContent) && el.title.startsWith(`${el.textContent}\nAuto: `); // (the tooltip has the whole label first, then the reason)
+   })), await ui.evaluate(() => [...document.querySelectorAll('.reply-model')].map((e) => `${e.textContent} | ${e.title}`).join(' ; ')));
   check('the picker still says Auto, with the last choice in its row', await waitFor(async () => { const m = (await settings()).models[0]; return (await ui.inputValue('#model')) === 'auto' && /^Auto · /.test(m.name) && /^Auto: /.test(m.detail); }), JSON.stringify((await settings()).models[0]));
   u = await send(HEAVY);
   check('a multi-step debugging brief: a strong model answers', tierOf(u[0]) === 'strong', JSON.stringify(u));
@@ -138,6 +145,53 @@ const HEAVY = ['Refactor the checkout flow across the codebase and debug why the
   // window to move up to is covered in auto-model-units.js (escalate, context).
   check('too long for the cheap model, with no larger window to go to: the same message is sent once more, on the same model', u.length === 2 && u[0] === u[1], JSON.stringify(u));
 
+  // ---- a step that fails twice: Auto moves up one tier in the middle of the run, and says so
+  {
+    const http = require('http');
+    const server = http.createServer((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Form</title><h1>Form</h1><label>Name <input id="n"></label><button>Cancel</button>'); });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const address = `http://127.0.0.1:${server.address().port}/`;
+    await app.evaluate((_e, u) => global.__agent.browser.activeTab().webContents.loadURL(u).catch(() => {}), address); // (in this tab: the sidebar is open here)
+    await waitFor(() => app.evaluate((_e, u) => { const t = global.__agent.browser.activeTab(); return t?.webContents.getURL() === u && !t.webContents.isLoading(); }, address));
+    const notes = () => ui.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).filter((t) => /failed twice/.test(t)));
+    const run = async (pick, steps, allow = true) => {
+      await ui.evaluate(() => document.getElementById('new-chat').click());
+      await sleep(300);
+      await ui.selectOption('#model', pick);
+      await sleep(300);
+      await app.evaluate((_e, a) => { global.__agent.browser.autoApprove = () => a.allow; global.__fake.steps = a.steps; global.__fake.sent = []; }, { steps, allow });
+      const models = (await send('hi')).map(tierOf);
+      return { models, notes: await notes(), sent: await app.evaluate(() => global.__fake.sent) };
+    };
+    const miss = [['click', { text: 'Save changes' }]];
+    let s = await run('anthropic:auto', [miss, miss, miss]);
+    check('a click that fails twice on the page: the rest of the message goes to a model one tier up', JSON.stringify(s.models) === JSON.stringify(['fast', 'fast', 'balanced', 'balanced']), JSON.stringify(s.models));
+    check('...the chat says so once, in plain words', s.notes.length === 1 && /^Auto \(Claude\): moved up to .*Sonnet.* because the same step failed twice\.$/.test(s.notes[0]), JSON.stringify(s.notes));
+    const results = (m) => m.flatMap((x) => (Array.isArray(x.content) ? x.content : [])).filter((b) => b.type === 'tool_result');
+    check('...the stronger model gets both failed calls with their results, and nothing ran again', results(s.sent[2]).length === 2 && results(s.sent[2]).every((b) => b.is_error) && results(s.sent[3]).length === 3, JSON.stringify(s.sent[2]).slice(-600));
+    check('...the reply is labelled with the model that finished it, and the pick is still Auto', await waitFor(() => ui.evaluate(() => { const el = [...document.querySelectorAll('.reply-model')].pop(); return /Sonnet/.test(el?.textContent || '') && /failed twice/.test(el.title); })) && (await ui.inputValue('#model')) === 'anthropic:auto', await ui.evaluate(() => [...document.querySelectorAll('.reply-model')].map((e) => `${e.textContent} | ${e.title}`).join(' ; ')));
+    s = await run('anthropic:auto', [[['batch', { steps: [{ do: 'click', text: 'Save changes' }] }]], miss]);
+    check('a step that failed inside a batch, then by itself, is the same step', s.models[2] === 'balanced' && s.notes.length === 1, JSON.stringify(s));
+    const form = (value) => [['fill_form', { fields: [{ label: 'Name', value: 'Sam' }, { label: 'Passport number', value }] }]];
+    s = await run('anthropic:auto', [form('1'), form('2')]);
+    check('a form field that can\'t be filled, twice', s.models[2] === 'balanced' && s.notes.length === 1, JSON.stringify(s));
+    s = await run('claude-haiku-5-5', [miss, miss, miss]);
+    check('a model picked by hand stays, however often a step fails', s.models.length === 4 && s.models.every((m) => m === 'fast') && s.notes.length === 0, JSON.stringify(s.models));
+    await app.evaluate((_e, u) => { global.__aiOffWas = global.__agent.browser.aiOff; global.__agent.browser.aiOff = (x) => String(x).startsWith(u); }, address);
+    s = await run('anthropic:auto', [miss, miss, miss]);
+    await app.evaluate(() => { global.__agent.browser.aiOff = global.__aiOffWas; });
+    check('a site with AI off is not a failed step', s.models.length === 4 && s.models.every((m) => m === 'fast') && s.notes.length === 0 && /turned off AI/.test(JSON.stringify(s.sent[1])), JSON.stringify(s.models));
+    // (each card is answered No as it shows)
+    const saysNo = setInterval(() => ui.evaluate(() => { for (const b of document.querySelectorAll('#messages .approval:not(.answered) .btn:not(.primary)')) if (!b.disabled) { window.__noes = (window.__noes || 0) + 1; b.click(); break; } }).catch(() => {}), 100);
+    s = await run('anthropic:auto', [[['click', { text: 'Cancel' }]], [['click', { text: 'Cancel' }]], [['click', { text: 'Cancel' }]]], false);
+    clearInterval(saysNo);
+    check('the user saying no to the same step again and again is not a failed step', s.models.length === 4 && s.models.every((m) => m === 'fast') && s.notes.length === 0 && /did not allow/.test(JSON.stringify(s.sent[2])), JSON.stringify([s.models, await ui.evaluate(() => window.__noes)]));
+    await app.evaluate(() => { global.__agent.browser.autoApprove = () => true; global.__fake.steps = []; global.__fake.sent = []; });
+    server.close();
+    await ui.selectOption('#model', 'auto');
+    await sleep(300);
+  }
+
   // ---- a provider's own Auto ("OpenAI · Auto"): the same router inside one provider
   {
     await ui.evaluate(() => document.getElementById('new-chat').click());
@@ -160,7 +214,7 @@ const HEAVY = ['Refactor the checkout flow across the codebase and debug why the
     check('the composer does not call it a model name', (await ui.getAttribute('#prompt', 'placeholder')) === 'Ask anything…', await ui.getAttribute('#prompt', 'placeholder'));
     u = await send('hi');
     check('OpenAI Auto, "hi": only OpenAI answers, with its small model', u.length === 1 && u[0].startsWith('openai:') && A.tierOf(u[0].replace(/^openai:/, '')) === 'fast', JSON.stringify(u));
-    check('the reply is labelled "Auto · OpenAI · …" with the provider named in the tooltip', await waitFor(() => ui.evaluate(() => { const el = [...document.querySelectorAll('.reply-model')].pop(); return Boolean(el) && /^Auto · OpenAI · /.test(el.textContent) && /^Auto \(OpenAI\): /.test(el.title); })), await ui.evaluate(() => [...document.querySelectorAll('.reply-model')].map((e) => `${e.textContent} | ${e.title}`).join(' ; ')));
+    check('the reply is labelled "Auto · OpenAI · …" with the provider named in the tooltip', await waitFor(() => ui.evaluate(() => { const el = [...document.querySelectorAll('.reply-model')].pop(); return Boolean(el) && /^Auto · OpenAI · /.test(el.textContent) && el.title.startsWith(`${el.textContent}\nAuto (OpenAI): `); })), await ui.evaluate(() => [...document.querySelectorAll('.reply-model')].map((e) => `${e.textContent} | ${e.title}`).join(' ; ')));
     check('the provider\'s row says what it chose last; the global row does not', await waitFor(async () => { const ms = (await settings()).models; return /^Auto · /.test(ms.find((m) => m.id === 'openai:auto').name) && ms.find((m) => m.id === 'auto').name === 'Auto' && ms.find((m) => m.id === 'anthropic:auto').name === 'Auto · Claude'; }), JSON.stringify((await settings()).models.filter((m) => m.auto).map((m) => m.name)));
     u = await send(HEAVY);
     check('a hard brief: OpenAI\'s flagship, and the chat is still on OpenAI Auto', u.length === 1 && A.tierOf(u[0].replace(/^openai:/, '')) === 'strong' && u[0].startsWith('openai:') && (await ui.inputValue('#model')) === 'openai:auto', JSON.stringify(u));

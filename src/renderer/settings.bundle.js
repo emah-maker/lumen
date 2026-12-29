@@ -1114,7 +1114,7 @@ if (!el || el === activeEl) return;
 const k = rows.findIndex((r) => r.el === el);
 if (k !== -1) setActive(k, false);
 });
-const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'chat only'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
+const BADGES = { free: ['picker.badge.free', 'free'], 'chat only': ['picker.badge.chatOnly', 'basic tools'], preview: ['picker.badge.preview', 'preview'], 'sign in': ['picker.badge.signIn', 'sign in'], experimental: ['picker.badge.experimental', 'experimental'] };
 const badgeText = (b) => (BADGES[b] ? tr(BADGES[b][0], BADGES[b][1]) : b);
 let recentRow = false;
 function row(o, key) {
@@ -4229,7 +4229,7 @@ const sw = h('input', { type: 'checkbox', class: 'switch', id: 'local-enabled', 
 const note = h('span', { class: 'note', id: 'local-status', role: 'status' });
 const ask = h('span', { id: 'local-confirm-box' });
 const list = h('div', { class: 'list', id: 'local-models' });
-const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Chat only') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
+const toolsText = (m) => (m.tools === true ? tr('settings.local.tools', 'Can use tools') : m.tools === false ? tr('settings.local.chatOnly', 'Basic tools') : tr('settings.local.toolsUnknown', 'Tools not known yet'));
 
 
 let lms = null;
@@ -4329,7 +4329,7 @@ return [
 row(tr('settings.local.use', 'Use local models'), tr('settings.local.useDesc', 'Chat with models that run on this computer through Ollama or LM Studio. No key, and nothing leaves this computer.'), sw),
 row(tr('settings.local.server', 'Server'), tr('settings.local.serverDesc', 'The program that runs your models.'), flavor),
 row(tr('settings.local.address', 'Server address'), tr('settings.local.addressDesc', 'Ollama is usually http://127.0.0.1:11434 and LM Studio http://127.0.0.1:1234/v1. Only addresses on this computer work unless you confirm another.'), url, detect),
-stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others answer as plain chat: browser actions need a tool-capable model.'), list, h('div', { class: 'controls' }, note, ask)),
+stackRow(tr('settings.local.models', 'Installed models'), tr('settings.local.modelsDesc', 'Models that can use tools can click and type in your tabs. The others get a basic set from Lumen, which is less reliable.'), list, h('div', { class: 'controls' }, note, ask)),
 ];
 }
 
@@ -7945,10 +7945,10 @@ else if (result.classList.contains('err')) flash(result, '', '');
 }
 const load = async (open) => { if (!open) return; view = await M.list().catch(() => ({ entries: [] })); render(); };
 group.append(
-toggle('aiMemory', tr('settings.ai.memory', 'Let the AI remember things between chats'), tr('settings.ai.memoryDesc', 'When you tell the AI something about yourself or ask it to remember something, it saves a short note, shown in the chat with Undo. Saved notes go to the AI at the start of every chat, as part of the prompt to the model you use. Kept on this computer only, encrypted. Never in temporary chats or private windows. Passwords and card numbers are never saved.')),
+toggle('aiMemory', tr('settings.ai.memory', 'Let the AI remember things between chats'), tr('settings.ai.memoryDesc', 'When you tell the AI something about yourself or ask it to remember something, it saves a short note, shown in the chat with Undo. The AI is not sent your notes up front: it searches them when a task needs them, and what it finds goes to the model you use. Kept on this computer only, encrypted. Never in temporary chats or private windows. Passwords and card numbers are never saved.')),
 toggle('aiMemoryChatSearch', tr('settings.ai.memoryChatSearch', 'Search past chats'), tr('settings.ai.memoryChatSearchDesc', 'While Memory is on, the AI can look through the titles and text of your saved chats when you refer to an earlier conversation. It gets short snippets, not whole chats.'), undefined, { fallback: true }),
 );
-const details = collapsible(tr('settings.ai.memoryEntries', 'Saved memory'), [stackRow(tr('settings.ai.memoryEntries', 'Saved memory'), tr('settings.ai.memoryEntriesDesc', 'What the AI has saved. Up to 200 notes; about 8,000 characters of them go with each chat.'), list, h('div', { class: 'controls' }, result, startOver, deleteAll))], tr('settings.ai.memoryEntriesSummary', 'See, edit or delete the notes the AI has kept.'));
+const details = collapsible(tr('settings.ai.memoryEntries', 'Saved memory'), [stackRow(tr('settings.ai.memoryEntries', 'Saved memory'), tr('settings.ai.memoryEntriesDesc', 'What the AI has saved. Up to 200 notes, searched when a task needs them.'), list, h('div', { class: 'controls' }, result, startOver, deleteAll))], tr('settings.ai.memoryEntriesSummary', 'See, edit or delete the notes the AI has kept.'));
 details.addEventListener('toggle', () => load(details.open));
 group.append(details);
 M.list().then((v) => { view = v; render(); }).catch(() => render());

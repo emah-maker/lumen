@@ -108,7 +108,7 @@ async function main() {
   if (role === 'claude') bridge.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
   const listed = await mcp('tools/list', {});
   const toolNames = (listed.result?.tools || []).map((t) => t.name);
-  log({ event: 'tools', count: toolNames.length, hasScreenshot: toolNames.includes('screenshot') });
+  log({ event: 'tools', count: toolNames.length, hasScreenshot: toolNames.includes('screenshot'), memoryActions: listed.result?.tools?.find((t) => t.name === 'memory')?.inputSchema?.properties?.action?.enum || null });
   if (role === 'grok') {
     process.stderr.write('wait_for_mcp_handshakes_until: done session_id=x outcome=Complete elapsed_ms=2 final_initializing_names=[] final_client_names=["lumen"]\n');
     const armed = await post(process.env.LUMEN_HOOK_URL, { hook_event_name: 'UserPromptSubmit' });

@@ -23,6 +23,7 @@ const src = (f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
   }
   check('every tool hands-off mode counts as acting is refused while planning', [...manners.ACTION_TOOLS].every((n) => P.planToolError(n) !== null), [...manners.ACTION_TOOLS].filter((n) => P.planToolError(n) === null).join(', '));
   check('desktop: reading actions may run while planning', ['list_apps', 'read_app', 'screenshot_app'].every((a) => P.planToolError('desktop', { action: a }) === null));
+  check('memory: a search may run while planning; saves, forgets and past chats may not', P.planToolError('memory', { action: 'search', query: 'tea' }) === null && ['add', 'update', 'forget', 'place', 'search_chats', ''].every((a) => P.planToolError('memory', { action: a }) === P.PLAN_REFUSAL) && P.planToolError('memory') === P.PLAN_REFUSAL);
   check('desktop: acting ones are refused', ['click', 'type', 'press_keys', 'open_app', 'focus_app', ''].every((a) => P.planToolError('desktop', { action: a }) !== null));
 
   // ---- plan parsing and validation
