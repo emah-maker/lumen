@@ -613,11 +613,14 @@ const PARALLEL_TASKS_TOOL = {
 // so the default request costs nothing. Not listed to outside MCP clients; the CLI engines (Claude Code, Codex...) get it as an extra of a sidebar chat's run (cliDesktopToolDefs), on the same terms.
 const DESKTOP_TOOL = {
   name: 'desktop',
-  description: 'Operate other apps on this computer (Windows/macOS), by the action in the enum. args: name|id, element (e3 from read_app), text, keys, path; x, y, to_x, to_y, dy, button, double: pixels of the last screenshot_app. Prefer read_app to screenshot_app; a canvas (CAD): click_at/drag/scroll. type, no element: at the focus. open_app path: a file in its app. Asks per app.',
-  input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['list_apps', 'focus_app', 'read_app', 'click', 'type', 'press_keys', 'screenshot_app', 'open_app', 'click_at', 'drag', 'scroll'] }, args: { type: 'object' } }, required: ['action'] },
+  description: 'Operate other apps on this computer. args: name|id, element (e3 from read_app), text, keys, path (open_app a file); x, y, to_x, to_y, dy, button, double: screenshot_app pixels. Prefer read_app to screenshot_app; CAD: click_at/drag/scroll. type, no element: at focus. Asks per app. steps runs up to 10: args.steps [{action,...}], also wait (ms); shot: picture.',
+  input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['list_apps', 'focus_app', 'read_app', 'click', 'type', 'press_keys', 'screenshot_app', 'open_app', 'click_at', 'drag', 'scroll', 'steps'] }, args: { type: 'object' } }, required: ['action'] },
   eager_input_streaming: true,
 };
-const DESKTOP_ACTING = new Set(['focus_app', 'click', 'type', 'press_keys', 'open_app', 'click_at', 'drag', 'scroll']); // (list_apps, read_app and screenshot_app only read)
+const DESKTOP_ACTING = new Set(['focus_app', 'click', 'type', 'press_keys', 'open_app', 'click_at', 'drag', 'scroll']); // (list_apps, read_app and screenshot_app only read; steps counts as acting in handsOffCheck)
+// What one step of a `steps` call may be. The gates above treat every `steps` call as acting and reading, whatever its list holds (a
+// malformed one too); this is checked again before each step, so nothing else runs from inside a list.
+const DESKTOP_STEP_ACTIONS = new Set(['click', 'type', 'press_keys', 'click_at', 'drag', 'scroll', 'wait']);
 // What an app shows (titles, text, a picture) is untrusted content: after these actions web actions ask (the run is tainted, app-only), and src/desktop asks a card before acting in any OTHER app than the one that was read.
 const DESKTOP_READS = new Set(['list_apps', 'focus_app', 'read_app', 'screenshot_app', 'open_app']);
 // A conversation that asks for another app (not just the word "word") is offered the tool even while the switch is off, so the AI can ask to turn it on.
@@ -2974,10 +2977,10 @@ class Agent {
     if (name === 'navigate' || TAB_FREE_TOOLS.has(name) || this.isExternalTool(name)) return '';
     try { return this.taskTabUrl() || ''; } catch { return ''; }
   }
-  // One step inside batch or fill_form came to `ok` (a helper's own steps, run inside parallel_tasks, are not this model's).
+  // One step inside batch, fill_form or desktop steps came to `ok` (a helper's own steps, run inside parallel_tasks, are not this model's).
   noteStep(name, input, ok, page = '', err = null) {
     const facts = stepFacts.getStore();
-    if (!facts || (facts.name !== 'batch' && facts.name !== 'fill_form')) return;
+    if (!facts || !['batch', 'fill_form', 'desktop'].includes(facts.name)) return;
     facts.steps.push({ key: stepKey(name, input, page), ok, excused: facts.excused || err?.excused === true });
     facts.excused = false; // (the next step's own)
   }
@@ -6814,7 +6817,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (name === 'project_files' && (input?.action === 'read' || input?.action === 'search' || input?.action === 'site_read')) this.markTainted(run); // [project workspace] a file's text came from somewhere: it counts as content read, like a local file's
     const scripted = name === 'run_script' && Boolean(taintHolder(run)?.tainted); // before this call's own taint
     if (name === 'word' && WORD_READS.has(String(input?.action || ''))) this.markTainted(run, { app: true }); // [word] a document's words taint web actions, but not the word tool's own edits to a document that was read (src/word tracks its sources)
-    if (name === 'desktop' && DESKTOP_READS.has(String(input?.action || ''))) this.markTainted(run, { app: true }); // app text taints web actions, but not the desktop tool's own acting calls on the same app (src/desktop tracks its sources)
+    if (name === 'desktop' && (DESKTOP_READS.has(String(input?.action || '')) || input?.action === 'steps')) this.markTainted(run, { app: true }); // app text taints web actions, but not the desktop tool's own acting calls on the same app (src/desktop tracks its sources). (steps ends with the window's outline)
     if (READING_TOOLS.has(name) || (name === 'reading_list' && input?.action === 'list') || ((name === 'navigate' || name === 'open_tab') && input?.read !== false)) this.markTainted(run); // navigate/open_tab return the page's head (read:false: nothing)
     if (!ACTING_TOOLS.has(name)) return;
     if (name === 'close_tab') return; // closing a tab never asks (hands-off mode refused it above; unsaved text is left open in execute), and is not "interacting with" the site
@@ -7024,7 +7027,7 @@ ${prompt}` : prompt), historyImages: [] };
   // a tool that clicks, types, scrolls, navigates or runs a script is refused on a tab the AI did not open itself. Reading
   // tools are not touched. features/ai-manners.js has the tool list and the refusal text.
   handsOffCheck(name, input = {}) {
-    if (name === 'desktop' && DESKTOP_ACTING.has(String(input?.action || '')) && this.browser.handsOff?.() && !this.userRun()) throw new Error("Hands-off mode is on: the user does not let the AI click or type for them, so this app action was not run. Reading apps (list_apps, read_app, screenshot_app) still works."); // [desktop apps]
+    if (name === 'desktop' && (DESKTOP_ACTING.has(String(input?.action || '')) || input?.action === 'steps') && this.browser.handsOff?.() && !this.userRun()) throw new Error("Hands-off mode is on: the user does not let the AI click or type for them, so this app action was not run. Reading apps (list_apps, read_app, screenshot_app) still works."); // [desktop apps]
     if (name === 'word' && wordActing(input) && this.browser.handsOff?.() && !this.userRun()) throw new Error("Hands-off mode is on: the user does not let the AI change things for them, so this Word action was not run. Reading documents (list, read) still works."); // [word]
     if (name === 'save_pdf' && this.browser.handsOff?.() && !this.userRun()) { // [save as pdf] a file made from one of the user's own tabs
       let id;
@@ -8830,7 +8833,24 @@ ${CLI_DESKTOP_RULE}`;
       once: { has: (app) => hosts.has(`app:${app}`), add: (app) => hosts.add(`app:${app}`) }, // Once: for this chat (the chat's approved set; never saved)
       ask: (card) => this.askApproval(card.title, gate.emit, gate.signal, { action: 'app', who: gate.who, title: card.title, args: card.args, noAlways: card.noAlways === true, upload: { detail: card.detail, allowLabel: card.allowLabel } }),
     };
+    // [desktop steps] src/desktop asks before each step of a `steps` call (a string: stop there, with that reason) and reports each one after.
+    // Both run in this call's own scope and step facts, whatever queue the controller runs its steps on.
+    const scope = taskScope.getStore();
+    const facts = stepFacts.getStore();
+    ctx.beforeStep = (step) => taskScope.run(scope, () => this.desktopStepRefusal(step, gate));
+    ctx.afterStep = (step, ok, errorMessage) => stepFacts.run(facts, () => this.noteStep('desktop', { action: step?.action, args: step?.args }, Boolean(ok), '', ok ? null : new Error(String(errorMessage || 'failed'))));
     return this.desktop().run(input, ctx);
+  }
+  // Why the next step must not run (null: run it). Stop, hands-off and plan mode can each be switched on while earlier steps run.
+  desktopStepRefusal(step, gate) {
+    if (gate.signal?.aborted || this.signalAborted()) return 'Stopped by the user.';
+    const action = String(step?.action || '');
+    if (!DESKTOP_STEP_ACTIONS.has(action)) return `"${action.slice(0, 40)}" cannot be a step. Steps may be: ${[...DESKTOP_STEP_ACTIONS].join(', ')}.`;
+    try {
+      this.handsOffCheck('desktop', { action: 'steps' });
+      this.planCheck('desktop', { action: 'steps' });
+    } catch (err) { return err.message; }
+    return null;
   }
   desktopFinish(signal) { try { this.desktopCtl?.finishRun(signal); } catch { /* nothing to end */ } }
   // ---- [/desktop apps]
