@@ -5,10 +5,14 @@
 // past the main window). It is a plain window, not a real Win32 menu: that would take the keyboard and mouse of whoever is using the computer.
 // Modes for test/e2e/desktop-helper.js, driven only by window messages posted to this window: "late" shows that pop-up on a left click and
 // closes it on a middle click; "closes" closes itself on the first key or button press, as a dialog does; "shadow" has a see-through pop-up
-// with padding and a drop shadow, as a WPF drop-down list has. For test/e2e/desktop-steps.js: "dialog" (Greet also opens a box of its own),
-// "greet-closes" (Greet closes the window), "inside" (ticking "I agree" shows a dialog drawn inside the window), "hiddendesk-advance" (the name box hands the
-// keyboard to the password box once 16 characters are in it), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
+// with padding and a drop shadow, as a WPF drop-down list has (a click that reaches the window under the padding retitles it); "black" and
+// "allblack" have a see-through pop-up whose content really is black. "menu" shows a real Win32 context menu from a child control of an owned
+// palette, and "othermenu" one from a window that is not tied to this one: real menus take input, so only on the hidden desktop.
+// For test/e2e/desktop-steps.js: "dialog" (Greet also opens a box of its own), "greet-closes" (Greet closes the window), "inside" (ticking
+// "I agree" shows a dialog drawn inside the window), "hiddendesk-advance" (the name box hands the keyboard to the password box once 16
+// characters are in it), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -27,7 +31,13 @@ class DialogPeer : FrameworkElementAutomationPeer {
 }
 
 class TestApp {
-  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+  [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool AppendMenu(IntPtr menu, int flags, IntPtr id, string text);
+  [DllImport("user32.dll")] static extern bool TrackPopupMenu(IntPtr menu, int flags, int x, int y, int reserved, IntPtr hwnd, IntPtr rect);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [STAThread] static void Main(string[] args) {
     string title = args.Length > 0 ? args[0] : "Lumen UIA Test";
     string[] xy = (args.Length > 1 ? args[1] : "-3000,100").Split(',');
@@ -73,6 +83,27 @@ class TestApp {
     if (mode == "shadow") w.Loaded += delegate {
       Border box = new Border { Background = System.Windows.Media.Brushes.Orange, Margin = new Thickness(40), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16 } };
       new Window { Title = "", Width = 200, Height = 160, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 100, Top = w.Top + 80, Owner = w, Content = box }.Show();
+    };
+    if (mode == "black" || mode == "allblack") w.Loaded += delegate {
+      TextBlock text = new TextBlock { Text = mode == "black" ? "Hi" : "", Foreground = System.Windows.Media.Brushes.White, Margin = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+      new Window { Title = "", Width = 200, Height = 100, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Black, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 100, Top = w.Top + 80, Owner = w, Content = text }.Show();
+    };
+    if (mode == "menu" || mode == "othermenu") w.ContentRendered += delegate {
+      Window palette = new Window { Title = "Palette", Width = 160, Height = 120, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.ToolWindow, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 420, Top = w.Top };
+      if (mode == "menu") palette.Owner = w;
+      palette.Show();
+      IntPtr child = CreateWindowEx(0, "STATIC", "", 0x40000000 | 0x10000000, 0, 0, 40, 20, new WindowInteropHelper(palette).Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+      IntPtr items = CreatePopupMenu();
+      AppendMenu(items, 0, (IntPtr)1, "First choice");
+      AppendMenu(items, 0, (IntPtr)2, "Second choice");
+      RECT at; GetWindowRect(new WindowInteropHelper(w).Handle, out at);
+      w.Dispatcher.BeginInvoke(new Action(delegate { TrackPopupMenu(items, 0, at.L + 60, at.T + 100, 0, child, IntPtr.Zero); }));
+    };
+    if (mode == "shadow") w.SourceInitialized += delegate {
+      HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+        if (msg == 0x0201) w.Title = title + " - clicked underneath";
+        return IntPtr.Zero;
+      });
     };
     if (mode == "late" || mode == "closes") w.SourceInitialized += delegate {
       HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
