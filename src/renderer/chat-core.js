@@ -2291,24 +2291,7 @@ function onAgentEvent(event) {
       r.row.textContent = t(event.result === 'undo' ? 'send.cancelled' : event.result === 'go' ? 'send.going' : 'send.stoppedSend');
       break;
     }
-    case 'memory': { // [memory] the AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept
-      const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
-      if (!key || !window.assistant.memory) break;
-      const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
-      const action = (label, done, run) => {
-        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
-        button.onclick = async () => {
-          for (const b of note.querySelectorAll('button')) b.disabled = true;
-          const ok = await run().catch(() => false);
-          for (const b of note.querySelectorAll('button')) b.remove();
-          note.append(` ${ok ? done : t('memory.changedSince')}`);
-        };
-        note.append(' ', button);
-      };
-      if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
-      if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
-      break;
-    }
+    case 'memory': memoryNote(appendToTurn, event); break; // [memory] window.assistant.memory.undo / forget
     case 'preference': { // [ai preferences] the AI changed a setting (ai/preferences.js): said in the chat with Undo, which puts the old value back
       if (!window.assistant.preferences) break;
       const note = appendToTurn(Object.assign(document.createElement('div'), { className: 'notice memory-note pref-note', textContent: t('prefs.changed', { label: event.label || '', from: event.from || '', to: event.to || '' }) }));
@@ -2631,6 +2614,25 @@ function fileAgain(file, cardEl) {
   bubble.dataset.updated = t('aifile.updatedTag');
   announce(t('aifile.updated', { name: file.name }));
   return true;
+}
+// [memory] The AI saved, changed or forgot a memory (ai/memory.js): said in the chat, with Undo, and Forget for what it kept. place: puts it in the chat.
+function memoryNote(place, event) {
+  const key = { add: 'memory.remembered', update: 'memory.updated', forget: 'memory.forgot' }[event.action];
+  if (!key || !window.assistant.memory) return null;
+  const note = place(Object.assign(document.createElement('div'), { className: 'notice memory-note', textContent: t(key, { text: event.text || '' }) }));
+  const action = (label, done, run) => {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'notice-action', textContent: label });
+    button.onclick = async () => {
+      for (const b of note.querySelectorAll('button')) b.disabled = true;
+      const ok = await run().catch(() => false);
+      for (const b of note.querySelectorAll('button')) b.remove();
+      note.append(` ${ok ? done : t('memory.changedSince')}`);
+    };
+    note.append(' ', button);
+  };
+  if (event.token) action(t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
+  if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
+  return note;
 }
 // [quiet run] "Save how I did this as a skill?" once per run, at its very end: an offer for a turn whose run goes on waits (the newest one), and
 // shows when the run is over; a run that showed one, whatever the user picked (No thanks too), shows no other. The run: its card, which every

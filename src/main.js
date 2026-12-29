@@ -13256,6 +13256,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
   };
   const out = createCoalescer(sendOut);
   const emit = (msg) => {
+    if (msg.type === 'memory' && msg.action === 'offer') { run.noteOffer ||= msg; return; } // [corrections] a note the AI proposes to keep: the card under the reply, once it ends (below)
     if (msg.type === 'helper' && typeof msg.id === 'string') { // [quiet run] which background helpers still work (runGoesOnAfter); one that ended well makes the CLI go on with its result
       if (msg.state === 'working' || msg.state === 'progress') (run.liveHelpers ||= new Set()).add(msg.id);
       else { run.liveHelpers?.delete(msg.id); if (msg.state === 'done') run.helperEnded = true; }
@@ -13337,7 +13338,11 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
       const used = skillsFeature.autoSkills().find((x) => x.name === String(msg.input?.name || '').trim().toLowerCase());
       if (used) skillsFeature.learning.used(runChat, { id: used.id, name: used.name });
     }
-    if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
+    if (msg.type === 'done' && !run.deleted && run.noteOffer) { // [corrections] one card a reply: the note goes first, and a skill's corrections wait for the next reply
+      const { token, text, project, tainted } = run.noteOffer;
+      run.noteOffer = null;
+      sendOut({ type: 'skill_offer', kind: 'memory', token, text, project, tainted });
+    } else if (msg.type === 'done' && !run.deleted) { // [skills] Settings → Skills → "Offer to save and improve skills": a card under the reply, never a save
       const offer = skillsFeature.learning.done(runChat, { enabled: readSettings().skillsSuggest === true, ok: !run.error && !run.stopped, toolNames: run.details.tools.filter((x) => x.id).map((x) => x.name), skillInfo: (id) => skillsFeature.findAny(id) });
       if (offer) sendOut({ type: 'skill_offer', ...offer });
     }
@@ -15349,7 +15354,22 @@ function aiPrefsFor(project) {
 }
 ipcMain.handle('ai-changes:list', (_e, projectId) => (aiPrefsLog ? aiPrefsLog.list({ projectId: String(projectId ?? ''), app: true }) : []));
 ipcMain.handle('ai-changes:undo', (_e, token) => (aiPrefsLog ? require('./ai/preferences').undo(String(token ?? '').slice(0, 20), { log: aiPrefsLog, read: aiPrefsRead, write: aiPrefsWrite }) : 'gone'));
-ipcMain.handle('memory:undo', (_e, token) => { const ok = memory().undo(String(token ?? '').slice(0, 20)); if (ok) memoryEdited(); return ok; });
+// (One channel for a memory row's token: Undo's (m…) takes a change back; [corrections] an offered note's (o…) is its card's Save, answered with
+// the "Remembered" row to show, { error } when it can't be kept, or false when the offer is over or Memory was turned off.)
+ipcMain.handle('memory:undo', (_e, raw) => {
+  const token = String(raw ?? '').slice(0, 20);
+  if (token.startsWith('o')) {
+    if (!memoryOn()) return false;
+    let r;
+    try { r = memory().accept(token); } catch (err) { return { error: String(err?.message || err).slice(0, 300) }; }
+    if (!r) return false;
+    memoryEdited();
+    return { action: r.merged ? 'update' : 'add', id: r.entry.id, text: r.entry.text, token: r.token };
+  }
+  const ok = memory().undo(token);
+  if (ok) memoryEdited();
+  return ok;
+});
 ipcMain.handle('memory:forget', (_e, id) => { try { memory().forget(String(id ?? '').slice(0, 20)); memoryEdited(); return true; } catch { return false; } });
 // Settings → AI → Instructions and memory.
 ipcMain.handle('settings:memory-list', () => memoryView());
