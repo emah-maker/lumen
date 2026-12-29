@@ -31,6 +31,8 @@ const OFFERS = [
   { id: 'sitePlaybooks', key: 'sitePlaybooks', since: '0.5.152', kind: 'toggle', section: 'memory' },
   // [auto-saved] features/learned-skills.js: a task that worked on a site is saved as a skill there, and as a switched-off routine once it worked on two days (on by default: the card says it is there)
   { id: 'autoSaveSkills', key: 'autoSaveSkills', since: '0.5.152', kind: 'toggle', section: 'skills' },
+  // [usage saver] ai/agent.js longChats: chats compact later than before by default; this puts the ~100k-token limit back (off by default)
+  { id: 'usageSaver', key: 'usageSaver', since: '0.5.152', value: true, kind: 'toggle', section: 'ai' },
   // ---- 0.5.146
   // [schedule] ai/schedule.js: the AI keeps the classes, deadlines and routines the user tells it, reminds them, and /assistant opens one ongoing chat for it (on by default: the card says it is there)
   { id: 'aiSchedule', key: 'aiSchedule', since: '0.5.146', kind: 'toggle', section: 'memory' },

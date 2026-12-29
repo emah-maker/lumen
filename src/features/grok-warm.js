@@ -76,7 +76,7 @@ const USD_TICKS = 1e10; // xAI's cost unit (costUsdTicks)
 // is no reason to end the process and resume the session in a new one, which cost the second message a cold start.
 const keyOf = (systemPrompt) => String(systemPrompt || '').replace(/ The model answering is \S+ \(xAI's Grok\)\.$/, '');
 
-const modeOf = (fullAccess, effort, longMemory = false) => `${fullAccess === true ? 'full' : 'locked'}${effort ? `:${effort}` : ''}${longMemory === true ? '+long' : ''}`; // [long memory] its own process (the compact share is in its environment)
+const modeOf = (fullAccess, effort, longMemory = false) => `${fullAccess === true ? 'full' : 'locked'}${effort ? `:${effort}` : ''}${longMemory === true ? '+long' : ''}`; // [usage saver] its own process (the compact share is in its environment)
 
 // The agent profile: Lumen's lockdown as `grok agent` takes it (see ISOLATION). The system prompt itself is Lumen's own,
 // sent per process (initialize) and per session (session/new), as headless's --system-prompt-override.

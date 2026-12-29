@@ -311,14 +311,7 @@ function followChatEffort(level) {
   $('model').pickerSync?.();
 }
 window.followChatEffort = followChatEffort;
-// [long memory] The chat's Long memory (settings:set-long-memory): off, its long chats compact at ~100k tokens; on, at its AI's own point.
-let chatLongMemory = false;
-function followChatLongMemory(on) {
-  if (typeof on !== 'boolean' || on === chatLongMemory) return;
-  chatLongMemory = on;
-  $('model').pickerSync?.();
-}
-window.followChatLongMemory = followChatLongMemory;
+let usageSaver = false; // [usage saver] Settings → AI → Usage saver, for every chat (settings:set-usage-saver); loadModels keeps it current
 const effortLevels = () => (($('model').selectedOptions[0]?.dataset.efforts) || '').split(',').filter(Boolean);
 const modelPicker = window.lumenPicker($('model'), {
   recentKey: 'model',
@@ -333,10 +326,10 @@ const modelPicker = window.lumenPicker($('model'), {
     },
     set: (level) => { chatEffort = level; window.assistant.setEffort?.(level)?.catch?.(() => {}); },
   },
-  memory: {
-    available: () => Boolean(window.assistant.setLongMemory) && !/^antigravity:/.test($('model').value || ''), // (Antigravity has no compact setting)
-    value: () => chatLongMemory,
-    set: (on) => { chatLongMemory = on === true; window.assistant.setLongMemory?.(chatLongMemory)?.catch?.(() => {}); },
+  saver: {
+    available: () => Boolean(window.assistant.setUsageSaver) && !/^antigravity:/.test($('model').value || ''), // (Antigravity has no compact setting)
+    value: () => usageSaver,
+    set: (on) => { usageSaver = on === true; window.assistant.setUsageSaver?.(usageSaver)?.catch?.(() => {}); },
   },
   onMore: () => openModelSearch(), // "More models…" opens the catalog; it is never the select's value, even for a frame
   // (The OpenRouter group has its own "More models…" row; a search adds a way to look the words up there too.)
@@ -355,7 +348,7 @@ async function loadModels() {
   const picker = select.closest('.model-picker');
   modelReady = Boolean(s.model);
   chatEffort = s.effort || '';
-  chatLongMemory = s.longMemory === true;
+  usageSaver = s.usageSaver === true;
   if (picker) picker.hidden = !modelReady; // nothing connected: no picker, not an empty one
   const groups = new Map();
   for (const m of s.models) {
@@ -3807,7 +3800,6 @@ function applySync(view) {
   if ((view?.id || null) !== wasChat) window.chatList?.refreshOpen?.(); // (an open chat list marks the chat of this tab now)
   window.chatFolders?.refresh(view?.workFolder); // [work folder] the composer's folder chip follows the chat
   followChatEffort(view?.effort); // the chat's own reasoning effort follows the chat
-  followChatLongMemory(view ? view.longMemory === true : undefined); // [long memory] and its Long memory
   chatHost.chatChanged?.();
 }
 window.assistant.onSync?.(({ view } = {}) => applySync(view));
@@ -4063,7 +4055,6 @@ function clearChatView({ keepBox = false, ownRun = false } = {}) {
 $('new-chat').onclick = () => {
   window.assistant.reset();
   followChatEffort(''); // a new chat starts on Auto
-  followChatLongMemory(false); // [long memory] and with Long memory off
   clearChatView();
   window.planModeUI?.chatShown(null, false); // [plan mode] a new chat starts as Settings says
   window.chatList?.refreshUsage('');
