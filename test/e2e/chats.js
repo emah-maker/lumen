@@ -13,7 +13,7 @@ const waitFor = async (fn, ms = 6000) => { const end = Date.now() + ms; let v; w
 
 // A fake Claude key keeps the picker, and so the agent, on the Claude API even when this machine
 // has Claude Code installed; the client itself is swapped for a fake below.
-// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-newchat.js.)
+// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-chats.js.)
 const launch = async (profile) => {
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
