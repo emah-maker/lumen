@@ -1539,6 +1539,8 @@ const quitFlushes = [
   () => filesRt?.store.flushSync(),
 ];
 app.on('before-quit', () => { for (const flush of quitFlushes) { try { flush(); } catch { /* nothing pending or started */ } } });
+// [temporary chat] Quitting leaves it. On will-quit, not before-quit: a quit that is called off keeps the chat and its conversation.
+app.on('will-quit', () => { try { if (temporaryChats.size) require('./ai/chat-homes').sweepTemporaryChats(app.getPath('userData')); } catch { /* the next start */ } });
 const recordOptions = { mic: false, sound: true, mp4: false }; // the menu's two switches (the microphone is off until the person turns it on)
 async function startRecording(kind, wc) {
   const r = await screenRecorder().start({ kind, wc, mic: recordOptions.mic, sound: recordOptions.sound, format: recordOptions.mp4 && recordMp4 === true ? 'mp4' : 'webm' });
@@ -7269,6 +7271,7 @@ function switchChat(id, { ensure = false, quiet = false, loaded = null } = {}) {
   // screen, and the next message would have replaced the saved chat): `ensure` is for a tab's own chat that has no file yet.
   if (id && !snapshot && !live && (!ensure || chats().has(id))) return null;
   saveChat();
+  const leaving = chatId;
   chatGeneration++;
   clearTimeout(saveChatTimer);
   if (chatId) approvedByChat.set(chatId, agent.approvedHosts);
@@ -7282,6 +7285,7 @@ function switchChat(id, { ensure = false, quiet = false, loaded = null } = {}) {
   if (id) emptyChatSettings.delete(id);
   chatId = id || chats().newId();
   if (!live) agent.approvedHosts = approvedByChat.get(chatId) || agent.approvedHosts;
+  leftTemporaryChat(leaving);
   const wasUnread = unreadChats.delete(chatId);
   if (id && (snapshot || live)) chats().setCurrent(id, { defer: true }); // (the pointer only a restart reads: written a moment later, not inside the tab switch)
   else if (!quiet) chats().setCurrent(null, { defer: true }); // (a tab's own empty chat, quiet: the last chat with a history stays the one a restart opens)
@@ -7295,6 +7299,16 @@ function switchChat(id, { ensure = false, quiet = false, loaded = null } = {}) {
   setImmediate(pushAgentTarget);
   syncProjectInstructions();
   return chatView();
+}
+
+// [temporary chat] What a command-line AI kept for one (its conversation, with the pictures it saw) goes when the user leaves it;
+// a reply still running is let finish first.
+function leftTemporaryChat(id) {
+  if (!id || !temporaryChats.has(id) || id === chatId || chatRuns.has(id)) return;
+  warmChatLeft(id, { now: true }); // its kept engine process first: it holds files in that folder
+  const erase = () => require('./ai/chat-homes').removeTemporaryChatHomes(app.getPath('userData'), id);
+  erase();
+  setTimeout(erase, 5000).unref?.(); // (a process that was still closing)
 }
 
 // `live`: the chat is still running (it was left mid-reply): the sidebar picks the run up, with any
@@ -13342,6 +13356,7 @@ ipcMain.on('agent:ask', (event, text, runId, images = [], tabIds = [], fileRefs 
       const mine = chatRuns.get(runChat) === run;
       if (mine) { const wt = run.tabId ?? run.homeTab; if (wt != null) chatWorkTab.set(runChat, wt); else chatWorkTab.delete(runChat); if (chatWorkTab.size > 500) chatWorkTab.delete(chatWorkTab.keys().next().value); }
       if (mine) chatRuns.delete(runChat);
+      if (mine) leftTemporaryChat(runChat); // [temporary chat] left while this reply ran
       if (mine) runSlots.release(runChat); // the next chat in line may start
       if (chatPageRt.runs.get()?.runId === runId) chatPageRt.endRun();
     }
@@ -13587,7 +13602,7 @@ ipcMain.on('agent:humanize-cancel', (event) => { if (humanizeRt[LOADED]) humaniz
 function startNewChat(event, { temporary = false } = {}) {
   syncToSender(event);
   switchChat(null);
-  if (temporary) temporaryChats.add(chatId);
+  if (temporary) { temporaryChats.add(chatId); require('./ai/chat-homes').noteTemporaryChat(app.getPath('userData'), chatId); }
   const forTab = pageTabOf(event.sender)?.id ?? activeId; // (a chat page's New chat is its own tab's)
   chatBind.bind(forTab, chatId); // [chat per tab] the tab shows its new chat; the old one stays in the list (and keeps working if it is)
   if (event.sender && !event.sender.isDestroyed()) shownChat.set(event.sender, chatId);
@@ -15812,6 +15827,7 @@ setTimeout(() => {
   const listTrusted = () => { try { return chats().trusted() && chats().list().length > 0; } catch { return false; } };
   if (listTrusted()) try { imageStore().prune(new Set([chatId, ...chats().list().map((c) => c.id), ...chatRuns.keys()].filter(Boolean))); } catch { /* nothing to prune */ }
   if (listTrusted()) try { uploads().sweep(new Set([chatId, ...chats().list().map((c) => c.id), ...chatRuns.keys()].filter(Boolean))); } catch { /* nothing to sweep */ } // [uploads] old pending files, files of chats that are gone
+  try { require('./ai/chat-homes').sweepTemporaryChats(app.getPath('userData'), temporaryChats); } catch { /* next start */ } // [temporary chat] what a crash left
   // The CLI engines' homes (ai/chat-homes.js: Antigravity's, Codex's) of chats that are gone (pruned past the history limit, or cleared). (Never with an
   // empty list: a history that could not be read must not cost every chat its conversation.)
   try {

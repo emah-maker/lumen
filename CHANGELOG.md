@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Antigravity runs are no longer stopped for reading a tool's description.** Some Antigravity models (seen with Gemini 4) read files with a command Lumen did not recognise, so Lumen could end the reply with "it used a tool that isn't one of Lumen's (read_file)". It is now allowed with the same limits as before: only Lumen's own tool descriptions and the files of the message being answered. Lumen is also stricter about it: a request with anything unexpected in it, or one that goes through a link, is refused. New test: `test/units/agy-read-gate-units.js`.
+- **A temporary chat no longer leaves files behind.** On Antigravity and Codex, the conversation that program keeps for a chat (with Antigravity, including the pictures it saw) stayed on your computer after you left a temporary chat. It is now deleted when you leave the chat or quit, and after a crash at the next start. New tests: `test/units/chat-homes-units.js`, `test/e2e/temp-chat-homes.js`.
 ## 0.5.152 (2026-12-29)
 
 - **Usage saver, and long chats by default.** Chats now go on longer before their earlier part is summarized, so the AI remembers more of a long one word for word, and each message in a long chat uses more of your plan or credits. Turn on **Usage saver** (Settings → AI, or the switch at the bottom of the model menu) to go back to summarizing every chat at about 100k tokens. It is one setting for all chats and replaces the **Long memory** switch each chat had. Background tasks and routines keep the 100k limit. Tests: `test/units/compact-window-units.js`, `test/units/compact-ahead-units.js`, `test/e2e/usage-saver.js`.
