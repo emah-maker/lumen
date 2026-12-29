@@ -452,7 +452,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const winapi = { ok: true, cursor: () => ({ ...cursor }), pidUnderCursor: () => underCursor, foregroundPid: () => foreground, escapeDown: () => esc, mouseDown: () => false, mousePressed: () => { asked++; const p = pressed; pressed = false; return p; }, frameUnderCursor: () => frame, typing: () => typing };
     let t = 1000;
     const rig = makeRig({ apps: [word], allowed: allowWord, winapi });
-    const clock = createDesktop({ platform: 'win32', client: { call: async () => ({ ok: true, apps: [word], tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }), abort: () => { rig.store.aborted = (rig.store.aborted || 0) + 1; } }, settings: rig.settings, banner: rig.ban, winapi, now: () => t, stopRun: () => rig.stops.push('x'), shortcut: {}, lumen: { pid: 4242, exe: '' } });
+    const sentToHelper = [];
+    const clock = createDesktop({ platform: 'win32', client: { call: async (cmd) => { sentToHelper.push(cmd); return { ok: true, apps: [word], tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }; }, abort: () => { rig.store.aborted = (rig.store.aborted || 0) + 1; } }, settings: rig.settings, banner: rig.ban, winapi, now: () => t, stopRun: () => rig.stops.push('x'), shortcut: {}, lumen: { pid: 4242, exe: '' } });
     await clock.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     underCursor = 10; foreground = 10; cursor = { x: 10, y: 10 };
     clock._poll();
@@ -473,13 +474,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     clock._poll();
     check('takeover: a click in the app pauses the AI (even one between two checks); the banner says so', clock.paused() && asked === before + 1 && rig.ban.updates.some((u) => u.paused === true), J(rig.ban.updates));
     let resolved = false;
-    const waiting = clock.run({ action: 'click', args: { element: 'e1' } }, rig.ctx).then(() => { resolved = true; }, () => { resolved = 'err'; });
+    const sentBefore = sentToHelper.length;
+    const waiting = clock.run({ action: 'click', args: { element: 'e1' } }, rig.ctx).then(() => { resolved = true; }, (e) => { resolved = e.message; });
     await sleep(30);
     check('takeover: the next action waits for Resume', resolved === false);
     clock.resume();
     await waiting;
     // (The person had the app while the click waited, so it is not sent: the AI is told to look again.)
-    check('takeover: Resume lets it carry on (and unpauses the banner)', resolved === 'err' && !clock.paused() && rig.ban.updates.some((u) => u.paused === false));
+    check('takeover: Resume lets it carry on (and unpauses the banner)', resolved === 'The user took over the app while this was waiting and has now pressed Resume. Nothing was done. Read the app again, then carry on with the task.' && sentToHelper.slice(sentBefore).every((c) => c === 'apps' || c === 'shot') && !clock.paused() && rig.ban.updates.some((u) => u.paused === false), JSON.stringify([resolved, sentToHelper.slice(sentBefore)]));
     {
       // the person takes over and works in the app for minutes: the session stays, and Resume still carries on
       let tt = 50000; const wi = { ...winapi };

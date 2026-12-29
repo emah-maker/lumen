@@ -181,7 +181,7 @@
     card.resumeBtn.textContent = tr('desktopcard.resume');
     card.stopBtn.textContent = tr('desktopcard.stop');
     card.resumeBtn.onclick = () => window.assistant?.desktopControl?.('resume');
-    card.stopBtn.onclick = () => window.assistant?.desktopControl?.('stop');
+    card.stopBtn.onclick = () => window.assistant?.desktopControl?.(`stop:${card.app?.id || ''}`);
     card.toggle.onclick = () => toggleAiTabs(card);
     card.closeAll.onclick = () => closeAiTabs(card);
     card.shot.onclick = () => openIt(card); // (the picture does what the button does)

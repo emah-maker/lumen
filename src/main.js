@@ -10547,7 +10547,7 @@ ipcMain.handle('desktop:open', async (_e, id, hint) => { // -> { ok } or { ok: f
   if (id.startsWith('word-')) return wordCtl || path ? wordLazy().openCard(id, { path }) : { ok: false, message: 'This card is from before Lumen restarted, so its document is not known. Open it from Files or File Explorer.' };
   return desktopWired ? desktopWired.controller.openCard(id) : { ok: false, message: 'This card is from an earlier session of Lumen, so its window is not known any more. Open the program from the taskbar.' };
 }); // (the Word card's "Show in Word" rides the same channel: its ids start with word-)
-ipcMain.on('desktop:control', (_e, what) => { if (!desktopWired) return; if (what === 'resume') desktopWired.controller.resume(); else if (what === 'stop') desktopWired.controller.stop('card'); });
+ipcMain.on('desktop:control', (_e, what) => { if (!desktopWired) return; if (what === 'resume') desktopWired.controller.resume(); else if (String(what).startsWith('stop:')) desktopWired.controller.stopCard(String(what).slice(5)); }); // (a card's Stop names its card: only that reply ends)
 // [word] src/word/ is loaded on first use of the word tool (agent.js wordTool), and its Word helper process starts only with the first call; Settings → AI → "Let the AI use Microsoft Word" (aiWordControl, on by default).
 let wordCtl = null;
 let wordWin = null;

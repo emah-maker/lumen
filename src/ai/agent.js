@@ -2397,7 +2397,7 @@ class Agent {
   // `log` (sidebar runs) collects what the run changed, for Undo (see recordActions).
   // `meta` rides on the scope (a sidebar run's approved sites, skill and window: see run()).
   inTask(tabId, signal, fn, chat = null, log = null, meta = null) {
-    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log, ownRun: meta?.ownRun || (chat && this.runs?.get(chat)) || null }; // (ownRun: the chat's run this work began in; a later call is that run's, never a newer one's)
+    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log, ownRun: meta?.ownRun || null }; // (ownRun: the chat's run this work began in, given by whoever starts it; never guessed: a later call is that run's, not a newer one's)
     this.scopes.add(scope);
     // [held dialog] a confirm/prompt held for this run goes to the user when it is stopped or ends. An outside agent's calls are each a run
     // of their own, but its confirm/prompt has to outlive the call that opened it (handle_dialog is the next call): those belong to the
@@ -2897,7 +2897,7 @@ class Agent {
       });
       ended.catch(() => {});
       await Promise.race([
-        this.inTask(tab?.id, controller.signal, () => this.runTask(messages, tab, userText, images, controller, emit, extra), messages, log, { ...(extra.meta || {}), hosts, skill, aboutPage: this.aboutCurrentPage(userText, extra), fullPage: extra.fullPage === true }),
+        this.inTask(tab?.id, controller.signal, () => this.runTask(messages, tab, userText, images, controller, emit, extra), messages, log, { ...(extra.meta || {}), hosts, skill, aboutPage: this.aboutCurrentPage(userText, extra), fullPage: extra.fullPage === true, ownRun: rec }),
         ended,
       ]);
     } catch (err) {
@@ -8828,14 +8828,15 @@ ${CLI_DESKTOP_RULE}`;
     const hosts = gate.hosts;
     // Stop and the banner belong to the chat's run that is using the app (its helpers included), never to whichever chat is open.
     const chat = taskScope.getStore()?.chat;
-    const own = taskScope.getStore()?.ownRun || null;
+    const own = taskScope.getStore()?.ownRun;
+    // Every path that can get here says which reply it works for (run(), claudeFollowUp; helpers carry their parent's). One that does not is a
+    // mistake in Lumen, refused rather than guessed: a guess hands an old reply's helper the newer reply.
+    if (!own) throw new Error('Using other apps failed: Lumen could not tell which reply this call belongs to. Nothing was done.');
     // A call that outlived its reply (stopped, finished, or a helper left working in the background) does not get the app.
-    if (gate.signal?.aborted || (own && (own.controller.signal.aborted || this.runs.get(chat) !== own))) throw new Error('The reply this call belongs to has ended or was stopped, so it can no longer use other apps.');
-    const rec = own || (chat ? this.runs.get(chat) : null);
-    const signal = rec?.controller.signal || gate.signal;
+    if (gate.signal?.aborted || own.controller.signal.aborted || this.runs.get(chat) !== own) throw new Error('The reply this call belongs to has ended or was stopped, so it can no longer use other apps.');
     const ctx = {
-      emit: gate.emit, signal,
-      stopRun: () => { if (rec) rec.controller.abort(); else if (this.controller && this.controller.signal === signal) this.controller.abort(); }, // (a run started outside run(): a background task's)
+      emit: gate.emit, signal: own.controller.signal,
+      stopRun: () => own.controller.abort(),
       tainted: () => { const h = taintHolder(gate.run); return Boolean(h?.tainted && !h.appOnly); }, // read a page, an email or a connector's answer earlier: acting calls ask a card every time (text from apps is tracked per app, in src/desktop)
       once: { has: (app) => hosts.has(`app:${app}`), add: (app) => hosts.add(`app:${app}`) }, // Once: for this chat (the chat's approved set; never saved)
       ask: (card) => this.askApproval(card.title, gate.emit, gate.signal, { action: 'app', who: gate.who, title: card.title, args: card.args, noAlways: card.noAlways === true, upload: { detail: card.detail, allowLabel: card.allowLabel } }),
@@ -9194,8 +9195,6 @@ ${CLI_DESKTOP_RULE}`;
   // [ai controls] Also checks the per-site AI switch before and after the tool (the page may have
   // moved to such a site), and records what the outermost call changed in a sidebar run's log.
   async execute(name, input) {
-    // [desktop apps] A run that has gone on to other work is no longer using the app: the Stop button on the bar leaves its reply alone.
-    if (this.desktopCtl && name !== 'desktop' && name !== 'wait') { const run = taskScope.getStore(); this.desktopCtl.movedOn?.(run?.ownRun?.controller.signal || run?.signal); }
     // [tab acting] the tab a step acts in is marked in the tab strip while it runs (main.js setActing): the outermost call only
     let marked = null;
     if (ACT_MARK.has(name) && !nestedCall.getStore() && this.browser.setActing) { try { marked = this.taskTab()?.id ?? null; } catch { marked = null; } if (marked != null) { try { this.browser.setActing(marked, true); } catch { marked = null; } } }

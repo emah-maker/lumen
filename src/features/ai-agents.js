@@ -656,7 +656,7 @@ function setupAiAgents(deps) {
     const desktopActs = name === 'desktop' && !['list_apps', 'read_app', 'screenshot_app', 'focus_app'].includes(args?.action);
     const waitingActs = (session.desktopActing ||= new Set());
     if (!parked && desktopActs && [...waitingActs].some((e) => e.signal === signal && e.key !== parkKey && (parks.has(e.key) || runAgent.desktopPaused?.()))) {
-      const text = 'Not run: an earlier desktop action of yours is still waiting because the user took over the app (or is still running). Call desktop with that same input again to keep waiting; send nothing different until it has answered.';
+      const text = 'Not run: another desktop action in this reply has not answered yet (it is waiting because the user took over the app, or is still running). If you made that call, call desktop again with its same input to keep waiting; if you did not, wait until it has answered before acting on an app.';
       toUi({ type: 'tool_done', id: stepId, ok: false, error: text });
       return { content: [{ type: 'text', text }], isError: true };
     }

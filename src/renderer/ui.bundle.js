@@ -3041,7 +3041,7 @@ thumb.onclick = go;
 thumb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
 open.onclick = () => { open.disabled = true; Promise.resolve(window.assistant?.desktopOpen?.(card.dataset.id)).then((r) => { if (!(r === true || r?.ok)) { status.textContent = typeof r?.message === 'string' && r.message ? r.message : tr('desktopcard.openFailed'); } }, () => { status.textContent = tr('desktopcard.openFailed'); }).finally(() => { open.disabled = false; }); };
 resume.onclick = () => window.assistant?.desktopControl?.('resume');
-stop.onclick = () => window.assistant?.desktopControl?.('stop');
+stop.onclick = () => window.assistant?.desktopControl?.(`stop:${card.dataset.id}`);
 card.append(
 el('div', { className: 'dc-head' }, icon, el('div', { className: 'dc-meta' }, name, status), el('div', { className: 'dc-bar' }, resume, stop, open)),
 thumb,

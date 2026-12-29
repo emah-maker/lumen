@@ -43,14 +43,19 @@ const J = JSON.stringify;
         sent, w, agent,
         keys: () => sent.filter((c) => c === 'keys').length,
         takeOver: () => { input.under = 999999; input.pressed = true; w.controller._poll(); input.pressed = false; input.under = 0; return w.controller.paused(); },
-        // A reply of a chat, running: its own signal and task scope, as the engine's MCP calls get them.
-        reply() {
+        // A reply of a chat, running: a real agent.run(), its model turn stood in for by a wait, so its task scope is the one the engine's
+        // MCP calls get.
+        async reply() {
           const messages = Object.assign([], { settings: { model: 'antigravity:default' } });
-          const controller = new AbortController();
-          agent.runs.set(messages, { controller, promise: null });
-          let scope = null;
-          agent.inTask(agent.browser.activeTab().id, controller.signal, () => { scope = [...agent.scopes].pop(); return new Promise((r) => controller.signal.addEventListener('abort', r, { once: true })); }, messages);
-          engine.active = { signal: controller.signal, scope, emit: () => {} };
+          let began;
+          const ready = new Promise((r) => { began = r; });
+          agent.runTask = async (_m, _t, _text, _i, controller) => {
+            engine.active = { signal: controller.signal, scope: [...agent.scopes].pop(), emit: () => {} };
+            began();
+            await new Promise((r) => controller.signal.addEventListener('abort', r, { once: true }));
+          };
+          agent.run('use the app', () => {}, [], { messages }).catch(() => {});
+          await ready;
           return true;
         },
         async call(input) {
@@ -76,7 +81,7 @@ const J = JSON.stringify;
     r = await call(reordered);
     check('the same call with its keys in another order joins the waiting one', r.isError && PAUSED.test(r.text), J(r));
     r = await call({ action: 'press_keys', args: { id: 'w1', keys: 'tab' } });
-    check('a changed action is refused while one waits', r.isError && /earlier desktop action of yours is still waiting/.test(r.text), J(r));
+    check('a changed action is refused while one waits', r.isError && /another desktop action in this reply has not answered yet/.test(r.text), J(r));
     await de('return d.w.controller.resume();');
     r = await call(enter);
     check('after Resume the waiting call says to read again, and nothing was sent', r.isError && /Read the app again/.test(r.text) && (await keys()) === 0, J([r, await keys()]));

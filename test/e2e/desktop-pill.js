@@ -114,13 +114,13 @@ const J = JSON.stringify;
 
     // ---- the chat cards: both card renderers, in the sidebar and in lumen://chat
     const cards = `(() => {
-      const event = (status, word) => ({ type: 'desktop_card', surface: 'app', id: word ? 'w1' : 'c1', app: word ? 'Word' : 'Fake CAD', status, word, title: 'x', task: 'x' });
-      window.__dpCard = (kind, button, word = false) => {
+      const event = (status, word, id) => ({ type: 'desktop_card', surface: 'app', id: word ? 'w1' : id, app: word ? 'Word' : 'Fake CAD', status, word, title: 'x', task: 'x' });
+      window.__dpCard = (kind, button, word = false, id = 'none') => {
         document.getElementById('dp-host')?.remove();
         const host = Object.assign(document.createElement('div'), { id: 'dp-host' });
         document.body.append(host);
-        if (kind === 'step') window.stepUI.desktop({ cards: [], card: null, plain: null, working: null }, event('paused', word), { append: (n) => host.append(n) });
-        else host.append(window.desktopCard.update(event('paused', word)).card);
+        if (kind === 'step') window.stepUI.desktop({ cards: [], card: null, plain: null, working: null }, event('paused', word, id), { append: (n) => host.append(n) });
+        else host.append(window.desktopCard.update(event('paused', word, id)).card);
         const b = host.querySelector((kind === 'step' ? '.act-' : '.dc-') + button);
         if (!b || b.hidden) return 'hidden';
         b.click();
@@ -133,11 +133,12 @@ const J = JSON.stringify;
       for (const kind of ['step', 'plain']) {
         await start();
         await paused();
-        const a = await inPage(`window.__dpCard(${J(kind)}, 'resume')`);
+        const id = await d('return d.events.at(-1).id;'); // (the run's own card: a card's Stop names it)
+        const a = await inPage(`window.__dpCard(${J(kind)}, 'resume', false, ${J(id)})`);
         await sleep(200);
         let st = await state();
         check(`${where}, ${kind} card: Resume carries the call on`, a === 'clicked' && !st.paused && st.outcome === 'ran', J([a, st]));
-        const b = await inPage(`window.__dpCard(${J(kind)}, 'stop')`);
+        const b = await inPage(`window.__dpCard(${J(kind)}, 'stop', false, ${J(id)})`);
         await sleep(200);
         st = await state();
         check(`${where}, ${kind} card: Stop stops the run`, b === 'clicked' && !st.active && st.stops === 1 && st.refused.length === 0, J([b, st]));

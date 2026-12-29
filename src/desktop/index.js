@@ -181,7 +181,7 @@ function createDesktop(deps = {}) {
       s.users.set(key, u);
       ctx.signal?.addEventListener('abort', () => leave(s, key, 'stopped'), { once: true });
     }
-    Object.assign(u, { emit: ctx.emit, once: ctx.once, stopRun: ctx.stopRun || deps.stopRun, own: Boolean(ctx.stopRun), moved: false });
+    Object.assign(u, { emit: ctx.emit, once: ctx.once, stopRun: ctx.stopRun || deps.stopRun, own: Boolean(ctx.stopRun) });
     Object.assign(s, { emit: u.emit, signal: u.signal, once: u.once });
     return u;
   }
@@ -196,20 +196,19 @@ function createDesktop(deps = {}) {
     s.users.delete(key);
     for (const w of s.resume.slice()) if (w.key === key) w.done(false);
     if (u.card) cardEvent(s, status, {}, u.card);
-    if (s.card === u.card || (u.target && s.target === u.target)) retarget(s);
+    if (s.owner === u) retarget(s);
   }
-  // The run the banner and the takeover check were following is gone: they follow one that is still here (its own window, or nothing).
+  // The run the banner and the takeover check were following is gone: they follow one that is still here (its own window, if it has one). While
+  // the user has the app the bar stays, whatever is left, so there is always a Resume.
   function retarget(s) {
     const left = [...s.users.values()];
     const next = left.filter((x) => x.target).pop() || left.pop();
-    Object.assign(s, { card: next.card, emit: next.emit, signal: next.signal, once: next.once, target: next.target || null, win: next.win || null, label: next.label || '', approvedTitle: null, thumbSig: '' });
+    Object.assign(s, { owner: next, card: next.card, emit: next.emit, signal: next.signal, once: next.once, target: next.target || null, win: next.win || null, label: next.label || '', approvedTitle: null, thumbSig: '' });
     hideCursor(s);
-    if (!s.target) { try { deps.banner?.hide(); } catch { /* gone */ } return; }
+    if (!s.target) { if (!s.paused) { try { deps.banner?.hide(); } catch { /* gone */ } } return; }
     s.live?.kick({ fresh: true });
     Promise.resolve(deps.banner?.show(s.target.name, { paused: s.paused })).catch(() => {});
   }
-  // A run that has gone on to other work (a web page, a file) since its last call here is no longer using the app.
-  function movedOn(signal) { const u = session?.users.get(signal || null); if (u) u.moved = true; }
 
   // A session with no call for a while ends. One the person took over waits for Resume as long as a call does (no call comes while it is paused:
   // ending it at 90 s hid the banner and left Resume with nothing to resume, and the AI's waiting call was told the person had not let it carry on).
@@ -244,6 +243,7 @@ function createDesktop(deps = {}) {
     s.target = { hwnd: win.hwnd, pid: win.pid, hpid: win.hpid || 0, start: win.start || 0, app: win.app, name: win.name, title: win.title, exe: win.exe };
     s.win = win; // (everything the policy looks at; the live picture asks it again with the window's current title)
     Object.assign(u, { target: s.target, win, label: s.label });
+    s.owner = u; // (the reply whose app the bar names)
     try { s.tag = deps.tag?.() || null; } catch { s.tag = null; } // (asked inside the call: which helper's cursor this is)
     if (moved) { s.approvedTitle = null; hideCursor(s); }
     s.live?.kick({ fresh: moved });
@@ -254,6 +254,7 @@ function createDesktop(deps = {}) {
       if (s.card) cardEvent(s, 'completed');
       const id = `desk-${s.id}-${u.n ? `${u.n}-` : ''}${win.app}`;
       s.card = u.card = { id, emit: u.emit, app: win.app, name: win.name, title: win.title, hwnd: win.hwnd, thumb: null, icon: null };
+      (u.cardIds ||= new Set()).add(id); // (a card's Stop names it: an app's earlier card stays its reply's)
       cards.set(id, { hwnd: win.hwnd, app: win.app, name: win.name });
       while (cards.size > 40) cards.delete(cards.keys().next().value);
       s.thumbSig = '';
@@ -286,17 +287,34 @@ function createDesktop(deps = {}) {
     if (!s) return false;
     stats.stops++;
     s.stopped = true;
-    // The Stop button ends the runs still using an app; one that has gone on to other work keeps its reply (Esc and Ctrl+Alt+Esc end all).
-    const busy = new Set([...s.flying, ...s.resume].map((x) => x.key));
-    const all = [...s.users];
-    const using = why === 'banner' || why === 'card' ? all.filter(([k, u]) => !u.moved || busy.has(k)) : all;
-    if (using.length) for (const [k, u] of all) if (!using.some(([key]) => key === k)) { if (u.card) cardEvent(s, 'completed', {}, u.card); s.users.delete(k); }
+    // The bar's Stop ends the reply that owns the app it names, and any with an action in the app or waiting; another that used an app earlier
+    // keeps going, its card finished. Esc, Ctrl+Alt+Esc and a failed check end all.
+    if (why === 'banner') {
+      const busy = new Set([...s.flying, ...s.resume].map((x) => x.key));
+      const all = [...s.users];
+      const mine = all.filter(([k, u]) => u === s.owner || busy.has(k));
+      if (mine.length) for (const [k, u] of all) if (!mine.some(([key]) => key === k)) { if (u.card) cardEvent(s, 'completed', {}, u.card); s.users.delete(k); }
+    }
     for (const u of [...s.users.values()]) { // the runs using the app, never whichever chat happens to be open
       if (u.signal && u.own) halted.add(u.signal); // (a run with a stop of its own: if that did not end it, it still gets no app back)
       try { u.stopRun?.(); } catch { /* the run may already be over */ }
     }
     endSession(s, 'stopped');
     deps.hooks?.onStop?.(why);
+    return true;
+  }
+
+  // Stop on a chat's card: that card's own reply, and no other.
+  function stopCard(id) {
+    const s = session;
+    const hit = s && !s.stopped && [...s.users].find(([, u]) => u.cardIds?.has(id));
+    if (!hit) return false;
+    const [key, u] = hit;
+    stats.stops++;
+    if (u.signal && u.own) halted.add(u.signal);
+    try { u.stopRun?.(); } catch { /* the run may already be over */ }
+    leave(s, key, 'stopped'); // (nothing left to do when stopping the run already ended its part)
+    deps.hooks?.onStop?.('card');
     return true;
   }
 
@@ -307,6 +325,7 @@ function createDesktop(deps = {}) {
     s.lastCall = now(); // (the idle count starts again from Resume)
     try { getApi()?.mousePressed?.(); } catch { /* gone */ } // (a click made while paused is not a new takeover after Resume)
     Promise.resolve(deps.banner?.update({ paused: false })).catch(() => {});
+    if (!s.target) { try { deps.banner?.hide(); } catch { /* gone */ } } // (only a reply still opening its app is left: the bar comes back with its window)
     allCards(s, 'working');
     for (const w of s.resume.slice()) w.done(true);
     return true;
@@ -432,7 +451,7 @@ function createDesktop(deps = {}) {
     if (key === undefined) throw new Error('desktop gate: pass the call\'s signal (null when it has none).');
     if (s.stopped || key?.aborted) throw new Error('Stopped by the user.');
     if (!s.paused) return false;
-    if (acting && s.resume.some((w) => w.key === key && w.acting)) throw new Error('Not run: an earlier action of yours is still waiting because the user took over the app. Call desktop with that same input again to keep waiting; send nothing different until it has answered.');
+    if (acting && s.resume.some((w) => w.key === key && w.acting)) throw new Error('Not run: another desktop action in this reply is waiting for the user to press Resume (they took over the app). If you made that call, call desktop again with its same input to keep waiting; if you did not, wait until it has answered before acting on an app.');
     const name = s.target?.name || 'the app';
     const closed = approvalWait.opened(`You took over ${name}. Resume?`, { message: (tool) => pausedText(name, tool) });
     let ok;
@@ -791,7 +810,7 @@ function createDesktop(deps = {}) {
   }
 
   return {
-    run, stop, resume, finishRun, openCard, apps, cardsOf, movedOn,
+    run, stop, resume, finishRun, openCard, apps, cardsOf, stopCard,
     paused: () => Boolean(session?.paused),
     active: () => Boolean(session),
     session: () => (session ? { app: session.target?.name || '', paused: session.paused, card: session.card?.id || null } : null),
