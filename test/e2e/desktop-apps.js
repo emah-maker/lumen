@@ -192,6 +192,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(300);
       check('popup: the program got the click', (await run('read_app', { id: id4.id })).v.includes('popup item chosen'));
     } finally { try { cp.spawnSync('taskkill', ['/PID', String(testApp4.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } }
+    await sleep(2500); // (the live picture sees the window has closed and ends that session, as above, before the next one starts)
 
     // the banner and Stop (test hook)
     await run('read_app', { id: `w${hwnd}` }); // (a new session on the first test window)
