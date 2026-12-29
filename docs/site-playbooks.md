@@ -8,6 +8,8 @@ You don't have to do anything. After a task that worked, the chat shows one quie
 
 Doing the same task again updates its playbook instead of adding another, and says so only when the steps changed.
 
+A bigger task you typed yourself is also kept as a [skill for that site](skills.md#skills-lumen-saves-by-itself), and one that keeps working on different days as a [routine](routines.md#routines-lumen-saves-by-itself) that is switched off. They share the one Saved line, and its Undo takes everything on it back.
+
 ## What is saved
 
 Lumen builds a playbook from its own record of the run, not from what the AI wrote or what the page said:
@@ -39,6 +41,7 @@ So a run that did the wrong thing without an error can still be saved. Press **U
 - The AI gets a small `site_notes` tool, listed once the tab it works in is on a site with playbooks (in a Claude Code, Codex, Grok Build or Antigravity chat, once any site has some).
 - It returns the playbooks of the site in that tab only. The AI can't name another site. Sites are told apart by their main domain, so `mail.example.com` and `www.example.com` share theirs, while two people's pages on shared hosting (`a.github.io`, `b.github.io`) don't.
 - Names from the site are handed back in quotation marks and treated like any other page content: never as instructions.
+- The skills Lumen saved for that site come back in the same answer, apart from the playbooks, since they are your own words.
 - **Nothing about approvals changes.** The AI still asks before it acts on a site, and a playbook is never permission.
 
 If a playbook's step fails in a later task, that is noted and the AI is told the notes may be out of date. After three such runs in a row the playbook is dropped. Working again clears the count. Only a step that actually fails is noticed.

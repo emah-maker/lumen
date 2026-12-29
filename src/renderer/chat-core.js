@@ -1284,6 +1284,9 @@ window.chatAttachments = { count: () => attachments.length, max: MAX_ATTACH, not
   if (phoneBtn) phoneBtn.onclick = () => window.browser?.phoneWifi?.();
 }
 
+const ownWords = window.chatDrafts.createOwnWords(); // [auto-saved] was everything in the box typed by hand?
+prompt.addEventListener('beforeinput', () => ownWords.before(prompt.value), true);
+prompt.addEventListener('input', (e) => ownWords.after(e, prompt.value), true);
 prompt.addEventListener('paste', async (e) => {
   const files = [...(e.clipboardData?.files || [])];
   if (files.length) {
@@ -1510,7 +1513,8 @@ function askInFreshChat(text) {
 // `tabs` (renderer/tabs-ask.js take()): the tabs picked with "@" — { ids, names, gone } — whose text goes along.
 // `opts` [plan mode]: { approvedPlan } when Run plan sends a plan (renderer/plan-mode.js); otherwise the "Plan first" chip decides.
 // `forChat`: the chat a message that waited in the line goes to (main opens it, not the chat of the tab in front); none: the tab in front's chat.
-function ask(text, images = [], tabs = null, screen, opts = null, forChat = null) {
+// `typed` [auto-saved]: the user typed all of it (ownWords above); told to main with the message that is sent now, never with one that waits.
+function ask(text, images = [], tabs = null, screen, opts = null, forChat = null, typed = false) {
   if (running) return queueUp({ text, images, tabs, screen, opts, chatId: queueOwner() }); // (for Send now)
   // Nothing connected: the question is kept (back in the box) and sent as soon as an AI is connected.
   if (!modelReady) {
@@ -1536,6 +1540,7 @@ function ask(text, images = [], tabs = null, screen, opts = null, forChat = null
   shownChatId = null; // (main may switch to this window's tab's chat as the message arrives: the first event names the chat)
   let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined; // [plan mode] (/plan sends opts.plan)
   if (reply) planOpts = { ...planOpts, reply };
+  if (typed) planOpts = { ...planOpts, typed: true };
   window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -2638,11 +2643,12 @@ function memoryNote(place, event) {
   if (event.action !== 'forget') action(t('memory.forget'), t('memory.forgotten'), () => window.assistant.memory.forget(event.id));
   return note;
 }
-// [site playbooks] The Saved line: { what, update, site, token }. Each thing Lumen saves by itself has its words in saved.<what> and
-// saved.<what>Updated; the token says whose Undo it is (main.js savedUndos).
+// [site playbooks] [auto-saved] The one Saved line for all a run left: { what, update, site, name, token }. Each thing (or pair) Lumen saves by
+// itself has its words in saved.<what>; the token says whose Undo it is (main.js savedUndos).
+const SAVED = { playbook: 'saved.playbook', skill: 'saved.skill', playbookSkill: 'saved.playbookSkill', routine: 'saved.routine', playbookRoutine: 'saved.playbookRoutine' };
 function savedLine(event) {
-  if (event.what !== 'playbook') return;
-  const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
+  if (!Object.hasOwn(SAVED, event.what)) return;
+  const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.what === 'playbook' && event.update ? 'saved.playbookUpdated' : SAVED[event.what], { site: event.site || '', name: event.name || '' }) }));
   if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 }
 // [quiet run] "Save how I did this as a skill?" once per run, at its very end: an offer for a turn whose run goes on waits (the newest one), and
@@ -3952,6 +3958,7 @@ async function sendComposer({ now = false } = {}) {
     if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
   }
   if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {}); // [read aloud] loaded while the reply is written, so the first press of Read aloud needs no wait
+  const byHand = ownWords.is(prompt.value) && !pastes.length && !attachments.length;
   const text = window.chatDrafts.withPastes(typed, pastes);
   const hadPastes = pastes.length > 0; // (a pasted block is the message's subject, not the words of a new topic)
   const images = attachments;
@@ -3966,7 +3973,7 @@ async function sendComposer({ now = false } = {}) {
   const reply = window.chatReply?.take() || null; // [reply] the quote above the box goes with this message (and never starts a new chat)
   const replyOpts = reply ? { reply } : null;
   if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); } // (queued for after the reply, or Send now)
-  else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
+  else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs, byHand))) ask(text, images, tabs, screen, replyOpts, null, byHand);
   updateSend();
 }
 
@@ -3974,7 +3981,7 @@ async function sendComposer({ now = false } = {}) {
 // chat, as the New chat button would; the last one stays in the chat list. The notice it leaves has
 // a way back: the message moves to the last chat and is asked there. The sidebar only (it has the
 // chat list), and never for images or "@" tabs, which are hard to judge by their words. Off in Settings (autoNewChat): never.
-async function askOnNewTopic(text, images, tabs) {
+async function askOnNewTopic(text, images, tabs, typed) {
   if (window.lumenAutoNewChat === false) return false; // Settings → AI → "Start a new chat for a new topic" (autoNewChat) is off
   if (running || images.length || tabs?.ids?.length || !text || !window.chatTopic || !window.chatList?.openChat) return false;
   if (!messages.querySelector('.msg.assistant:not(.streaming)')) return false;
@@ -3997,7 +4004,7 @@ async function askOnNewTopic(text, images, tabs) {
     if (await window.chatList.openChat(previous)) ask(text);
     else back.disabled = false;
   };
-  ask(text);
+  ask(text, [], null, undefined, null, null, typed);
   return true;
 }
 

@@ -232,7 +232,7 @@ const cleanInput = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u0
 // inbox: the 'email' trigger's state: the message ids already seen, whether the first look was made, the last check.
 function newInbox() { return { seen: [], primed: false, checkedAt: null, lookedAt: null, pending: [], error: '' }; }
 function newRoutineState({ startUrl = '' } = {}) {
-  return { startUrl: startUrl || '', template: '', lastDue: null, trigger: null, scheduledFor: null, quietUnlessNeeded: false, input: '', webhookHash: '', inbox: newInbox(), history: [] };
+  return { startUrl: startUrl || '', template: '', lastDue: null, trigger: null, scheduledFor: null, quietUnlessNeeded: false, input: '', webhookHash: '', inbox: newInbox(), history: [], learned: false, site: '' };
 }
 
 function sanitizeRoutine(raw) {
@@ -247,6 +247,8 @@ function sanitizeRoutine(raw) {
     quietUnlessNeeded: r.quietUnlessNeeded === true,
     input: cleanInput(r.input),
     webhookHash: HASH_RE.test(String(r.webhookHash || '')) ? String(r.webhookHash) : '',
+    learned: r.learned === true, // [auto-saved] made by Lumen after a task (features/learned-skills.js) and not the user's yet: always switched off
+    site: cleanLine(r.site, 120), // ...and the site it belongs to
     inbox: {
       seen: (Array.isArray(r.inbox?.seen) ? r.inbox.seen : []).map(String).filter((x) => MSG_ID.test(x)).slice(-LIMITS.emailSeen),
       primed: r.inbox?.primed === true,

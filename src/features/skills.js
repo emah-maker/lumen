@@ -426,8 +426,9 @@ function createLearning({ now = Date.now, max = 50 } = {}) {
     e.usedNow = true;
     if (!e.skill || e.skill.id !== skill.id) { e.skill = skill; e.corrections = []; e.offered = false; }
   }
-  // The run ended. -> { token, kind: 'save' | 'update', skill?: { id, name, title } } or null.
-  function done(chatId, { enabled = false, ok = false, toolNames = [], skillInfo = () => null } = {}) {
+  // The run ended. -> { token, kind: 'save' | 'update', skill?: { id, name, title } } or null. `saved`: Lumen kept this task by itself, or was
+  // told not to (features/learned-skills.js): there is nothing left to offer.
+  function done(chatId, { enabled = false, ok = false, toolNames = [], skillInfo = () => null, saved = false } = {}) {
     const e = entry(chatId);
     const usedSkill = e.usedNow;
     e.usedNow = false;
@@ -436,12 +437,12 @@ function createLearning({ now = Date.now, max = 50 } = {}) {
     const token = crypto.randomBytes(8).toString('hex');
     if (e.skill && e.corrections.length && !e.offered) {
       const info = skillInfo(e.skill.id);
-      if (!info || info.readOnly) return null; // gone, or a Claude Code skill (read-only here)
+      if (!info || info.readOnly || info.source === 'learned') return null; // gone, a Claude Code skill (read-only here), or one Lumen saved (its text never comes from a model)
       e.offered = true;
       offers.set(token, { kind: 'update', chatId, skillId: e.skill.id, corrections: [...e.corrections], at: now() });
       return { token, kind: 'update', skill: { id: info.id, name: info.name, title: info.title } };
     }
-    if (!skillMd().shouldOfferSave({ enabled, ok, toolCalls: toolNames.length, usedSkill })) return null;
+    if (saved || !skillMd().shouldOfferSave({ enabled, ok, toolCalls: toolNames.length, usedSkill })) return null;
     offers.set(token, { kind: 'save', chatId, tools: toolNames.slice(0, 60), at: now() });
     return { token, kind: 'save' };
   }
@@ -557,7 +558,8 @@ function createStore({ file, now = Date.now }) {
 //   skills read: the active tab, or the chat page's target), readPage(wc) -> {title,url,text}|null,
 //   readSelection(wc) -> string, tabText(id) -> {title,url,text}|null, clipboardText(), language(),
 //   broadcast(channel, payload), openSettings(section), complete({system,user,schema}) -> object,
-//   transcript() -> [{role,text}], emitDraft(draft), emitUpdate(update), settings() -> settings.json, homeDir(), isTest }
+//   transcript() -> [{role,text}], emitDraft(draft), emitUpdate(update), settings() -> settings.json, homeDir(), isTest,
+//   learned: { list(taken), edit(id, input, taken), remove(id) } (the skills Lumen saved by itself: features/learned-skills.js) }
 function create(deps) {
   const store = createStore({ file: deps.file });
   const runs = new Map(); // expanded text -> { id, name, mode, model, tainted, at }: what the next agent:ask with that text may do
@@ -580,10 +582,23 @@ function create(deps) {
     const taken = store.list();
     return ccCache.list.filter((e) => e.ok && !RESERVED.has(e.skill.name) && !nameTaken(taken, e.skill.name)).map(claudeCodeSkill);
   }
-  const findAny = (id) => store.get(id) || (String(id).startsWith(CLAUDE_CODE_PREFIX) ? claudeCode().find((s) => s.id === id) || null : null);
+  // [auto-saved] The skills Lumen saved by itself after a task (features/learned-skills.js), in an encrypted file of their own: listed in Settings
+  // with the rest, in the "/" menu only on their site. A name another skill has gets a number while they share it.
+  const LEARNED_PREFIX = 'learned:';
+  const learned = () => { try { return deps.learned?.list([...store.list(), ...claudeCode()]) || []; } catch { return []; } };
+  const everything = () => [...store.list(), ...learned()];
+  const own = (id) => store.get(id) || (String(id).startsWith(LEARNED_PREFIX) ? learned().find((s) => s.id === id) || null : null);
+  const findAny = (id) => own(id) || (String(id).startsWith(CLAUDE_CODE_PREFIX) ? claudeCode().find((s) => s.id === id) || null : null);
+  function learnedHere(event) {
+    const all = learned();
+    let url = '';
+    try { url = (all.length && deps.tabFor?.(event)?.getURL()) || ''; } catch { /* the tab is gone */ }
+    const site = url && require('./site-learning').siteKey(url)?.site;
+    return site ? all.filter((s) => s.sites.includes(site)) : [];
+  }
   // The skills the AI may load on its own: the ones marked "AI can use this on its own", and the Claude Code ones
   // when that switch is on. None when Settings → Skills → "Let the AI use skills on its own" is off.
-  const autoSkills = () => (prefs().skillsAutoUse === false ? [] : [...store.list().filter((s) => s.autoUse), ...claudeCode()]);
+  const autoSkills = () => (prefs().skillsAutoUse === false ? [] : [...everything().filter((s) => s.autoUse), ...claudeCode()]); // (one Lumen saved is not among them unless the user edited it and ticked the box)
   // The block the system prompt carries (fixed per conversation, like custom instructions), or ''.
   const promptBlock = ({ only } = {}) => skillMd().promptListing(Array.isArray(only) ? autoSkills().filter((s) => only.includes(s.name)) : autoSkills()); // only: [project tools] a project's skills, by name
   // The use_skill tool (ai/agent.js): a skill's instructions by name, or the list.
@@ -596,8 +611,8 @@ function create(deps) {
     return { text: forAI(skill), skill: { id: skill.id, name: skill.name, title: skill.title } };
   }
 
-  const changed = () => deps.broadcast?.('skills:changed', store.list());
-  const summary = (s) => ({ id: s.id, name: s.name, title: s.title, description: s.description, icon: s.icon, inputs: s.inputs, mode: s.mode, takesInput: takesInput(s), inputRequired: s.inputRequired, needs: requirements(s), source: s.source, autoUse: s.autoUse === true });
+  const changed = () => deps.broadcast?.('skills:changed', everything());
+  const summary = (s) => ({ id: s.id, name: s.name, title: s.title, description: s.description, icon: s.icon, inputs: s.inputs, mode: s.mode, takesInput: takesInput(s), inputRequired: s.inputRequired, needs: requirements(s), source: s.source, autoUse: s.autoUse === true, ...(s.sites ? { sites: s.sites } : {}) });
 
   async function contextFor(event, { selection, tabs, input, clipboard = false } = {}) {
     const wc = deps.tabFor?.(event) || null;
@@ -613,9 +628,9 @@ function create(deps) {
 
   function register() {
     const { ipcMain } = deps;
-    ipcMain.handle('skills:list', () => store.list());
+    ipcMain.handle('skills:list', () => everything());
     // The popup's view: names and hints only (no prompts).
-    ipcMain.handle('skills:menu', () => [...store.list(), ...claudeCode()].map(summary));
+    ipcMain.handle('skills:menu', (event) => [...learnedHere(event), ...store.list(), ...claudeCode()].map(summary));
     ipcMain.handle('skills:context', async (event, options = {}) => {
       const ctx = await contextFor(event, { selection: typeof options?.selection === 'string' ? options.selection : undefined, tabs: options?.tabs, clipboard: options?.clipboard === true });
       return {
@@ -643,11 +658,15 @@ function create(deps) {
       if (!r.ok) return { ok: false, error: r.error };
       return { ok: true, ...preview(r.skill) };
     });
-    ipcMain.handle('skills:save', (_e, input) => { const r = store.save(input); if (r.ok) changed(); return { ...r, skills: store.list() }; });
-    ipcMain.handle('skills:delete', (_e, id) => { const ok = store.remove(String(id)); if (ok) changed(); return { ok, skills: store.list() }; });
-    ipcMain.handle('skills:reset', (_e, id) => { const r = store.resetBuiltins(typeof id === 'string' ? id : null); changed(); return { ...r, skills: store.list() }; });
+    ipcMain.handle('skills:save', (_e, input) => {
+      const r = String(input?.id || '').startsWith(LEARNED_PREFIX) ? deps.learned.edit(input.id, input, [...everything().filter((s) => s.id !== input.id), ...claudeCode()]) : store.save(input);
+      if (r.ok) changed();
+      return { ...r, skills: everything() };
+    });
+    ipcMain.handle('skills:delete', (_e, id) => { const ok = String(id).startsWith(LEARNED_PREFIX) ? deps.learned.remove(String(id)) : store.remove(String(id)); if (ok) changed(); return { ok, skills: everything() }; });
+    ipcMain.handle('skills:reset', (_e, id) => { const r = store.resetBuiltins(typeof id === 'string' ? id : null); changed(); return { ...r, skills: everything() }; });
     ipcMain.handle('skills:export', async (_e, ids) => {
-      const all = store.list();
+      const all = everything().filter((s) => !s.auto); // (one Lumen saved holds words from a chat: it leaves this computer only once edited, or one by one)
       const chosen = Array.isArray(ids) && ids.length ? all.filter((s) => ids.includes(s.id)) : all;
       const { canceled, filePath } = await deps.dialog.showSaveDialog(deps.win(), { title: 'Export skills', defaultPath: path.join(deps.documentsDir?.() || '.', 'lumen-skills.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
       if (canceled || !filePath) return { ok: false, canceled: true };
@@ -676,7 +695,7 @@ function create(deps) {
       pendingImport = null;
       const added = store.addAll(chosen);
       if (added.length) changed();
-      return { ok: true, added: added.length, skills: store.list() };
+      return { ok: true, added: added.length, skills: everything() };
     });
     // "Create a skill from this chat": the model proposes, the editor opens prefilled, the user saves.
     ipcMain.handle('skills:draft-from-chat', async () => {
@@ -701,7 +720,7 @@ function create(deps) {
     });
     // Export: <the folder picked>/<name>/SKILL.md. An existing SKILL.md there is never overwritten.
     ipcMain.handle('skills:export-md', async (_e, id) => {
-      const skill = store.get(String(id || ''));
+      const skill = own(String(id || ''));
       if (!skill) return { ok: false, error: 'That skill no longer exists.' };
       const { canceled, filePaths } = await deps.dialog.showOpenDialog(deps.win(), { title: `Export /${skill.name} as SKILL.md: pick a folder`, defaultPath: deps.documentsDir?.() || undefined, properties: ['openDirectory', 'createDirectory'] });
       if (canceled || !filePaths?.[0]) return { ok: false, canceled: true };
@@ -765,7 +784,7 @@ function create(deps) {
       if (skill.prompt !== u.before) return { ok: false, error: 'The skill was edited meanwhile. Nothing was changed.' };
       const r = store.save({ ...skill, prompt: u.after });
       if (r.ok) { lastUpdate = null; pendingUpdate = null; changed(); }
-      return { ...r, skills: store.list() };
+      return { ...r, skills: everything() };
     });
   }
   let lastUpdate = null; // the update a Settings page took (take-update), until it is accepted

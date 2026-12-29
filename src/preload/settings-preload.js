@@ -193,6 +193,9 @@ if (location.protocol === 'file:' && /\/renderer\/settings\.html$/.test(location
       importMdPick: call('skills:import-md-pick'), // a SKILL.md folder (features/skill-md.js)
       exportMd: call('skills:export-md'),
       claudeCode: call('skills:claude-code'),
+      learned: call('skills:learned'), // [auto-saved] the skills Lumen saved by itself: how many, and whether their file can be read
+      learnedDeleteAll: call('skills:learned-delete-all'),
+      learnedStartOver: call('skills:learned-start-over'),
       takeUpdate: call('skills:take-update'), // "Update the skill with what changed?": the diff to accept
       applyUpdate: call('skills:apply-update'),
       onUpdate: (cb) => ipcRenderer.on('skills:update', (_e, update) => cb(update)),
