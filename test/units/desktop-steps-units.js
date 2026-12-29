@@ -250,7 +250,7 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'desktop', 'uia-helper.ps1'), 'utf8');
     const body = (name) => { const at = ps.indexOf(`function ${name}(`); return at < 0 ? '' : ps.slice(at, ps.indexOf('\n}', at)); };
     check('posted text goes only to a verified non-password control', /Test-PostSafe \$f\)\) \{ return \$false \}[\s\S]*PostText/.test(body('Try-PostText')));
-    check('posted keys too, checked again before each one', /-and \(Test-PostSafe \$f\)/.test(body('Cmd-Keys')) && /if \(\$n\) \{[^}]*Test-PostSafe/.test(body('Cmd-Keys')));
+    check('posted keys too, checked again before each one', /\(\$faked -or \(Test-PostSafe \$f\)\)/.test(body('Cmd-Keys')) && /if \(\$n -and -not \$faked\) \{[^}]*Test-PostSafe/.test(body('Cmd-Keys')) && /\$faked = \[bool\]\(-not \$f -and \$TEST\)/.test(body('Cmd-Keys')));
   }
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');
