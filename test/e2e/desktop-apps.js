@@ -7,6 +7,7 @@
 // Windows only. Run: node scripts/test/e2e-lock.js run -- node test/e2e/desktop-apps.js
 require('../helpers/_tmp-cleanup');
 if (process.platform !== 'win32') { console.log('SKIP  desktop apps run on Windows only'); process.exit(0); }
+const onHiddenDesktop = require('../helpers/hidden-desktop'); // the test windows, the helper and Lumen all run on a desktop that is never shown
 const { _electron: electron } = require('playwright-core');
 const cp = require('child_process');
 const fs = require('fs');
@@ -16,6 +17,7 @@ const path = require('path');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  await onHiddenDesktop(__filename);
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 500)}`}`); };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'da-work-'));
@@ -183,7 +185,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(1800);
       const id4 = await app.evaluate(async (_e, pid) => { const x = (await global.__da.w.controller.apps(true)).find((w) => w.pid === pid && / D$/.test(w.title)); return x ? { id: 'w' + x.hwnd, rights: x.rights } : null; }, testApp4.pid);
       check('rights: a program at the same level as Lumen is read as such (not administrator)', id4?.rights === 'same', JSON.stringify(id4));
-      const shot4 = await app.evaluate(async (_e, h) => { const c = global.__da.w.controller; const w = (await c.apps(true)).find((x) => 'w' + x.hwnd === h); const r = await c.client().call('shot', { hwnd: w.hwnd, pid: w.pid, hpid: 0, start: w.start, w: 1280, q: 60 }); return { rw: r.rw, uw: r.uw, pops: r.pops }; }, id4.id);
+      const shot4 = await app.evaluate(async (_e, h) => { const c = global.__da.w.controller; const w = (await c.apps(true)).find((x) => 'w' + x.hwnd === h); const r = await c.client().call('shot', { hwnd: w.hwnd, pid: w.pid, hpid: 0, start: w.start, w: 1280, q: 60, popups: true }); return { rw: r.rw, uw: r.uw, pops: r.pops }; }, id4.id);
       check('popup: the picture grows to hold the open menu that reaches past the window', shot4.uw > shot4.rw && shot4.pops.length === 4, JSON.stringify(shot4));
       const read4 = await run('read_app', { id: id4.id });
       const item = (/\[(e\d+)\] Button "Popup item"/.exec(read4.v) || [])[1];
@@ -206,7 +208,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('Stop on the banner ends the session: banner gone, shortcut released, card says stopped', !stopped.active && !stopped.banner.visible && (await app.evaluate(() => global.__da.w.controller.shortcut.registered().length === 0 && global.__da.events.filter((e) => e.type === 'desktop_card').pop().status === 'stopped')));
 
     // Always, then Revoke
-    const exePath = await app.evaluate(async (_e, pid) => (await global.__da.w.controller.apps(true)).find((w) => w.pid === pid).app, testApp.pid);
+    const exePath = await app.evaluate(async (_e, pid) => { const c = global.__da.w.controller; const x = (await c.apps(true)).find((w) => w.pid === pid); return x ? x.app : `not listed: ${JSON.stringify((await c.client().call('apps')).errors)}`; }, testApp.pid);
     check('the app the helper reports is its full image path (lower case): approvals are by path, not by name', /^[a-z]:\\.*lumenuiatestapp\.exe$/.test(exePath), exePath);
     await app.evaluate(() => { global.__da.once.clear(); });
     await setAnswer('always');

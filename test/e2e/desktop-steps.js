@@ -1,7 +1,7 @@
 // [desktop steps] desktop({ action: 'steps' }) and the background password rule, with the real helper on real windows: the controller
 // (src/desktop/index.js) runs in plain Node with the PowerShell helper against the WPF window of test/fixtures/desktop/TestApp.cs.
-// Everything (this script's second copy, the window, the helper) runs on a separate Windows desktop that is never shown, so nothing can
-// come in front of the person or take their keys or pointer. No Electron, no Lumen window, no real user app.
+// Everything runs on a separate Windows desktop that is never shown (test/helpers/hidden-desktop.js), so nothing can come in front of the
+// person or take their keys or pointer. No Electron, no Lumen window, no real user app.
 // Windows only. Run: node scripts/test/e2e-lock.js run -- node test/e2e/desktop-steps.js
 require('../helpers/_tmp-cleanup');
 const cp = require('child_process');
@@ -12,68 +12,12 @@ const path = require('path');
 if (process.platform !== 'win32') { console.log('SKIP  desktop apps run on Windows only'); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const INNER = process.argv.find((a) => a.startsWith('--inner='))?.slice(8);
-const OUT = process.argv.find((a) => a.startsWith('--out='))?.slice(6);
 
-function kernel() {
-  const koffi = require('koffi');
-  const dll = (n) => koffi.load(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', n));
-  return { koffi, user32: dll('user32.dll'), kernel32: dll('kernel32.dll') };
-}
-function currentDesktop() {
-  const { koffi, user32, kernel32 } = kernel();
-  const tid = kernel32.func('__stdcall', 'GetCurrentThreadId', 'uint32', []);
-  const desk = user32.func('__stdcall', 'GetThreadDesktop', 'void *', ['uint32']);
-  const info = user32.func('__stdcall', 'GetUserObjectInformationW', 'int', ['void *', 'int', 'void *', 'uint32', koffi.out(koffi.pointer('uint32'))]);
-  const buf = Buffer.alloc(512);
-  const need = [0];
-  return info(desk(tid()), 2, buf, buf.length, need) ? buf.toString('utf16le', 0, Math.max(0, need[0] - 2)) : '';
-}
-
-// Runs this script again on a new desktop that is never switched to; the copy writes its report to a file, printed here.
-async function onHiddenDesktop() {
-  const { koffi, user32, kernel32 } = kernel();
-  const name = `LumenSteps${process.pid}`;
-  const out = path.join(os.tmpdir(), `${name}.txt`);
-  const createDesktopW = user32.func('__stdcall', 'CreateDesktopW', 'void *', ['str16', 'void *', 'void *', 'uint32', 'uint32', 'void *']);
-  const closeDesktop = user32.func('__stdcall', 'CloseDesktop', 'int', ['void *']);
-  koffi.struct('STEPS_SI', { cb: 'uint32', lpReserved: 'str16', lpDesktop: 'str16', lpTitle: 'str16', dwX: 'uint32', dwY: 'uint32', dwXSize: 'uint32', dwYSize: 'uint32', dwXCountChars: 'uint32', dwYCountChars: 'uint32', dwFillAttribute: 'uint32', dwFlags: 'uint32', wShowWindow: 'uint16', cbReserved2: 'uint16', lpReserved2: 'void *', hStdInput: 'void *', hStdOutput: 'void *', hStdError: 'void *' });
-  koffi.struct('STEPS_PI', { hProcess: 'void *', hThread: 'void *', dwProcessId: 'uint32', dwThreadId: 'uint32' });
-  const createProcessW = kernel32.func('int __stdcall CreateProcessW(const char16_t *app, _Inout_ char16_t *cmd, void *pa, void *ta, int inherit, uint32_t flags, void *env, const char16_t *cwd, const STEPS_SI *si, _Out_ STEPS_PI *pi)');
-  const wait = kernel32.func('__stdcall', 'WaitForSingleObject', 'uint32', ['void *', 'uint32']);
-  const exitCode = kernel32.func('__stdcall', 'GetExitCodeProcess', 'int', ['void *', koffi.out(koffi.pointer('uint32'))]);
-  const closeHandle = kernel32.func('__stdcall', 'CloseHandle', 'int', ['void *']);
-  const desktop = createDesktopW(name, null, null, 0, 0x10000000, null); // GENERIC_ALL
-  if (!desktop) { console.log('FAIL  the hidden desktop could not be made, so no window was opened'); return 1; }
-  try {
-    const cmd = [`"${process.execPath}" "${__filename}" "--inner=${name}" "--out=${out}"${' '.repeat(8)}`];
-    const si = { cb: koffi.sizeof('STEPS_SI'), lpReserved: null, lpDesktop: name, lpTitle: null, dwX: 0, dwY: 0, dwXSize: 0, dwYSize: 0, dwXCountChars: 0, dwYCountChars: 0, dwFillAttribute: 0, dwFlags: 0, wShowWindow: 0, cbReserved2: 0, lpReserved2: null, hStdInput: null, hStdOutput: null, hStdError: null };
-    const pi = {};
-    if (!createProcessW(null, cmd, null, null, 0, 0x08000000, null, null, si, pi)) { console.log('FAIL  could not start on the hidden desktop'); return 1; }
-    const t0 = Date.now();
-    let late = false;
-    while (wait(pi.hProcess, 0) !== 0) {
-      if (Date.now() - t0 > 180000) { late = true; cp.spawnSync('taskkill', ['/PID', String(pi.dwProcessId), '/T', '/F'], { windowsHide: true }); break; }
-      await sleep(200);
-    }
-    const code = [1];
-    exitCode(pi.hProcess, code);
-    closeHandle(pi.hThread);
-    closeHandle(pi.hProcess);
-    try { process.stdout.write(fs.readFileSync(out, 'utf8')); } catch { console.log('FAIL  the copy on the hidden desktop wrote nothing'); return 1; }
-    if (late) console.log('FAIL  the run on the hidden desktop took too long and was stopped');
-    return late ? 1 : code[0];
-  } finally {
-    closeDesktop(desktop);
-    try { fs.rmSync(out, { force: true }); } catch { /* left in temp */ }
-  }
-}
-
-async function inside() {
+async function main() {
+  await require('../helpers/hidden-desktop')(__filename); // (the first copy waits there; only the copy on the hidden desktop goes on)
   let failures = 0;
-  const say = (line) => fs.appendFileSync(OUT, `${line}\n`);
+  const say = (line) => console.log(line);
   const check = (label, ok, detail) => { if (!ok) failures++; say(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 900)}`}`); };
-  if (currentDesktop() !== INNER) { say('FAIL  not on the hidden desktop: no window is opened'); return 1; }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'desk-steps-'));
   const exe = path.join(work, 'LumenUiaTestApp.exe');
   const fw = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
@@ -143,7 +87,7 @@ async function inside() {
     check('a dialog opens after step 1: Enter is not sent', /Ran 1 of 2\.\nStopped at step 2: the program opened another window/.test(dialog.v) && /2\. press_keys enter: not run/.test(dialog.v), dialog.v);
 
     // ---- a step that closes its window
-    const c = await open('C', 'closes');
+    const c = await open('C', 'greet-closes');
     const ct = await ids(c);
     const closes = await run('steps', { id: c.id, steps: [{ action: 'click', element: ct.greet }, { action: 'press_keys', keys: 'enter' }] });
     check('a step that closes its window counts as sent, and the list stops', /Ran 1 of 2\.\nStopped at step 2: the window closed after step 1\./.test(closes.v), closes.v);
@@ -181,4 +125,4 @@ async function inside() {
   return failures ? 1 : 0;
 }
 
-(INNER ? inside() : onHiddenDesktop()).then((code) => process.exit(code), (e) => { console.error(e.message); process.exit(1); });
+main().then((code) => process.exit(code), (e) => { console.error(e.message); process.exit(1); });

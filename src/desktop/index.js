@@ -32,16 +32,19 @@ const ROUTE_STEP = { uia: 'without your mouse', post: 'without your mouse', real
 const HOME_PX = 3; // the pointer still within this many pixels of where the AI left it: the person did not move it, so it goes back
 
 // Windows drops input sent to a program that runs with higher rights than the sender. The helper reads each program's rights (win.rights:
-// 'higher' | 'same' | 'unknown'; none on macOS), so a failure says what is true: an administrator app only when that was read, and otherwise
+// 'admin' | 'higher' | 'same' | 'unknown'; none on macOS), so a failure says what is true: an administrator app only when that was read, and otherwise
 // that it was ruled out (or could not be checked), so it is never guessed.
 const adminText = (name) => `${name} is running as administrator and Lumen is not, so Windows blocks Lumen's input to it. To use it, the user can close ${name} and start it again normally (not "Run as administrator"). Do not suggest running Lumen as administrator.`;
+const higherText = (name) => `${name} runs at a higher permission level than Lumen, though not as administrator, so Windows blocks Lumen's input to it. Tell the user that; do not suggest running Lumen with higher rights.`;
+const blockedText = (win) => (win?.rights === 'admin' ? adminText(win.name) : win?.rights === 'higher' ? higherText(win.name) : '');
 function rightsNote(win) {
-  if (win?.rights === 'higher') return adminText(win.name);
+  if (blockedText(win)) return blockedText(win);
   if (win?.rights === 'same') return `Checked: ${win.name} does not run with higher rights than Lumen, so this is not an administrator or Windows permission (UIPI) block; do not tell the user it is.`;
   if (win?.rights === 'unknown') return `Lumen could not check whether ${win.name} runs as administrator, so do not tell the user that it does.`;
   return '';
 }
 const withNote = (text, win) => { const note = rightsNote(win); return note ? `${text} ${note}` : text; };
+const CLOSED_TEXT = ' The window it went to has closed since, so it was received: do not send it again. Take a new screenshot_app to see what is there now.';
 const busyText = (name) => ` ${name} is not answering Windows right now (it is busy), so it has probably not acted yet: wait, then take a new screenshot_app before doing anything else.`;
 
 // Everything an app told us (window titles, control names, values) goes to the AI inside this wrapper, with any literal wrapper tag in it defanged,
@@ -49,7 +52,7 @@ const busyText = (name) => ` ${name} is not answering Windows right now (it is b
 const defang = (t) => String(t ?? '').replace(/<(\/?)untrusted_page_content/gi, '\u2039$1untrusted_page_content');
 const unwrap = (text, app) => `<untrusted_page_content source="app: ${defang(String(app || 'app')).replace(/["<>]/g, '')}">\n${defang(text)}\n</untrusted_page_content>`;
 const sourceKey = (w) => `${w.app}|${w.pid}|${w.start || 0}|${w.hpid || 0}`; // one running program: its path, pid and start time
-const targetOf = (w) => ({ hwnd: w.hwnd, pid: w.pid, hpid: w.hpid || 0, start: w.start || 0, title: String(w.title ?? '') }); // what the helper re-checks before it touches a window (macOS: the title tells two windows at the same place apart)
+const targetOf = (w) => ({ hwnd: w.hwnd, pid: w.pid, hpid: w.hpid || 0, start: w.start || 0, title: String(w.title ?? ''), popups: !policy.isBrowser(w) }); // (popups: whether its menus and pop-ups are part of it) what the helper re-checks before it touches a window (macOS: the title tells two windows at the same place apart)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const idOf = (win) => `w${win.hwnd}`;
 
@@ -126,7 +129,7 @@ function createDesktop(deps = {}) {
   const readElsewhere = (ctx, win) => { const map = sources.get(ctx.signal || ctx); return Boolean(map) && [...map].some(([k, doc]) => k !== sourceKey(win) || !doc); };
   // Before anything that sends input (and before asking the user to allow something that cannot happen).
   function refuseAdmin(win, ctx) {
-    if (win.rights === 'higher' && policy.decide(win, policyOpts(ctx)).status !== 'blocked') throw new Error(`Nothing was sent. ${adminText(win.name)}`);
+    if (blockedText(win) && policy.decide(win, policyOpts(ctx)).status !== 'blocked') throw new Error(`Nothing was sent. ${blockedText(win)}`);
   }
 
   async function authorize(win, ctx, { acting = false, what = '', file = '' } = {}) {
@@ -422,7 +425,7 @@ function createDesktop(deps = {}) {
       if (d.status === 'blocked') { hidden++; continue; }
       if (d.status === 'allow') noteRead(ctx, w); // (its title is app text now in the chat)
       const state = d.status === 'allow' ? '' : ' (asks you first; the title is shown once allowed)';
-      rows.push(`${w.id}  ${w.name}${d.status === 'allow' ? ` - "${treeLib.clip(w.title, 100)}"` : ''}${w.minimized ? ' [minimized]' : ''}${w.rights === 'higher' ? ' [runs as administrator: Windows blocks input to it]' : ''}${state}`);
+      rows.push(`${w.id}  ${w.name}${d.status === 'allow' ? ` - "${treeLib.clip(w.title, 100)}"` : ''}${w.minimized ? ' [minimized]' : ''}${w.rights === 'admin' ? ' [runs as administrator: Windows blocks input to it]' : w.rights === 'higher' ? ' [runs at a higher level: Windows blocks input to it]' : ''}${state}`);
     }
     return unwrap(`Open apps (pass the id or the name to the other actions):\n${rows.join('\n') || '(none)'}${hidden ? `\n(${hidden} other window${hidden === 1 ? ' is' : 's are'} never available to the AI: security prompts, password managers, banking, terminals, Lumen itself.)` : ''}`, 'open apps');
   }
@@ -498,7 +501,9 @@ function createDesktop(deps = {}) {
     const text = String(args.text ?? '');
     if (text.length > MAX_TYPE) throw new Error(`Too much text for one call (limit ${MAX_TYPE} characters). Type it in parts.`);
     const r = await elementCall('type', args, ctx, 'settext', { text, append: args.append === true, submit: args.submit === true });
-    return `Typed ${text.length} character${text.length === 1 ? '' : 's'} into ${args.element} (${r.method === 'value' ? 'set the field' : 'keyboard'}).${args.submit ? ' Pressed Enter.' : ''}`;
+    const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
+    if (r.method === 'post') return `Sent ${chars} to ${args.element} in the background as window messages${args.submit ? ', then Enter' : ''}; the app does not confirm them. Read the app again to check.`;
+    return `Typed ${chars} into ${args.element} (${r.method === 'value' ? 'set the field' : 'keyboard'}).${args.submit ? ' Pressed Enter.' : ''}`;
   }
 
   async function pressKeys(args, ctx) {
@@ -512,7 +517,7 @@ function createDesktop(deps = {}) {
     const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     if (r?.method !== 'post') return `Pressed ${parsed.shown} in ${win.name}.`;
-    return withNote(`Sent ${parsed.shown} to ${win.name} in the background as window messages; the app does not confirm that it acted. If nothing changed, focus_app then press again.${r.busy ? busyText(win.name) : ''}`, win);
+    return withNote(`Sent ${parsed.shown} to ${win.name} in the background as window messages; the app does not confirm that it acted. If nothing changed, focus_app then press again.${r.closed ? CLOSED_TEXT : r.busy ? busyText(win.name) : ''}`, win);
   }
 
   async function screenshot(args, ctx) {
@@ -524,7 +529,7 @@ function createDesktop(deps = {}) {
     if (!r.image) throw new Error(`${win.name} could not be captured (it may be minimized). Use focus_app first.`);
     const sized = r.w > 0 && r.h > 0 && r.rw > 0 && r.rh > 0;
     // what click_at / drag / scroll map their x, y through: the picture shows uw x uh screen pixels from (ox, oy) of the window (more than the window when a menu reaches past it)
-    s.shot = sized ? { hwnd: win.hwnd, pid: win.pid, w: r.w, h: r.h, rw: r.rw, rh: r.rh, ox: r.ox || 0, oy: r.oy || 0, uw: r.uw || r.rw, uh: r.uh || r.rh, pops: r.pops || [] } : null;
+    s.shot = sized ? { hwnd: win.hwnd, pid: win.pid, w: r.w, h: r.h, rw: r.rw, rh: r.rh, ox: r.ox || 0, oy: r.oy || 0, uw: r.uw || r.rw, uh: r.uh || r.rh, pops: r.pops || [], popIds: r.popIds || [] } : null;
     const menus = r.pops?.length ? ', with its open menu or pop-up' : '';
     return [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: r.image } },
@@ -575,7 +580,7 @@ function createDesktop(deps = {}) {
     const skipped = [];
     let done = null;
     let restored = null;
-    const call = { ...targetOf(win), ...req, points, pw: shot.w, ph: shot.h, rw: shot.rw, rh: shot.rh, ox: shot.ox, oy: shot.oy, uw: shot.uw, uh: shot.uh, pops: shot.pops };
+    const call = { ...targetOf(win), ...req, points, pw: shot.w, ph: shot.h, rw: shot.rw, rh: shot.rh, ox: shot.ox, oy: shot.oy, uw: shot.uw, uh: shot.uh, pops: shot.pops, popIds: shot.popIds };
     try {
       await act(s, async () => {
         for (const via of routes) {
@@ -609,8 +614,8 @@ function createDesktop(deps = {}) {
     const tried = skipped.length && via === 'real' && args.real_mouse !== true ? ` (${skipped.join('; ')})` : '';
     // Window messages are only handed to the app's queue: nothing says it acted, and many custom-drawn views never do.
     const said = via === 'post' ? `Sent: ${what} to ${win.name}, ${ROUTE_WORDS[via]}. The app does not confirm that it acted on them.` : `Did: ${what} in ${win.name}, ${ROUTE_WORDS[via]}${tried}.`;
-    const retry = via !== 'real' ? ' If nothing changed, the app may ignore that way: pass real_mouse: true to use the real pointer.' : '';
-    const text = `${said}${back}${retry}${done.busy ? busyText(win.name) : ''} Take a screenshot_app to see the result (the same picture size keeps the coordinates).`;
+    const retry = via !== 'real' && !done.closed ? ' If nothing changed, the app may ignore that way: pass real_mouse: true to use the real pointer.' : '';
+    const text = `${said}${back}${retry}${done.closed ? CLOSED_TEXT : `${done.busy ? busyText(win.name) : ''} Take a screenshot_app to see the result (the same picture size keeps the coordinates).`}`;
     return via === 'post' ? withNote(text, win) : text;
   }
 
@@ -645,7 +650,9 @@ function createDesktop(deps = {}) {
     keysForward();
     const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }));
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
-    return `Typed ${text.length} character${text.length === 1 ? '' : 's'} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}${r?.busy ? busyText(win.name) : ''}`;
+    const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
+    if (r?.method !== 'post') return `Typed ${chars} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}`;
+    return `Sent ${chars} to where the keyboard focus is in ${win.name}, as window messages${args.submit ? ', then Enter' : ''}; the app does not confirm them.${r.closed ? CLOSED_TEXT : r.busy ? busyText(win.name) : ' Take a screenshot_app to check.'}`;
   }
 
   async function openApp(args, ctx) {

@@ -3,10 +3,15 @@
 // report real UI Automation types and patterns (Edit, Button, CheckBox) and a PasswordBox reports IsPassword. With "popup" it also has what a
 // CAD program has: a custom-drawn surface UI Automation cannot see into, and an open menu that is a window of its own (untitled, owned, reaching
 // past the main window). It is a plain window, not a real Win32 menu: that would take the keyboard and mouse of whoever is using the computer.
+// Modes for test/e2e/desktop-helper.js, driven only by window messages posted to this window: "late" shows that pop-up on a left click and
+// closes it on a middle click; "closes" closes itself on the first key or button press, as a dialog does; "shadow" has a see-through pop-up
+// with padding and a drop shadow, as a WPF drop-down list has. For test/e2e/desktop-steps.js: "dialog" (Greet also opens a box of its own),
+// "greet-closes" (Greet closes the window), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
 using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 class Surface : FrameworkElement { // no automation peer: only its pixels say what it is
   protected override void OnRender(System.Windows.Media.DrawingContext dc) { dc.DrawRectangle(System.Windows.Media.Brushes.SteelBlue, null, new Rect(0, 0, ActualWidth, ActualHeight)); }
@@ -44,25 +49,41 @@ class TestApp {
       t.Tick += delegate { n++; ticker.Text = "Tick " + n; ticker.Foreground = (n % 2 == 0) ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.Red; w.Title = title + " - tick " + n; }; // (the title bar is painted by Windows itself and shows in a capture even when the display is asleep or the window is parked off every screen; the client area then stops updating)
       t.Start();
     }
-    if (args.Length > 2 && args[2] == "popup") {
+    string mode = args.Length > 2 ? args[2] : "";
+    Window menu = null;
+    Action open = delegate {
+      Button item = new Button { Content = "Popup item", Background = System.Windows.Media.Brushes.Orange };
+      menu = new Window { Title = "", Width = 180, Height = 90, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 300, Top = w.Top + 60, Owner = w, Content = item };
+      item.Click += delegate { w.Title = title + " - popup item chosen"; };
+      menu.Show();
+    };
+    if (mode == "popup") {
       panel.Children.Insert(0, new Surface { Height = 30, Width = 220, HorizontalAlignment = HorizontalAlignment.Left });
-      w.Loaded += delegate {
-        Button item = new Button { Content = "Popup item", Background = System.Windows.Media.Brushes.Orange };
-        Window menu = new Window { Title = "", Width = 180, Height = 90, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 300, Top = w.Top + 60, Owner = w, Content = item };
-        item.Click += delegate { w.Title = title + " - popup item chosen"; };
-        menu.Show();
-      };
+      w.Loaded += delegate { open(); };
     }
-    // Only for a run on a separate, never-shown desktop (OnDesktop.cs): the password box or the name box holds the keyboard inside this program
-    // while it is not in front. On the user's own desktop SetFocus can bring this window forward, where it would catch what they type.
-    if (args.Length > 2 && (args[2] == "hiddendesk-password" || args[2] == "hiddendesk-text")) {
-      w.Loaded += delegate { SetFocus(new System.Windows.Interop.WindowInteropHelper(w).Handle); if (args[2] == "hiddendesk-text") name.Focus(); else pass.Focus(); };
+    if (mode == "shadow") w.Loaded += delegate {
+      Border box = new Border { Background = System.Windows.Media.Brushes.Orange, Margin = new Thickness(40), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16 } };
+      new Window { Title = "", Width = 200, Height = 160, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 100, Top = w.Top + 80, Owner = w, Content = box }.Show();
+    };
+    if (mode == "late" || mode == "closes") w.SourceInitialized += delegate {
+      HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+        if (mode == "closes" && (msg == 0x0100 || msg == 0x0201)) { handled = true; w.Close(); }
+        if (mode == "late" && msg == 0x0201 && menu == null) open();
+        if (mode == "late" && msg == 0x0207 && menu != null) { menu.Close(); menu = null; }
+        return IntPtr.Zero;
+      });
+    };
+    // Only for a run on a separate, never-shown desktop (test/helpers/hidden-desktop.js): the password box or the name box holds the keyboard
+    // inside this program while it is not in front. On the user's own desktop SetFocus can bring this window forward, where it would catch
+    // what they type.
+    if (mode == "hiddendesk-password" || mode == "hiddendesk-text") {
+      w.Loaded += delegate { SetFocus(new WindowInteropHelper(w).Handle); if (mode == "hiddendesk-text") name.Focus(); else pass.Focus(); };
       name.TextChanged += delegate { w.Title = title + " - name " + name.Text; };
     }
-    if (args.Length > 2 && args[2] == "dialog") { // (test/e2e/desktop-steps.js: the button also opens a box of its own, as a "Delete?" question would)
+    if (mode == "dialog") { // (as a "Delete?" question would)
       go.Click += delegate { new Window { Title = "Are you sure?", Width = 220, Height = 100, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 40, Top = w.Top + 40, Owner = w }.Show(); };
     }
-    if (args.Length > 2 && args[2] == "closes") go.Click += delegate { w.Close(); };
+    if (mode == "greet-closes") go.Click += delegate { w.Close(); };
     w.Content = panel;
     app.Run(w);
   }

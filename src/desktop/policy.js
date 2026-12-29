@@ -111,7 +111,10 @@ const DOCUMENT_APPS = new Set(['winword', 'excel', 'powerpnt', 'notepad', 'matla
   'microsoft word', 'microsoft excel', 'microsoft powerpoint', 'textedit', 'pages', 'numbers', 'keynote', // macOS, by name and by bundle id
   'com.microsoft.word', 'com.microsoft.excel', 'com.microsoft.powerpoint', 'com.apple.textedit', 'com.apple.iwork.pages', 'com.apple.iwork.numbers', 'com.apple.iwork.keynote']);
 const isDocumentApp = (win) => { const ids = identities(win); return ids.length > 0 && ids.some((id) => DOCUMENT_APPS.has(id)) && !ids.some((id) => NOT_DOCUMENT.has(id)); };
-const NOT_DOCUMENT = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'opera_gx', 'arc', 'outlook', 'olk', 'thunderbird', 'teams', 'ms-teams', 'slack', 'discord', 'whatsapp', 'telegram', 'zoom', 'messenger', 'explorer', 'cmd', 'powershell', 'pwsh', 'windowsterminal', 'code', 'devenv',
+// Browsers: their untitled pop-ups (an extension's, a password manager's included, or an autofill list) are never pictured, read or clicked.
+const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'opera_gx', 'arc', 'vivaldi', 'chromium', 'iexplore', 'librewolf', 'waterfox', 'zen', 'floorp', 'thorium', 'yandex', 'browser', 'whale', 'sidekick', 'mullvadbrowser', 'tor', 'safari', 'google chrome', 'microsoft edge']);
+const isBrowser = (win) => identities(win).some((id) => BROWSERS.has(id));
+const NOT_DOCUMENT = new Set([...BROWSERS, 'outlook', 'olk', 'thunderbird', 'teams', 'ms-teams', 'slack', 'discord', 'whatsapp', 'telegram', 'zoom', 'messenger', 'explorer', 'cmd', 'powershell', 'pwsh', 'windowsterminal', 'code', 'devenv',
   'safari', 'google chrome', 'microsoft edge', 'mail', 'microsoft outlook', 'messages', 'microsoft teams', 'finder', 'terminal', 'visual studio code',
   'com.apple.safari', 'com.google.chrome', 'com.apple.mail', 'com.microsoft.outlook', 'com.apple.mobilesms', 'com.apple.finder', 'com.apple.terminal', 'com.microsoft.vscode']);
 // Programs that are not terminals but can start one (or run anything) from inside: the card says so.
@@ -203,6 +206,6 @@ function withWindow(label, win) {
 }
 
 module.exports = {
-  withWindow, blockedReason, decide, clean, isDocumentApp, DOCUMENT_APPS, friendlyName, stepLabel, procKey, exeKey, baseOf, identities, appKey, WARN_SHELL, OFF_TEXT, NOT_WINDOWS, NOT_SUPPORTED, MAX_APPS,
+  withWindow, isBrowser, blockedReason, decide, clean, isDocumentApp, DOCUMENT_APPS, friendlyName, stepLabel, procKey, exeKey, baseOf, identities, appKey, WARN_SHELL, OFF_TEXT, NOT_WINDOWS, NOT_SUPPORTED, MAX_APPS,
   TERMINALS, SECURITY, SYSTEM, PASSWORD_MANAGERS, FINANCE,
 };

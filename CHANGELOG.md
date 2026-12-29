@@ -4,7 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
-- **The AI works better with other programs, such as CAD, and says truthfully when it cannot.** An open menu or drop-down that is a window of its own is now in the picture, in what the AI reads, and can be clicked (before, a click on it could go to the window underneath). A click or keys sent without your mouse are reported as sent, not as done, and the AI is told when the program is too busy to have acted or when Windows did not take the input. Lumen now checks whether a program really runs as administrator: only then does the AI say so (the fix is to start that program normally), and otherwise it is told that is not the reason.
+- **The AI works better with other programs, such as CAD, and says truthfully when it cannot.** An open menu or drop-down that is a window of its own is now in the picture, in what the AI reads, and can be clicked (before, a click on it could go to the window underneath). If a menu or pop-up has appeared or gone since that picture, the AI looks again before clicking, and a web browser's own pop-ups (passwords, autofill, extensions) stay out of reach. A window that closes on a click is reported as closed. A click or keys sent without your mouse are reported as sent, not as done, and the AI is told when the program is too busy to have acted or when Windows did not take the input. Lumen now checks what level a program runs at: the AI says "administrator" only when it does (the fix is to start that program normally), and otherwise it is told that is not the reason.
 
 ## 0.5.152 (2026-12-29)
 
