@@ -251,6 +251,7 @@ function create(deps) {
     const task = find(id);
     if (!task || !settings().enabled) return false;
     if (bg.ACTIVE.has(task.status) && task.status !== 'queued') return false;
+    adopt(task);
     if (resume && bg.resumable(task)) task.resume = task.resume || bg.resumeInfo(task);
     else if (task.status !== 'queued') task.resume = null;
     if (task.schedule.type === 'watch' && !task.judge) { checkWatch(task, { manual: true }); return true; }
@@ -271,6 +272,7 @@ function create(deps) {
     let next;
     try { next = bg.applyEdit(task, patch, now()); } catch (err) { return { ok: false, error: err.message }; }
     Object.assign(task, next);
+    adopt(task);
     task.resume = null;
     touch(task);
     if (andRun) run(id);
@@ -288,6 +290,7 @@ function create(deps) {
       if (task.routine) routines.validateNew(schedule, now());
     } catch (err) { return { ok: false, error: errorText(err) }; }
     task.schedule = schedule;
+    adopt(task);
     task.enabled = true;
     if (task.routine) { task.routine.lastDue = now(); touch(task); runRoutines(); return { ok: true }; } // from now on: an earlier time today doesn't run
     if (schedule.type === 'watch') {
@@ -308,6 +311,7 @@ function create(deps) {
     const task = find(id);
     if (!task) return false;
     deliberate = true;
+    if (on) adopt(task);
     task.enabled = Boolean(on);
     if (task.routine && task.enabled) { task.routine.lastDue = now(); task.routine.inbox = routines.newInbox(); } // resuming doesn't run the times it was paused for (nor the mail that came meanwhile)
     touch(task);
@@ -449,6 +453,7 @@ function create(deps) {
     if (!task?.routine) throw new Error(deps.t('routines.error.missing'));
     const key = webhooks().newKey();
     deliberate = true;
+    adopt(task);
     task.routine.webhookHash = webhooks().hashKey(key);
     touch(task);
     saveNow();
@@ -486,13 +491,43 @@ function create(deps) {
     next.allowMcp = Boolean(spec.allowMcp ?? task.allowMcp) && Boolean(deps.externalTools) && !isLocalEngine(next.model);
     next.schedule = schedule;
     next.enabled = spec.enabled !== false;
-    next.routine = { ...task.routine, startUrl: start, lastDue: now(), quietUnlessNeeded: spec.quietUnlessNeeded === undefined ? task.routine.quietUnlessNeeded : spec.quietUnlessNeeded === true };
+    next.routine = { ...task.routine, learned: false, startUrl: start, lastDue: now(), quietUnlessNeeded: spec.quietUnlessNeeded === undefined ? task.routine.quietUnlessNeeded : spec.quietUnlessNeeded === true };
     if (schedule.repeat !== 'email' || task.schedule.repeat !== 'email') next.routine.inbox = routines.newInbox(); // a new email trigger looks first, then fires on what comes after
     Object.assign(task, next);
     touch(task);
     runRoutines();
     return task;
   }
+
+  // ---- [auto-saved routines] Kept by Lumen itself once the same task has worked on separate days (features/learned-skills.js; docs/routines.md).
+  // Made switched off, never on for a moment, and nothing here starts one: the schedule is a suggestion that waits. Switching it on, running
+  // or changing it makes it the user's (adopt), and from then on Lumen neither changes nor removes it. It gets no permission of its own.
+  function adopt(task) { if (task.routine?.learned) task.routine.learned = false; }
+  // On disk first: a file that can't be read or written keeps what it has, and nothing is made.
+  function keepLearned(next) {
+    if (!started || closed || store.save(next, { deliberate: false }) === false) throw new Error('Background tasks can\'t be saved right now.');
+    tasks = next;
+    broadcast();
+  }
+  const learnedRoutines = {
+    add({ title, prompt, startUrl, site, time }) {
+      if (!settings().enabled || tasks.length >= bg.LIMITS.tasks) throw new Error(deps.t('tasks.error.full')); // (never at the cost of a task in the list)
+      const model = pickModel();
+      if (!model) throw new Error(deps.t('tasks.error.noModel'));
+      const task = bg.makeTask({ title, prompt, model, schedule: routines.normalizeRoutineSchedule({ repeat: 'daily', time }, now()), startUrl, enabled: false, now: now() });
+      Object.assign(task.routine, { learned: true, site: String(site || '') });
+      keepLearned([...tasks, task]);
+      return task.id;
+    },
+    isLearned: (id) => find(id)?.routine?.learned === true,
+    take(id) { // -> the task, gone from the list; null once it is the user's (or gone)
+      const task = find(id);
+      if (!learnedRoutines.isLearned(id)) return null;
+      try { keepLearned(tasks.filter((x) => x !== task)); } catch { return null; }
+      return task;
+    },
+    putBack(task) { try { if (task && !find(task.id) && tasks.length < bg.LIMITS.tasks) keepLearned([...tasks, task]); } catch { /* it stays gone */ } },
+  };
 
   // The editor's live line: the next three run times, or why the schedule can't be saved; and with
   // `text`, a schedule read from "every weekday at 8am: ..." (the /routine command).
@@ -549,7 +584,7 @@ function create(deps) {
       setAlwaysAllowed: () => {},
     } : undefined;
     return {
-      memory: deps.memory ? { on: deps.memory.on, store: () => ({ search: deps.memory.search }) } : undefined, // [memory] search only: the store it sees has nothing that writes
+      memory: deps.memory ? { on: deps.memory.on, store: () => ({ recall: deps.memory.recall }) } : undefined, // [memory] search only: the store it sees has nothing that writes
       background: true, // a task's own one-tab browser: agent.ownNavigationTab must not open the sidebar chat's background tab here
       externalTools: ext,
       connectors: task.routine ? deps.connectors : undefined, // a routine reads the services the user connected (Gmail, Canvas…): reads go through; it is offered no writes, and agent.js refuses one
@@ -1003,6 +1038,7 @@ function create(deps) {
       return {
         id: task.id, title: task.title, schedule: task.schedule, enabled: task.enabled !== false, status: task.status, template: task.routine.template || '',
         quietUnlessNeeded: task.routine.quietUnlessNeeded === true, hasKey: Boolean(task.routine.webhookHash), emailError: task.routine.inbox?.error || '',
+        learned: task.routine.learned === true, site: task.routine.site || '',
         nextRun: next, lastRun: task.lastRun, unseen: task.unseen === true, pending: pendingOf(task.id).length, runs: hist.length,
         last: last ? entry(last) : null,
         ...(history ? { history: hist.slice(-10).reverse().map((h) => ({ ...entry(h), startedAt: h.startedAt, result: h.result })) } : {}),
@@ -1067,7 +1103,7 @@ function create(deps) {
 
   return {
     init, shutdown, register, propose, subscribe, menuItems, state, overview, pendingCard, preview, create: createTask, run, stop, remove, approve, edit, setSchedule, setEnabled, tick, pump, saveNow, saveRoutine, routinePreview, runRoutines, routineView, routineAct, updateSettings,
-    fireRoutine, checkEmail, syncWebhooks, webhookKey, webhookState,
+    fireRoutine, checkEmail, syncWebhooks, webhookKey, webhookState, learnedRoutines,
     // Test hooks (test/e2e/bgtasks.js, test/e2e/routines.js); nothing in the app itself uses these.
     tasks: () => tasks, notifications: () => notifications, runtimes: () => runtimes, find,
     routineTimer: () => routineTimer, setOnline: (fn) => { onlineCheck = fn; },

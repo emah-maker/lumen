@@ -3,9 +3,12 @@
 //  - the next chat of the project gets the pinned note first, then the one that shares words with its first message, and the
 //    note asking the AI to save the project's lasting facts; a chat outside the project gets neither;
 //  - the project page's Memory card: Add a note, edit one in place, Pin / Unpin, Forget (two clicks), the filter once there are
-//    many, Show all, and the "haven't changed in 6 months" line whose Forget them clears what is stale.
+//    many, Show all, and the "haven't changed in 6 months" line whose Forget them clears what is stale;
+//  - the AI's search finds a note by meaning ("what do I drink" -> "likes green tea"), once the word table is there (a small stand-in, served by a
+//    hook: nothing is downloaded), and by words before that and with Memory off nothing is fetched.
 require('../helpers/_tmp-cleanup');
 const { _electron: electron } = require('playwright-core');
+const { memoryTable } = require('../helpers/memory-table');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -26,9 +29,23 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
     await ui.waitForSelector('.tab');
     const errors = [];
     ui.on('pageerror', (e) => errors.push(e.message));
-    await app.evaluate(() => { global.__settings.backend.set('sidebarNewChat', false); global.__settings.backend.set('aiMemory', true); });
+    const table = memoryTable();
+    await app.evaluate((_e, t) => { // [memory by meaning] the word table's download, served from here once the test says so
+      global.__memoryAsked = [];
+      global.__memoryServe = false;
+      global.__memoryModel = { folder: t.folder, files: t.files, url: (name) => `https://models.test/${name}` };
+      global.__memoryNetHook = async (url) => {
+        global.__memoryAsked.push(url);
+        while (!global.__memoryServe) await new Promise((r) => setTimeout(r, 50));
+        return new Response(Buffer.from(url.endsWith('.json') ? t.tokenizer : t.model, 'base64'));
+      };
+    }, { folder: table.folder, files: table.files, model: table.model.toString('base64'), tokenizer: table.tokenizer.toString('base64') });
+    await app.evaluate(() => { global.__settings.backend.set('sidebarNewChat', false); });
+    await app.evaluate(() => { const s = global.__agent.browser.memory.store(); const { entry } = s.add({ text: 'saved while Memory is off' }); s.forget(entry.id); });
+    check('with Memory off, nothing is downloaded', (await app.evaluate(() => global.__memoryAsked.length)) === 0);
+    await app.evaluate(() => { global.__settings.backend.set('aiMemory', true); });
     await app.evaluate(() => {
-      const fake = global.__fake = { requests: [] };
+      const fake = global.__fake = { requests: [], results: [] };
       global.__agent.getClient = () => ({ beta: { messages: { stream: (params) => {
         const last = params.messages[params.messages.length - 1];
         const blocks = Array.isArray(last?.content) ? last.content : [];
@@ -36,7 +53,8 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
         const typed = JSON.stringify(last?.content || '');
         fake.requests.push({ system: (params.system || []).map((s) => s.text).join('\n') });
         let content; let stop = 'end_turn';
-        if (result) content = [{ type: 'text', text: 'Done.' }];
+        if (result) { fake.results.push(JSON.stringify(result.content)); content = [{ type: 'text', text: 'Done.' }]; }
+        else if (/FINDNOTE/.test(typed)) { content = [{ type: 'tool_use', id: 'toolu_s1', name: 'memory', input: { action: 'search', query: /FINDNOTE (.*?) END/.exec(typed)[1] } }]; stop = 'tool_use'; }
         else if (/SAVEAGAIN/.test(typed)) { content = [{ type: 'tool_use', id: 'toolu_m2', name: 'memory', input: { action: 'add', text: 'The robot arm budget is 4000 dollars, approved', kind: 'note' } }]; stop = 'tool_use'; }
         else if (/SAVEPLACE/.test(typed)) { content = [{ type: 'tool_use', id: 'toolu_p1', name: 'memory', input: { action: 'place', location: 'https://docs.google.com/spreadsheets/d/1PartsListSheet9/edit', text: 'Parts list' } }]; stop = 'tool_use'; }
         else if (/SAVEBUDGET/.test(typed)) { content = [{ type: 'tool_use', id: 'toolu_m1', name: 'memory', input: { action: 'add', text: 'The robot arm budget is 4000 dollars', kind: 'note' } }]; stop = 'tool_use'; }
@@ -92,6 +110,19 @@ const waitFor = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; w
     await settled();
     const outside = (await lastRequest()).system;
     check('a chat outside the project gets neither', !/Snell Library/.test(outside) && !/This chat is in a project/.test(outside));
+
+    // ======== the AI searches by meaning ========
+    const find = async (query) => { await app.evaluate(() => { global.__fake.results = []; }); await send(`FINDNOTE ${query} END`); await settled(); return app.evaluate(() => global.__fake.results.join('')); };
+    await app.evaluate(() => { const s = global.__agent.browser.memory.store(); s.add({ text: 'likes green tea' }); s.add({ text: 'Has a dog' }); });
+    check('the word table is asked for once Memory is on, and a search does not wait for it', (await app.evaluate(() => global.__memoryAsked.length)) === 1 && /No saved memory matches/.test(await find('what do I drink')) && /likes green tea/.test(await find('green')));
+    await app.evaluate(() => { global.__memoryServe = true; });
+    await waitFor(() => fs.existsSync(path.join(profile, 'memory-search', table.folder, 'model.safetensors')));
+    const drink = await find('what do I drink');
+    check('"what do I drink" gets the AI the note "likes green tea", and not the other', /likes green tea/.test(drink) && !/dog/.test(drink), drink);
+    check('an unrelated search still finds nothing', /No saved memory matches/.test(await find('tax law')));
+    check('...the request for the table said nothing about the notes, and no note is in the prompt', (await app.evaluate(() => global.__memoryAsked.join(' '))) === 'https://models.test/model.safetensors https://models.test/tokenizer.json' && !/green tea/.test((await lastRequest()).system));
+    check('memory.json holds the notes encrypted, and nothing else about them is on disk', !/green tea/.test(fs.readFileSync(path.join(profile, 'memory.json'), 'utf8')) && fs.readdirSync(path.join(profile, 'memory-search'), { recursive: true }).length === 3, fs.readdirSync(path.join(profile, 'memory-search'), { recursive: true }).join());
+    await app.evaluate(() => { const s = global.__agent.browser.memory.store(); for (const e of s.list()) if (/green tea|Has a dog/.test(e.text)) s.forget(e.id); });
 
     // ======== the Memory card ========
     await inPage(`document.querySelector('.cp-pj-item[data-project="${project.id}"] .cp-pj').click()`);

@@ -1,5 +1,5 @@
 // [site learning] What Lumen can learn from a task that worked on a site, without asking the AI and without quoting the page. Shared by
-// everything that saves something per site on its own: site playbooks (features/site-playbooks.js) now, skills and routines next.
+// everything that saves something per site on its own: site playbooks (features/site-playbooks.js), skills and routines (features/learned-skills.js).
 //
 //   siteKey(url)           which site a page belongs to: { site (registrable domain), host (exact) } or null
 //   createTrail()          Lumen's own record of one run: the tools that ran, in order, where, on which kind of control, and whether each failed
@@ -129,6 +129,8 @@ const NAV_KINDS = new Set(Object.values(NAV));
 function createTrail() {
   const steps = [];
   const typed = new Set();
+  const secrets = new Set(); // ...into a password or code field: what the user wrote is not kept when it repeats one (learned-skills.js)
+  const typing = new WeakMap(); // step -> what it types, until the page says into which kind of field
   const noteTyped = (v) => { const w = words(v); if (w) typed.add(w); };
   const state = { declined: false, cut: false };
   return {
@@ -143,11 +145,16 @@ function createTrail() {
       if (tool === 'handle_dialog') step.accept = input?.accept === true;
       if (tool === 'type_text' && input?.press_enter) step.enter = true;
       if (tool === 'fill_form' && input?.submit) step.submit = true;
+      typing.set(step, tool === 'type_text' ? [input?.text] : tool === 'fill_form' && Array.isArray(input?.fields) ? input.fields.map((f) => f?.value) : []);
       steps.push(step);
       return step;
     },
     // The control the step acts on, as DESCRIBE read it from the page ({ role, name, secret }).
-    target(step, info) { if (step && info && step.targets.length < FIELDS_MAX) step.targets.push({ role: info.secret ? 'secret' : String(info.role || ''), name: info.secret ? '' : String(info.name || '') }); },
+    target(step, info) {
+      if (!step || !info) return;
+      if (info.secret) for (const v of typing.get(step) || []) { const w = words(v); if (w) secrets.add(w); } // (a form with one: all its values)
+      if (step.targets.length < FIELDS_MAX) step.targets.push({ role: info.secret ? 'secret' : String(info.role || ''), name: info.secret ? '' : String(info.name || '') });
+    },
     // The step named a control by its words and the page has none like it. Compared with saved names (staleKeys), never stored.
     missed(step, text) { if (step && step.wanted.length < FIELDS_MAX) step.wanted.push(words(text)); },
     end(step, ok, url = '') { if (!step) return; step.ok = Boolean(ok); if (NAV_KINDS.has(step.do) && url) step.url = String(url); },
@@ -155,6 +162,7 @@ function createTrail() {
     cut() { state.cut = true; }, // the run was made to finish (the step limit, a stall)
     get steps() { return steps; },
     get typed() { return typed; },
+    get secrets() { return secrets; },
     get declined() { return state.declined; },
     get cutShort() { return state.cut; },
   };
@@ -248,4 +256,4 @@ function describeSource(id) {
   })()`;
 }
 
-module.exports = { siteKey, cleanName, pathPattern, cleanStep, stepKey, words, createTrail, succeeded, bySite, failedOn, describeSource, NAV_KINDS, NAME_MAX, STEPS_MAX, AVOID_MAX, MIN_STEPS, MIN_ACTS };
+module.exports = { siteKey, cleanName, pathPattern, cleanStep, stepKey, words, createTrail, succeeded, bySite, failedOn, describeSource, NAV_KINDS, ACT_KINDS, NAME_MAX, STEPS_MAX, AVOID_MAX, MIN_STEPS, MIN_ACTS };

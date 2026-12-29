@@ -23,14 +23,14 @@ const HOST_RE = /^[a-z0-9.:[\]-]{1,255}$/;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copy = (e) => (e ? JSON.parse(JSON.stringify(e)) : null);
 
-// Is run `b` the same task as playbook `a`? Most of their steps are the same, or one's steps are all in the other.
-function sameTask(a, b) {
-  const x = new Set(a.map(L.stepKey));
-  const y = new Set(b.map(L.stepKey));
+// Is run `b` the same task as playbook `a`? Most of their steps are the same, or one's steps are all in the other. (sameKeys: the same question
+// asked of two sets of step keys, as features/learned-skills.js keeps them.)
+function sameKeys(x, y) {
   let shared = 0;
   for (const k of x) if (y.has(k)) shared++;
   return shared / (x.size + y.size - shared) >= 0.6 || (shared >= L.MIN_STEPS && shared === Math.min(x.size, y.size));
 }
+const sameTask = (a, b) => sameKeys(new Set(a.map(L.stepKey)), new Set(b.map(L.stepKey)));
 // The new run's steps, with a path part that differed between the two runs of the same step made general: it named the item, not the place.
 function generalize(before, after) {
   const old = new Map(before.map((s) => [L.stepKey(s), s.path]));
@@ -253,4 +253,4 @@ function view(store) {
   return { sites: [...sites.values()], readOnly: store.readOnly };
 }
 
-module.exports = { createStore, learn, render, lines, view, sameTask, PER_SITE, MAX, FADE_AT };
+module.exports = { createStore, learn, render, lines, view, sameTask, sameKeys, PER_SITE, MAX, FADE_AT };

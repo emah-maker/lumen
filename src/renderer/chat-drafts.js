@@ -64,7 +64,25 @@
     return out.join('\n\n');
   }
 
-  const api = { create, isLongPaste, withPastes, LONG_PASTE, KEY, MAX_DRAFTS };
+  // [auto-saved] Did the user type every word in the box? Lumen makes a skill by itself out of their own words only (features/learned-skills.js), and
+  // a box can also hold a paste, a drop, a draft put back, a dictated line or a suggestion. So the text is followed from an empty box, edit by edit:
+  // anything but typing and deleting (undo too: it can bring a paste back), or a text that changed with no edit at all, ends it until the box is
+  // empty again. before(): on 'beforeinput'; after(): on 'input'; is(): when the message goes. Each gets the box's text at that moment.
+  const TYPING = /^(?:insert(?:Text|LineBreak|Paragraph|CompositionText|FromComposition|ReplacementText)|delete\w+)$/;
+  function createOwnWords() {
+    let known = ''; // the text as typed so far, or null: something else is in it
+    let whole = false; // the box held exactly that when this edit began
+    return {
+      before(value) { whole = value === '' || value === known; },
+      after(event, value) {
+        known = value === '' ? '' : whole && event?.isTrusted === true && TYPING.test(event.inputType || '') ? value : null;
+        whole = false;
+      },
+      is: (value) => Boolean(value) && value === known,
+    };
+  }
+
+  const api = { create, isLongPaste, withPastes, createOwnWords, LONG_PASTE, KEY, MAX_DRAFTS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.chatDrafts = api;
 })(this);

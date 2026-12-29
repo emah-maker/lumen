@@ -3,7 +3,7 @@
 // Loaded before settings.js and called from its section table; it uses that file's h(), row() and flash().
 // Imported files are untrusted text: they are only ever shown in a review dialog first, in full.
 // SKILL.md (features/skill-md.js): Import SKILL.md… and Export SKILL.md, the read-only list of Claude Code skills,
-// the three switches (the AI using skills on its own, Claude Code skills, offers to save and improve skills) and
+// the four switches (Lumen saving skills by itself, the AI using skills on its own, Claude Code skills, offers to save and improve skills) and
 // the diff dialog for "Update the skill with what changed?" (nothing changes until Accept).
 
 const SKILL_VARIABLES = [
@@ -35,7 +35,7 @@ async function buildSkills(card) {
 
   const modeText = (m) => say(`mode.${m}`, SKILL_MODES.find((x) => x[0] === m)?.[1] || m);
   const errText = (err) => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  const matches = (s) => !filter || filter.split(/\s+/).every((w) => `${s.title} ${s.name} ${s.description} ${s.prompt}`.toLowerCase().includes(w));
+  const matches = (s) => !filter || filter.split(/\s+/).every((w) => `${s.title} ${s.name} ${s.description} ${s.prompt} ${(s.sites || []).join(' ')}`.toLowerCase().includes(w));
 
   function render() {
     const shown = skills.filter(matches);
@@ -44,10 +44,10 @@ async function buildSkills(card) {
       const dup = h('button', { text: say('duplicate', 'Duplicate'), 'aria-label': say('duplicateNamed', 'Duplicate {title}', { title: s.title }), onclick: () => openEditor({ ...s, id: undefined, name: `${s.name}-copy`.slice(0, 32), title: `${s.title} copy`.slice(0, 60), source: 'user' }) });
       const exportMd = h('button', { text: say('exportMd', 'Export SKILL.md…'), title: say('exportMdTitle', 'Save this skill as a SKILL.md folder for Claude Code and other agents'), 'aria-label': say('exportMdNamed', 'Export {title} as SKILL.md', { title: s.title }), onclick: async () => { const r = await K.exportMd(s.id).catch((err) => ({ ok: false, error: errText(err) })); if (r.ok) flash(note, say('exportedMd', 'Saved {path}', { path: r.filePath }), 'ok'); else if (!r.canceled) flash(note, r.error, 'err'); } });
       const reset = s.source === 'builtin' ? h('button', { text: say('reset', 'Reset'), title: say('resetOne', 'Put this built-in skill back to its original text'), onclick: async () => { const r = await K.reset(s.id); skills = r.skills; render(); flash(note, say('resetDone', 'Reset.'), 'ok'); } }) : null;
-      const del = h('button', { class: 'danger', text: say('delete', 'Delete'), 'aria-label': say('deleteNamed', 'Delete {title}', { title: s.title }), onclick: async () => { if (!confirm(say('confirmDelete', 'Delete the skill “{title}”?', { title: s.title }))) return; skills = (await K.remove(s.id)).skills; render(); } });
+      const del = h('button', { class: 'danger', text: say('delete', 'Delete'), 'aria-label': say('deleteNamed', 'Delete {title}', { title: s.title }), onclick: async () => { if (!confirm(say('confirmDelete', 'Delete the skill “{title}”?', { title: s.title }))) return; try { skills = (await K.remove(s.id)).skills; render(); } catch (err) { flash(note, errText(err), 'err'); } } });
       const line = h('div', { class: 'skill-row', 'data-skill': s.name },
         h('div', { class: 'skill-text' },
-          h('span', { class: 'skill-title' }, s.icon ? `${s.icon} ` : '', s.title, h('span', { class: 'skill-slash', text: ` /${s.name}` }), s.source !== 'user' ? h('span', { class: 'skill-source', text: s.source === 'builtin' ? say('builtin', 'built-in') : say('imported', 'imported') }) : null, s.autoUse ? h('span', { class: 'skill-source', text: say('autoUseBadge', 'AI can use') }) : null),
+          h('span', { class: 'skill-title' }, s.icon ? `${s.icon} ` : '', s.title, h('span', { class: 'skill-slash', text: ` /${s.name}` }), s.source !== 'user' ? h('span', { class: 'skill-source', text: s.source === 'builtin' ? say('builtin', 'built-in') : s.source === 'learned' ? (s.auto ? say('learned', 'saved by Lumen') : say('learnedOwn', 'saved by Lumen, edited by you')) : say('imported', 'imported') }) : null, ...(s.sites || []).map((site) => h('span', { class: 'skill-source skill-site', text: site })), s.autoUse ? h('span', { class: 'skill-source', text: say('autoUseBadge', 'AI can use') }) : null),
           s.description ? h('span', { class: 'note', text: s.description }) : null),
         h('div', { class: 'skill-actions' }, edit, dup, exportMd, reset, del));
       return line;
@@ -196,7 +196,25 @@ async function buildSkills(card) {
         h('span', { class: 'note', text: c.hidden ? say('ccHidden', 'Not used: a Lumen skill or command already has this name.') : c.description })))));
     ccBox.replaceChildren(h('p', { class: 'note', text: say('ccFolder', 'From {folder}. Edit them in Claude Code.', { folder: r.folder }) }), ...(rows.length ? rows : [h('p', { class: 'note', text: say('ccNone', 'No skills found there.') })]));
   }
+  // [auto-saved] The skills and routines Lumen keeps by itself (features/learned-skills.js): the list above shows them with their site; here all of
+  // them go at once, or, when their file can't be read, it is set aside and a new one starts.
+  const autoNote = h('span', { class: 'note', id: 'skills-auto-status', role: 'status' });
+  const autoRun = async (run) => { try { showAuto(await run()); } catch (err) { flash(autoNote, errText(err), 'err'); } };
+  const autoDelete = armedButton(say('autoSaveDeleteAll', 'Delete all saved by Lumen'), say('autoSaveDeleteAllSure', 'Delete all? Click again'), () => autoRun(() => K.learnedDeleteAll()), 'danger', 'skills-auto-delete-all');
+  const autoStartOver = armedButton(say('autoSaveStartOver', 'Start over'), say('autoSaveStartOverSure', 'Start over? Click again'), () => autoRun(() => K.learnedStartOver()), 'danger', 'skills-auto-start-over');
+  const autoRow = row(say('autoSaved', 'Saved by Lumen'), say('autoSavedDesc', 'The skills in the list below that Lumen saved by itself, and their routines you haven’t turned on. The ones you edited stay.'), autoNote, autoStartOver, autoDelete);
+  autoRow.id = 'skills-auto';
+  function showAuto(v) {
+    autoRow.hidden = !v.count && !v.readOnly;
+    autoDelete.button.hidden = !v.count;
+    autoStartOver.button.hidden = !v.readOnly;
+    if (v.readOnly) flash(autoNote, say('autoSaveReadOnly', 'The skills Lumen saved can’t be read on this computer (the system keychain, or a damaged file), so they can’t be changed. Start over sets the file aside and starts empty.'), 'err');
+    else flash(autoNote, '', '');
+  }
+  const loadAuto = () => K.learned().then(showAuto).catch(() => { autoRow.hidden = true; });
   const switches = h('div', { class: 'skills-switches' },
+    toggle('autoSaveSkills', say('autoSave', 'Save skills and routines by itself'), say('autoSaveDesc', 'When a task you typed works on a site, Lumen saves your request as a skill for that site, with a Saved line and Undo in the chat. When the same task works on two separate days, it also saves a routine, switched off until you turn it on. Only your own words are kept, never page text. Kept on this computer only, encrypted. Never in temporary chats or private windows.'), undefined, { fallback: true }),
+    autoRow,
     toggle('skillsAutoUse', say('autoUseSetting', 'Let the AI use skills on its own'), say('autoUseSettingDesc', 'Skills marked “AI can use this on its own” are listed (name and one line) in each new chat, and the AI loads one when your request matches. Off: skills run only when you type their /command. Applies from the next new chat.'), undefined, { fallback: true }),
     toggle('skillsFromClaudeCode', say('fromClaudeCode', 'Use my Claude Code skills'), say('fromClaudeCodeDesc', 'Also offer the skills in ~/.claude/skills as /commands, and to the AI on its own. Read-only: Lumen reads only each SKILL.md and never runs the scripts beside it.'), () => renderClaudeCode()),
     toggle('skillsSuggest', say('suggest', 'Offer to save and improve skills'), say('suggestDesc', 'After a task that took many steps, a card under the reply offers “Save how I did this as a skill?”. After you correct a skill’s result, it offers to update the skill and shows the change first. Nothing is saved without your click.')),
@@ -227,11 +245,12 @@ async function buildSkills(card) {
 
   card.append(intro, switches, h('div', { class: 'skills-section' }, toolbar, h('div', { class: 'skills-search' }, search), list, editor, ccBox));
   render();
+  loadAuto();
   renderClaudeCode();
   window.lumenSettings.skills.onUpdate(showUpdate);
   window.lumenSettings.skills.takeUpdate().then(showUpdate).catch(() => {});
 
-  window.lumenSettings.skills.onChanged((next) => { if (Array.isArray(next)) { skills = next; render(); } });
+  window.lumenSettings.skills.onChanged((next) => { if (Array.isArray(next)) { skills = next; render(); loadAuto(); } });
   // "Create a skill from this chat" opens the editor prefilled; it is never saved silently.
   const takeDraft = (draft) => { if (draft && typeof draft === 'object') openEditor({ ...draft, id: undefined, source: 'user' }); };
   window.lumenSettings.skills.onDraft(takeDraft);

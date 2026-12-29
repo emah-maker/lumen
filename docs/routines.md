@@ -13,6 +13,19 @@ A routine is a request the AI repeats on a schedule: "every weekday at 8:00, giv
 
 Schedules: **Once** (a date and time), **Every day**, **Weekdays**, **On chosen days** (any days of the week), **Every few hours** (1 to 24, counted from when you saved it), or **Advanced (cron)**: five fields, `minute hour day month weekday`, with `*`, lists, ranges and `/steps` (`30 8 * * 1-5` is 8:30 on weekdays). A routine runs at most every 5 minutes.
 
+## Routines Lumen saves by itself
+
+When a task you typed in the sidebar has worked on the same site on two separate days, Lumen saves it as a routine too (the first time, it saved it as a [skill](skills.md#skills-lumen-saves-by-itself)). The chat says so in its Saved line, with **Undo**.
+
+- **It is switched off and never starts by itself.** No time, missed run, web link or new email can start it. It runs only when you turn it on or press **Run now**.
+- It holds your own words, starts at the site's address, and may visit only that site and any you named. It gets nothing extra: not your signed-in sites and not your MCP tools.
+- Its schedule is a suggestion: every day, at about the hour you last did the task. Change it before you turn it on.
+- The Routines tab and Settings show **Saved by Lumen from** and the site.
+- Turn it on, run it or change it, and it is yours: Lumen no longer removes it. Before that, Lumen keeps up to 5 and drops the least used. One you undo or delete is not made again.
+- None is made while background tasks are off, or when the list of 50 tasks is full.
+
+The switch is Settings → Skills → **Save skills and routines by itself**.
+
 ## Triggers
 
 In the editor, **Starts** picks what starts the routine:

@@ -3188,7 +3188,25 @@ out.push(`${fence}\n${String(block).replace(/\s+$/, '')}\n${fence}`);
 return out.join('\n\n');
 }
 
-const api = { create, isLongPaste, withPastes, LONG_PASTE, KEY, MAX_DRAFTS };
+
+
+
+
+const TYPING = /^(?:insert(?:Text|LineBreak|Paragraph|CompositionText|FromComposition|ReplacementText)|delete\w+)$/;
+function createOwnWords() {
+let known = '';
+let whole = false;
+return {
+before(value) { whole = value === '' || value === known; },
+after(event, value) {
+known = value === '' ? '' : whole && event?.isTrusted === true && TYPING.test(event.inputType || '') ? value : null;
+whole = false;
+},
+is: (value) => Boolean(value) && value === known,
+};
+}
+
+const api = { create, isLongPaste, withPastes, createOwnWords, LONG_PASTE, KEY, MAX_DRAFTS };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.chatDrafts = api;
 })(this);
@@ -5157,6 +5175,9 @@ const phoneBtn = $('from-phone');
 if (phoneBtn) phoneBtn.onclick = () => window.browser?.phoneWifi?.();
 }
 
+const ownWords = window.chatDrafts.createOwnWords();
+prompt.addEventListener('beforeinput', () => ownWords.before(prompt.value), true);
+prompt.addEventListener('input', (e) => ownWords.after(e, prompt.value), true);
 prompt.addEventListener('paste', async (e) => {
 const files = [...(e.clipboardData?.files || [])];
 if (files.length) {
@@ -5383,7 +5404,8 @@ return ask(text);
 
 
 
-function ask(text, images = [], tabs = null, screen, opts = null, forChat = null) {
+
+function ask(text, images = [], tabs = null, screen, opts = null, forChat = null, typed = false) {
 if (running) return queueUp({ text, images, tabs, screen, opts, chatId: queueOwner() });
 
 if (!modelReady) {
@@ -5409,6 +5431,7 @@ runOwner = shownChatId;
 shownChatId = null;
 let planOpts = opts?.approvedPlan ? { approvedPlan: opts.approvedPlan } : opts?.plan === true || window.planModeUI?.forSend() ? { plan: true } : undefined;
 if (reply) planOpts = { ...planOpts, reply };
+if (typed) planOpts = { ...planOpts, typed: true };
 window.assistant.ask(text, runId, imageItems(images).map(({ media_type, data }) => ({ media_type, data })), tabs?.ids?.length ? tabs.ids : undefined, refsOf(images), screen, planOpts, forChat || undefined);
 }
 
@@ -6513,9 +6536,10 @@ return note;
 }
 
 
+const SAVED = { playbook: 'saved.playbook', skill: 'saved.skill', playbookSkill: 'saved.playbookSkill', routine: 'saved.routine', playbookRoutine: 'saved.playbookRoutine' };
 function savedLine(event) {
-if (event.what !== 'playbook') return;
-const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.update ? 'saved.playbookUpdated' : 'saved.playbook', { site: event.site || '' }) }));
+if (!Object.hasOwn(SAVED, event.what)) return;
+const note = append(Object.assign(document.createElement('div'), { className: 'notice memory-note saved-note', textContent: t(event.what === 'playbook' && event.update ? 'saved.playbookUpdated' : SAVED[event.what], { site: event.site || '', name: event.name || '' }) }));
 if (event.token) noteAction(note, t('memory.undo'), t('memory.undone'), () => window.assistant.memory.undo(event.token));
 }
 
@@ -7824,6 +7848,7 @@ const how = await window.loadReadAloud().then((ra) => ra?.fromComposer(typed)).c
 if (how === 'handled') { prompt.value = ''; renderAttachments(); autosize(); updateSend(); return; }
 }
 if (!window.readAloud) window.loadReadAloud().then((ra) => ra?.prefetch()).catch(() => {});
+const byHand = ownWords.is(prompt.value) && !pastes.length && !attachments.length;
 const text = window.chatDrafts.withPastes(typed, pastes);
 const hadPastes = pastes.length > 0;
 const images = attachments;
@@ -7838,7 +7863,7 @@ const screen = takeScreenMode();
 const reply = window.chatReply?.take() || null;
 const replyOpts = reply ? { reply } : null;
 if (running) { const entry = ask(text, images, tabs, screen, replyOpts); if (now && entry) sendNow(entry); }
-else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs))) ask(text, images, tabs, screen, replyOpts);
+else if (reply || hadPastes || !(await askOnNewTopic(text, images, tabs, byHand))) ask(text, images, tabs, screen, replyOpts, null, byHand);
 updateSend();
 }
 
@@ -7846,7 +7871,7 @@ updateSend();
 
 
 
-async function askOnNewTopic(text, images, tabs) {
+async function askOnNewTopic(text, images, tabs, typed) {
 if (window.lumenAutoNewChat === false) return false;
 if (running || images.length || tabs?.ids?.length || !text || !window.chatTopic || !window.chatList?.openChat) return false;
 if (!messages.querySelector('.msg.assistant:not(.streaming)')) return false;
@@ -7869,7 +7894,7 @@ if (current && current !== previous) await window.assistant.chats.remove(current
 if (await window.chatList.openChat(previous)) ask(text);
 else back.disabled = false;
 };
-ask(text);
+ask(text, [], null, undefined, null, null, typed);
 return true;
 }
 
@@ -14806,6 +14831,7 @@ return () => { if (commands.get(cmd.name) === cmd) commands.delete(cmd.name); };
 },
 unregister(name) { commands.delete(name); if (active?.cmd.name === name) setChip(null); },
 list: () => [...commands.values()],
+refresh() { if (open) { const p = window.slashMatch.parse(promptEl.value, (name) => commands.has(name)); if (p.kind === 'menu') openMenu(p.query); } },
 setContextLoader(fn) { loader = fn; },
 activate(name, extra) {
 const cmd = commands.get(name);
@@ -14899,8 +14925,12 @@ return { ok: true };
 },
 }));
 }
-api.menu().then(register).catch(() => {});
-api.onChanged(() => api.menu().then(register).catch(() => {}));
+let listed = '';
+const refresh = () => api.menu().then((list) => { const now = JSON.stringify(list); if (now === listed) return; listed = now; register(list); slash.refresh?.(); }).catch(() => {});
+refresh();
+api.onChanged(refresh);
+
+document.getElementById('prompt')?.addEventListener('input', (e) => { if (e.target.value === '/') refresh(); });
 
 
 api.onRun?.(async ({ id, selection } = {}) => {

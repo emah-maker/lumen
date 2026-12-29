@@ -18,7 +18,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 // A fake Claude key keeps the picker, and so the agent, on the Claude API; the client is swapped for a
 // fake that records what the run could see and can be held back by a gate.
-// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-newchat.js.)
+// (These checks are about a chat the sidebar reopens on: the "Sidebar button starts a new chat" default is covered by test/e2e/sidebar-chats.js.)
 const launch = async (profile) => {
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
