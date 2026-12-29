@@ -541,6 +541,7 @@ $script:skip = @()
 function Walk-Node($el, $depth, $walker) {
   if ($script:nodeBudget -le 0 -or [DateTime]::UtcNow -gt $script:deadline) { $script:truncated = $true; return $null }
   $c = $el.Cached
+  if ($c.IsPassword -or @('Edit', 'Document', 'ComboBox', 'Spinner') -contains ($c.ControlType.ProgrammaticName -replace '^ControlType\.', '')) { $script:holdsText = $true }
   if ($c.IsPassword) { return @{ pw = $true } }   # nothing else about a password field is read
   $script:nodeBudget--
   $ct = ($c.ControlType.ProgrammaticName -replace '^ControlType\.', '')
@@ -615,6 +616,7 @@ function Cmd-Tree($req) {
   $script:cr = New-Object System.Windows.Automation.CacheRequest
   $cr = $script:cr
   foreach ($p in @($A::NameProperty, $A::ControlTypeProperty, $A::IsPasswordProperty, $A::IsEnabledProperty, $A::IsOffscreenProperty, $A::AutomationIdProperty, $A::IsInvokePatternAvailableProperty, $A::IsValuePatternAvailableProperty, $A::IsTogglePatternAvailableProperty, $A::IsSelectionItemPatternAvailableProperty, $A::IsExpandCollapsePatternAvailableProperty, $A::NativeWindowHandleProperty)) { $cr.Add($p) }
+  $script:holdsText = $false
   $cr.TreeScope = $TS::Element
   $scope = $cr.Activate()
   try {
@@ -630,7 +632,9 @@ function Cmd-Tree($req) {
       if ($open.Count) { $kids = @($open.ToArray()); if ($tree['c']) { $kids += @($tree['c']) }; $tree['c'] = $kids }
     }
   } finally { $scope.Dispose() }
-  return @{ tree = $tree; truncated = $script:truncated }
+  # (WinForms text boxes are not seen as fields by this client, so any WinForms window counts as holding one)
+  try { if ($A::FromHandle([IntPtr][int64]$req['hwnd']).Current.FrameworkId -eq 'WinForm') { $script:holdsText = $true } } catch { $script:holdsText = $true }
+  return @{ tree = $tree; truncated = $script:truncated; holdsText = $script:holdsText }
 }
 
 # ---- acting
@@ -796,9 +800,148 @@ function Refuse-Partial($r) {
   if ($r.stopped) { throw "Stopped: the keyboard focus left the app (the user or another window took it). $($r.sent) of $($r.total) characters were typed before that. The rest was NOT typed. Use focus_app and check the app before trying again.$tail" }
 }
 
+# ---- [no focus] element actions through the native UI Automation client (IUIAutomation2) with AutoSetFocus off (self-contained)
+# The managed client used above always gives the item the keyboard focus before Invoke, Toggle, Select or Expand, and waits about 2 s for a
+# window that cannot come to the front; on the person's desktop that can bring the app forward. A request with direct:true (Lumen sends it
+# only when no field can be left unsaved: a field saved on focus loss needs the focus to move) takes this way instead. Compiled at the
+# first such action, not at start.
+$script:direct = $null   # this call's program and window, when it asked for the direct way
+$script:directOk = $null
+$DIRECT_CS = @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class LumenDirect {
+  // Declared only as far as they are used; the unnamed members hold the places in the interface (the order is UIAutomationClient's).
+  [ComImport, Guid("e22ad333-b25f-460c-83d0-0581107395c9")] class CUIAutomation8 { }
+  [ComImport, Guid("34723aff-0c9d-49d0-9896-7ab52df8cd8a"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAuto {
+    void a1(); void a2(); void a3();
+    [return: MarshalAs(UnmanagedType.Interface)] IElement ElementFromHandle(IntPtr h); // 4
+    void a5(); void a6(); void a7(); void a8(); void a9(); void a10(); void a11(); void a12(); void a13(); void a14(); void a15(); void a16(); void a17(); void a18(); void a19(); void a20();
+    [return: MarshalAs(UnmanagedType.IUnknown)] object CreatePropertyCondition(int id, object value); // 21
+    void a22(); void a23(); void a24(); void a25(); void a26(); void a27(); void a28(); void a29(); void a30(); void a31(); void a32(); void a33(); void a34(); void a35(); void a36(); void a37(); void a38(); void a39(); void a40(); void a41(); void a42(); void a43(); void a44(); void a45(); void a46(); void a47(); void a48(); void a49(); void a50(); void a51(); void a52(); void a53(); void a54(); void a55();
+    int GetAutoSetFocus(); void SetAutoSetFocus(int v); // 56, 57
+    void a58(); void a59();
+    uint GetTransactionTimeout(); void SetTransactionTimeout(uint v); // 60, 61
+  }
+  [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IElement {
+    void e1();
+    [return: MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] int[] GetRuntimeId(); // 2
+    [return: MarshalAs(UnmanagedType.Interface)] IElement FindFirst(int scope, [MarshalAs(UnmanagedType.IUnknown)] object condition); // 3
+    void e4(); void e5(); void e6(); void e7(); void e8(); void e9(); void e10(); void e11(); void e12(); void e13();
+    [return: MarshalAs(UnmanagedType.IUnknown)] object GetCurrentPattern(int id); // 14
+    void e15(); void e16(); void e17();
+    int GetCurrentProcessId(); // 18
+  }
+  [ComImport, Guid("fb377fbe-8ea6-46d5-9c73-6499642d3059"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IInvoke { void Invoke(); }
+  [ComImport, Guid("94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IToggle { void Toggle(); }
+  [ComImport, Guid("a8efa66a-0fda-421a-9194-38021f3578ea"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISelectionItem { void Select(); }
+  [ComImport, Guid("619be086-1f4e-4ee4-bafa-210128738730"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IExpand { void Expand(); void Collapse(); void a3(); int GetState(); }
+
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  public static long RootOf(long h) { return GetAncestor(new IntPtr(h), 2).ToInt64(); }
+
+  [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+  // UI Automation keeps the "set focus first" choice of the first use in the process: the managed client used above would fix it on, so this
+  // comes before it (the managed client goes on focusing as before).
+  public static bool Prime() {
+    bool ok = false;
+    Thread t = new Thread(delegate() { try { IAuto u = (IAuto)new CUIAutomation8(); u.SetAutoSetFocus(0); u.SetTransactionTimeout(2000); ok = u.ElementFromHandle(GetDesktopWindow()) != null; } catch { } });
+    t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start(); if (!t.Join(3000)) return false; return ok;
+  }
+
+  static bool Same(int[] a, int[] b) { if (a == null || b == null || a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
+
+  // Acts on one element with UI Automation's "set focus first" turned off. chain: the runtime ids from the element of the window hwnd down to
+  // the item. -> "invoke" | "toggle" | "select" | "expand" | "none" (no such pattern) | "pending" (sent, not finished) |
+  // "unavailable" (the interface could not be made: nothing sent) | "refused:why" (nothing sent) | "failed:why" (it may have been done).
+  public static string Run(long hwnd, object[] chain, int[] pids, bool expand) {
+    string result = null; bool sent = false, cancelled = false; object gate = new object();
+    ManualResetEvent sending = new ManualResetEvent(false), done = new ManualResetEvent(false);
+    Thread t = new Thread(delegate() {
+      try {
+        IAuto uia;
+        try { uia = (IAuto)new CUIAutomation8(); uia.SetAutoSetFocus(0); if (uia.GetAutoSetFocus() != 0) { result = "unavailable"; return; } } catch { result = "unavailable"; return; }
+        uia.SetTransactionTimeout(3000); // the lookup: a hung program or an enormous list is given up on, before anything is sent
+        DateTime end = DateTime.UtcNow.AddMilliseconds(4000);
+        IElement el = uia.ElementFromHandle(new IntPtr(hwnd));
+        if (!Same(el.GetRuntimeId(), (int[])chain[0])) { result = "refused:that window is not the one the item was read in"; return; }
+        for (int i = 1; i < chain.Length; i++) {
+          el = el.FindFirst(2, uia.CreatePropertyCondition(30000, chain[i])); // 2 = children only; 30000 = RuntimeId
+          if (el == null) { result = "refused:exactly that item was not found"; return; }
+          if (DateTime.UtcNow > end) { result = "refused:finding the item took too long"; return; }
+        }
+        if (Array.IndexOf(pids, el.GetCurrentProcessId()) < 0) { result = "refused:the item belongs to another program"; return; }
+        uia.SetTransactionTimeout(20000);
+        string how = "none"; Action act = null; object p;
+        if ((p = el.GetCurrentPattern(10000)) != null) { IInvoke x = (IInvoke)p; how = "invoke"; act = delegate { x.Invoke(); }; }
+        else if ((p = el.GetCurrentPattern(10015)) != null) { IToggle x = (IToggle)p; how = "toggle"; act = delegate { x.Toggle(); }; }
+        else if ((p = el.GetCurrentPattern(10010)) != null) { ISelectionItem x = (ISelectionItem)p; how = "select"; act = delegate { x.Select(); }; }
+        else if (expand && (p = el.GetCurrentPattern(10005)) != null) { IExpand x = (IExpand)p; bool open = x.GetState() == 1; how = "expand"; act = delegate { if (open) x.Collapse(); else x.Expand(); }; }
+        if (act == null) { result = "none"; return; }
+        lock (gate) { if (cancelled) return; sent = true; sending.Set(); }
+        act();
+        result = how;
+      } catch (Exception e) { result = (sent ? "failed:" : "refused:") + e.Message; }
+      finally { done.Set(); }
+    });
+    t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start();
+    if (WaitHandle.WaitAny(new WaitHandle[] { sending, done }, 5000) == WaitHandle.WaitTimeout) {
+      lock (gate) { if (!sent) { cancelled = true; return "refused:the program did not answer in time"; } }
+    }
+    if (!done.WaitOne(3500)) return "pending";
+    return result;
+  }
+}
+'@
+function Ensure-Direct {
+  if ($script:directOk -eq $null) { try { Add-Type -TypeDefinition $DIRECT_CS; $script:directOk = $true } catch { $script:directOk = $false } }
+  return $script:directOk
+}
+# Before the first request (not at start, which has its own time limit): see LumenDirect.Prime.
+$script:primed = $null
+function Prime-Direct {
+  if ($script:primed -ne $null) { return }
+  $script:primed = [bool]((Ensure-Direct) -and [LumenDirect]::Prime())
+}
+function Use-Direct($req, $t) {
+  if ($req['direct'] -and $script:primed) { $script:direct = @{ pids = [int[]]$t.pids; hwnd = [int64]$req['hwnd']; req = $req; t = $t } }
+}
+# The item's runtime ids from the nearest real window down to it, so the native client finds that very item and searches only each parent's children.
+function Get-Chain($e) {
+  $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  $ids = New-Object System.Collections.Generic.List[object]
+  $cur = $e
+  for ($i = 0; $i -lt 40 -and $cur -ne $null; $i++) {
+    $ids.Insert(0, [int[]]$cur.GetRuntimeId())
+    $h = [int64]$cur.Current.NativeWindowHandle
+    if ($h -ne 0) { return @{ hwnd = $h; chain = [object[]]$ids.ToArray() } }
+    $cur = $walker.GetParent($cur)
+  }
+  return $null
+}
+# -> the pattern used, 'none', 'pending', or $null when the native interface cannot be made (nothing sent: the older way may run).
+function Invoke-Direct($e, [bool]$expand) {
+  if (-not (Ensure-Direct)) { return $null }
+  $d = $script:direct
+  $no = 'Nothing was done: '
+  try { $c = Get-Chain $e } catch { throw ($no + 'the item is gone. Read the app again.') }
+  Ensure-Native
+  if ($c -eq $null) { throw ($no + 'the window of that item was not found. Read the app again.') }
+  if ($d.pids -notcontains [int][LumenNative]::OwnerPid($c.hwnd)) { throw ($no + 'the item''s window belongs to another program. Read the app again.') }
+  $root = [LumenDirect]::RootOf($c.hwnd)
+  if ($root -ne $d.hwnd -and @(Get-Popups $d.req $d.t) -notcontains $root) { throw ($no + 'the item is in another window now. Read the app again.') }
+  $r = [string][LumenDirect]::Run($c.hwnd, $c.chain, $d.pids, $expand)
+  if ($r -eq 'unavailable') { $script:directOk = $false; return $null }
+  if ($r.StartsWith('refused:')) { throw ($no + $r.Substring(8) + '. Read the app again.') }
+  if ($r.StartsWith('failed:')) { throw ('Windows reported an error while doing it, so it may or may not have happened. It was not tried again: read the app before anything else. ' + $r.Substring(7)) }
+  return $r
+}
+
 # Invoke, Toggle, Select (and Expand when asked) on an element, on its own thread: Invoke can wait for a dialog it opens to close, so the
 # answer comes after a moment either way ('pending'). 'none': the element has none of these.
 function Invoke-Patterns($e, [bool]$expand) {
+  if ($script:direct) { $direct = Invoke-Direct $e $expand; if ($direct -ne $null) { return $direct } }
   $ps = [PowerShell]::Create()
   if ($script:rs -and $script:rs.RunspaceStateInfo.State -eq 'Opened' -and $script:rs.RunspaceAvailability -eq 'Available') { $ps.Runspace = $script:rs }
   [void]$ps.AddScript({
@@ -834,6 +977,7 @@ function Cmd-Invoke($req) {
   $e = Get-El $req['el'] $req['expect']
   if (-not $e.Current.IsEnabled) { throw 'That item is disabled.' }
   $at = Frac-Of $e $t.el
+  Use-Direct $req $t
   $method = Invoke-Patterns $e $true
   if ($method -eq 'pending') { return @{ method = 'invoke'; note = 'It is still working or opened a dialog that waits for an answer. Read the app again.'; fx = $at.fx; fy = $at.fy } }
   if ($method -ne 'none') { return @{ method = $method; fx = $at.fx; fy = $at.fy } }
@@ -857,6 +1001,7 @@ function Cmd-SetText($req) {
     $vp.SetValue($text)
     $method = 'value'
     $res = @{ method = $method }
+    try { if (([string]$vp.Current.Value -replace "`r`n|`r", "`n") -cne ($text -replace "`r`n|`r", "`n")) { $res['differs'] = $true } } catch { $res['unchecked'] = $true }
   } else {
     if ($text.Length -gt 500) { throw 'This field has no way to be set directly, and typing key by key is limited to 500 characters. Type it in smaller parts.' }
     $posted = $false
@@ -1098,6 +1243,7 @@ function Mouse-Uia($req, $t, $pts, $button, $covered, $popup) {
   $cur = $el
   for ($i = 0; $i -lt 3 -and $cur -ne $null; $i++) {
     if (-not $cur.Current.IsEnabled) { return @{ skip = 'the element is disabled' } }
+    Use-Direct $req $t
     $m = Invoke-Patterns $cur $false
     if ($m -eq 'pending') { return @{ method = 'uia-invoke'; at = $pts.ToArray(); note = 'It is still working or opened a dialog that waits for an answer.' } }
     if ($m -ne 'none') { return @{ method = "uia-$m"; at = $pts.ToArray() } }
@@ -1231,6 +1377,8 @@ function Cmd-Launch($req) {
 
 function Handle($req) {
   $script:prevFg = 0
+  $script:direct = $null
+  Prime-Direct
   try { return (Handle-Cmd $req) } finally { if ($script:prevFg -and @('keys', 'settext', 'invoke', 'typefocus', 'mouse') -contains [string]$req['cmd']) { Restore-Fg $req } else { $script:prevFg = 0 } }
 }
 

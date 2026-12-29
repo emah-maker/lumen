@@ -160,7 +160,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       call: async (cmd, args = {}) => {
         calls.push([cmd, args]);
         if (cmd === 'apps') return { ok: true, apps: typeof apps === 'function' ? apps() : apps };
-        if (cmd === 'tree') return { ok: true, tree: treeFor ? treeFor(args) : { t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Edit', n: 'Name', i: 'e2', v: 'Ada' }, { pw: true }] } };
+        if (cmd === 'tree') return { ok: true, tree: treeFor ? treeFor(args) : { t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Edit', n: 'Name', i: 'e2', v: 'Ada' }, { pw: true }] }, ...(store.holdsText === false ? { holdsText: false } : {}) };
         if (cmd === 'invoke') return { ok: true, method: 'invoke', ...(store.invokeAt || {}) };
         if (cmd === 'settext') return { ok: true, method: store.typeMethod || 'value' };
         if (cmd === 'keys') { if (store.hangKeys) return new Promise((resolve, reject) => { pending.add(reject); store.rejectKeys = reject; }); return { ok: true, sent: true }; }
@@ -426,6 +426,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const cmd = (name) => { const at = ps.indexOf(`function ${name}($req) {`); return at < 0 ? '' : ps.slice(at, ps.indexOf('\n}', at)); };
     const raiseCode = ps.slice(ps.indexOf('public static bool RaiseHard'), ps.indexOf('public static bool RaiseHard') + 900);
     check('focus (helper): Bring-Forward raises the window (AttachThreadInput when SetForegroundWindow is refused, no key sent for it) before the field gets the focus, in settext, keys, typefocus and the Enter fallback; the per-piece guard is unchanged', /AttachThreadInput\(me, other, true\)/.test(raiseCode) && !/keybd_event|SendInput\(/.test(raiseCode) && /function Bring-Forward\(\$req\) \{\s*if \(-not \$req\['raise'\]/.test(ps) && /Bring-Forward \$req\s+\$e\.SetFocus\(\)/.test(cmd('Cmd-SetText')) && /Bring-Forward \$req\s+try \{ \$t\.el\.SetFocus\(\)/.test(cmd('Cmd-Keys')) && /Bring-Forward \$req/.test(cmd('Cmd-TypeFocus')) && /Bring-Forward \$req\s+\$e\.SetFocus\(\)/.test(cmd('Cmd-Invoke')) && /if \(\$pids -notcontains \[int\]\$st\.fgPid\) \{ \$why = 'focus'; break \}/.test(ps));
+  }
+  {
+    // [no focus] a click goes the native way (direct) only when no field can be left unsaved; then the app is not brought forward
+    const allowed = [];
+    const api = { ok: true, cursor: () => ({ x: 0, y: 0 }), pidUnderCursor: () => 0, foregroundPid: () => 0, escapeDown: () => false, mouseDown: () => false, typing: () => false, allowForeground: () => { allowed.push(1); return true; } };
+    const rig = makeRig({ apps: [word], allowed: allowWord, winapi: api, treeFor: () => ({ t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Button', n: 'Go', i: 'e2', p: 'i' }, { t: 'ControlType.Text', n: 'Label', i: 'e3' }] }) });
+    const last = () => rig.calls.filter(([c]) => c === 'invoke').pop()[1];
+    const click = async (element) => { const n = allowed.length; await rig.d.run({ action: 'click', args: { element } }, rig.ctx); return { direct: last().direct === true, allowed: allowed.length - n }; };
+    rig.store.holdsText = false;
+    await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
+    check('no focus: a button in a window with no text field is clicked direct, and the app is not allowed to the foreground', J(await click('e2')) === J({ direct: true, allowed: 0 }), J(last()));
+    check('no focus: an item with no control of its own goes the older way (keys need the focus)', J(await click('e3')) === J({ direct: false, allowed: 1 }), J(last()));
+    await rig.d.run({ action: 'press_keys', args: { keys: 'a' } }, rig.ctx);
+    check('no focus: after the AI typed in the program, the next click takes the focus (that saves the field), and the one after it does not', J([await click('e2'), await click('e2')]) === J([{ direct: false, allowed: 1 }, { direct: true, allowed: 0 }]));
+    delete rig.store.holdsText;
+    await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
+    check('no focus: a window with a text field (or one the helper did not vouch for) is clicked the older way', J(await click('e2')) === J({ direct: false, allowed: 1 }), J(last()));
   }
   {
     // click / type / keys

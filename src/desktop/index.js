@@ -77,6 +77,7 @@ function createDesktop(deps = {}) {
   let seq = 0;
   const cards = new Map(); // card id -> { hwnd, app, name } (what "Open" may bring forward; only windows the AI used)
   const sources = new WeakMap(); // run (its signal / context) -> Map(program -> is it a document program) for the programs whose text the run has read
+  const typed = new Set(); // programs the AI has typed in since it last moved their focus: a field there may be waiting to be saved
   const stats = { calls: 0, sessions: 0, takeovers: 0, stops: 0 };
 
   const policyOpts = (ctx) => ({ master: S.master(), terminals: S.terminals(), allowed: S.allowed(), once: ctx?.once, lumenPid: lumen.pid, lumenExe: lumen.exe });
@@ -448,10 +449,24 @@ function createDesktop(deps = {}) {
     const r = await act(s, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }));
     s.readHwnd = win.hwnd;
     s.ids = new Set(treeLib.prune(r.tree).ids);
+    s.patterns = patternsOf(r.tree);
+    s.holdsText = r.holdsText !== false || Boolean(r.truncated); // (not said: assume a field)
     s.labels = labelsOf(r.tree); // [desktop steps] what each id was when it was read: named on the card, re-checked before a step acts on it
     const text = treeLib.render({ title: win.title, proc: win.proc, name: win.name }, r.tree);
     return unwrap(`${text}${r.truncated ? '\n(The window is large: only the first part was read.)' : ''}${siblingNote(win, ctx)}\nUse an id such as e3 with click or type.`, win.name);
   }
+
+  function patternsOf(node, into = new Map()) {
+    if (!node || typeof node !== 'object' || node.pw) return into;
+    if (node.i) into.set(node.i, String(node.p || ''));
+    for (const child of Array.isArray(node.c) ? node.c : []) patternsOf(child, into);
+    return into;
+  }
+
+  // Whether a click may leave the keyboard focus where it is (uia-helper.ps1 [no focus]). Not when a field could be waiting to be saved: the
+  // AI typed in this program, or the window holds a text field the person may have typed in (or is a WinForms one, whose fields are not seen). Then the click takes the
+  // focus as before, which is what saves such a field.
+  const directOk = (s, win) => platform === 'win32' && s.readHwnd === win.hwnd && s.holdsText === false && !typed.has(sourceKey(win));
 
   function labelsOf(node, into = new Map()) {
     if (!node || typeof node !== 'object' || node.pw) return into;
@@ -479,8 +494,13 @@ function createDesktop(deps = {}) {
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what: `${action} ${el}` });
     const s = await useWindow(win, ctx, policy.stepLabel(action, { element: el }, win.name));
-    keysForward(); // (only a path that sends keys brings the app forward: a UI Automation click leaves the foreground alone)
-    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, ...(ctx.expect ? { expect: ctx.expect } : {}), raise: true }, { timeoutMs: 20000 }));
+    const direct = action === 'click' && /[itse]/.test(s.patterns?.get(el) || '') && directOk(s, win);
+    // Typing, and a click that moves the focus (UI Automation gives the item the focus first, and an item with no pattern gets keys), need
+    // Lumen to let the helper and the app come forward. A direct click neither takes nor asks for the focus.
+    if (!direct) keysForward();
+    if (action === 'type') typed.add(sourceKey(win));
+    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, ...(direct ? { direct } : {}), ...(ctx.expect ? { expect: ctx.expect } : {}), raise: true }, { timeoutMs: 20000 }));
+    if (action === 'click' && !direct && !r.note) typed.delete(sourceKey(win)); // (the focus moved to what was clicked)
     if (ctx.out) Object.assign(ctx.out, { sent: r.method, pending: Boolean(r.note), busy: Boolean(r.busy) });
     pointAt(s, r, { kind: action === 'click' ? 'click' : 'point' }); // (where the item is, as the helper measured it: UI Automation never moves the pointer)
     return r;
@@ -502,6 +522,7 @@ function createDesktop(deps = {}) {
     if (text.length > MAX_TYPE) throw new Error(`Too much text for one call (limit ${MAX_TYPE} characters). Type it in parts.`);
     const r = await elementCall('type', args, ctx, 'settext', { text, append: args.append === true, submit: args.submit === true });
     const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
+    if (r.differs) return `Typed ${chars} into ${args.element}, but the field does not now read as that text (the app may have changed or refused it).${args.submit ? ' Pressed Enter.' : ''} Read the app again before going on.`;
     if (r.method === 'post') return `Sent ${chars} to ${args.element} in the background as window messages${args.submit ? ', then Enter' : ''}; the app does not confirm them. Read the app again to check.`;
     return `Typed ${chars} into ${args.element} (${r.method === 'value' ? 'set the field' : 'keyboard'}).${args.submit ? ' Pressed Enter.' : ''}`;
   }
@@ -514,6 +535,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
+    typed.add(sourceKey(win));
     const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     if (r?.method !== 'post') return `Pressed ${parsed.shown} in ${win.name}.`;
@@ -580,7 +602,7 @@ function createDesktop(deps = {}) {
     const skipped = [];
     let done = null;
     let restored = null;
-    const call = { ...targetOf(win), ...req, points, pw: shot.w, ph: shot.h, rw: shot.rw, rh: shot.rh, ox: shot.ox, oy: shot.oy, uw: shot.uw, uh: shot.uh, pops: shot.pops, popIds: shot.popIds };
+    const call = { ...targetOf(win), ...req, points, pw: shot.w, ph: shot.h, rw: shot.rw, rh: shot.rh, ox: shot.ox, oy: shot.oy, uw: shot.uw, uh: shot.uh, pops: shot.pops, popIds: shot.popIds, ...(action === 'click_at' && directOk(s, win) ? { direct: true } : {}) };
     try {
       await act(s, async () => {
         for (const via of routes) {
@@ -648,6 +670,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `type ${text.length} character${text.length === 1 ? '' : 's'}` });
     const s = await useWindow(win, ctx, policy.stepLabel('type', {}, win.name));
     keysForward();
+    typed.add(sourceKey(win));
     const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }));
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
