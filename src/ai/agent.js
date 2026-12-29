@@ -1088,7 +1088,7 @@ function scheduleBlockFor(settings) {
   return text;
 }
 function memoryEdited() { memoryGen++; }
-function memoryBlockFor(settings) {
+function memoryBlockFor(settings, full = false) { // full: a model without tools is given the entries, since it can't search them
   if (!memorySource || !settings || settings.noMemory) return '';
   let on;
   try { on = Boolean(memorySource.on()); } catch { on = false; }
@@ -1096,14 +1096,14 @@ function memoryBlockFor(settings) {
   const seen = memoryBlocks.get(settings);
   const project = typeof settings.projectId === 'string' ? settings.projectId : null; // [project workspace] a project's chats also see what was saved for it
   const query = typeof settings.memoryQuery === 'string' ? settings.memoryQuery : ''; // [project memory] the chat's first message, which ranks the project's entries
-  if (seen && seen.key === memoryGen && seen.project === project && seen.query === query) return seen.text;
+  if (seen && seen.key === memoryGen && seen.project === project && seen.query === query && seen.full === full) return seen.text;
   let text;
-  try { text = String(memorySource.text(project, query) || ''); } catch { text = ''; } // (unreadable now: the chat goes on without it)
-  memoryBlocks.set(settings, { key: memoryGen, project, query, text });
+  try { text = String(memorySource.text(project, query, full) || ''); } catch { text = ''; } // (unreadable now: the chat goes on without it)
+  memoryBlocks.set(settings, { key: memoryGen, project, query, full, text });
   return text;
 }
 
-function systemFor(settings) {
+function systemFor(settings, { fullMemory = false } = {}) {
   // A Grok Build pick ('grokbuild:…') has no provider of its own, so splitModel reads it as Claude's:
   // it is told it is Grok instead (its model is named in GROK_BUILD_NOTE, see grokBuildNote).
   const onGrokBuild = String(settings.model || '').startsWith('grokbuild:');
@@ -1122,7 +1122,7 @@ ${manners.HANDS_OFF_PROMPT}` : style; // [ai manners] fixed per conversation, li
   // Settings → AI → Instructions and memory (ai/custom-instructions.js): the user's standing notes, delimited as preferences.
   const withCustom = settings.customInstructions ? `${withManners}\n\n${settings.customInstructions}` : withManners;
   // [memory] Settings → AI → Instructions and memory: the saved entries (ai/memory.js block), after the user's own instructions.
-  const saved = [memoryBlockFor(settings), scheduleBlockFor(settings)].filter(Boolean).join('\n\n'); // ([schedule] what is coming up, after the saved memory)
+  const saved = [memoryBlockFor(settings, fullMemory), scheduleBlockFor(settings)].filter(Boolean).join('\n\n'); // ([schedule] what is coming up, after the saved memory)
   const withMemory = saved ? `${withCustom}\n\n${saved}` : withCustom;
   // [projects] The chat's project instructions (ai/project-instructions.js), set by main from the chat's project.
   const withProject = settings.projectInstructions ? `${withMemory}\n\n${settings.projectInstructions}` : withMemory;
@@ -5085,7 +5085,7 @@ ${prompt}` : prompt), historyImages: [] };
       model,
       apiKey,
       effort: this.effortFor(provider, messages.settings), // Settings → AI → AI providers (only models that take it: ai/effort.js)
-      system: systemFor(messages.settings) + (toolsOk ? (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : '') : '\n\nYou have no tools in this chat. If the user asks you to act in the browser, explain that this model is chat only and they can pick another model to let you act.'),
+      system: systemFor(messages.settings, { fullMemory: !toolsOk }) + (toolsOk ? (skillsBlockOf(messages.settings) ? `\n\n${skillsBlockOf(messages.settings)}` : '') : '\n\nYou have no tools in this chat. If the user asks you to act in the browser, explain that this model is chat only and they can pick another model to let you act.'),
       // Old tool results are shrunk once, in providers.js (toChatMessages), so earlier turns stay
       // byte-identical and the provider's prefix cache keeps hitting; a second, moving trim here
       // rewrote a turn deep in the history on every call.
