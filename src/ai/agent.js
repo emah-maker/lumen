@@ -36,7 +36,7 @@ const screenContext = require('./screen-context'); // [screen context] a screens
 const chatImages = require('../features/chat-images'); // images a message carries: what is left out, and models that can't see them
 const { DEFAULT_WAIT, MODES: WAIT_MODES, normalizeWait, loadDone, sameDocument, PROBE_SCRIPT } = require('./load-wait'); // navigate/read_urls `wait`
 const { ReaderPool, ResultCache } = require('./read-speed'); // warm reader views, cross-run read_urls cache
-const { RepeatDetector, RunBudget, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, withNote, cacheLastTool, runToolUses, toolLane, isSimpleQuestion, isPictureQuestion, stubOldImages, ToolCallCache, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS } = require('./loop-guard');
+const { RepeatDetector, StepFailures, stepKey, RunBudget, stepLimit, WRAP_UP, LIMIT_NOTICE, STALL_NOTICE, withNote, cacheLastTool, runToolUses, toolLane, isSimpleQuestion, isPictureQuestion, stubOldImages, ToolCallCache, stubOldPages, advancePageStub, CONTEXT_TRIGGER_TOKENS } = require('./loop-guard');
 const steerLib = lazy(() => require('./steer')); // [mid-run messages] what the user types while a reply runs reaches it at its next step
 const sentMidRun = (text) => (String(text || '').includes('<sent_while_working>') ? steerLib.unwrap(text) : null); // (steer.js loads only for a chat that has one)
 const handoff = lazy(() => require('./handoff')); // [no handoff] the give-up detector: a reply that hands the work back gets one more try
@@ -117,6 +117,8 @@ const STOP_GRACE_MS = 8000; // how long a stopped run may take to wind down befo
 const REDISPATCH = new Error('model fallback: another engine takes the turn'); // thrown by loop() to runTask, never shown
 const nestedCall = new AsyncLocalStorage(); // [ai controls] set inside execute(): tools a tool runs
 const innerCall = new AsyncLocalStorage(); // set around a tool that another tool runs (fill_form's clicks, batch steps), not around the outer one
+// [auto model] Around one tool call of the loop: { steps, excused } (noteStep, notTheModel). `excused`: something other than the model stopped it.
+const stepFacts = new AsyncLocalStorage();
 const TAB_CLOSED = 'The tab this task was working in was closed. Ask the user what to do next.';
 // Two chats' runs never drive one tab (see tabBusyElsewhere).
 const TAB_BUSY = 'That tab is in use by a task running in another chat. Open a new tab with open_tab (or switch_tab to another tab) to work here.';
@@ -2457,7 +2459,7 @@ class Agent {
       busyElsewhere: (id) => this.tabBusyElsewhere(id, scope),
     });
     if (got.error === 'closed') throw new Error(TAB_CLOSED);
-    if (got.error === 'busy') throw new Error(TAB_BUSY);
+    if (got.error === 'busy') throw this.excuse(TAB_BUSY);
     if (front) return front;
     if (got.id === null) return null;
     return this.browser.tabById ? this.browser.tabById(got.id) : this.browser.activeTab();
@@ -2945,8 +2947,37 @@ class Agent {
     emit({ type: 'auto', model: decision.id, label: decision.label, reason: decision.reason });
   }
 
+  // [auto model] A step that keeps failing. The loop counts failures per step (loop-guard.js StepFailures) and asks escalateFor for the next
+  // tier at the second. What it counts is read from how each call ended, never from its text: a call that threw, or a step inside batch or
+  // fill_form that did (noteStep). Not counted: a call the approval step refused (outcome.gated), and one during which notTheModel() ran:
+  // the user said no to a card (askApproval), or a rule of theirs refused it (AI off, hands-off, a password field, another chat's tab ...).
+  notTheModel() { const facts = stepFacts.getStore(); if (facts) facts.excused = true; }
+  // The error for such a refusal.
+  excuse(message) { this.notTheModel(); return Object.assign(new Error(message), { excused: true }); }
+  // Runs checks that only refuse for the user's own rules: whatever they throw is not the model's failure.
+  userRules(check) { try { return check(); } catch (err) { this.notTheModel(); throw err; } }
+  // Where a step is tried: the task tab's address for a tool that works in the page.
+  stepPage(name) {
+    if (name === 'navigate' || TAB_FREE_TOOLS.has(name) || this.isExternalTool(name)) return '';
+    try { return this.taskTabUrl() || ''; } catch { return ''; }
+  }
+  // One step inside batch or fill_form came to `ok` (a helper's own steps, run inside parallel_tasks, are not this model's).
+  noteStep(name, input, ok, page = '', err = null) {
+    const facts = stepFacts.getStore();
+    if (!facts || (facts.name !== 'batch' && facts.name !== 'fill_form')) return;
+    facts.steps.push({ key: stepKey(name, input, page), ok, excused: facts.excused || err?.excused === true });
+    facts.excused = false; // (the next step's own)
+  }
+  // What one finished call says about its steps, for StepFailures.round.
+  stepResults(use, outcome, facts) {
+    if (!outcome || outcome.skipped) return [];
+    if (facts.steps.some((s) => !s.ok)) return facts.steps;
+    const refused = outcome.gated && !outcome.error?.invalid;
+    return [...facts.steps, { key: stepKey(use.name, use.input, facts.page), ok: outcome.ok, excused: Boolean(refused || facts.excused || outcome.error?.excused) }];
+  }
+
   // A turn on an Auto-chosen model failed in a way a stronger or larger model may not (too long for it, no tools, not
-  // on this account's plan): once per kind of failure, the same turn goes on the next model Auto would choose. Returns
+  // on this account's plan, the same step failing twice): once per kind of failure, the same turn goes on the next model Auto would choose. Returns
   // the new model id or null (then the usual fallback and the error take over).
   escalateFor(messages, err, emit, { tried, allowEngines = true, failure: given = null } = {}) {
     const settings = messages.settings;
@@ -2954,7 +2985,7 @@ class Agent {
     const failure = given || autoModel.failureOf(err);
     if (!failure || tried.has(`auto:${failure.kind}`) || tried.size >= fallback.MAX_HOPS) return null;
     const current = settings.model;
-    const request = this.autoRequest(messages, {});
+    const request = this.autoRequest(messages, failure.kind === 'step' && hasImages(messages) ? { images: [true] } : {}); // (mid-task with screenshots in the chat: a model that sees them)
     const scope = autoModel.scopeOf(settings.autoFrom) || autoModel.ownDefaultScope(settings.autoFrom) || null; // (a provider's own Auto escalates within that provider; one that went outside it, to another provider's model, stays global)
     const next = this.browser.autoEscalate({ current, failure: { ...failure, chars: historyChars(messages) }, request, tried: [...tried].filter((t) => !String(t).startsWith('auto:')), allowEngines, scope: settings.autoLast?.outOfScope ? null : scope });
     if (failure.kind === 'denied') this.browser.autoDeny?.(current); // (remembered even when nothing else is left)
@@ -4758,6 +4789,7 @@ ${prompt}` : prompt), historyImages: [] };
       made = await this.routeImage({ prompt, source, signal: scope.signal, current: scope.chat.settings?.model, onTry: (key) => status(`Making your picture with ${imageRouter.labelOf(key)}…`, making(key)), onProgress: (key, text) => status(text, making(key)) });
       status('', { state: 'done' });
     } catch (err) { // [image routing] a diagram the engine declined or could not make: the model draws it as SVG
+      this.notTheModel(); // (the picture provider said no, is out of usage or is not connected: a stronger chat model would hear the same)
       status('', err?.code === 'aborted' ? { state: 'done' } : { state: 'failed', message: String(err?.userMessage || err?.message || '').slice(0, 400) });
       if ((err?.code === 'refused' || err?.code === 'failed') && (scope.chat.diagramAsk || genImages.diagramishIntent(prompt))) {
         throw Object.assign(new Error(`${err.userMessage || err.message} Do not retry it with an image model. Tell the user in one line that the picture engine could not make it, then draw it yourself: ${imageRouter.DIAGRAM_NOTE}`), { code: err.code });
@@ -5105,6 +5137,7 @@ ${prompt}` : prompt), historyImages: [] };
     let budgetScale = 1; // cut to each CONTEXT_SCALES share in turn while the model still says the request is too long (see fitContext)
     const budget = new RunBudget({ limit: stepLimit(this.browser.maxSteps?.()) }); // the user's step limit (0: unlimited), run_script count, notes (loop-guard.js)
     const calls = new ToolCallCache(); // an identical read repeated with nothing done in between gets one line back (loop-guard.js)
+    const failing = new StepFailures(); // [auto model] the same step failing twice moves Auto up a tier
     let wrap = null; // 'limit' | 'stalled': the next turn has tools off and must answer in text
 
     for (let step = 0; step < budget.max; step++) {
@@ -5241,8 +5274,10 @@ ${prompt}` : prompt), historyImages: [] };
       const who = onClaude ? 'Claude' : providers.PROVIDERS[providers.splitModel(model).provider]?.label || 'The AI';
       await yieldTurn(); // (see the top of the loop)
       // Gates run one at a time in order; consecutive read-only calls then run together (loop-guard.js).
+      const facts = new Map(toolUses.map((use) => [use, { name: use.name, page: '', steps: [], excused: false }])); // [auto model] stepResults
       const outcomes = await runToolUses(toolUses, {
-        gate: async (use) => {
+        gate: (use) => stepFacts.run(facts.get(use), async () => {
+          facts.get(use).page = this.stepPage(use.name);
           const problem = this.isExternalTool(use.name) // [mcp client] the server checks its own input
             ? (use.input && typeof use.input === 'object' && !Array.isArray(use.input) ? null : 'Input must be an object')
             : validateInput(use.name, use.input);
@@ -5250,9 +5285,9 @@ ${prompt}` : prompt), historyImages: [] };
           emit({ type: 'tool', id: use.id, name: use.name, input: use.input, label });
           if (problem) throw Object.assign(new Error(problem), { invalid: true });
           await this.ensureAllowed(use.name, emit, signal, { input: use.input, who });
-        },
+        }),
         laneOf: toolLane, // [parallel tabs] calls naming different tabs run together; calls on one tab, or on the task's, keep their order
-        exec: (use) => abortable(calls.run(use, this.taskTabUrl(), () => this.execute(use.name, use.input)), signal),
+        exec: (use) => stepFacts.run(facts.get(use), () => abortable(calls.run(use, this.taskTabUrl(), () => this.execute(use.name, use.input)), signal)),
         halts: (o) => Boolean(signal.aborted || (o && o.ok === false && toolError(o.error) === TAB_CLOSED)),
         onOutcome: (use, o) => {
           if (o.skipped) return;
@@ -5305,6 +5340,10 @@ ${prompt}` : prompt), historyImages: [] };
         emit({ type: 'notice', text: 'The tab this task was working in was closed, so the task stopped. Send a message to carry on.' });
         return;
       }
+      // [auto model] The same step failed twice: the next request goes one tier up, with the whole history (every call above has its result, so none
+      // runs again). Not when the next turn only wraps up in text. Never to a CLI engine: it can't continue this loop.
+      const stuck = failing.round(toolUses.flatMap((use, i) => this.stepResults(use, outcomes[i], facts.get(use))));
+      if (stuck && !wrap && !budget.isFinal(step + 1)) this.escalateFor(messages, null, emit, { tried: fb.tried, allowEngines: false, failure: { kind: 'step' } });
     }
     // Unreachable in practice (the last step is the tool-free wrap-up above); never end without a message.
     emit({ type: 'notice', text: LIMIT_NOTICE, action: 'continue' });
@@ -5525,7 +5564,7 @@ ${prompt}` : prompt), historyImages: [] };
       const wc = this.requireTab();
       const url = wc.getURL();
       const pdf = pdfViewer.pdfUrlOf(url);
-      if (this.browser.aiOff?.(pdf || url)) throw new Error(`The user turned off AI on ${siteOf(pdf || url)}. Don't read that page; ask them to add it with Add this page.`);
+      if (this.browser.aiOff?.(pdf || url)) throw this.excuse(`The user turned off AI on ${siteOf(pdf || url)}. Don't read that page; ask them to add it with Add this page.`);
       this.markTainted(scope); // the page's own metadata is page content
       if (pdf) return { url: pdf, title: pdfText.pdfName(pdf), metas: [], jsonld: [], body: '' };
       if (!/^https?:/i.test(url)) throw new Error('Only a web page can be added.');
@@ -5794,7 +5833,7 @@ ${prompt}` : prompt), historyImages: [] };
         return 'Its live card is in the chat: the user clicks it to watch the tab or take over. Lumen never brings a job tab to the front itself.';
       }
       // Submitting an application is the user's call: only when their own latest words ask for it (askedToSend), never a page's or a tool's.
-      if (action === 'approve' && !askedToSend((scope.chat.saidLately || []).slice(-1)[0] || '', 'Submit')) throw new Error('Not submitted: the user has not said to submit it. Ask them first.');
+      if (action === 'approve' && !askedToSend((scope.chat.saidLately || []).slice(-1)[0] || '', 'Submit')) throw this.excuse('Not submitted: the user has not said to submit it. Ask them first.');
       const r = j.itemAct({ op: action, runId, itemId });
       if (!r.ok) throw new Error(r.error || `Could not ${action} it (it may have moved on: list shows where it stands).`);
       return ({ approve: 'Submitting it.', continue: 'Filling it again with the saved answers.', skip: 'Skipped.', done: 'Marked as applied.' })[action];
@@ -6122,7 +6161,7 @@ ${prompt}` : prompt), historyImages: [] };
       this.foreignTabCheck([id]);
       const listed = agentTabList(this.browser.listTabs?.() || []).some((t) => t.id === id) && this.browser.tabById?.(id);
       if (!listed) throw new Error(`No tab with id ${id}. Call list_tabs for the ids, or leave tab_id out to give the helper a new tab.`);
-      if (this.tabBusyElsewhere(id)) throw new Error(TAB_BUSY);
+      if (this.tabBusyElsewhere(id)) throw this.excuse(TAB_BUSY);
     }
     const own = chat.settings?.model || this.getOptions().model || DEFAULT_MODEL;
     const used = { model: subagents.helperModel(own, this.browser.subagentModel?.() === 'same' ? 'same' : 'auto') };
@@ -6500,7 +6539,7 @@ ${prompt}` : prompt), historyImages: [] };
     const field = inFrame ? { frame: true } : await runScript(wc, scripts.focusedField, 3000).catch(() => null);
     if (!field || field.none) throw new Error('Nothing on the page has the keyboard focus, so nothing was typed. Click the field first (or pass its element_id).');
     if (!field.frame && !field.text) throw new Error(`The focus is on ${field.tag} ${quote(field.label || '')}, which takes no text, so nothing was typed. Click the field first (or pass its element_id).`);
-    if (field.secret) throw new Error(this.secretTyping()); // [AI sign-in]
+    if (field.secret) throw this.excuse(this.secretTyping()); // [AI sign-in]
     if (field.disabled || field.readOnly) throw new Error(`The focused ${field.tag} ${quote(field.label || '')} is ${field.disabled ? 'disabled' : 'read-only'}, so nothing was typed.`);
     if (input.press_enter && this.gatedAct(input)) await this.moneyGate(wc, input, inFrame ? await this.focusedFrameMoney(wc) : await this.moneyContextOf(wc, { focused: true }), 'submit'); // [browser control] Enter sends a checkout form
     if (inFrame) await manners.agentInputAsync(wc, () => frames.insertText(wc, input.text)); // (as type_text with an id does)
@@ -6833,7 +6872,9 @@ ${prompt}` : prompt), historyImages: [] };
   async allowStep(name, input) {
     const gate = taskScope.getStore()?.gate;
     if (!gate) return;
-    await this.ensureAllowed(name, gate.emit, gate.signal, { hosts: gate.hosts, who: gate.who, external: gate.external, noAsk: gate.noAsk, input, run: gate.run });
+    try {
+      await this.ensureAllowed(name, gate.emit, gate.signal, { hosts: gate.hosts, who: gate.who, external: gate.external, noAsk: gate.noAsk, input, run: gate.run });
+    } catch (err) { this.notTheModel(); throw err; } // [auto model] a refusal at the approval step, like the loop's own gate
   }
 
   // ---- [ai controls] Per-site AI switch (features/ai-sites.js; browser.aiOff(url)). A tab on such a
@@ -7052,7 +7093,7 @@ ${prompt}` : prompt), historyImages: [] };
       let same = true; // (unsure: assume the same field)
       try { same = await runScript(wc, scripts.userInField(elementId), 3000); } catch {}
       if (!same) return;
-      if (Date.now() - began >= manners.TYPING_WAIT_CAP_MS) throw new Error('The user is still typing in this field, so nothing was typed. Stop here and ask them to pause or to finish the field themselves.');
+      if (Date.now() - began >= manners.TYPING_WAIT_CAP_MS) throw this.excuse('The user is still typing in this field, so nothing was typed. Stop here and ask them to pause or to finish the field themselves.');
       if (!told) { told = true; try { taskScope.getStore()?.gate?.emit?.({ type: 'notice', text: this.browser.typingText?.() || 'Waiting while you type…' }); } catch {} }
       await sleep(Math.min(wait, 250));
       if (wc.isDestroyed()) throw new Error(TAB_CLOSED);
@@ -7080,7 +7121,7 @@ ${prompt}` : prompt), historyImages: [] };
     if (!this.browser.aiOff || this.userRun() || (TAB_FREE_TOOLS.has(name) && name !== 'open_tab' && name !== 'switch_tab')) return;
     let url = '';
     try { url = this.taskTab()?.webContents.getURL() || ''; } catch {}
-    if (this.browser.aiOff(url)) throw new Error(`The tab is now on ${siteOf(url)}, where the user turned off AI. Stop working in this tab; ask the user what to do.`);
+    if (this.browser.aiOff(url)) throw this.excuse(`The tab is now on ${siteOf(url)}, where the user turned off AI. Stop working in this tab; ask the user what to do.`);
   }
 
   // ---- Undo: what a sidebar run changed, per outermost tool call (execute). Tabs it opened are
@@ -7475,7 +7516,9 @@ ${prompt}` : prompt), historyImages: [] };
     }
     const pending = asks.get(key);
     try {
-      return await pending;
+      const answer = await pending;
+      if (!answer) this.notTheModel(); // (the card may have been another call's)
+      return answer;
     } catch (err) {
       const aborted = err instanceof sdk().APIUserAbortError || err?.name === 'AbortError' || /abort/i.test(String(err?.message || ''));
       if (mine || signal?.aborted || !aborted) throw err;
@@ -8032,7 +8075,7 @@ ${rendered.text}
   async readPdf(input) {
     const { wc, url, kind } = await this.pdfTarget(input);
     const holder = taintHolder(taskScope.getStore()?.gate?.run);
-    if (!holder?.pdfAllowed?.has(pdfText.pdfKey(url))) throw new Error('The user has not allowed reading this PDF in this chat.'); // the tab changed after the card
+    if (!holder?.pdfAllowed?.has(pdfText.pdfKey(url))) throw this.excuse('The user has not allowed reading this PDF in this chat.'); // the tab changed after the card
     try { const a = require('../features/file-tabs').addressOf(url); if (a.startsWith('file:')) this.browser.noteFile?.(require('url').fileURLToPath(a), 'ai'); } catch { /* not a local file */ } // [files] on the Recent list
     const deck = kind === 'pptx';
     try {
@@ -8106,6 +8149,7 @@ ${out.text}${note}
         : { type: 'approval', approvalId, host, ...(project ? { project } : {}) }); // ([project permissions] project: its Always is "on <host> in <project>")
     // [approval wait] an MCP call waiting on this card says so before its client's time limit (ai/approval-wait.js)
     const closed = require('./approval-wait').opened(title || (action === 'interact' ? `Allow ${who || 'Claude'} to interact with ${host}?` : host));
+    const facts = stepFacts.getStore(); // [auto model] the tool call that asked: a no here is why it fails
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         closed();
@@ -8117,6 +8161,7 @@ ${out.text}${note}
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pendingApprovals.set(approvalId, (ok) => {
         closed();
+        if (!ok && facts) facts.excused = true;
         signal?.removeEventListener('abort', onAbort);
         this.pendingUploads.delete(approvalId);
         emit({ type: 'approval_done', approvalId, ok: ok && typeof ok === 'object' ? true : ok, ...(ok?.picked ? { names: ok.picked.map((p) => p.name) } : {}) }); // (a file pick answers with the files: their names are on the card, never their paths)
@@ -8737,7 +8782,7 @@ ${CLI_DESKTOP_RULE}`;
 
   // ---- [device access] Settings → AI → "Let the AI use files on this computer" (features/device-access.js)
   deviceOpts() { const home = this.browser.homeDir?.() || undefined; return { profile: this.browser.profileDir?.() || '', home, known: home ? undefined : this.browser.knownFolder }; } // (homeDir: tests only, so a search never touches the real home folder)
-  requireDeviceAccess() { if (this.browser.deviceAccess?.() !== true) throw new Error(deviceAccess.OFF_TEXT); }
+  requireDeviceAccess() { if (this.browser.deviceAccess?.() !== true) throw this.excuse(deviceAccess.OFF_TEXT); }
   // upload_file paths: each checked (exists, a regular file, not in a credentials folder or Lumen's profile, under the size cap).
   localFiles(paths) {
     this.requireDeviceAccess();
@@ -9119,9 +9164,11 @@ ${CLI_DESKTOP_RULE}`;
     if (ACTING_TOOLS.has(name) || ACTING_TOOL_NAMES.has(name) || name === 'connector' || this.isExternalTool(name)) this.stopCheck(); // [stop] nothing acts after Stop (also each step of fill_form and batch)
     if (this.isExternalTool(name)) return this.runExternal(name, input); // [mcp client] no tab involved
     if (name === 'connector') return this.runConnector(input); // [connectors] no tab involved
-    this.aiOffCheck(name, input);
-    this.offTabCheck(name, input); // [ai off-tab]
-    this.handsOffCheck(name, input); // [ai manners] (also here: a batch step or a direct call never skips it)
+    this.userRules(() => {
+      this.aiOffCheck(name, input);
+      this.offTabCheck(name, input); // [ai off-tab]
+      this.handsOffCheck(name, input); // [ai manners] (also here: a batch step or a direct call never skips it)
+    });
     return this.withContentGuard(name, input, () => this.executeChecked(name, input)); // [content guard]
   }
 
@@ -9534,9 +9581,9 @@ ${CLI_DESKTOP_RULE}`;
   async readEmail(wc, input, wrap = true) {
     const url = wc.getURL();
     const mail = emlViewer.emlUrlOf(url);
-    if (this.browser.aiOff?.(mail || url)) throw new Error('The user turned off AI for local files, so this email cannot be read.');
+    if (this.browser.aiOff?.(mail || url)) throw this.excuse('The user turned off AI for local files, so this email cannot be read.');
     const scope = taskScope.getStore();
-    if (!mail || !this.fileShared(url, scope?.chat || undefined)) throw new Error('The user has not shared this email with the AI. Ask them to ask about it with the email open (a card asks their permission), or to attach the .eml file in the chat.');
+    if (!mail || !this.fileShared(url, scope?.chat || undefined)) throw this.excuse('The user has not shared this email with the AI. Ask them to ask about it with the email open (a card asks their permission), or to attach the .eml file in the chat.');
     if (!wrap) return null; // find: the viewer's own page, now that it is shared
     this.markTainted(scope);
     let full;
@@ -9572,7 +9619,7 @@ ${CLI_DESKTOP_RULE}`;
     const scope = taskScope.getStore();
     const key = runKey(scope, this); // (an outside agent: its session, so a download is told once, not on every call)
     const url = require('url').pathToFileURL(entry.path).href;
-    if (this.browser.aiOff?.(url)) throw new Error('The user turned off AI for local files, so this file cannot be read.');
+    if (this.browser.aiOff?.(url)) throw this.excuse('The user turned off AI for local files, so this file cannot be read.');
     if (!aiDownloads.isOwn(key, entry) && !this.fileShared(url, scope?.chat || undefined)) {
       const gate = scope?.gate;
       if (gate) {
@@ -9808,8 +9855,10 @@ ${same}
         const reused = await this.refreshRegistry(wc, { reuse: true }); // fresh element registries for label matching (embedded frames' too); kept when the page did not change
         const report = [];
         let lastId = null;
+        const at = this.stepPage(name);
         for (const { label, value } of input.fields) {
           this.stopCheck();
+          let stopped = null; // [auto model] what stopped this field, for noteStep
           try {
             const id = await this.resolveTarget(wc, label, 'field', reused); // (a kept registry is rebuilt on a miss)
             const twin = twinNote((taskScope.getStore() || this).lastResolve, label);
@@ -9839,6 +9888,9 @@ ${same}
           } catch (err) {
             if (this.signalAborted()) throw err; // Stop is not a failed field
             report.push(`${label}: FAILED — ${err.message}`);
+            stopped = err;
+          } finally {
+            this.noteStep('fill_form', { label }, !stopped, at, stopped);
           }
         }
         const failed = report.filter((line) => line.includes(': FAILED'));
@@ -9942,7 +9994,7 @@ ${same}
         const wc = this.requireTab();
         // [passwords] A script could read a password the user filled from Lumen's saved passwords
         // (features/passwords.js): not on that site in that tab. read_page and find never show password values.
-        if (this.browser.passwordFilled?.(wc)) throw new Error('run_script is not available on this page: the user filled in a saved password on this site in this tab. Use read_page, find, click or type_text instead.');
+        if (this.browser.passwordFilled?.(wc)) throw this.excuse('run_script is not available on this page: the user filled in a saved password on this site in this tab. Use read_page, find, click or type_text instead.');
         // [browser control] A script on a page that has a control that buys or pays, or a card form, or on a checkout-like address: the money
         // check, as for a click (a script can press or send anything there).
         if (this.gatedAct(input)) { // (any script: what it can do is not read from its code, which is easy to word around)
@@ -10005,7 +10057,7 @@ ${same}
           if (st === 'missing') throw new Error(`No element with id ${input.element_id}. Call read_page to refresh ids.`);
           if (st === 'toggle') throw new Error(`Element ${input.element_id} is a checkbox or radio button. Use click instead.`);
           if (st === 'unfocusable') throw new Error(`Element ${input.element_id} cannot take text input.`);
-          if (st === 'secret') throw new Error(this.secretTyping()); // [AI sign-in]
+          if (st === 'secret') throw this.excuse(this.secretTyping()); // [AI sign-in]
           if (st === 'notext') throw new Error(`Element ${input.element_id} takes no typing (it is not a text field), so nothing was typed. Click it if it is a control, or type into a field.`);
           if (st === 'disabled') throw new Error(`Element ${input.element_id} is disabled, so nothing was typed. Do what enables it first (a checkbox, an earlier field), then try again.`);
           if (st === 'readonly') throw new Error(`Element ${input.element_id} is read-only, so nothing was typed. If clicking it opens a picker (a date, a list), click it and pick there; else it is not for editing.`);
@@ -10059,7 +10111,7 @@ ${same}
         await this.waitForUserTyping(wc); // [ai manners]
         const command = editKeys.editCommand(input.key, modifiers);
         // [AI sign-in] A character or a paste into a password field: the AI never types a password (a made-up one, or one it copied).
-        if ((/^paste/.test(command || '') || (!command && [...input.key].length === 1 && !modifiers.some((m) => m !== 'shift'))) && (await runScript(wc, scripts.focusedField, 2000).catch(() => null))?.secret) throw new Error(this.secretTyping());
+        if ((/^paste/.test(command || '') || (!command && [...input.key].length === 1 && !modifiers.some((m) => m !== 'shift'))) && (await runScript(wc, scripts.focusedField, 2000).catch(() => null))?.secret) throw this.excuse(this.secretTyping());
         if (command) return this.editShortcut(wc, command, [...modifiers, input.key].join('+'));
         const pdfMove = pdfInput.keyMove(input.key, modifiers); // paging keys on a PDF tab scroll the viewer (it takes keys only with the plugin focused)
         const pdfScroll = pdfMove && await pdfInput.scrollPdf(wc, pdfMove);
@@ -10160,11 +10212,11 @@ ${same}
         const id = input.tab_id;
         this.foreignTabCheck([id]);
         if (!this.browser.listTabs().some((t) => t.id === id)) throw new Error(`No tab with id ${id}.`);
-        if (this.tabBusyElsewhere(id)) throw new Error('That tab is in use by a task running in another chat, so it can\'t be closed now.');
+        if (this.tabBusyElsewhere(id)) throw this.excuse('That tab is in use by a task running in another chat, so it can\'t be closed now.');
         // Same care as the user's own close, without the question: text typed into a form is not thrown away (the tab stays open and the
         // answer says so), and a page's own "Leave site?" check keeps the tab too (requestCloseTab, never shown). The run carries on.
         const verdict = await this.closeDecisionFor(id);
-        if (verdict.act === 'refuse') throw new Error(manners.CLOSE_REFUSAL);
+        if (verdict.act === 'refuse') throw this.excuse(manners.CLOSE_REFUSAL);
         if (verdict.act === 'leave' || verdict.act === 'wait') return manners.closeLeft(verdict.title, verdict.why);
         if (taskScope.getStore()?.tabId === id) this.pinTab(null); // closing its own tab: carry on in whatever is in front
         (this.browser.requestCloseTab || this.browser.closeTab)(id);
@@ -10267,7 +10319,7 @@ ${same}
         this.foreignTabCheck([input.tab_id]);
         // Only the tabs list_tabs shows: Lumen's own pages and file:// tabs are off limits.
         const listed = agentTabList(this.browser.listTabs()).find((t) => t.id === input.tab_id);
-        if (listed && this.tabBusyElsewhere(input.tab_id)) throw new Error(TAB_BUSY);
+        if (listed && this.tabBusyElsewhere(input.tab_id)) throw this.excuse(TAB_BUSY);
         if (!listed || !this.browser.switchTab(input.tab_id, { show: input.show === true })) throw new Error(`No tab with id ${input.tab_id}.`);
         if (input.keep === true) this.browser.keepAiTab?.(input.tab_id); // [ai manners] a tab of its own the user needs after the run
         this.browser.handToUserIfAsked?.(input.tab_id); // [ai tabs] the user asked to open or see it: theirs now, out of the AI tabs group
@@ -10308,7 +10360,7 @@ ${same}
         if (input.action !== 'list' && !input.url) {
           const wc = this.requireTab();
           const url = this.taskTabUrl();
-          if (this.browser.aiOff?.(url)) throw new Error('The user turned off AI on this site. Ask them to save it themselves.');
+          if (this.browser.aiOff?.(url)) throw this.excuse('The user turned off AI on this site. Ask them to save it themselves.');
           tab = { url, title: wc.getTitle() };
         }
         return rl(input, tab, (url) => Boolean(this.browser.aiOff?.(url)));
