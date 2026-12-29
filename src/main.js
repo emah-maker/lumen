@@ -15441,7 +15441,8 @@ function learnedSkills() {
     now: TEST ? () => Date.now() + (global.__clockOffset || 0) : undefined, // (tests move the clock forward, as for background tasks)
   }));
 }
-const learnedThere = () => Boolean(learnedStore) || fs.existsSync(learnedFile());
+let learnedOnDisk = null; // asked of the disk once: only the store makes the file, and the AI's options (the skills it may use) ask this on every read
+const learnedThere = () => Boolean(learnedStore) || (learnedOnDisk ??= fs.existsSync(learnedFile()));
 const autoSkillsOn = () => readSettings().autoSaveSkills !== false;
 const learnedForAI = () => autoSkillsOn() && readSettings().skillsAutoUse !== false && learnedThere(); // may the AI look them up?
 const learnedView = () => ({ on: autoSkillsOn(), count: learnedThere() ? learnedSkills().list().filter((s) => s.auto).length : 0, readOnly: learnedThere() && learnedSkills().readOnly });
@@ -15450,7 +15451,8 @@ ipcMain.handle('skills:learned-delete-all', () => { if (learnedThere()) { learne
 ipcMain.handle('skills:learned-start-over', () => { if (learnedThere()) { learnedSkills().startOver(); skillsFeature.changed(); } return learnedView(); }); // the file can't be read: set aside as learned-skills.json.bad, start empty
 if (TEST) global.__learnedSkills = { store: () => learnedSkills(), file: learnedFile };
 const playbooksOn = () => readSettings().sitePlaybooks !== false;
-const playbooksThere = () => Boolean(playbookStore) || fs.existsSync(playbooksFile());
+let playbooksOnDisk = null; // (once, as learnedOnDisk)
+const playbooksThere = () => Boolean(playbookStore) || (playbooksOnDisk ??= fs.existsSync(playbooksFile()));
 // A chat that may leave something behind: a sidebar chat of the user's, not a temporary one. (A background task has no chat id.)
 function learnsFrom(messages, id = chatIdOfMessages(messages)) {
   if (!messages?.settings || messages.settings.noMemory) return false;
