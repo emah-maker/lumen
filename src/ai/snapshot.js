@@ -880,8 +880,9 @@ async function batch(agent, wc, input, h) {
   for (const [i, step] of steps.entries()) {
     agent.stopCheck(); // Stop ends the batch before the next step
     const n = `${i + 1}.`;
+    let tool; // [tool name, input] once the step's field is found
+    const at = agent.stepPage?.('batch');
     try {
-      let tool;
       // type / select name their field by ref or by label (found the way fill_form finds it, in the tab as it is now)
       const field = async () => {
         if (step.ref != null) return step.ref;
@@ -903,8 +904,10 @@ async function batch(agent, wc, input, h) {
       await agent.allowStep(...tool);
       const result = await agent.execute(...tool);
       report.push(`${n} ${String(result).split('\n')[0].slice(0, 160)}`);
+      agent.noteStep?.(...tool, true, at);
     } catch (err) {
       if (agent.signalAborted()) throw err; // Stop is not a failed step
+      agent.noteStep?.(...(tool || ['batch', step]), false, at, err); // [auto model] the batch itself reports text, not an error: this is how the loop knows
       report.push(`${n} FAILED: ${err.message}`);
       report.push(`Stopped at step ${i + 1} of ${steps.length}; later steps did not run. Refs may be stale: use the page state below (or find), then retry from this step, using click text where you can.`);
       break;

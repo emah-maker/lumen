@@ -271,17 +271,18 @@ function routeOrFallBack(args = {}, { fallbackOn = false, strict = false, relate
   return { ...out, scope, outOfScope: true, reason: `${scopeName(scope)} is unavailable right now, so Auto uses ${label(out.option).replace(/^Auto · /, '')}` };
 }
 
-// What to try when `current` failed in a way another model may get past. failure: { kind: 'context' | 'tools' | 'denied' | 'refused' }.
+// What to try when `current` failed in a way another model may get past. failure: { kind: 'context' | 'tools' | 'denied' | 'refused' | 'empty' | 'step' }.
 // Returns the next route() decision (never `current`, never one already tried) or null when there is nothing better:
 //   context  a larger context window (a model that holds what the request holds), else a stronger one
 //   refused / empty a stronger tier
 //   tools    a model that can use tools
 //   denied   another model at the same tier (the account can't use this one); the id is remembered by the caller
+//   step     the same step of the task failed twice (loop-guard.js StepFailures): the nearest stronger tier that has a free model, or null when there is none
 function escalate({ options = [], current, failure = {}, request = {}, tried = [], prefer = [], exclude = [], denied = null, cooldowns = null, at = Date.now(), allowEngines = true, scope = null } = {}) {
   const kind = failure.kind || 'refused';
   const base = needFor(request);
   const here = (options || []).find((o) => o.id === current);
-  const haveTier = here ? tierOf(here) : base.tier;
+  const haveTier = here ? tierOf(here) : kind === 'step' ? tierOf(current) : base.tier;
   const skip = new Set([current, ...tried]);
   let need = { ...base };
   if (kind === 'context') need = { ...base, chars: Math.max(base.chars, Number(failure.chars) || 0) + 1 };
@@ -289,8 +290,10 @@ function escalate({ options = [], current, failure = {}, request = {}, tried = [
   if (kind === 'refused' || kind === 'empty') need = { ...base, tier: TIERS[Math.min(TIERS.length - 1, TIERS.indexOf(haveTier) + 1)] };
   if (kind === 'context') need.tier = TIERS[Math.min(TIERS.length - 1, TIERS.indexOf(haveTier) + 1)];
   if (kind === 'denied') need.tier = haveTier;
-  if ((kind === 'refused' || kind === 'empty') && TIERS.indexOf(haveTier) === TIERS.length - 1) return null; // already the strongest
-  const list = candidatesOf(options, need, { exclude, denied, cooldowns, at, allowEngines, scope }).filter((o) => !skip.has(o.id));
+  if ((kind === 'refused' || kind === 'empty' || kind === 'step') && TIERS.indexOf(haveTier) === TIERS.length - 1) return null; // already the strongest
+  if (kind === 'step') need = { ...base, tools: true };
+  let list = candidatesOf(options, need, { exclude, denied, cooldowns, at, allowEngines, scope }).filter((o) => !skip.has(o.id));
+  if (kind === 'step') { need.tier = TIERS.slice(TIERS.indexOf(haveTier) + 1).find((t) => list.some((o) => tierOf(o) === t)); list = list.filter((o) => tierOf(o) === need.tier); }
   // Context: a window larger than the failed model's, when both are known.
   const windowOf = (o) => fallback.capsOf(o.id, options).context;
   const had = windowOf(here || { id: current });
@@ -301,8 +304,10 @@ function escalate({ options = [], current, failure = {}, request = {}, tried = [
   const use = stronger.length ? stronger : pool;
   const decision = route({ options: use, request, prefer: [providerOf(current), ...prefer], exclude, denied, cooldowns, at, allowEngines, scope, need });
   if (!decision.id) return null;
-  const why = { context: 'a longer conversation than the last model could take', tools: 'a model that can use tools', denied: 'a model your account can use', refused: 'a second try on a stronger model', empty: 'a second try on a stronger model' }[kind] || 'a second try';
-  return { ...decision, escalated: true, why, reason: reasonOf(shortName(decision.option), why, scope), label: label(decision.option) };
+  const why = { context: 'a longer conversation than the last model could take', tools: 'a model that can use tools', denied: 'a model your account can use', refused: 'a second try on a stronger model', empty: 'a second try on a stronger model', step: 'the same step failed twice' }[kind] || 'a second try';
+  const name = shortName(decision.option);
+  const reason = kind === 'step' ? `Auto${scope ? ` (${scopeName(scope)})` : ''}: moved up to ${name} because ${why}` : reasonOf(name, why, scope);
+  return { ...decision, escalated: true, why, reason, label: label(decision.option) };
 }
 
 // What kind of failure an error is, for escalate(): 'context' (the request is too long for the model), 'tools' (the

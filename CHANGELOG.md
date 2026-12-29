@@ -4,6 +4,7 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **On Auto, a step that keeps failing moves to a stronger model.** When the AI fails the same step twice (the same button, the same field, the same address), Auto continues the message on the next stronger model you have connected and says so in the chat ("Auto: moved up to Sonnet 5.5 because the same step failed twice."). Steps already done are not repeated. It happens at most once per message, and never when you said no, pressed Stop, or turned AI off for the site. A model you picked yourself is never changed. Claude Code, Codex, Grok Build and Antigravity finish a message on the model they started with. Tests: `test/units/auto-model-units.js`, `test/units/auto-agent-units.js`, `test/e2e/auto-model.js` (whose two tooltip checks now expect the model name on the first line, as 0.5.151 shows it).
 - **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
 - **Organizing many tabs is faster.** Grouping scores only the group that just changed instead of every pair again, with the same groups as before.
 - **Every model can use tools now.** Models with no tool support of their own (some OpenRouter and local ones) get a basic set from Lumen: read and click pages, type, open and switch tabs, search the web and search your saved memory. Approval cards work as with any model. Small models may still use them badly.
