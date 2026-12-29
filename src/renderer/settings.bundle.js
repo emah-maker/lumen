@@ -1017,7 +1017,7 @@ if (!shown) return;
 const on = saver.value() === true;
 saverLabel.textContent = tr('picker.saver', 'Usage saver');
 saverSwitch.checked = on;
-saverHint.textContent = on ? tr('picker.saver.on', 'Long chats are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
+saverHint.textContent = on ? tr('picker.saver.on', 'Stays on for all chats. Long ones are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
 }
 saverSwitch.addEventListener('pointerdown', (e) => e.preventDefault());
 saverSwitch.addEventListener('change', () => { saver.set(saverSwitch.checked); renderSaver(); });
@@ -5355,7 +5355,7 @@ select('imageGen', tr('settings.ai.imageGen', 'Make pictures with'), tr('setting
 IMAGE_ENGINES.map((v) => [v, imageEngineText(v)])),
 toggle('autoModel', tr('settings.ai.autoModel', 'Pick the model for me when I choose an engine’s Default'), tr('settings.ai.autoModelDesc', 'On Claude Code, Codex, Grok Build and Antigravity, Default picks per message: quick chat and one-step browsing use the small model (Haiku, Luna, Flash-Lite), multi-step browsing, research and code the mid-size one (Sonnet, Sol, Flash), hard debugging and proofs the strongest (Opus, Astra, Pro). A model you pick is always used.')),
 toggle('aiGapLog', tr('settings.ai.aiGapLog', 'Keep a list of what the AI couldn’t do'), tr('settings.ai.aiGapLogDesc', 'Notes, on this computer only, the times the AI still handed a task back to you after a second try: date, site, what was missing, the tool error. Never page content. See the list under Privacy below.')),
-toggle('usageSaver', tr('settings.ai.usageSaver', 'Usage saver'), tr('settings.ai.usageSaverDesc', 'Turns long chats off to use less of your plan or credits: every chat is summarized for the AI at about 100k tokens. Off, the AI remembers more of a long chat word for word, and each message in one uses more. Your messages stay on screen either way. Antigravity keeps its own limit.')),
+toggle('usageSaver', tr('settings.ai.usageSaver', 'Usage saver'), tr('settings.ai.usageSaverDesc', 'Turns long chats off to use less of your plan or credits: every chat is summarized for the AI at about 100k tokens. It stays on for all chats, new and old, until you turn it off. Off, the AI remembers more of a long chat word for word, and each message in one uses more. Your messages stay on screen either way. Antigravity keeps its own limit.')),
 toggle('autoFallback', tr('settings.ai.autoFallback', 'Switch models automatically when one is unavailable'), tr('settings.ai.autoFallbackDesc', 'When the model you picked hits its usage limit or can’t be reached, Lumen can continue with another model you’ve connected (a lighter one from the same provider first, then your other providers) and goes back on its own once the first one recovers. The conversation so far, including page text and images, may then be sent to that provider (for example OpenAI or xAI). Off: you get the error and choose.')),
 );
 

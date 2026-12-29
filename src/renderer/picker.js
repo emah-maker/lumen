@@ -152,7 +152,7 @@ window.lumenPicker = (select, { label = null, recentKey = null, extra = null, an
     const on = saver.value() === true;
     saverLabel.textContent = tr('picker.saver', 'Usage saver');
     saverSwitch.checked = on;
-    saverHint.textContent = on ? tr('picker.saver.on', 'Long chats are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
+    saverHint.textContent = on ? tr('picker.saver.on', 'Stays on for all chats. Long ones are summarized at about 100k tokens, so each message uses less.') : tr('picker.saver.off', 'Long chats are on: the AI remembers more, and each message uses more.');
   }
   saverSwitch.addEventListener('pointerdown', (e) => e.preventDefault()); // the focus stays where it is
   saverSwitch.addEventListener('change', () => { saver.set(saverSwitch.checked); renderSaver(); });

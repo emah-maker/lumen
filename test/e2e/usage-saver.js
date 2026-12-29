@@ -10,10 +10,11 @@ const path = require('path');
 (async () => {
   const profile = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-saver-')));
   const missing = path.join(profile, 'no-such-cli');
-  const app = await electron.launch({
+  const launch = () => electron.launch({
     args: [path.join(__dirname, '..', '..')],
     env: { ...process.env, CLAUDE_BROWSER_TEST: '1', LUMEN_TEST_BACKGROUND: '1', CLAUDE_BROWSER_PROFILE: profile, ANTHROPIC_API_KEY: 'sk-ant-test', LUMEN_CLAUDE_BIN: missing, LUMEN_CODEX_BIN: missing, LUMEN_GROK_BIN: missing, LUMEN_AGY_BIN: missing },
   });
+  const app = await launch();
   const ui = await app.firstWindow();
   const errors = [];
   ui.on('pageerror', (e) => errors.push(e.message));
@@ -73,7 +74,7 @@ const path = require('path');
   await ui.keyboard.press('Space');
   await ui.waitForTimeout(200);
   r = await row();
-  check('Space turns it on, and the hint says long chats are summarized and use less', r?.on === true && /summarized at about 100k tokens/.test(r.hint) && /uses less/.test(r.hint), JSON.stringify(r));
+  check('Space turns it on, and the hint says it stays on for all chats, which use less', r?.on === true && /Stays on for all chats/.test(r.hint) && /summarized at about 100k tokens/.test(r.hint) && /uses less/.test(r.hint), JSON.stringify(r));
   check('main has it, and chats are no longer long', (await waitFor(async () => (await saver()) === true)) === true && (await longChats()) === false, `${await saver()} ${await longChats()}`);
   check('the menu stayed open', await ui.evaluate(() => !document.querySelector('.composer-bar .picker-menu').hidden), 'closed');
   await shot('usage-saver-on.png');
@@ -118,7 +119,16 @@ const path = require('path');
   check('a switch flipped on the page is flipped everywhere', (await saver()) === false && (await longChats()) === true, String(await saver()));
 
   check('no page errors', errors.length === 0, errors.join(' | '));
+
+  // ---- always on: still on after a restart, without touching it again
+  await app.evaluate(() => global.__settings.backend.set('usageSaver', true));
   await app.close();
+  const again = await launch();
+  const ui2 = await again.firstWindow();
+  await ui2.waitForSelector('.tab');
+  const kept = await ui2.evaluate(() => window.assistant.getSettings().then((s) => s.usageSaver));
+  check('turned on once, it is still on after a restart', kept === true && (await again.evaluate(() => global.__agent.longChats())) === false, String(kept));
+  await again.close();
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
   console.log(failures ? `${failures} failed` : 'all passed');
   process.exit(failures ? 1 : 0);
