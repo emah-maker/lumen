@@ -55,6 +55,7 @@ function createAgyWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, s
   const procs = new Set(); // kept processes
   const pending = new Set(); // starts in flight: { key, mode, wanted, spare, promise, proc, cancelled }
   const exits = new Map(); // chat key -> Set of promises of its processes that are ending
+  const closing = new Set(); // told to close (stdin ended) and still up: quitting kills these
   const stats = { spawned: 0, reused: 0, fallbacks: 0, prewarmed: 0, toolRestarts: 0 };
   let used = 0;
   let failures = 0;
@@ -95,6 +96,8 @@ function createAgyWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, s
       if (!p.exited) {
         if (now) engine.kill(p.child);
         else {
+          closing.add(p);
+          p.exitedP.then(() => closing.delete(p));
           try { p.child.stdin?.end(); } catch { /* gone */ } // agy: "stream input closed after %d turn(s)", then it exits
           const t = setTimeout(() => { if (!p.exited) engine.kill(p.child); }, quitGraceMs);
           t.unref?.();
@@ -331,6 +334,7 @@ function createAgyWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, s
   // The feature went off, or Lumen quits (now: no grace).
   function disposeAll({ now = false } = {}) {
     for (const p of [...procs]) if (!p.busy || now) dispose(p, { now });
+    if (now) for (const p of closing) if (!p.exited) engine.kill(p.child);
     for (const s of pending) { s.cancelled = true; if (s.proc) dispose(s.proc, { now: true }); }
   }
 

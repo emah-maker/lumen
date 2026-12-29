@@ -577,6 +577,16 @@ const spec = { found: true, command: process.execPath, args: [], path: process.e
       await send(d.engine, { chatId: 'k1' }); await send(d.engine, { chatId: 'k2' });
       d.pool.disposeAll({ now: true });
       check('disposeAll: every kept process is killed (Lumen quits); the working folders are removed', d.pool.count() === 0 && d.fake.apps().slice(1).every((r) => r.killed) && await until(() => d.engine.workDirs.size === 0, 1000), String(d.engine.workDirs.size));
+      const slow = setup({}, { quitGraceMs: 60000 });
+      await send(slow.engine, { chatId: 'slow' });
+      const rec = slow.fake.apps()[0];
+      rec.child.stdin._final = (cb) => cb(); // it ignores the end of its input
+      slow.pool.disposeAll();
+      await sleep(20);
+      const stillUp = !rec.killed;
+      slow.pool.disposeAll({ now: true });
+      check('quit: a kept process still closing is killed', stillUp && rec.killed, J({ stillUp, killed: rec.killed }));
+
       const pending = setup();
       pending.pool.prewarm({ chatId: 'pc', sessionId: null });
       pending.pool.dropChat('pc');

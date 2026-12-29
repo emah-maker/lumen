@@ -27,7 +27,7 @@ const fakeModel = (app) => app.evaluate(() => {
 (async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-tempchat-'));
   const missing = path.join(profile, 'no-such-cli');
-  const launch = () => electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_TEST_BACKGROUND: '1', LUMEN_CLAUDE_BIN: missing, LUMEN_CODEX_BIN: missing, LUMEN_GROK_BIN: missing, LUMEN_AGY_BIN: missing, ANTHROPIC_API_KEY: 'sk-ant-test' } });
+  const launch = (extra = []) => electron.launch({ args: [path.join(__dirname, '..', '..'), ...extra], env: { ...process.env, CLAUDE_BROWSER_TEST: '1', CLAUDE_BROWSER_PROFILE: profile, LUMEN_TEST_BACKGROUND: '1', LUMEN_CLAUDE_BIN: missing, LUMEN_CODEX_BIN: missing, LUMEN_GROK_BIN: missing, LUMEN_AGY_BIN: missing, ANTHROPIC_API_KEY: 'sk-ant-test' } });
   let failures = 0;
   const check = (label, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  -> ${String(detail).slice(0, 400)}`}`); };
   let app = await launch();
@@ -47,6 +47,7 @@ const fakeModel = (app) => app.evaluate(() => {
       await inPage("document.getElementById('cp-more').click(); document.getElementById('cp-temp').click()");
       return waitFor(() => notes().find((n) => !before.has(n)));
     };
+    const pageNewChat = () => inPage("document.getElementById('cp-rail-new').click()");
     const newChat = () => ui.evaluate(() => document.getElementById('new-chat').click());
 
     await ui.evaluate(() => document.getElementById('open-chat-page').click());
@@ -75,6 +76,39 @@ const fakeModel = (app) => app.evaluate(() => {
     await showTab(otherTab);
     check('and leaving it again removes them', Boolean(await waitFor(() => none(back))), back);
 
+    // New chat on the chat page itself: a sidebar that is closed, or was never redrawn, does not hold the folders
+    await showTab(chatTab);
+    await waitFor(async () => (await openChat()) === backId);
+    await pageNewChat();
+    const paged = await temporaryChat();
+    const pagedId = await openChat();
+    await showTab(otherTab);
+    await showTab(chatTab);
+    await waitFor(async () => (await openChat()) === pagedId, 3000);
+    fill(paged);
+    await pageNewChat();
+    const stays = await temporaryChat();
+    check('New chat on the chat page removes the temporary chat\'s folders', Boolean(await waitFor(() => none(paged), 4000)), paged);
+
+    // a chat page still on show (split view) keeps its chat's folders while another tab's chat is the open one
+    const staysId = await openChat();
+    await app.evaluate((_e, [a, b]) => { global.__agent.browser.switchTab(a); global.__split.open(a, b); global.__agent.browser.switchTab(b); }, [chatTab, otherTab]);
+    await waitFor(async () => (await openChat()) !== staysId);
+    fill(stays);
+    await sleep(6500);
+    check('a chat page on show beside the open tab keeps its folders', all(stays) && (await openChat()) !== staysId, `${stays} open=${await openChat()} temp=${staysId}`);
+    // the delete fails (a process still holds the folder) more times than the two ordinary passes: it is tried until it works
+    await app.evaluate(() => {
+      const homes = process.mainModule.require('./src/ai/chat-homes');
+      const real = homes.removeTemporaryChatHomes;
+      global.__removals = 0;
+      homes.removeTemporaryChatHomes = (...a) => (++global.__removals < 3 ? false : real(...a));
+      global.__agent.engines.antigravity.prepared = { key: 'stale', at: Date.now(), promise: Promise.resolve({}) };
+    });
+    await app.evaluate((_e, [a, b]) => { global.__agent.browser.switchTab(a); global.__split.close(a); global.__agent.browser.switchTab(b); }, [chatTab, otherTab]);
+    check('once it is off screen the folders go, however many tries that takes', Boolean(await waitFor(() => none(stays), 30000)), `${stays} tries=${await app.evaluate(() => global.__removals)}`);
+    check('and Antigravity\'s prepared set-up is forgotten, so hooks.json is written again', await app.evaluate(() => global.__agent.engines.antigravity.prepared === null));
+
     // left while it is still replying: its folders stay until the reply ends
     await showTab(chatTab);
     await newChat();
@@ -97,24 +131,28 @@ const fakeModel = (app) => app.evaluate(() => {
     fill(second);
     await sleep(300);
     check('the folders stay while the temporary chat is open', all(second), second);
-    const dir = path.join(userData, 'antigravity-chats', second);
-    await app.evaluate(({ app: a }, [code, cwd]) => {
-      const need = process.mainModule.require;
-      const child = need('child_process').spawn(process.execPath, ['-e', code, cwd], { cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true });
-      global.__standIn = child.pid;
-      a.on('will-quit', () => need('./src/ai/cli-utils').killTree(child)); // as features/ai-agents.js ends the kept processes
-    }, [STAND_IN, dir]);
-    check('a stand-in process is writing in the chat\'s folder', Boolean(await waitFor(() => fs.existsSync(path.join(dir, 'late')))));
-    const pid = await app.evaluate(() => global.__standIn);
+    // Two CLIs still running at quit: a one-message Antigravity run, and a Codex that has answered and not exited yet. Lumen's own
+    // quit handler has to stop both and wait for them.
+    const dirs = DIRS.map((d) => path.join(userData, d, second));
+    const pids = await app.evaluate(async (_e, [code, cwds]) => {
+      const spawn = process.mainModule.require('child_process').spawn;
+      const [agy, codex] = cwds.map((cwd) => spawn(process.execPath, ['-e', code, cwd], { cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true }));
+      global.__agent.engines.antigravity.active = { tag: 'stand-in', child: agy };
+      global.__agent.engines.codex.exitLater(cwds[1], codex, new Promise((r) => codex.once('close', r)));
+      return [agy.pid, codex.pid];
+    }, [STAND_IN, dirs]);
+    check('stand-in processes are writing in the chat\'s folders', Boolean(await waitFor(() => dirs.every((d) => fs.existsSync(path.join(d, 'late'))))));
     const from = Date.now();
     await app.close();
     const tookMs = Date.now() - from;
     await sleep(300);
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    check('quitting removes the folders a process was still using', none(second), `${fs.existsSync(dir) && fs.readdirSync(dir)} alive=${alive()}`);
-    check('the process was stopped, and the quit did not hang', !alive() && tookMs < 15000, `alive=${alive()} ms=${tookMs}`);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    check('quitting stops a one-message Antigravity run', !alive(pids[0]), pids[0]);
+    check('and a Codex still on its way out', !alive(pids[1]), pids[1]);
+    check('quitting removes the folders a process was still using', none(second), JSON.stringify(dirs.filter((d) => fs.existsSync(d))));
+    check('and the quit did not hang', tookMs < 15000, tookMs);
     check('the note stays for the next start to look again', notes().includes(second), JSON.stringify(notes()));
-    if (alive()) process.kill(pid);
+    for (const pid of pids) if (alive(pid)) process.kill(pid);
 
     // a crash: the note and the folders are still there at the next start
     fs.mkdirSync(path.join(userData, 'temporary-chats'), { recursive: true });
@@ -125,6 +163,37 @@ const fakeModel = (app) => app.evaluate(() => {
     await ui.waitForSelector('.tab');
     check('the next start removes what a crash left, with no saved chat needed', Boolean(await waitFor(() => none('fedcba9876543210') && !notes().includes('fedcba9876543210'), 60000)), JSON.stringify(notes()));
     check('and drops the notes of what was removed at quit', Boolean(await waitFor(() => !notes().includes(second))), JSON.stringify(notes()));
+
+    // opened again while the quit is still waiting: the closing Lumen makes no window, and the user gets a new one once it is gone
+    await ui.evaluate(() => document.getElementById('open-chat-page').click());
+    const last = await temporaryChat();
+    fill(last);
+    const seen = path.join(profile, 'second-launch.json');
+    await app.evaluate(({ app: a, BrowserWindow }, file) => {
+      const need = process.mainModule.require;
+      const note = (more) => need('fs').appendFileSync(file, `${JSON.stringify(more)}\n`);
+      let arrived;
+      const second = new Promise((r) => { arrived = r; });
+      // the wait is held until the second launch has arrived (3 s at most, inside the quit guard's 4 s)
+      need('./src/ai/cli-utils').killedExited = () => Promise.race([second.then(() => new Promise((r) => setTimeout(r, 500))), new Promise((r) => setTimeout(r, 3000))]);
+      a.relaunch = () => note({ relaunch: true });
+      a.on('second-instance', () => { setTimeout(() => { note({ second: true, windows: BrowserWindow.getAllWindows().length }); arrived(); }, 200); });
+      a.once('will-quit', () => setImmediate(() => { a.emit('activate'); a.emit('activate'); note({ activated: true, windows: BrowserWindow.getAllWindows().length }); }));
+    }, seen);
+    const closing = app.close();
+    await sleep(300);
+    const next = await launch(['https://relaunch.invalid/']);
+    await closing;
+    app = next;
+    ui = await app.firstWindow();
+    await ui.waitForSelector('.tab');
+    const lines = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+    const second2 = lines.find((l) => l.second);
+    const activated = lines.find((l) => l.activated);
+    check('the second launch arrived while the first was still quitting, which made no window for it', Boolean(second2) && second2.windows === 0, JSON.stringify(lines));
+    check('a Dock click during the wait makes no window and asks for one relaunch', Boolean(activated) && activated.windows === 0 && lines.filter((l) => l.relaunch).length === 1, JSON.stringify(lines));
+    check('the second launch then runs as Lumen, with its link', Boolean(await waitFor(() => app.evaluate(() => global.__windows.list().some((w) => w.tabs.some((t) => /relaunch\.invalid/.test(t.url || '')))))), 'no tab');
+    check('and the temporary chat\'s folders are gone', none(last), last);
   } finally {
     await app.close().catch(() => {});
   }

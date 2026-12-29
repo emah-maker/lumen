@@ -212,7 +212,7 @@ function setupAiAgents(deps) {
   const ccEngines = () => [claudeCode, codex, ...warmChats.engines(), ...bgEngines, ...sideEngines].filter((e) => e && typeof e.purgeDirs === 'function');
   app.on?.('will-quit', () => {
     const engines = ccEngines(); // (before disposeAll forgets the chats' engines)
-    claudeCode?.dispose(); codex?.dispose(); warmChats.disposeAll(); for (const e of [...bgEngines, ...sideEngines]) e.dispose?.(); grokBuild?.keepWarm?.disposeAll({ now: true }); codex?.keepWarm?.disposeAll({ now: true }); agyWarm?.disposeAll({ now: true }); // (none made: nothing to end)
+    claudeCode?.dispose(); antigravity?.dispose(); codex?.dispose(); if (codex) codexModule().stopLeaving(); warmChats.disposeAll(); for (const e of [...bgEngines, ...sideEngines]) e.dispose?.(); grokBuild?.keepWarm?.disposeAll({ now: true }); codex?.keepWarm?.disposeAll({ now: true }); agyWarm?.disposeAll({ now: true }); // (none made: nothing to end)
     for (const e of engines) { try { e.purgeDirs(); } catch {} } // their temp folders (each holds an MCP token) go before the app does
   });
   // Folders (lumen-cc-*) that a crash or a forced quit left behind, a day old or more: swept once, well after start-up.

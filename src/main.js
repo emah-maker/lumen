@@ -1542,7 +1542,7 @@ app.on('before-quit', () => { for (const flush of quitFlushes) { try { flush(); 
 // [temporary chat] Quitting leaves it. On will-quit, not before-quit: a quit that is called off keeps the chat and its conversation.
 // The AI engines are told to stop by a later listener of this event, and a process still up holds its folder (and may write to it
 // again): the quit waits for them (2 s at most), then removes the folders. The notes stay, so the next start looks once more.
-let temporarySwept = false;
+let temporarySwept = false; // from here on the quit is waiting: nothing may open a window (the second-instance and activate handlers)
 app.on('will-quit', (event) => {
   if (temporarySwept || !temporaryChats.size) return;
   temporarySwept = true;
@@ -7322,13 +7322,21 @@ const temporaryErases = new Map(); // chat id -> its pending pass
 function leftTemporaryChat(id) {
   if (id && temporaryChats.has(id) && id !== chatId) eraseTemporaryLater(id, 0, 2); // (a second pass: a process that was still closing)
 }
+// In an open sidebar, or on a chat page that is on screen (the front tab of its window, or beside it in split view).
+function temporaryChatOnShow(id) {
+  if ([...winRecs].some((rec) => rcAlive(rec) && sidebarShown.get(rec.win.webContents) && shownChat.get(rec.win.webContents) === id)) return true;
+  return (chatPageRt?.everyChatTab() || []).some((page) => {
+    const hit = chatBind.chatOf(page.id) === id && tabAnywhere(page.id);
+    return Boolean(hit) && (activeIdOf(hit.rec) === page.id || withWindow(hit.rec, () => splitView()?.partner === hit.t));
+  });
+}
 function eraseTemporaryLater(id, ms, passes) {
   clearTimeout(temporaryErases.get(id));
   const timer = setTimeout(() => {
     temporaryErases.delete(id);
     if (id === chatId) return; // back in it: leaving it again starts over
-    // Still replying, or another window's sidebar shows it: look again later.
-    if (chatRuns.has(id) || [...winRecs].some((rec) => rcAlive(rec) && shownChat.get(rec.win.webContents) === id)) { eraseTemporaryLater(id, 5000, 2); return; }
+    // Still replying, or on screen somewhere else: look again later.
+    if (chatRuns.has(id) || temporaryChatOnShow(id)) { eraseTemporaryLater(id, 5000, 2); return; }
     warmChatLeft(id, { now: true }); // its kept engine process first: it holds files in that folder
     // (Synchronous: no message can start between the look above and the delete.)
     const gone = require('./ai/chat-homes').removeTemporaryChatHomes(app.getPath('userData'), id);
@@ -16397,6 +16405,7 @@ const focusWindow = () => {
 const secondLaunches = instance.launchFilter();
 app.on('second-instance', (_e, argv, _cwd, launch) => {
   if (!secondLaunches.firstTime(launch)) return; // the same launch asking again (features/instance.js acquireInstanceLock): its links are already open
+  if (temporarySwept) return; // quitting and only waiting: the new launch is told so by the pipe, waits for the lock and starts with its own links
   const closeAi = taskbarTasks.wantsCloseAiTabs(argv);
   if (closeAi) closeAiTabsEverywhere().catch(() => {});
   const links = linksIn(argv);
@@ -16518,8 +16527,11 @@ function dropDeadWindowViews() {
   tabs = [];
   activeId = null;
 }
+let relaunching = false;
 app.on('activate', () => {
   if (app.isReady() && singleInstance && startupWindowMade && (!win || win.isDestroyed())) { // [two windows] (not before start-up's own window)
+    // [temporary chat] (macOS: a Dock click reaches this still-running copy while its quit waits. A fresh one starts once it is gone.)
+    if (temporarySwept) { if (!relaunching) app.relaunch(); relaunching = true; return; }
     dropDeadWindowViews();
     createWindow();
   }
