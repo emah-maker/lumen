@@ -8837,6 +8837,7 @@ ${CLI_DESKTOP_RULE}`;
     };
     return this.desktop().run(input, ctx);
   }
+  desktopCards(messages) { const signal = this.runs.get(messages)?.controller.signal; return signal ? this.desktopCtl?.cardsOf?.(signal) || [] : []; } // (main.js chatView: a chat opened mid-run)
   desktopFinish(signal) { try { this.desktopCtl?.finishRun(signal); } catch { /* nothing to end */ } }
   // ---- [/desktop apps]
 

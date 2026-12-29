@@ -30,5 +30,16 @@ check('a long run keeps its newest events (size)', sized.events().length >= 1 &&
 sized.push({ type: 'text', text: 'y'.repeat(500) });
 check('one event bigger than the whole budget is dropped, not the rest', sized.events().at(-1).i === 4);
 
+// [desktop apps] The live picture of another program is a whole image several times a second.
+const framed = createRunLog();
+framed.push({ type: 'tool', id: 'step-1' });
+framed.push({ type: 'desktop_card', id: 'c1', status: 'working' });
+for (let i = 0; i < 200; i++) framed.push({ type: 'desktop_card', id: 'c1', status: 'working', frame: true, thumbnail: 'x'.repeat(90000), i });
+framed.push({ type: 'desktop_card', id: 'c2', frame: true, i: 'other' });
+framed.push({ type: 'desktop_card', id: 'c1', status: 'paused' });
+const kept = framed.events();
+check('live pictures of an app do not push the reply out of the log', kept[0]?.id === 'step-1' && kept[1]?.status === 'working', JSON.stringify(kept.map((e) => [e.type, e.id, e.i])));
+check('only the newest picture of each app card is kept, in its place', kept.filter((e) => e.frame).map((e) => e.i).join() === '199,other' && kept.at(-1).status === 'paused', JSON.stringify(kept.map((e) => [e.id, e.i])));
+
 console.log(failures ? `\n${failures} failed` : '\nall run-replay checks passed');
 process.exit(failures ? 1 : 0);

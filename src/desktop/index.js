@@ -207,9 +207,15 @@ function createDesktop(deps = {}) {
     if (now() - s.lastCall > (s.paused ? PAUSE_WAIT_MS + IDLE_END_MS : IDLE_END_MS)) endSession(s, 'completed');
   }
 
+  const cardPayload = (s, status, c) => ({ type: 'desktop_card', surface: 'app', id: c.id, app: c.name, title: c.title, status, task: s.label, thumbnail: c.thumb || null, icon: c.icon || null });
   function cardEvent(s, status, extra = {}, c = s.card) {
     if (!c) return;
-    emit({ type: 'desktop_card', surface: 'app', id: c.id, app: c.name, title: c.title, status, task: s.label, thumbnail: c.thumb || null, icon: c.icon || null, ...extra }, c.emit);
+    emit({ ...cardPayload(s, status, c), ...extra }, c.emit);
+  }
+  // A run's card as it stands now, for a chat opened again mid-run: what its replay log holds may be a turn or a pause behind.
+  function cardsOf(signal) {
+    const u = session && !session.stopped ? session.users.get(signal || null) : null;
+    return u?.card ? [cardPayload(session, session.paused ? 'paused' : 'working', u.card)] : [];
   }
   // Paused, resumed and over are the same for every run using the app: each one's card says it.
   const allCards = (s, status, extra = {}) => { for (const u of s.users.values()) cardEvent(s, status, extra, u.card); };
@@ -661,6 +667,9 @@ function createDesktop(deps = {}) {
     const probe = { proc: policy.baseOf(target), title: found.name, exe: found.exe, description: found.name, bundle: found.bundle || '' }; // (macOS: the bundle id from its Info.plist, so a renamed blocked app is still blocked)
     const before = new Set((await apps(true)).map((w) => w.hwnd));
     await authorize(probe, ctx, { acting: true, what: opening ? `open ${found.name} with the file ${require('path').basename(opening.file)}` : `open ${found.name}`, file: opening ? opening.file : '' }); // blocked programs are refused before anything starts; the rest ask
+    // Taken over: nothing is started until Resume, and nothing at all after Stop. (The run joins the session for its Stop to end the wait.)
+    if (session && !session.stopped && session.paused) { const s = session; join(s, ctx); await gate(s, ctx.signal || null); }
+    if (stoppedRun(ctx)) throw new Error('Stopped by the user.');
     await getClient().call('launch', { key: found.key, ...(opening ? { file: opening.file } : {}) }, { timeoutMs: 15000 });
     const stamp = now();
     const waitMs = deps.openWaitMs ?? 9000;
@@ -747,7 +756,7 @@ function createDesktop(deps = {}) {
   }
 
   return {
-    run, stop, resume, finishRun, openCard, apps,
+    run, stop, resume, finishRun, openCard, apps, cardsOf,
     paused: () => Boolean(session?.paused),
     active: () => Boolean(session),
     session: () => (session ? { app: session.target?.name || '', paused: session.paused, card: session.card?.id || null } : null),

@@ -90,6 +90,27 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     check('agent: Stop from the banner aborts that run and leaves the open chat\'s reply going', otherRun.signal.aborted && !openRun.signal.aborted);
   }
 
+  // ---- open_app while the user has the app: nothing starts until Resume, and nothing at all after Stop
+  for (const end of ['resume', 'stop', 'own stop']) {
+    const paint = { hwnd: 3, pid: 30, start: 1, proc: 'mspaint', title: 'Untitled - Paint', exe: 'C:\\Windows\\mspaint.exe', description: 'Paint' };
+    const r = rig({ deps: { openWaitMs: 40 } });
+    const plain = r.client.call.bind(r.client);
+    let launched = 0;
+    r.client.call = async (cmd, args, o) => (cmd === 'resolve' ? { found: [{ name: 'Paint', exe: paint.exe, key: 'paint', exact: true }] } : cmd === 'launch' ? (launched++, { ok: true }) : plain(cmd, args, o));
+    const a = r.run(); const b = r.run();
+    await a.call('read_app', { id: 'w1' });
+    takeOver(r);
+    const by = end === 'own stop' ? b : a; // (another chat's run may be the one opening; its own Stop ends only its wait)
+    const opening = by.call('open_app', { name: 'Paint' });
+    await sleep(60);
+    check(`open_app while paused (${end}): nothing is started`, r.d.paused() && launched === 0, J([launched, r.d.paused()]));
+    if (end === 'resume') r.d.resume(); else if (end === 'stop') r.d.stop('banner'); else b.ctrl.abort();
+    const out = await opening;
+    if (end === 'resume') check('open_app: after Resume it starts, once', launched === 1 && out.ok, J([launched, out]));
+    else check(`open_app: after ${end === 'stop' ? 'Stop on the bar' : 'the chat\'s own Stop'} nothing is started`, launched === 0 && !out.ok && /Stopped by the user/.test(out.v), J([launched, out]));
+    r.d.stop('test');
+  }
+
   // ---- paused while a command-line engine waits: the call is answered before the engine's time limit, kept, and picked up again
   {
     const r = rig();

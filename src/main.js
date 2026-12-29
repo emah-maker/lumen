@@ -7307,7 +7307,7 @@ function projectChipFor(id) {
 function chatView() {
   const run = chatRuns.get(chatId);
   const live = run && run.queued ? { runId: run.runId, approvals: [], queued: { text: run.text, status: waitingText(run), runNow: true } }
-    : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: run.log.events() } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
+    : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: [...run.log.events(), ...agent.desktopCards(run.messages).map((e) => ({ ...e, runId: run.runId, chatId }))] } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
   return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
 }
 
