@@ -7700,7 +7700,13 @@ window.chatFolders?.refresh(view?.workFolder);
 followChatEffort(view?.effort);
 chatHost.chatChanged?.();
 }
-window.assistant.onSync?.(({ view } = {}) => applySync(view));
+
+
+
+window.assistant.onSync?.(async ({ view } = {}) => {
+if (running && turn && !shownChatId && view?.live?.runId !== runId) view = (await window.assistant.resync?.().catch(() => null))?.view || view;
+applySync(view);
+});
 
 
 

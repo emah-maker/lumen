@@ -3802,7 +3802,13 @@ function applySync(view) {
   followChatEffort(view?.effort); // the chat's own reasoning effort follows the chat
   chatHost.chatChanged?.();
 }
-window.assistant.onSync?.(({ view } = {}) => applySync(view));
+// A view main pushes while this view's own message is still on its way there (no event has named its chat yet) was made before main had the message:
+// drawing it wiped the message just sent, and its reply's events were then dropped as another run's. (A tab switched and Enter pressed at once.) Ask
+// main again: it answers after the message, with the reply in it. The chat page has no tab to ask about (null) and draws what it was sent.
+window.assistant.onSync?.(async ({ view } = {}) => {
+  if (running && turn && !shownChatId && view?.live?.runId !== runId) view = (await window.assistant.resync?.().catch(() => null))?.view || view;
+  applySync(view);
+});
 // Asks main which chat this window's front tab shows and what its run is doing, and takes it when it is not what is shown
 // here (a tab switch can reach this view late or not at all while another chat's tool is acting). `settled` is false when it
 // changed the view.
