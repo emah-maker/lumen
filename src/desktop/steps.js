@@ -214,14 +214,16 @@ function createSteps(d) {
     }
     const runCtx = { ...ctx, covered };
 
+    const waited = acting && await d.waitResume(ctx); // (taken over already: wait like any action, then send nothing)
     let s = await d.useWindow(win, runCtx, policy.stepLabel('steps', { steps: list.map((st) => ({ action: st.action, ...st.args })) }, win.name));
     const takeovers = d.stats.takeovers;
-    const halted = () => Boolean(ctx.signal?.aborted || s.stopped);
-    const took = () => s.paused || d.stats.takeovers !== takeovers;
+    const halted = () => Boolean(d.stoppedRun(ctx) || s.stopped);
+    const took = () => waited || s.paused || d.stats.takeovers !== takeovers;
+    const TOOK = 'you took over the app, so nothing more of the list is run, also after Resume: read the app again, then carry on.';
     // Why the list may not go on with what it has: asked before every step, and again at the last moment before anything is sent.
     const why = () => {
       if (halted()) return 'stopped by the user.';
-      if (took()) return 'you took over the app.';
+      if (took()) return TOOK;
       const now = d.session();
       if (byId && now?.readNo !== seen.readNo) return 'the app was read again since this list was made, so its item ids may mean other things now.';
       if (byPixel && now?.shot !== seen.shot) return 'a new screenshot replaced the one this list\'s pixels are from.';
@@ -233,93 +235,96 @@ function createSteps(d) {
     let worked = 0;
     let ran = 0;
 
-    for (let i = 0; i < list.length && !stopped; i++) {
-      const step = list[i];
-      const stop = (why) => { stopped = { at: i + 1, why }; };
-      // Only for a change seen before the step is sent: after that, something may have happened, and saying otherwise invites a repeat.
-      const changedFirst = (why) => stop(i === 0 && carded && !halted() ? `${why} It happened while the approval card was up, so nothing of the list was run: look at the app, then send the list again.` : why);
-      const public_ = { action: step.action, args: { ...step.args } };
-      if (ctx.beforeStep) {
-        let no;
-        try { no = await ctx.beforeStep(public_, i); } catch (err) { no = err?.message || String(err); }
-        if (typeof no === 'string' && no) { stop(no); break; }
-      }
-      if (why()) { changedFirst(why()); break; }
-      if (worked >= budgetMs) { stop(`the ${Math.round(budgetMs / 1000)} seconds for one step list are used up; ${list.length - i} step${list.length - i === 1 ? '' : 's'} remain. Send them in a new call.`); break; }
-      const started = Date.now();
-      let ok = false;
-      let message = '';
-      try {
-        const now = await probe(win, step.action !== 'wait');
-        const diff = changed(before, now);
-        let appeared = ''; // (a dialog is new when its id was not there at the probe before: closing one and opening another counts)
-        if (step.action !== 'wait' && dialogCheck && !now.gone) {
-          if (!known(now.dialogs)) appeared = `${unchecked} before this step.`;
-          else {
-            if (now.dialogs.some((id) => !dialogs.includes(id))) appeared = 'a dialog appeared inside the window before this step.';
-            dialogs = now.dialogs;
-          }
+    const release = d.holdList(s, ctx);
+    try {
+      for (let i = 0; i < list.length && !stopped; i++) {
+        const step = list[i];
+        const stop = (why) => { stopped = { at: i + 1, why }; };
+        // Only for a change seen before the step is sent: after that, something may have happened, and saying otherwise invites a repeat.
+        const changedFirst = (why) => stop(i === 0 && carded && !halted() ? `${why} It happened while the approval card was up, so nothing of the list was run: look at the app, then send the list again.` : why);
+        const public_ = { action: step.action, args: { ...step.args } };
+        if (ctx.beforeStep) {
+          let no;
+          try { no = await ctx.beforeStep(public_, i); } catch (err) { no = err?.message || String(err); }
+          if (typeof no === 'string' && no) { stop(no); break; }
         }
-        if (diff) changedFirst(`${diff} before this step.`);
-        else if (appeared) changedFirst(appeared);
-        else if (why()) changedFirst(why()); // (the person, Stop, or a new read while the probe was on its way)
-        else {
-          win = { ...win, title: now.title || win.title };
-          const out = {};
-          if (step.action === 'wait') await pause(step.args.ms, () => halted() || took());
-          else {
-            await perform(step, win, runCtx, out, { labels: seen.labels, still });
-            if (d.session()) s = d.session(); // (a session that had gone idle during a long card starts again)
-          }
-          if (out.cut) { // (the text went in only partly, or its Enter did not go: nothing after it may run)
-            status[i] = 'partly done';
-            message = out.cut;
-            stop(out.cut);
-          } else {
-            ok = true;
-            ran++;
-            status[i] = out.sent === 'post' || out.pending ? 'sent (the app does not confirm it)' : 'done';
-            const after = await settle(win);
-            const rest = list.length - i - 1;
-            if (rest) {
-              if (after.gone) stopped = { at: i + 2, why: `the window closed after step ${i + 1}.` };
-              else {
-                const why = out.pending ? 'the app is still working or a dialog is waiting for an answer'
-                  : out.busy || after.responds === false ? 'the program is not answering yet'
-                    : changed(before, after);
-                if (why) stopped = { at: i + 2, why: `${why} after step ${i + 1}.` };
-              }
+        if (why()) { changedFirst(why()); break; }
+        if (worked >= budgetMs) { stop(`the ${Math.round(budgetMs / 1000)} seconds for one step list are used up; ${list.length - i} step${list.length - i === 1 ? '' : 's'} remain. Send them in a new call.`); break; }
+        const started = Date.now();
+        let ok = false;
+        let message = '';
+        try {
+          const now = await probe(win, step.action !== 'wait');
+          const diff = changed(before, now);
+          let appeared = ''; // (a dialog is new when its id was not there at the probe before: closing one and opening another counts)
+          if (step.action !== 'wait' && dialogCheck && !now.gone) {
+            if (!known(now.dialogs)) appeared = `${unchecked} before this step.`;
+            else {
+              if (now.dialogs.some((id) => !dialogs.includes(id))) appeared = 'a dialog appeared inside the window before this step.';
+              dialogs = now.dialogs;
             }
-            before = { ...after, title: after.gone ? before.title : after.title, userTyping: false };
           }
+          if (diff) changedFirst(`${diff} before this step.`);
+          else if (appeared) changedFirst(appeared);
+          else if (why()) changedFirst(why()); // (the person, Stop, or a new read while the probe was on its way)
+          else {
+            win = { ...win, title: now.title || win.title };
+            const out = {};
+            if (step.action === 'wait') await pause(step.args.ms, () => halted() || took());
+            else {
+              await perform(step, win, runCtx, out, { labels: seen.labels, still });
+              if (d.session()) s = d.session(); // (a session that had gone idle during a long card starts again)
+            }
+            if (out.cut) { // (the text went in only partly, or its Enter did not go: nothing after it may run)
+              status[i] = 'partly done';
+              message = out.cut;
+              stop(out.cut);
+            } else {
+              ok = true;
+              ran++;
+              status[i] = out.sent === 'post' || out.pending ? 'sent (the app does not confirm it)' : 'done';
+              const after = await settle(win);
+              const rest = list.length - i - 1;
+              if (rest) {
+                if (after.gone) stopped = { at: i + 2, why: `the window closed after step ${i + 1}.` };
+                else {
+                  const why = out.pending ? 'the app is still working or a dialog is waiting for an answer'
+                    : out.busy || after.responds === false ? 'the program is not answering yet'
+                      : changed(before, after);
+                  if (why) stopped = { at: i + 2, why: `${why} after step ${i + 1}.` };
+                }
+              }
+              before = { ...after, title: after.gone ? before.title : after.title, userTyping: false };
+            }
+          }
+        } catch (err) {
+          message = err?.message || String(err);
+          if (status[i] === 'not run' && !err?.notSent) status[i] = 'failed (it may have partly happened)';
+          stop(halted() ? 'stopped by the user.' : took() ? TOOK : message);
         }
-      } catch (err) {
-        message = err?.message || String(err);
-        if (status[i] === 'not run' && !err?.notSent) status[i] = 'failed (it may have partly happened)';
-        stop(halted() ? 'stopped by the user.' : took() ? 'you took over the app.' : message);
+        worked += Date.now() - started;
+        if (ctx.afterStep && (ok || message)) { try { await ctx.afterStep(public_, ok, ok ? undefined : message); } catch { /* the chat's own bookkeeping never changes what ran */ } }
       }
-      worked += Date.now() - started;
-      if (ctx.afterStep && (ok || message)) { try { await ctx.afterStep(public_, ok, ok ? undefined : message); } catch { /* the chat's own bookkeeping never changes what ran */ } }
-    }
 
-    // ---- what the window looks like now
-    const head = [`Ran ${ran} of ${list.length}.`, ...(stopped ? [`Stopped at step ${stopped.at}: ${stopped.why}`] : []), ...list.map((st, i) => `${i + 1}. ${brief(st)}: ${status[i]}`)].join('\n');
-    const content = [];
-    let state = '';
-    if (!halted()) {
-      try {
-        if (s.paused) await d.gate(s, ctx.signal); // (as a single call does: the run waits for Resume, so there is something to resume)
-        const id = `w${win.hwnd}`;
-        state = await d.readApp({ id }, runCtx);
-        if (args.shot === true) {
-          const [image, caption] = await d.screenshot({ id }, runCtx);
-          content.push(image);
-          state = `${state}\n${caption.text}`;
-        }
-      } catch (err) { state = `The window could not be read afterwards: ${err?.message || String(err)} Call list_apps to see what is open.`; }
-    }
-    content.push({ type: 'text', text: state ? `${head}\n\n${state}` : head });
-    return content;
+      // ---- what the window looks like now
+      const head = [`Ran ${ran} of ${list.length}.`, ...(stopped ? [`Stopped at step ${stopped.at}: ${stopped.why}`] : []), ...list.map((st, i) => `${i + 1}. ${brief(st)}: ${status[i]}`)].join('\n');
+      const content = [];
+      let state = '';
+      if (!halted()) {
+        try {
+          if (s.paused) await d.gate(s, ctx.signal || null, { acting: true }); // (as a single call does: the run waits for Resume, so there is something to resume)
+          const id = `w${win.hwnd}`;
+          state = await d.readApp({ id }, runCtx);
+          if (args.shot === true) {
+            const [image, caption] = await d.screenshot({ id }, runCtx);
+            content.push(image);
+            state = `${state}\n${caption.text}`;
+          }
+        } catch (err) { state = `The window could not be read afterwards: ${err?.message || String(err)} Call list_apps to see what is open.`; }
+      }
+      content.push({ type: 'text', text: state ? `${head}\n\n${state}` : head });
+      return content;
+    } finally { release(); }
   };
 }
 

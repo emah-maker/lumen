@@ -34,7 +34,7 @@
     thumb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
     open.onclick = () => { open.disabled = true; Promise.resolve(window.assistant?.desktopOpen?.(card.dataset.id)).then((r) => { if (!(r === true || r?.ok)) { status.textContent = typeof r?.message === 'string' && r.message ? r.message : tr('desktopcard.openFailed'); } }, () => { status.textContent = tr('desktopcard.openFailed'); }).finally(() => { open.disabled = false; }); }; // (why not, in the card's status line)
     resume.onclick = () => window.assistant?.desktopControl?.('resume');
-    stop.onclick = () => window.assistant?.desktopControl?.('stop');
+    stop.onclick = () => window.assistant?.desktopControl?.(`stop:${card.dataset.id}`);
     card.append(
       el('div', { className: 'dc-head' }, icon, el('div', { className: 'dc-meta' }, name, status), el('div', { className: 'dc-bar' }, resume, stop, open)),
       thumb,
@@ -59,8 +59,8 @@
     q('.dc-app').textContent = String(event.app || tr('desktopcard.app'));
     q('.dc-status').textContent = statusText(event.status, String(event.task || ''));
     card.setAttribute('aria-label', `${q('.dc-app').textContent}: ${q('.dc-status').textContent}`);
-    q('.dc-resume').hidden = event.status !== 'paused';
-    q('.dc-stop').hidden = !live;
+    q('.dc-resume').hidden = event.status !== 'paused' || event.word === true;
+    q('.dc-stop').hidden = !live || event.word === true; // (Word work has no desktop session behind these buttons)
     q('.dc-open').hidden = event.status === 'stopped' && !event.thumbnail;
     const show = tr('desktopcard.show', { app: q('.dc-app').textContent });
     q('.dc-open').title = show; q('.dc-thumb').title = show; q('.dc-thumb').setAttribute('aria-label', show);

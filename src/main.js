@@ -7307,7 +7307,7 @@ function projectChipFor(id) {
 function chatView() {
   const run = chatRuns.get(chatId);
   const live = run && run.queued ? { runId: run.runId, approvals: [], queued: { text: run.text, status: waitingText(run), runNow: true } }
-    : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: run.log.events() } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
+    : run && agent.runningFor(run.messages) ? { runId: run.runId, approvals: [...run.pending.values()], target: agentTargetInfo(), partial: run.reply, ...(run.log ? { events: [...run.log.events(), ...agent.desktopCards(run.messages).map((e) => ({ ...e, runId: run.runId, chatId }))] } : {}), ...(run.followUp ? { followUp: true } : {}) } : null;
   return { id: chatId, ...(temporaryChats.has(chatId) ? { temporary: true } : {}), items: agent.transcript(), usage: describeUsage(agent.messages.settings?.usage), context: contextView(agent.messages.settings?.context), workFolder: workFolderInfo(), effort: agent.openEffort(), ...projectChipFor(chatId), ...(live ? { live } : {}) };
 }
 
@@ -10534,7 +10534,7 @@ function setTabActing(id, on) {
 // switched to it. Only this Agent gets it: background tasks and outside agents (MCP) read signed out.
 // [desktop apps] src/desktop/ is loaded on first use: the AI's desktop tool, or a click on the Computer card. The Settings list needs only its small settings module.
 let desktopWired = null;
-const desktopLazy = () => (desktopWired ||= require('./desktop/wire').wire({ electron: require('electron'), readSettings, writeSettings, stopRun: () => agent.stop(), hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
+const desktopLazy = () => (desktopWired ||= require('./desktop/wire').wire({ electron: require('electron'), readSettings, writeSettings, hidden: TEST && Boolean(process.env.LUMEN_TEST_BACKGROUND),
   foreground: { allow: () => wordWinapi()?.allowForeground?.(), raise: (hwnd) => wordWinapi()?.raise?.(hwnd) }, openPath: (p) => require('electron').shell.openPath(p), // "Show in Word" (word/card.js): Lumen has the foreground at the click; a document Word no longer has opens in the app set for it
   live: { visible: () => thumbsVisible(), light: () => (TEST && typeof global.__desktopLight === 'boolean' ? global.__desktopLight : graphicsMode.light() || app.isHardwareAccelerationEnabled?.() === false) } })); // (tests choose the mode) the Computer card's live picture: only while a card is on screen (the shared 'agent:thumbs-visible'), slower in Light graphics
 const desktopSettings = () => require('./desktop/settings').createDesktopSettings({ readSettings, writeSettings });
@@ -10547,7 +10547,7 @@ ipcMain.handle('desktop:open', async (_e, id, hint) => { // -> { ok } or { ok: f
   if (id.startsWith('word-')) return wordCtl || path ? wordLazy().openCard(id, { path }) : { ok: false, message: 'This card is from before Lumen restarted, so its document is not known. Open it from Files or File Explorer.' };
   return desktopWired ? desktopWired.controller.openCard(id) : { ok: false, message: 'This card is from an earlier session of Lumen, so its window is not known any more. Open the program from the taskbar.' };
 }); // (the Word card's "Show in Word" rides the same channel: its ids start with word-)
-ipcMain.on('desktop:control', (_e, what) => { if (!desktopWired) return; if (what === 'resume') desktopWired.controller.resume(); else if (what === 'stop') desktopWired.controller.stop('card'); });
+ipcMain.on('desktop:control', (_e, what) => { if (!desktopWired) return; if (what === 'resume') desktopWired.controller.resume(); else if (String(what).startsWith('stop:')) desktopWired.controller.stopCard(String(what).slice(5)); }); // (a card's Stop names its card: only that reply ends)
 // [word] src/word/ is loaded on first use of the word tool (agent.js wordTool), and its Word helper process starts only with the first call; Settings → AI → "Let the AI use Microsoft Word" (aiWordControl, on by default).
 let wordCtl = null;
 let wordWin = null;

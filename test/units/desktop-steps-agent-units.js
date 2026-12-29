@@ -174,7 +174,10 @@ const textOf = (result) => (Array.isArray(result?.content) ? result.content.filt
     const agent = newAgent(rig, state);
     const controller = new AbortController();
     const chat = [];
-    const scope = { hosts: new Set(), chat, tabId: null, signal: controller.signal };
+    // (as in the app: the chat's run is on the list, and the engine run's scope names it)
+    const ownRun = { controller };
+    agent.runs.set(chat, ownRun);
+    const scope = { hosts: new Set(), chat, tabId: null, signal: controller.signal, ownRun };
     agent.engineScope = () => scope;
     let callTool = null;
     const realStart = mcp.startServer;

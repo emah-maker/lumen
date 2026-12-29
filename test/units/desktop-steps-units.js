@@ -284,7 +284,8 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
     await new Promise((res) => setTimeout(res, 100));
     check('chat B is still waiting for Resume, and goes on when it comes', other === null && r.d.resume() === true, J(other));
     await new Promise((res) => setTimeout(res, 100));
-    check('... then its action runs', other === 'ran', J(other));
+    // [pill merge] an item click that waited is from before the takeover: after Resume it ends with "read again" and is not sent
+    check('... then it is released, and its click from before the takeover is not sent', /pressed Resume\. Nothing was done\./.test(other || '') && !r.sent().includes('invoke'), J([other, r.sent()]));
   }
 
   // ---- what was approved is what runs: another read or screenshot while the card is up stops it
@@ -582,6 +583,111 @@ const ENTER = { action: 'press_keys', keys: 'enter' };
   { // an Enter that fails after the text went in is told as that, on both guarded paths (the helper)
     const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'desktop', 'uia-helper.ps1'), 'utf8');
     check('both submit paths go through the Enter-only message', (ps.match(/Send-Enter \$req \$t\.pids/g) || []).length === 2 && /throw "The text was sent, but Enter was not\$why/.test(ps));
+  }
+
+  // ---- [pill merge] a list under the pill's rules: it is one acting call of its own reply
+  {
+    const tick = (ms = 150) => new Promise((res) => setTimeout(res, ms));
+    const takeOver = (r) => { r.store.under = 10; r.store.pressed = true; r.d._poll(); r.store.pressed = false; r.store.under = 0; };
+    // one reply: its own signal, its own Stop, its own chat
+    const reply = (r) => {
+      const ctrl = new AbortController();
+      const events = [];
+      const ctx = { ...r.ctx, emit: (e) => events.push(e), signal: ctrl.signal, once: new Set(), stopRun: () => ctrl.abort() };
+      const call = (action, args = {}) => { const box = { done: false, v: '' }; box.p = r.d.run({ action, args }, ctx).then((out) => { box.done = true; box.v = Array.isArray(out) ? out.find((b) => b.type === 'text').text : String(out); }, (e) => { box.done = true; box.v = e.message; }); return box; };
+      const card = () => events.filter((e) => e.type === 'desktop_card').at(-1);
+      return { ctrl, ctx, events, call, card, list: (steps = [CLICK, ENTER]) => call('steps', { id: 'w100', steps }) };
+    };
+    const ready = async () => { const r = rig(); const a = reply(r); const b = reply(r); await a.call('read_app', { id: 'w100' }).p; await tick(20); return { r, a, b }; };
+
+    // a list waiting for Resume is released by each way its reply can end, and sends nothing
+    for (const [what, end] of [
+      ['its card\'s Stop (stop:<card id>)', ({ r, a }) => r.d.stopCard(a.card().id)],
+      ['the pill\'s Stop', ({ r }) => r.d.stop('banner')],
+      ['its own Stop', ({ a }) => a.ctrl.abort()],
+      ['its run ending', ({ r, a }) => r.d.finishRun(a.ctx.signal)],
+    ]) {
+      const k = await ready();
+      takeOver(k.r);
+      const list = k.a.list();
+      await tick();
+      const waited = !list.done && k.r.d.paused();
+      end(k);
+      await tick();
+      check(`a waiting list is released by ${what}, and nothing is sent`, waited && list.done && k.r.sent().length === 0, J([waited, list.done, list.v, k.r.sent()]));
+    }
+    {
+      // the card Stop of a list that is running (between two steps)
+      const k = await ready();
+      const list = k.a.list([{ action: 'wait', ms: 600 }, ENTER]);
+      await tick(200);
+      const did = k.r.d.stopCard(k.a.card().id);
+      await list.p;
+      check('card Stop during a list: its reply is stopped and no later step is sent', did === true && k.a.ctrl.signal.aborted && k.r.sent().length === 0, J([did, list.v, k.r.sent()]));
+    }
+    {
+      // the pill's Stop while another reply was the last to use the app: the list still counts as acting
+      const k = await ready();
+      const list = k.a.list([{ action: 'wait', ms: 600 }, ENTER]);
+      await tick(200);
+      await k.b.call('read_app', { id: 'w100' }).p;
+      k.r.d.stop('banner');
+      await list.p;
+      check('pill Stop: a reply between the steps of its list is stopped too, not only the last one to use the app', k.a.ctrl.signal.aborted && k.b.ctrl.signal.aborted && k.r.sent().length === 0, J([k.a.ctrl.signal.aborted, k.b.ctrl.signal.aborted, list.v]));
+    }
+    {
+      const k = await ready();
+      takeOver(k.r);
+      const list = k.a.list();
+      await tick();
+      const second = k.a.call('click', { element: 'e3' });
+      await tick();
+      check('a waiting list is the reply\'s one waiting action: a click beside it is refused', !list.done && second.done && /another desktop action in this reply is waiting/.test(second.v), J([second.v]));
+      k.r.d.resume();
+      await list.p;
+      check('after Resume the waiting list is not sent: it stops and says to read again', k.r.sent().length === 0 && /^Ran 0 of 2\.\nStopped at step 1: you took over the app.*read the app again/.test(list.v), J([list.v, k.r.sent()]));
+    }
+    {
+      const k = await ready();
+      takeOver(k.r);
+      const click = k.a.call('click', { element: 'e3' });
+      await tick();
+      const list = k.a.list();
+      await tick();
+      check('a list beside a waiting click is refused', !click.done && list.done && /another desktop action in this reply is waiting/.test(list.v), J([list.v]));
+      const other = k.b.list();
+      await tick();
+      check('another reply\'s list waits of its own', !other.done, J([other.v]));
+      k.a.ctrl.abort();
+      await tick();
+      check('... and is not released by the first reply\'s Stop', click.done && !other.done, J([click.v, other.v]));
+      k.r.d.resume();
+      await other.p;
+      check('... and after Resume sends nothing', k.r.sent().length === 0 && /read the app again/.test(other.v), J([other.v, k.r.sent()]));
+    }
+    {
+      // taken over while a step's own helper call is under way, and it comes back having sent nothing
+      const k = await ready();
+      k.r.on.invoke = () => { takeOver(k.r); throw new Error('the app did not take it'); };
+      const list = k.a.list();
+      await tick(300);
+      const waiting = !list.done && k.r.d.paused();
+      delete k.r.on.invoke;
+      k.r.d.resume();
+      await list.p;
+      check('taken over inside a step: the list waits, and after Resume neither that step is sent again nor the next one', waiting && k.r.sent().join() === 'invoke' && /read the app again/.test(list.v), J([waiting, list.v, k.r.sent()]));
+    }
+    {
+      const { createRunLog } = require('../../src/features/run-replay');
+      const k = await ready();
+      await k.a.list().p;
+      await tick();
+      const log = createRunLog();
+      for (const e of k.a.events) log.push({ ...e });
+      const cards = k.a.events.filter((e) => e.type === 'desktop_card' && e.thumbnail);
+      const kept = log.events().filter((e) => e.type === 'desktop_card' && e.thumbnail);
+      check('replay: a list\'s card keeps its newest picture only', cards.length >= 1 && kept.length === 1 && kept[0].thumbnail === cards.at(-1).thumbnail && kept[0].id === cards.at(-1).id, J([cards.length, kept.length]));
+    }
   }
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');

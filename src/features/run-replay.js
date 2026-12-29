@@ -24,6 +24,13 @@ function createRunLog({ maxEvents = MAX_EVENTS, maxChars = MAX_CHARS } = {}) {
       if (!ev || typeof ev !== 'object' || typeof ev.type !== 'string') return;
       if (ev.type === 'thumb') { thumb = ev; return; }
       if (SKIP.has(ev.type)) return;
+      // A live picture of another program (several a second, each a whole image): only each card's newest is kept, or the pictures push
+      // everything else the reply showed out of the log within seconds.
+      if (ev.type === 'desktop_card' && ev.frame) { const i = list.findIndex((x) => x.ev.type === 'desktop_card' && x.ev.frame && x.ev.id === ev.id); if (i >= 0) chars -= list.splice(i, 1)[0].size; }
+      // Its ordinary events carry the picture too: only the newest keeps one (the earlier ones still say what happened).
+      if (ev.type === 'desktop_card' && ev.thumbnail) {
+        for (const x of list) if (x.ev.type === 'desktop_card' && x.ev.id === ev.id && x.ev.thumbnail) { x.ev = { ...x.ev, thumbnail: null }; chars -= x.size; x.size = sizeOf(x.ev); chars += x.size; }
+      }
       const size = sizeOf(ev);
       if (size > maxChars) return;
       list.push({ ev, size });

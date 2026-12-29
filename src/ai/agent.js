@@ -2400,7 +2400,7 @@ class Agent {
   // `log` (sidebar runs) collects what the run changed, for Undo (see recordActions).
   // `meta` rides on the scope (a sidebar run's approved sites, skill and window: see run()).
   inTask(tabId, signal, fn, chat = null, log = null, meta = null) {
-    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log };
+    const scope = { ...(meta || {}), tabId: tabId ?? null, signal, chat, log, ownRun: meta?.ownRun || null }; // (ownRun: the chat's run this work began in, given by whoever starts it; never guessed: a later call is that run's, not a newer one's)
     this.scopes.add(scope);
     // [held dialog] a confirm/prompt held for this run goes to the user when it is stopped or ends. An outside agent's calls are each a run
     // of their own, but its confirm/prompt has to outlive the call that opened it (handle_dialog is the next call): those belong to the
@@ -2900,7 +2900,7 @@ class Agent {
       });
       ended.catch(() => {});
       await Promise.race([
-        this.inTask(tab?.id, controller.signal, () => this.runTask(messages, tab, userText, images, controller, emit, extra), messages, log, { ...(extra.meta || {}), hosts, skill, aboutPage: this.aboutCurrentPage(userText, extra), fullPage: extra.fullPage === true }),
+        this.inTask(tab?.id, controller.signal, () => this.runTask(messages, tab, userText, images, controller, emit, extra), messages, log, { ...(extra.meta || {}), hosts, skill, aboutPage: this.aboutCurrentPage(userText, extra), fullPage: extra.fullPage === true, ownRun: rec }),
         ended,
       ]);
     } catch (err) {
@@ -4153,11 +4153,13 @@ class Agent {
             emit: (event) => { if (event.type === 'reply_complete') rec.settling = true; emit(event); },
           });
           await this.finishClaudeCodeTurn(messages, out, { routed, spawn, emit, engine, startedAt });
-        }, messages, this.newActionLog(), { hosts: rec.hosts, aboutPage: false });
+        }, messages, this.newActionLog(), { hosts: rec.hosts, aboutPage: false, ownRun: rec });
       } catch (err) {
         if (controller.signal.aborted) emit({ type: 'notice', text: 'Stopped.', stopped: true });
         else emit({ type: 'error', ...describeError(err, this.browser.anthropicAuth?.()) });
       } finally {
+        this.desktopFinish(controller.signal); // [desktop apps] as at the end of run(): the banner goes with the turn
+        try { this.wordController?.finishRun(controller.signal); } catch { /* none */ }
         emit({ type: 'done', model: settings?.model });
       }
     })();
@@ -8827,8 +8829,17 @@ ${CLI_DESKTOP_RULE}`;
     const gate = taskScope.getStore()?.gate;
     if (!gate || gate.external || gate.noAsk) throw new Error('Using other apps needs the user in the chat to approve each app, so it is not available here.');
     const hosts = gate.hosts;
+    // Stop and the banner belong to the chat's run that is using the app (its helpers included), never to whichever chat is open.
+    const chat = taskScope.getStore()?.chat;
+    const own = taskScope.getStore()?.ownRun;
+    // Every path that can get here says which reply it works for (run(), claudeFollowUp; helpers carry their parent's). One that does not is a
+    // mistake in Lumen, refused rather than guessed: a guess hands an old reply's helper the newer reply.
+    if (!own) throw new Error('Using other apps failed: Lumen could not tell which reply this call belongs to. Nothing was done.');
+    // A call that outlived its reply (stopped, finished, or a helper left working in the background) does not get the app.
+    if (gate.signal?.aborted || own.controller.signal.aborted || this.runs.get(chat) !== own) throw new Error('The reply this call belongs to has ended or was stopped, so it can no longer use other apps.');
     const ctx = {
-      emit: gate.emit, signal: gate.signal,
+      emit: gate.emit, signal: own.controller.signal,
+      stopRun: () => own.controller.abort(),
       tainted: () => { const h = taintHolder(gate.run); return Boolean(h?.tainted && !h.appOnly); }, // read a page, an email or a connector's answer earlier: acting calls ask a card every time (text from apps is tracked per app, in src/desktop)
       once: { has: (app) => hosts.has(`app:${app}`), add: (app) => hosts.add(`app:${app}`) }, // Once: for this chat (the chat's approved set; never saved)
       ask: (card) => this.askApproval(card.title, gate.emit, gate.signal, { action: 'app', who: gate.who, title: card.title, args: card.args, noAlways: card.noAlways === true, upload: { detail: card.detail, allowLabel: card.allowLabel } }),
@@ -8852,6 +8863,8 @@ ${CLI_DESKTOP_RULE}`;
     } catch (err) { return err.message; }
     return null;
   }
+  desktopPaused() { return this.desktopCtl?.paused?.() === true; }
+  desktopCards(messages) { const signal = this.runs.get(messages)?.controller.signal; return signal ? this.desktopCtl?.cardsOf?.(signal) || [] : []; } // (main.js chatView: a chat opened mid-run)
   desktopFinish(signal) { try { this.desktopCtl?.finishRun(signal); } catch { /* nothing to end */ } }
   // ---- [/desktop apps]
 

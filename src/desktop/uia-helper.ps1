@@ -976,9 +976,9 @@ function Cmd-SetText($req) {
     if ((User-Busy) -or (Test-Background $req $t.pids)) { try { $e.SetFocus() } catch { }; $posted = Try-PostText $req $t.pids $text }
     if ($posted) { $method = 'post'; $res = @{ method = $method } }
     else {
-      Bring-Forward $req
       $raised = $true
-      if (-not (Test-Scripted $req)) { $e.SetFocus() }
+      Bring-Forward $req
+      $e.SetFocus()
       Start-Sleep -Milliseconds 100
       $r = Send-Guarded (Split-Text $text) $t.pids $req
       Refuse-Partial $r

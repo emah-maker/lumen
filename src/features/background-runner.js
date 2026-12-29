@@ -763,10 +763,13 @@ function create(deps) {
     const controller = new AbortController();
     agent.controller = controller;
     rt.cli = cli.engine;
+    // Its reply, as agent.run() keeps one: what a tool that acts for one reply only (other apps) asks for.
+    const rec = { controller, promise: null, hosts: agent.approvedHosts, settling: false };
     const emit = (e) => onEvent(rt, e);
     try {
       if (rt.stopped || rt.timedOut) controller.abort();
       emit({ type: 'turn_start' });
+      agent.runs?.set(agent.messages, rec);
       const out = await agent.inTask(WORK_TAB, controller.signal, () => cli.engine.run({
         prompt,
         images: [],
@@ -778,7 +781,7 @@ function create(deps) {
         signal: controller.signal,
         emit,
         runAgent: agent,
-      }), agent.messages);
+      }), agent.messages, null, { ownRun: rec });
       rt.session = out.sessionId || null;
       if (out.text) rt.turnText = out.text;
       const usage = bg.cliTaskUsage(task.usage, out, model);
@@ -787,6 +790,8 @@ function create(deps) {
       if (out.limit) emit({ type: 'notice', text: LIMIT_NOTICE });
       if (out.failed && !task.error && !rt.stopped) task.error = deps.t('tasks.error.cliFailed', { name: bg.CLI_ENGINES[kind] });
     } finally {
+      if (agent.runs?.get(agent.messages) === rec) agent.runs.delete(agent.messages);
+      agent.desktopFinish?.(controller.signal); // [desktop apps] the banner goes with the task
       agent.controller = null;
       cli.release();
     }
