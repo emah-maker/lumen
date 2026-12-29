@@ -166,10 +166,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const f = await open('overlay');
       const v = await f.shot();
       const uncovered = await median(() => f.shot());
-      const [through, square] = pixels(v, spots);
+      const painted = await f.shot(); // (taken after the timed ones: a new window's first picture can be of a window that has not drawn its own content yet)
+      const [through, square] = pixels(painted, spots);
       check('under a see-through overlay the picture shows the window', orange(through), JSON.stringify([through, square]));
       check('what is really black in it stays black', black(square), JSON.stringify(square));
-      check('(nothing is unsure when nothing covers it)', v.s.unsure === false, v.s.unsure);
+      check('(nothing is unsure when nothing covers it)', painted.s.unsure === false, painted.s.unsure);
       const onThrough = await f.mouse(v.geo, [v.at(300, 290)], { test: { sink: true } });
       const onSquare = await f.mouse(v.geo, [v.at(240, 270)], { test: { sink: true } });
       check('a click beside the square goes to the window, one on it to the overlay', onThrough.popup === false && onSquare.popup === true, JSON.stringify([onThrough, onSquare]));
