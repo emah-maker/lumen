@@ -29,11 +29,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const call = async (cmd, args) => { try { return await helper.call(cmd, args); } catch (e) { return { error: e.message }; } };
   // A fresh test window in a mode, and `at(x, y)`: the place in its screenshot of a point given in the window's own 96-dpi units (380 wide).
   let count = 0;
-  const open = async (mode) => {
-    const app = cp.spawn(exe, [`Lumen Helper Test ${process.pid} ${++count}`, '-3000,100', mode], { stdio: 'ignore' });
+  const open = async (mode, keep = false) => {
+    if (!keep) { for (const old of running.splice(0)) old.kill(); await sleep(300); } // (they all open in one place: only this case's windows)
+    const app = cp.spawn(exe, [`Lumen Helper Test ${process.pid} ${++count}`, /menu/.test(mode) ? '200,100' : '-3000,100', mode], { stdio: 'ignore' });
     running.push(app);
     let w, listed;
-    for (let i = 0; i < 60 && !w; i++) { await sleep(250); listed = await call('apps', {}); w = (listed.apps || []).find((a) => a.pid === app.pid); }
+    for (let i = 0; i < 60 && !w; i++) { await sleep(250); listed = await call('apps', {}); w = (listed.apps || []).find((a) => a.pid === app.pid && a.title.startsWith('Lumen Helper Test')); } // (not a fixture's palette)
     if (!w) throw new Error(`the test window was not listed: ${JSON.stringify(listed).slice(0, 600)}`);
     await sleep(500);
     const T = { hwnd: w.hwnd, pid: w.pid, hpid: 0, start: w.start };
@@ -84,17 +85,62 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('a click on another pop-up that replaced the one in the screenshot is refused', /was not at that point in the screenshot/.test(other.error || ''), JSON.stringify(other));
     }
 
-    // A see-through pop-up: its padding and shadow neither cover the picture nor take the click.
+    // A see-through pop-up: Windows says what a click in it reaches; no colour is taken to mean "see-through".
     {
       const f = await open('shadow');
       const v = await f.shot();
       const p = v.s.pops;
-      const width = (p[2] - p[0]) / v.scale;
-      check('a see-through pop-up counts only its visible part (the box is 120 of its 200 wide)', p.length === 4 && width >= 110 && width <= 175, `width ${width} from ${JSON.stringify(p)}`);
-      const pad = await f.mouse(v.geo, [v.at(110, 90)], { test: { sink: true } });
-      check('a click in its padding goes to the window underneath', !pad.error && pad.popup === false, JSON.stringify(pad));
+      check('a see-through pop-up is recorded with its whole window (200 wide)', p.length === 4 && Math.abs((p[2] - p[0]) / v.scale - 200) <= 3, JSON.stringify(p));
       const box = await f.mouse(v.geo, [v.at(200, 160)], { test: { sink: true } });
       check('a click on its visible part goes to the pop-up', !box.error && box.popup === true, JSON.stringify(box));
+      const pad = await f.mouse(v.geo, [v.at(110, 90)]); // (really posted)
+      await sleep(500);
+      const after = ((await call('apps', {})).apps || []).find((a) => a.hwnd === f.T.hwnd);
+      check('a click in its shadow padding reaches the window underneath', !pad.error && pad.popup === false && /clicked underneath/.test(after?.title || ''), JSON.stringify([pad, after?.title]));
+    }
+    // Windows names neither the pop-up nor the window (another program's window is over the point): nothing is sent.
+    {
+      const f = await open('shadow');
+      const v = await f.shot();
+      await open('', true);
+      const r = await f.mouse(v.geo, [v.at(110, 90)], { test: { sink: true } });
+      check('a click in a see-through pop-up with another window in front is refused', /see-through pop-up/.test(r.error || ''), JSON.stringify(r));
+    }
+    for (const [mode, label] of [['black', 'a black pop-up with short text'], ['allblack', 'an all-black pop-up']]) {
+      const f = await open(mode);
+      const v = await f.shot();
+      check(`${label} is in the picture, whole`, v.s.pops.length === 4 && Math.abs((v.s.pops[2] - v.s.pops[0]) / v.scale - 200) <= 3, JSON.stringify(v.s.pops));
+      const r = await f.mouse(v.geo, [v.at(260, 160)], { test: { sink: true } }); // (far from the text)
+      check(`a click on the black of ${label} goes to the pop-up, not to what is under it`, !r.error && r.popup === true, JSON.stringify(r));
+    }
+
+    // A real Win32 context menu: the one a child control of an owned palette shows is this window's; one from a window that is not tied to it is not.
+    {
+      const f = await open('menu');
+      await sleep(700);
+      const v = await f.shot();
+      check('a context menu shown by a child control of an owned palette is part of the window', v.s.pops.length === 4 && v.s.pops[0] === 60 && v.s.pops[1] === 100, JSON.stringify(v.s.pops));
+    }
+    {
+      const f = await open('othermenu');
+      await sleep(700);
+      const v = await f.shot();
+      const point = [Math.round((75 - v.s.ox) * v.s.w / v.s.uw), Math.round((110 - v.s.oy) * v.s.h / v.s.uh)];
+      const r = await f.mouse(v.geo, [point], { test: { sink: true } });
+      check('a posted click is refused where a menu that is not this window\'s is open', v.s.pops.length === 0 && /menu that is not part of this window/.test(r.error || ''), JSON.stringify([v.s.pops, r]));
+    }
+
+    // Posted text, then a refused Enter: the text is reported as sent, only Enter as refused.
+    {
+      const f = await open('popup');
+      const test = { background: true, refuseEnter: true };
+      const typed = await call('typefocus', { ...f.T, text: 'hello', submit: true, test });
+      check('typing: a refused Enter does not say the text was not sent', /The text was sent, but Windows did not accept the Enter/.test(typed.error || '') && !/0 of/.test(typed.error || ''), JSON.stringify(typed));
+      const read = await call('tree', { ...f.T, max: 700 });
+      const find = (n) => (n && /Edit$/.test(n.t) && !n.pw ? n : (n?.c || []).map(find).find(Boolean));
+      const field = find(read.tree);
+      const set = await call('settext', { ...f.T, el: field?.i, text: 'hello', submit: true, test });
+      check('setting a field: a refused Enter does not say the text was not sent', /The text was sent, but Windows did not accept the Enter/.test(set.error || ''), JSON.stringify([field, set]));
     }
 
     // A browser's pop-up (the app passes popups: false for one): not pictured, not read, not clicked.
@@ -118,6 +164,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('refused mouse input (SendInput) is an error that says nothing was clicked', /Nothing was clicked/.test(real.error || ''), JSON.stringify(real));
       const keys = await call('keys', { ...f.T, chords: ['a'], specs: [{ key: 'a', mods: [] }], test: { background: true, refuse: true } });
       check('a refused key message is an error that says none were sent', /did not accept the key.*0 of 1 were sent/.test(keys.error || ''), JSON.stringify(keys));
+    }
+    // The hidden-desktop runner itself: nothing it started outlives it.
+    for (const how of ['killed', 'crash']) {
+      const note = path.join(work, `left-${how}.txt`);
+      const env = { ...process.env };
+      delete env.LUMEN_HIDDEN_DESKTOP; // (so that the script below is a first copy, with a desktop and a job of its own)
+      delete env.LUMEN_HIDDEN_OUT;
+      const run = cp.spawn(process.execPath, [path.join(__dirname, '..', 'helpers', 'hidden-desktop-leftover.js'), note, how], { env, stdio: 'ignore', windowsHide: true });
+      const ended = new Promise((r) => run.once('exit', r));
+      let pid = 0;
+      for (let i = 0; i < 100 && !pid; i++) { await sleep(200); try { pid = Number(fs.readFileSync(note, 'utf8')); } catch { /* not yet */ } }
+      const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      if (how === 'killed') run.kill();
+      await ended;
+      for (let i = 0; i < 25 && pid && alive(); i++) await sleep(200);
+      check(`a ${how === 'crash' ? 'crashed' : 'killed'} run on the hidden desktop leaves no process behind`, pid > 0 && !alive(), `left process ${pid}`);
+      if (pid && alive()) process.kill(pid);
     }
   } catch (e) {
     check('the suite ran to the end', false, e.stack || e.message);

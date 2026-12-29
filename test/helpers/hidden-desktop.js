@@ -1,9 +1,9 @@
 // For the suites that drive a real window (desktop-apps, desktop-helper): runs the whole suite on a Windows desktop of its own that is never
 // shown, so neither its test window, its helper nor its copy of Lumen can come in front of the person or take their keyboard or pointer.
 // `await onHiddenDesktop(__filename)` before anything is started: the first copy starts the file again there, prints what it writes and exits
-// with its code; in that second copy it returns. It fails loudly if anything the suite started ever becomes the foreground window.
+// with its code; in that second copy it returns. Everything it starts is in a job object that ends it all with the first copy, however that
+// ends (killed, crashed, timed out), so no test window, helper or Lumen is left on a desktop nobody can see. It fails loudly if anything the suite started ever becomes the foreground window.
 // (Windows only; the approach is scripts/measure/measure-desktop-steps.js's.)
-const cp = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -64,6 +64,16 @@ module.exports = async function onHiddenDesktop(file) {
     return false;
   };
 
+  const createJob = kernel32.func('__stdcall', 'CreateJobObjectW', 'void *', ['void *', 'void *']);
+  const setJob = kernel32.func('__stdcall', 'SetInformationJobObject', 'int', ['void *', 'int', 'void *', 'uint32']);
+  const assign = kernel32.func('__stdcall', 'AssignProcessToJobObject', 'int', ['void *', 'void *']);
+  const resume = kernel32.func('__stdcall', 'ResumeThread', 'uint32', ['void *']);
+  const terminate = kernel32.func('__stdcall', 'TerminateProcess', 'int', ['void *', 'uint32']);
+  const job = createJob(null, null);
+  const limits = Buffer.alloc(144); // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (x64); LimitFlags at 16
+  limits.writeUInt32LE(0x2000, 16); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+  if (!job || !setJob(job, 9, limits, limits.length)) { console.log('FAIL  the job object could not be made, so nothing was opened'); process.exit(1); }
+
   const desktop = createDesktopW(name, null, null, 0, 0x10000000, null); // GENERIC_ALL
   if (!desktop) { console.log('FAIL  the hidden desktop could not be made, so nothing was opened'); process.exit(1); }
   process.env.LUMEN_HIDDEN_DESKTOP = name;
@@ -71,11 +81,14 @@ module.exports = async function onHiddenDesktop(file) {
   const line = [process.execPath, file, ...process.argv.slice(2)].map((a) => `"${a.replace(/"/g, '')}"`).join(' ');
   const si = { cb: koffi.sizeof('HD_SI'), lpReserved: null, lpDesktop: name, lpTitle: null, dwX: 0, dwY: 0, dwXSize: 0, dwYSize: 0, dwXCountChars: 0, dwYCountChars: 0, dwFillAttribute: 0, dwFlags: 0, wShowWindow: 0, cbReserved2: 0, lpReserved2: null, hStdInput: null, hStdOutput: null, hStdError: null };
   const pi = {};
-  if (!createProcessW(null, [line + ' '.repeat(8)], null, null, 0, 0x08000000, null, null, si, pi)) { console.log('FAIL  could not start on the hidden desktop'); process.exit(1); } // CREATE_NO_WINDOW
+  if (!createProcessW(null, [line + ' '.repeat(8)], null, null, 0, 0x08000004, null, null, si, pi)) { console.log('FAIL  could not start on the hidden desktop'); process.exit(1); } // CREATE_NO_WINDOW | CREATE_SUSPENDED
+  // Into the job before it runs, so that nothing it starts can be outside it. (The job's one handle is this process's: Windows closes it,
+  // ending them all, when this process goes.)
+  if (!assign(job, pi.hProcess)) { terminate(pi.hProcess, 1); console.log('FAIL  the run could not be put in the job object, so it was not started'); process.exit(1); }
+  resume(pi.hThread);
 
   let printed = 0;
   const print = () => { const all = fs.readFileSync(out); if (all.length > printed) process.stdout.write(all.subarray(printed)); printed = all.length; };
-  const kill = () => cp.spawnSync('taskkill', ['/PID', String(pi.dwProcessId), '/T', '/F'], { windowsHide: true });
   let failed = '';
   let seen = 0;
   for (const t0 = Date.now(); wait(pi.hProcess, 0) !== 0 && !failed;) {
@@ -87,12 +100,14 @@ module.exports = async function onHiddenDesktop(file) {
     print();
     await sleep(50);
   }
-  if (failed) kill();
+  const terminateJob = kernel32.func('__stdcall', 'TerminateJobObject', 'int', ['void *', 'uint32']);
+  if (failed) terminateJob(job, 1);
   wait(pi.hProcess, 10000);
   const code = [1];
   exitCode(pi.hProcess, code);
   closeHandle(pi.hThread);
   closeHandle(pi.hProcess);
+  closeHandle(job); // (ends whatever the run left behind)
   closeDesktop(desktop);
   print();
   fs.rmSync(out, { force: true });

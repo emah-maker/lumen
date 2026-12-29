@@ -879,6 +879,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('helper: UI Automation acts only where the app shows at the point, never on a password field, with Invoke / Toggle / Select (click) or ScrollPattern (scroll); Store-app input sites go to the real mouse', /if \(& \$covered\) \{ \$el = \$t\.el \} else \{ try \{ \$el = \$A::FromPoint/.test(helper) && /if \(Test-PwElement \$el\) \{ return @\{ skip = 'a password field' \} \}/.test(helper) && /ScrollPattern\]::Pattern/.test(helper) && /\$REALONLY = @\('Windows\.UI\.Core\.CoreWindow'/.test(helper));
   }
 
+  {
+    for (const exe of ['chrome.exe', 'comet.exe', 'dia.exe']) {
+      const browser = { ...word, app: `C:\\Web\\${exe}`, exe, name: exe.slice(0, -4), title: 'A page' };
+      const rig = makeRig({ apps: [browser] });
+      rig.setAnswer(true);
+      await rig.d.run({ action: 'screenshot_app', args: { name: 'A page' } }, rig.ctx);
+      const sent = rig.calls.filter(([c]) => c === 'shot').map(([, a]) => a.popups);
+      check(`a ${exe} window is sent to the helper with popups: false`, J(sent) === J([false]), J(rig.calls));
+    }
+  }
+
   // ---- input that cannot reach an app: the result says what happened, and "administrator" only when that was read
   {
     const at = (rights) => {
@@ -919,6 +930,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('a busy app: the AI is told it has probably not acted yet', /not answering Windows right now/.test(busy), busy);
 
     same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post', closed: true });
+    const closed = await same.go('click_at', { x: 10, y: 20 });
+    check('a window that closed on the input: sent and closed, check before repeating; never "received" or "do not send it again"', /^Sent: /.test(closed) && /It was sent, and the window it went to has closed/.test(closed) && /check the result before repeating/.test(closed) && !/was received|do not send it again/.test(closed), closed);
     same.rig.store.typeMethod = 'post';
     await same.go('read_app', { name: 'word' });
     const typedAt = [await same.go('type', { element: 'e2', text: 'hello' }), await same.go('type', { text: 'hello' })];
@@ -938,7 +951,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await rig.d.run({ action: 'click_at', args: { x: 700, y: 150 } }, rig.ctx);
     const sent = rig.calls.filter(([c]) => c === 'mouse').pop()[1];
     check('open menu: the picture says it is in it, and a click on it carries the picture\'s place and the menu\'s', /with its open menu or pop-up/.test(shot[1].text) && sent.uw === 720 && sent.rw === 570 && J(sent.pops) === J([450, 90, 720, 225]) && J(sent.popIds) === J([77]) && sent.popups === true, J([shot[1].text, sent]));
-    check('a browser\'s pop-ups are never asked for (password managers, autofill); other programs\' are', ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe'].every((n) => require('../../src/desktop/policy.js').isBrowser({ app: `c:\\x\\${n}`, exe: n, name: n })) && !require('../../src/desktop/policy.js').isBrowser(word));
+    check('a browser\'s pop-ups are never asked for (password managers, autofill); other programs\' are', ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'comet.exe', 'dia.exe'].every((n) => require('../../src/desktop/policy.js').isBrowser({ app: `c:\\x\\${n}`, exe: n, name: n })) && !require('../../src/desktop/policy.js').isBrowser(word));
     const helper = read('src/desktop/uia-helper.ps1');
     check('helper: the program\'s menus and untitled owned pop-ups are read, pictured and clicked, never a titled or click-through window', /#32768/.test(helper) && /Title\(h\.ToInt64\(\)\)\.Length != 0\) return true/.test(helper) && /& 0x20\) != 0\) return true; \/\/ WS_EX_TRANSPARENT/.test(helper) && /Popups\(\[int64\]\$req\['hwnd'\], \[long\[\]\]\$t\.pids, \[int64\]\$frameHost\)/.test(helper));
     check('helper: what SendInput and PostMessage answer is checked, and rights unreadable is "unknown"', /== 1; \}/.test(helper) && /\$rc -eq 0\) \{ \$why = 'refused'/.test(helper) && /if \(-not \$ok\) \{\s+if \(-not \$st\.pressed\) \{ throw/.test(helper) && /if \(\$err\) \{/.test(helper) && /if \(\$theirs -lt 0 -or \$mine -lt 0\) \{ return 'unknown' \}/.test(helper) && /\$theirs -ge 0x3000\) \{ return 'admin' \}/.test(helper) && !/runas|uiAccess/i.test(helper));

@@ -43,7 +43,8 @@ function rightsNote(win) {
   return '';
 }
 const withNote = (text, win) => { const note = rightsNote(win); return note ? `${text} ${note}` : text; };
-const CLOSED_TEXT = ' The window it went to has closed since, so it was received: do not send it again. Take a new screenshot_app to see what is there now.';
+// (a flyout that dismisses itself may close before it handles the input: sent is all that is known)
+const CLOSED_TEXT = ' It was sent, and the window it went to has closed since. Take a new screenshot_app and check the result before repeating anything.';
 const busyText = (name) => ` ${name} is not answering Windows right now (it is busy), so it has probably not acted yet: wait, then take a new screenshot_app before doing anything else.`;
 
 // Everything an app told us (window titles, control names, values) goes to the AI inside this wrapper, with any literal wrapper tag in it defanged,
