@@ -26,10 +26,17 @@ One tool, `desktop(action, args)`, with twelve actions:
 
 - a window of the program opened or closed (a dialog, so a queued Enter cannot answer it), or the window's title changed (a `*` or `●` for unsaved changes does not count);
 - the program stops answering, or a click is still running;
-- you press Stop or take over, or a step fails;
+- a dialog appears inside the window (Windows: an item whose UI Automation type is a window, or that is modal);
+- the app is read again, or a new screenshot replaces the one the list's pixels come from;
+- you press Stop or take over (also while a step is being prepared), or a step fails;
 - 30 seconds of work have passed (waiting on a card or a pause does not count).
 
-A step list gets one approval card that shows every step, including the text to be typed; a program you have allowed gets none, as for single actions. A picture is taken only if the AI asks for one.
+A step list shows every step, including the text to be typed, on the card it needs: the app's own "Allow" card when you have not allowed it yet (Always allows the app, not that list), and after the AI has read untrusted content, a card for that exact list. A program you have allowed gets none, as for single actions. Characters you cannot see (direction marks, zero-width characters) are written out. A card left open does not end the session. A picture is taken only if the AI asks for one, and the card says so.
+
+Limits:
+
+- A pixel step (`click_at`, `drag`, `scroll`) can only be the first action of a list, since anything before it may have moved the view. Sketching or clicking several points on a canvas takes one call and one screenshot each.
+- A dialog drawn inside the window is only noticed when the app marks it as a window or as modal. **Electron and web apps (ARIA dialogs) and macOS sheets are not noticed**: a list can send its next click or Enter into one.
 
 The tool is only in the AI's request while the switch is on, or when the conversation asks for an app, so it costs nothing otherwise. What an app shows is treated as untrusted content, the same as a web page: after reading one, the AI needs your OK for each new site it wants to open.
 
@@ -76,7 +83,7 @@ The result says what happened, not what was hoped:
 
 Typed text is sent in pieces of at most 16 characters, and before each piece Lumen checks that the foreground window and the keyboard focus belong to the approved program and that the focused item is not a password field; if not, typing stops and the AI is told how much was typed. Where an item can be set directly (the Value pattern) that is used instead of keys, and key-by-key typing is limited to 500 characters. Everything an app tells the AI (titles, names, values) is passed inside an untrusted-content wrapper with any look-alike tag defanged.
 
-When the program is not in front (or you are typing elsewhere), text and keys can go to it as window messages. That happens only when the control holding its keyboard can be checked and is an ordinary text field (a Win32 edit or rich-edit box, or an item Windows reports as an edit field), and is not a password field; each key of a press is checked again. Otherwise Lumen uses the way above, which brings the program forward and checks the focused item.
+When the program is not in front (or you are typing elsewhere), text and keys can go to it as window messages. That happens only when the control holding its keyboard can be checked and is an ordinary text field (a Win32 edit or rich-edit box, or an item Windows reports as an edit field), and is not a password field; each key of a press is checked again. Long text is sent in pieces of 16 characters with the focus checked before each; an app that moves the focus between two checks can still receive up to 16 characters in the wrong field. Text containing a Tab or a line break, and keys that follow a Tab, are never sent in the background. Otherwise Lumen uses the way above, which brings the program forward and checks the focused item.
 
 On Windows, a small hidden PowerShell process (`src/desktop/uia-helper.ps1`) talks to Windows UI Automation and answers one JSON line per request. It starts on first use (about 0.3 s), ends on its own when idle, and is started through the same hidden-process path as Lumen's other helpers. Its window pictures and the card's live picture are made in that process, so Lumen's main process only handles the small answer. The live picture (`src/desktop/live.js`, the helper's `frame` command) follows the one window the AI works in: PrintWindow with PW_RENDERFULLCONTENT, scaled to the card (340 CSS px times the display scale, at most 2x), compared with the last picture sent and encoded as a JPEG only when it changed. About 6 pictures a second while the window changes, about 2 looks a second while it stands still (nothing is sent), 1.4 a second in Light graphics or software drawing; nothing while the card is off screen, the window is minimized, hidden or on another desktop, a call is running in the app, the person took over, or the run is over. Before each look the policy is asked again, the helper checks the window still belongs to the approved program, and a changed window title is judged before anything is captured: a window that turned into a blocked program is not captured, the session ends and the card shows no preview. Pictures are shown in the card only; they are not saved. Everything lives in `src/desktop/` and loads on first use, not at startup.
 

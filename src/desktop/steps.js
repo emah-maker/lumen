@@ -21,7 +21,8 @@ const WINDOW_KEYS = ['name', 'app', 'window', 'app_id'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const steadyTitle = (t) => String(t ?? '').replace(/[*●•]/g, '').replace(/\s+/g, ' ').trim(); // (an editor marking its title "changed" is not a new screen)
-const quote = (text, max) => JSON.stringify(treeLib.clip(text, max));
+const quote = (text, max) => JSON.stringify(treeLib.clip(treeLib.visible(text), max));
+const SUMMARY = 56; // one step on one line of the card; a longer one is written out in full below the list
 
 // d: what index.js lends (see createSteps' caller).
 function createSteps(d) {
@@ -29,8 +30,9 @@ function createSteps(d) {
   const capMs = d.settleCapMs ?? SETTLE_CAP_MS;
 
   // The window as it is now, without reading every window on the computer again. macOS has no such command: the list, cut to the program.
-  async function probe(win) {
-    if (d.platform === 'win32') return d.client().call('probe', d.targetOf(win), { timeoutMs: 6000 });
+  // dialogs: also count the dialog-like elements drawn inside the window (they open no window and change no title). macOS: not available.
+  async function probe(win, dialogs = false) {
+    if (d.platform === 'win32') return d.client().call('probe', { ...d.targetOf(win), ...(dialogs ? { dialogs: true } : {}) }, { timeoutMs: 6000 });
     const all = await d.apps(true);
     const hit = all.find((w) => w.hwnd === win.hwnd && w.pid === win.pid && (w.start || 0) === (win.start || 0));
     const windows = all.filter((w) => w.pid === win.pid).map((w) => w.hwnd);
@@ -40,6 +42,7 @@ function createSteps(d) {
   // What the model has not seen: '' when nothing changed.
   function changed(before, now) {
     if (now.gone) return 'the window closed';
+    if (now.responds === false) return 'the program is not answering';
     const had = new Set((before.windows || []).map(Number));
     const has = new Set((now.windows || []).map(Number));
     const opened = [...has].filter((h) => !had.has(h));
@@ -72,7 +75,7 @@ function createSteps(d) {
     if (list.length > MAX_STEPS) throw new Error(`At most ${MAX_STEPS} steps in one call (you passed ${list.length}). Send the first ${MAX_STEPS}, then the rest.`);
     let chars = 0;
     let waited = 0;
-    let moved = false; // an earlier step scrolled or turned the view: the screenshot's pixels no longer say where things are
+    let moved = false; // an earlier step may have moved the view: the screenshot's pixels may no longer say where things are
     return list.map((raw, i) => {
       const fail = (why) => { throw new Error(`Step ${i + 1}: ${why} Nothing was run.`); };
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('each step is an object with an action.');
@@ -97,13 +100,13 @@ function createSteps(d) {
         if (chars > MAX_TEXT) fail(`one step list types at most ${MAX_TEXT} characters.`);
       }
       let shown = '';
+      let pointer = null; // what the helper will be told, which is what the card describes
       if (action === 'press_keys') { try { shown = d.parseKeys(args.keys).shown; } catch (err) { fail(err.message); } }
       if (PIXEL.has(action)) {
         if (d.platform !== 'win32') fail(`${action} works on Windows only for now.`);
-        if (moved) fail('it uses screenshot pixels after a step that scrolled or turned the view. End the list there, take a new screenshot_app, then carry on.');
+        if (moved) fail('it uses screenshot pixels after a step that may have moved the view. A pixel step can only be the first action of a list (waits may come before it): end the list, look again with screenshot_app, then carry on.');
         if (!s?.shot || s.shot.hwnd !== win.hwnd) fail(`take a screenshot_app of this window first: ${action} takes x, y in that picture's pixels.`);
-        try { d.pointerRequest(action, args, s.shot); } catch (err) { fail(err.message); }
-        if (action === 'scroll' || (action === 'drag' && ['middle', 'right'].includes(args.button))) moved = true;
+        try { pointer = d.pointerRequest(action, args, s.shot); } catch (err) { fail(err.message); }
       }
       if (action === 'wait') {
         const ms = d.num(args.ms);
@@ -112,22 +115,39 @@ function createSteps(d) {
         if (waited > WAIT_TOTAL_MS) fail(`waits in one list add up to at most ${WAIT_TOTAL_MS} ms.`);
         args.ms = ms;
       }
-      return { action, args, shown };
+      if (action !== 'wait') moved = true;
+      return { action, args, shown, pointer };
     });
   }
 
-  // One line a step, for the approval card: item ids named as they were read, all typed text as it will be typed.
-  function describe(step, s) {
-    const { action, args } = step;
-    const item = () => { const l = s?.labels?.get(args.element); return `item ${args.element}${l ? ` (${l.t}${l.n ? ` ${quote(l.n, 60)}` : ''})` : ''}`; };
+  // What one step does, for the approval card: item ids named as they were read, all typed text as it will be typed.
+  function describe(step, labels) {
+    const { action, args, pointer } = step;
+    const item = () => { const l = labels?.get(args.element); return `item ${args.element}${l ? ` (${l.t}${l.n ? ` ${quote(l.n, 60)}` : ''})` : ''}`; };
     if (action === 'click') return `click ${item()}`;
-    if (action === 'type') return `type ${JSON.stringify(String(args.text))} ${args.element ? `into ${item()}${args.append === true ? ', after what is there' : ''}` : 'where the keyboard focus is'}${args.submit === true ? ', then press Enter' : ''}`;
-    if (action === 'press_keys') return `press ${step.shown}`;
+    if (action === 'type') return `type ${treeLib.visible(JSON.stringify(String(args.text)))} ${args.element ? `into ${item()}${args.append === true ? ', after what is there' : ''}` : 'where the keyboard focus is'}${args.submit === true ? ', then press Enter' : ''}`;
+    if (action === 'press_keys') return `press ${treeLib.visible(step.shown)}`;
     if (action === 'wait') return `wait ${args.ms} ms`;
-    const at = `${args.x}, ${args.y}`;
-    if (action === 'click_at') return `${args.double === true ? 'double-' : ''}click ${args.button && args.button !== 'left' ? `the ${args.button} button ` : ''}at ${at} of the screenshot`;
-    if (action === 'drag') return `drag from ${at} to ${args.to_x}, ${args.to_y} of the screenshot`;
-    return `scroll ${args.dy ? `${args.dy} notches down` : `${args.dx} notches right`} at ${at} of the screenshot`;
+    const { req, points } = pointer;
+    const [at, to] = points.map((p) => p.join(', '));
+    const real = args.real_mouse === true ? ', with your real mouse pointer' : '';
+    const button = req.button === 'left' ? '' : `${req.button}-button `;
+    if (action === 'click_at') return `${req.double ? 'double-' : ''}${button}click at ${at} of the screenshot${real}`;
+    if (action === 'drag') return `${button}drag from ${at} to ${to} of the screenshot${real}`;
+    const notches = [req.dy ? `${Math.abs(req.dy)} notches ${req.dy > 0 ? 'down' : 'up'}` : '', req.dx ? `${Math.abs(req.dx)} notches ${req.dx > 0 ? 'right' : 'left'}` : ''].filter(Boolean).join(' and ');
+    return `scroll ${notches} at ${at} of the screenshot${real}`;
+  }
+
+  // The card's text: every step on a line of its own first, so a long one cannot push the later ones out of sight; long ones in full below.
+  function cardList(list, labels, shot) {
+    const full = list.map((step) => describe(step, labels));
+    const long = full.map((text, i) => (text.length > SUMMARY ? `${i + 1}. ${text}` : '')).filter(Boolean);
+    return [
+      `${list.length} step${list.length === 1 ? '' : 's'}:`,
+      ...full.map((text, i) => `${i + 1}. ${text.length > SUMMARY ? `${text.slice(0, SUMMARY - 1)}\u2026` : text}`),
+      ...(shot ? ['Then a picture of the window is taken.'] : []),
+      ...(long.length ? ['', 'In full:', ...long] : []),
+    ].join('\n');
   }
 
   // The result's line: what was asked, never the typed text.
@@ -138,10 +158,9 @@ function createSteps(d) {
     while (Date.now() < end && !halted()) await sleep(Math.min(100, Math.max(1, end - Date.now())));
   }
 
-  async function perform(step, win, ctx, out) {
+  async function perform(step, win, ctx, out, { labels, still }) {
     const { action, args } = step;
-    const label = args.element ? d.session()?.labels?.get(args.element) : null;
-    const stepCtx = { ...ctx, pinned: win, out, expect: label || null };
+    const stepCtx = { ...ctx, pinned: win, out, still, expect: (args.element && labels?.get(args.element)) || null };
     const id = `w${win.hwnd}`;
     if (action === 'click') await d.click(args, stepCtx);
     else if (action === 'type' && args.element === undefined) await d.typeFocused({ ...args, id }, stepCtx);
@@ -154,33 +173,53 @@ function createSteps(d) {
     // ---- before anything runs
     let win = await d.windowFor(args.name || args.app || args.id || args.window ? args : {});
     const list = check(args.steps, win, d.session());
+    // What the list was checked against, and what the card names: another read or screenshot (a parallel call, another chat) replaces it.
+    const first = d.session();
+    const seen = { labels: new Map(first?.labels || []), readNo: first?.readNo, shot: first?.shot };
+    const byId = list.some((st) => st.args.element !== undefined);
+    const byPixel = list.some((st) => PIXEL.has(st.action));
+    const acting = list.some((st) => st.action !== 'wait');
     d.refuseAdmin(win, ctx);
     const opts = d.policyOpts(ctx);
     const decided = policy.decide(win, opts);
     if (decided.status === 'blocked') throw new Error(`${decided.name}: ${decided.reason}`);
     if (decided.status === 'off') await d.offerSwitch(ctx);
-    let before = await probe(win); // (the window as it was before any card: what the model and the person are answering about)
+    let before = await probe(win, acting); // (the window as it was before any card: what the model and the person are answering about)
     if (before.gone) throw new Error('That window is not open any more. Call list_apps.');
     win = { ...win, title: before.title || win.title };
-    const tainted = Boolean(ctx.tainted?.()) || d.readElsewhere(ctx, win);
+    const dialogs = before.dialogs;
+    const n = list.length;
+    const listed = cardList(list, seen.labels, args.shot === true);
+    const scroll = `The box lists all ${n} step${n === 1 ? '' : 's'}: scroll it to see them.`;
+    // The app's own card first (once, unless it is already allowed), showing the list: a list card never stands in for it.
+    await d.authorize(win, ctx, { list: listed, listNote: `It asks to do ${n === 1 ? 'the step' : `the ${n} steps`} shown below now. Always allows the app, not this list. ${scroll}` });
     let covered = '';
-    if (tainted) {
-      const n = list.length;
-      const ok = await ctx.ask({
-        title: `The AI read content earlier in this chat. Allow these ${n} action${n === 1 ? '' : 's'} in ${decided.name}?`,
-        detail: 'Text it read (a web page, an email, a connector, or another app) could have been written to make it do this. Allow only if you asked for all of it. This answer covers exactly this list, in this window, once. The AI reads the window afterwards.',
-        args: `${decided.name}\nProgram: ${win.exe || '(unknown)'}\nWindow: ${quote(win.title, 120)}\n\n${list.map((st, i) => `${i + 1}. ${describe(st, d.session())}`).join('\n')}`,
+    if (Boolean(ctx.tainted?.()) || d.readElsewhere(ctx, win)) {
+      const ok = await d.ask(ctx, {
+        title: `The AI read content earlier in this chat. Allow these ${n} action${n === 1 ? '' : 's'} in ${treeLib.visible(decided.name)}?`,
+        detail: `Text it read (a web page, an email, a connector, or another app) could have been written to make it do this. Allow only if you asked for all of it. This answer covers exactly this list, in this window, once. The AI reads the window afterwards. ${scroll}`,
+        args: `${listed}\n\n${treeLib.visible(decided.name)}\nProgram: ${treeLib.visible(win.exe || '(unknown)')}\nWindow: ${quote(win.title, 120)}`,
         noAlways: true, allowLabel: n === 1 ? 'Allow this action' : `Allow these ${n} actions`,
       });
       if (!ok) throw new Error(`The user did not allow these actions in ${decided.name}. Ask them what to do instead.`);
       covered = d.sourceKey(win);
-    } else await d.authorize(win, ctx); // (the app's own card, once)
+    }
     const runCtx = { ...ctx, covered };
 
     let s = await d.useWindow(win, runCtx, policy.stepLabel('steps', { steps: list.map((st) => ({ action: st.action, ...st.args })) }, win.name));
     const takeovers = d.stats.takeovers;
     const halted = () => Boolean(ctx.signal?.aborted || s.stopped);
     const took = () => s.paused || d.stats.takeovers !== takeovers;
+    // Why the list may not go on with what it has: asked before every step, and again at the last moment before anything is sent.
+    const why = () => {
+      if (halted()) return 'stopped by the user.';
+      if (took()) return 'you took over the app.';
+      const now = d.session();
+      if (byId && now?.readNo !== seen.readNo) return 'the app was read again since this list was made, so its item ids may mean other things now.';
+      if (byPixel && now?.shot !== seen.shot) return 'a new screenshot replaced the one this list\'s pixels are from.';
+      return '';
+    };
+    const still = () => { const no = why(); if (no) throw Object.assign(new Error(no), { notSent: true }); };
     const status = list.map(() => 'not run');
     let stopped = null; // { at, why }
     let worked = 0;
@@ -195,22 +234,24 @@ function createSteps(d) {
         try { no = await ctx.beforeStep(public_, i); } catch (err) { no = err?.message || String(err); }
         if (typeof no === 'string' && no) { stop(no); break; }
       }
-      if (halted()) { stop('stopped by the user.'); break; }
-      if (took()) { stop('you took over the app.'); break; }
+      if (why()) { stop(why()); break; }
       if (worked >= budgetMs) { stop(`the ${Math.round(budgetMs / 1000)} seconds for one step list are used up; ${list.length - i} step${list.length - i === 1 ? '' : 's'} remain. Send them in a new call.`); break; }
       const started = Date.now();
       let ok = false;
       let message = '';
       try {
-        const now = await probe(win);
+        const now = await probe(win, step.action !== 'wait');
         const diff = changed(before, now);
+        const appeared = step.action !== 'wait' && dialogs !== undefined && !now.gone && !(now.dialogs >= 0 && now.dialogs <= dialogs);
         if (diff) stop(`${diff} before this step.`);
+        else if (appeared) stop(now.dialogs < 0 ? 'the window could not be checked for a dialog before this step.' : 'a dialog appeared inside the window before this step.');
+        else if (why()) stop(why()); // (the person, Stop, or a new read while the probe was on its way)
         else {
           win = { ...win, title: now.title || win.title };
           const out = {};
           if (step.action === 'wait') await pause(step.args.ms, () => halted() || took());
           else {
-            await perform(step, win, runCtx, out);
+            await perform(step, win, runCtx, out, { labels: seen.labels, still });
             if (d.session()) s = d.session(); // (a session that had gone idle during a long card starts again)
           }
           ok = true;
@@ -231,7 +272,7 @@ function createSteps(d) {
         }
       } catch (err) {
         message = err?.message || String(err);
-        if (status[i] === 'not run') status[i] = 'failed (it may have partly happened)';
+        if (status[i] === 'not run' && !err?.notSent) status[i] = 'failed (it may have partly happened)';
         stop(halted() ? 'stopped by the user.' : took() ? 'you took over the app.' : message);
       }
       worked += Date.now() - started;
@@ -244,7 +285,7 @@ function createSteps(d) {
     let state = '';
     if (!halted()) {
       try {
-        if (s.paused) await d.gate(s); // (as a single call does: the run waits for Resume, so there is something to resume)
+        if (s.paused) await d.gate(s, ctx.signal); // (as a single call does: the run waits for Resume, so there is something to resume)
         const id = `w${win.hwnd}`;
         state = await d.readApp({ id }, runCtx);
         if (args.shot === true) {

@@ -502,10 +502,19 @@ function Cmd-Probe($req) {
   $pids = @([long]$req['pid']); if ($req['hpid']) { $pids += [long]$req['hpid'] }
   $windows = [LumenNative]::Windows([long[]]$pids)
   if ($windows -notcontains $hwnd) { return @{ gone = $true; windows = $windows } }
-  $null = Get-Target $req
+  $t = Get-Target $req
+  # Dialog-like elements drawn inside the window (they open no window): by UI Automation control type or the window pattern, never by words.
+  $dialogs = $null
+  if ($req['dialogs']) {
+    try {
+      $isWindow = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+      $isModal = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.WindowPattern]::IsModalProperty, $true)
+      $dialogs = $t.el.FindAll($TS::Descendants, (New-Object System.Windows.Automation.OrCondition($isWindow, $isModal))).Count
+    } catch { $dialogs = -1 }
+  }
   $rect = [LumenNative]::Rect($hwnd)
   $size = ''; if ($rect -ne $null) { $size = "$($rect[2] - $rect[0])x$($rect[3] - $rect[1])" }
-  return @{ title = [LumenNative]::Title($hwnd); size = $size; windows = $windows; responds = [LumenNative]::Responds($hwnd, 500); userTyping = [bool]((User-Busy) -and ($pids -contains [long][LumenNative]::ForegroundPid())) }
+  return @{ dialogs = $dialogs; title = [LumenNative]::Title($hwnd); size = $size; windows = $windows; responds = [LumenNative]::Responds($hwnd, 500); userTyping = [bool]((User-Busy) -and ($pids -contains [long][LumenNative]::ForegroundPid())) }
 }
 
 # ---- the tree
@@ -720,9 +729,11 @@ function Wait-User {
 function Test-PostSafe([int64]$focus) {
   try {
     $e = Win-Element $focus
-    if ([LumenNative]::ClassOf($focus) -match '^(Edit|RichEdit\w*|WindowsForms10\.(EDIT|RichEdit\w*)\..*)$') { return (-not (Test-PwElement $e)) }
+    # $script:postKey: which control the text would go to (inside a framework's window it can change while the window stays the same)
+    if ([LumenNative]::ClassOf($focus) -match '^(Edit|RichEdit\w*|WindowsForms10\.(EDIT|RichEdit\w*)\..*)$') { $script:postKey = "h$focus"; return (-not (Test-PwElement $e)) }
     $f = $e.FindFirst($TS::Subtree, (New-Object System.Windows.Automation.PropertyCondition($A::HasKeyboardFocusProperty, $true)))
     if ($f -eq $null -or $f.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
+    $script:postKey = ($f.GetRuntimeId() -join '.')
     return (-not (Test-PwElement $f))
   } catch { return $false }
 }
@@ -737,9 +748,24 @@ function Try-PostText($req, $pids, [string]$text) {
   if (-not $f) { return $false }
   if ($pids -notcontains [int][LumenNative]::OwnerPid($f)) { return $false }
   if ([LumenNative]::IsPasswordEdit($f)) { throw 'Stopped: the keyboard focus is in a password field, which the AI never types into.' }
+  # A Tab or a line break inside the text can move the focus on, into another field: not sent this way ("`r" alone is submit's own Enter).
+  if ($text -ne "`r" -and $text -match "[`t`r`n]") { return $false }
   if (-not (Test-PostSafe $f)) { return $false }
-  $n = [LumenNative]::PostText($f, $text)
-  if ($n -lt $text.Length -and ($n -eq 0 -or [LumenNative]::Alive($f))) { throw "Windows did not accept the text as window messages: $n of $($text.Length) characters were sent. Read the app again before trying once more." }
+  $key = $script:postKey
+  $sent = 0
+  # In pieces of 16, the focused control checked again before each (a field that hands the focus on when full must not feed the next one).
+  while ($sent -lt $text.Length) {
+    if ($sent) {
+      Start-Sleep -Milliseconds 60
+      if (-not [LumenNative]::Alive($f)) { break }
+      if ([LumenNative]::FocusOf([int64]$req['hwnd']) -ne $f -or -not (Test-PostSafe $f) -or $script:postKey -ne $key) { throw "Stopped: the keyboard focus moved while the text was being sent in the background: $sent of $($text.Length) characters were sent. Read the app before typing the rest." }
+    }
+    $len = [Math]::Min(16, $text.Length - $sent)
+    if ($sent + $len -lt $text.Length -and [char]::IsHighSurrogate($text[$sent + $len - 1])) { $len++ }
+    $n = [LumenNative]::PostText($f, $text.Substring($sent, $len))
+    $sent += $n
+    if ($n -lt $len) { if ($sent -eq 0 -or [LumenNative]::Alive($f)) { throw "Windows did not accept the text as window messages: $sent of $($text.Length) characters were sent. Read the app again before trying once more." }; break }
+  }
   return $true
 }
 # Says so when the program is not answering: posted input waits in line, so nothing may have happened yet.
@@ -896,7 +922,11 @@ function Test-Background($req, $pids) {
 
 function Cmd-Keys($req) {
   $t = Get-Target $req
-  if ($req['specs'] -and (Test-Background $req $t.pids)) {
+  # A Tab moves the focus, perhaps into a password box, before the next key can be checked: a press with more keys after a Tab goes the
+  # guarded way, which looks at the focused item before each one.
+  $specs = @($req['specs'])
+  $tabFirst = $false; for ($k = 0; $k -lt $specs.Count - 1; $k++) { if ($specs[$k]['key'] -eq 'tab') { $tabFirst = $true } }
+  if ($req['specs'] -and -not $tabFirst -and (Test-Background $req $t.pids)) {
     $f = [LumenNative]::FocusOf([int64]$req['hwnd'])
     # (a test's window was never activated, so none of its controls has the keyboard: the window stands in, with no control to verify)
     $faked = [bool](-not $f -and $TEST)
@@ -918,6 +948,7 @@ function Cmd-Keys($req) {
         if ($rc -eq 0) { throw "Windows did not accept the key as a window message. $n of $(@($req['specs']).Count) were sent." }
         $n++
       }
+      if ($specs[$specs.Count - 1]['key'] -eq 'tab') { Start-Sleep -Milliseconds 150 } # (so the next call finds where the focus went)
       return (Busy-Note $req @{ sent = $n; method = 'post' })
     }
   }

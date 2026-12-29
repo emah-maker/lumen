@@ -86,6 +86,16 @@ async function main() {
     const dialog = await run('steps', { id: b.id, steps: [{ action: 'click', element: bt.greet }, { action: 'press_keys', keys: 'enter' }] });
     check('a dialog opens after step 1: Enter is not sent', /Ran 1 of 2\.\nStopped at step 2: the program opened another window/.test(dialog.v) && /2\. press_keys enter: not run/.test(dialog.v), dialog.v);
 
+    // ---- a dialog drawn inside the window: no new window, no new title
+    const i = await open('I', 'inside');
+    const it = await ids(i);
+    const drawn = await run('steps', { id: i.id, steps: [{ action: 'click', element: it.agree }, { action: 'press_keys', keys: 'enter' }] });
+    check('a dialog drawn inside the window after step 1: Enter is not sent', /Ran 1 of 2\.\nStopped at step 2: a dialog appeared inside the window/.test(drawn.v), drawn.v);
+    // (the probe checks whose window it is, not only that the handle still exists)
+    const raw2 = (await desktop.apps(true)).find((w) => w.hwnd === i.hwnd);
+    const stale = await client.call('probe', { hwnd: raw2.hwnd, pid: raw2.pid, hpid: 0, start: raw2.start + 1 }).then(() => 'answered', (e) => e.message);
+    check('the probe refuses a window that is no longer the approved process', /different program/.test(stale), stale);
+
     // ---- a step that closes its window
     const c = await open('C', 'greet-closes');
     const ct = await ids(c);
@@ -102,6 +112,19 @@ async function main() {
     check('single type with no element: refused, nothing reaches the password box', !typedPw.ok && !/secret now/.test(await p.titleNow()), `${typedPw.v} | ${await p.titleNow()}`);
     check('single press_keys: refused, nothing reaches the password box', !keyPw.ok && !/secret now/.test(await p.titleNow()), `${keyPw.v} | ${await p.titleNow()}`);
     check('the same as a step: failed, nothing reaches the password box', /Ran 0 of 1\./.test(listPw.v) && !/secret now/.test(await p.titleNow()), `${listPw.v} | ${await p.titleNow()}`);
+
+    // ---- the box hands the focus to the password box while long text is being sent; a Tab in text or between keys
+    const adv = await open('V', 'hiddendesk-advance');
+    await sleep(500);
+    const long = await run('type', { id: adv.id, text: 'abcdefghijklmnopqrstuvwxyz0123456789ABCD' });
+    await sleep(500);
+    check('the focus moves to the password box part way: the rest is not sent into it', !long.ok && /16 of 40 characters were sent/.test(long.v) && !/secret now/.test(await adv.titleNow()), `${long.v} | ${await adv.titleNow()}`);
+    const tabbed = await open('U', 'hiddendesk-text');
+    await sleep(500);
+    const tabText = await run('type', { id: tabbed.id, text: 'ab\tcd' });
+    const tabKeys = await run('press_keys', { id: tabbed.id, keys: 'tab z' });
+    await sleep(300);
+    check('text with a Tab, and keys after a Tab, are not sent in the background', !tabText.ok && !tabKeys.ok && !/name /.test(await tabbed.titleNow()), `${tabText.v} | ${tabKeys.v} | ${await tabbed.titleNow()}`);
 
     // ---- an ordinary text box in the background still takes posted typing and keys
     const t = await open('T', 'hiddendesk-text');

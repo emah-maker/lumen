@@ -6,15 +6,24 @@
 // Modes for test/e2e/desktop-helper.js, driven only by window messages posted to this window: "late" shows that pop-up on a left click and
 // closes it on a middle click; "closes" closes itself on the first key or button press, as a dialog does; "shadow" has a see-through pop-up
 // with padding and a drop shadow, as a WPF drop-down list has. For test/e2e/desktop-steps.js: "dialog" (Greet also opens a box of its own),
-// "greet-closes" (Greet closes the window), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
+// "greet-closes" (Greet closes the window), "inside" (ticking "I agree" shows a dialog drawn inside the window), "hiddendesk-advance" (the name box hands the
+// keyboard to the password box once 16 characters are in it), "hiddendesk-password" / "hiddendesk-text" (see below); the title counts what reaches the password box.
 using System;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Interop;
 
 class Surface : FrameworkElement { // no automation peer: only its pixels say what it is
   protected override void OnRender(System.Windows.Media.DrawingContext dc) { dc.DrawRectangle(System.Windows.Media.Brushes.SteelBlue, null, new Rect(0, 0, ActualWidth, ActualHeight)); }
+}
+
+// A dialog drawn inside the window (as a WinUI ContentDialog): no window of its own, but UI Automation says it is one.
+class DialogBox : ContentControl { protected override AutomationPeer OnCreateAutomationPeer() { return new DialogPeer(this); } }
+class DialogPeer : FrameworkElementAutomationPeer {
+  public DialogPeer(FrameworkElement e) : base(e) { }
+  protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Window; }
 }
 
 class TestApp {
@@ -76,13 +85,15 @@ class TestApp {
     // Only for a run on a separate, never-shown desktop (test/helpers/hidden-desktop.js): the password box or the name box holds the keyboard
     // inside this program while it is not in front. On the user's own desktop SetFocus can bring this window forward, where it would catch
     // what they type.
-    if (mode == "hiddendesk-password" || mode == "hiddendesk-text") {
-      w.Loaded += delegate { SetFocus(new WindowInteropHelper(w).Handle); if (mode == "hiddendesk-text") name.Focus(); else pass.Focus(); };
+    if (mode == "hiddendesk-password" || mode == "hiddendesk-text" || mode == "hiddendesk-advance") {
+      w.Loaded += delegate { SetFocus(new WindowInteropHelper(w).Handle); if (mode == "hiddendesk-password") pass.Focus(); else name.Focus(); };
+      if (mode == "hiddendesk-advance") name.TextChanged += delegate { if (name.Text.Length >= 16) pass.Focus(); };
       name.TextChanged += delegate { w.Title = title + " - name " + name.Text; };
     }
     if (mode == "dialog") { // (as a "Delete?" question would)
       go.Click += delegate { new Window { Title = "Are you sure?", Width = 220, Height = 100, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = w.Left + 40, Top = w.Top + 40, Owner = w }.Show(); };
     }
+    if (mode == "inside") agree.Checked += delegate { panel.Children.Add(new DialogBox { Content = new Button { Content = "Delete it", IsDefault = true } }); };
     if (mode == "greet-closes") go.Click += delegate { w.Close(); };
     w.Content = panel;
     app.Run(w);

@@ -132,7 +132,14 @@ function createDesktop(deps = {}) {
     if (blockedText(win) && policy.decide(win, policyOpts(ctx)).status !== 'blocked') throw new Error(`Nothing was sent. ${blockedText(win)}`);
   }
 
-  async function authorize(win, ctx, { acting = false, what = '', file = '' } = {}) {
+  // [desktop steps] a card is up: the session is held for it (the takeover checks go on), and the idle count starts again when it is answered
+  let asking = 0;
+  async function ask(ctx, card) {
+    asking++;
+    try { return await ctx.ask(card); } finally { asking--; if (session) session.lastCall = now(); }
+  }
+
+  async function authorize(win, ctx, { acting = false, what = '', file = '', list: steps = '', listNote = '' } = {}) {
     if (ctx.covered && ctx.covered === sourceKey(win)) { // [desktop steps] the person allowed this very list in this program: the never list still applies
       const d = policy.decide(win, { ...policyOpts(ctx), allowed: [win.exe] });
       if (d.status !== 'allow') throw new Error(d.status === 'blocked' ? `${d.name}: ${d.reason}` : policy.OFF_TEXT);
@@ -145,12 +152,12 @@ function createDesktop(deps = {}) {
     if (d.status === 'blocked') throw new Error(`${d.name}: ${d.reason}`);
     if (d.status === 'off') {
       await offerSwitch(ctx);
-      return authorize(win, ctx, { acting, what, file }); // (the switch is on now, or offerSwitch threw)
+      return authorize(win, ctx, { acting, what, file, list: steps, listNote }); // (the switch is on now, or offerSwitch threw)
     }
     if (d.status === 'allow') return d;
-    const where = `${d.name}\nProgram: ${win.exe || '(unknown)'}${win.company ? `\nPublisher: ${treeLib.clip(win.company, 80)}` : ''}\nWindow: "${treeLib.clip(win.title, 120)}"`;
+    const where = treeLib.visible(`${d.name}\nProgram: ${win.exe || '(unknown)'}${win.company ? `\nPublisher: ${treeLib.clip(win.company, 80)}` : ''}\nWindow: "${treeLib.clip(win.title, 120)}"`);
     if (tainted) {
-      const ok = await ctx.ask({
+      const ok = await ask(ctx, {
         title: `The AI read content earlier in this chat. Allow it to ${what || 'act'} in ${d.name}?`,
         detail: 'Text it read (a web page, an email, a connector, or another app) could have been written to make it do this. Allow only if you asked for it. This answer covers this one action; it is asked again next time.',
         args: where, noAlways: true, allowLabel: 'Allow this action',
@@ -158,10 +165,10 @@ function createDesktop(deps = {}) {
       if (!ok) throw new Error(`The user did not allow this action in ${d.name}. Ask them what to do instead.`);
       return { ...d, status: 'allow', always: false };
     }
-    const answer = await ctx.ask({
-      title: `Allow the AI to use ${d.name}?`,
-      detail: `${file ? `It will start with the file ${file}. ` : ''}It can read what is in the app (and take a picture of its window, which can show things a password mask does not hide), and click and type in it, while a banner shows and Stop works. Once allows it for this chat; Always adds it to Settings → AI → Apps the AI can use. It never reads or fills password fields. ${d.warn || ''}`.trim(),
-      args: where,
+    const answer = await ask(ctx, {
+      title: `Allow the AI to use ${treeLib.visible(d.name)}?`,
+      detail: `${file ? `It will start with the file ${file}. ` : ''}It can read what is in the app (and take a picture of its window, which can show things a password mask does not hide), and click and type in it, while a banner shows and Stop works. Once allows it for this chat; Always adds it to Settings → AI → Apps the AI can use. It never reads or fills password fields. ${d.warn || ''} ${listNote}`.trim(),
+      args: steps ? `${where}\n\n${steps}` : where,
     });
     if (!answer) throw new Error(`The user did not let the AI use ${d.name}. Ask them what to do instead.`);
     if (answer === 'always') S.allow(d.app, d.name); else ctx.once?.add(d.app);
@@ -170,7 +177,7 @@ function createDesktop(deps = {}) {
 
   async function offerSwitch(ctx) {
     if (S.master()) return;
-    const answer = await ctx.ask({
+    const answer = await ask(ctx, {
       title: 'Let the AI use other apps on this computer?',
       detail: `This turns on Settings → AI → "Let the AI use other apps on this computer". The AI can then read and operate apps you allow one by one, ${backend.examples}. You are asked about each app first, a banner shows while it works with a Stop button, and holding Esc stops it. Passwords, banking, security prompts, terminals and Lumen itself are never available.`,
       args: backend.switchNote,
@@ -205,7 +212,7 @@ function createDesktop(deps = {}) {
   // A session with no call for a while ends. One the person took over waits for Resume as long as a call does (no call comes while it is paused:
   // ending it at 90 s hid the banner and left Resume with nothing to resume, and the AI's waiting call was told the person had not let it carry on).
   function idleEnd(s) {
-    if (session !== s || s.busy) return;
+    if (session !== s || s.busy || asking) return;
     if (now() - s.lastCall > (s.paused ? PAUSE_WAIT_MS + IDLE_END_MS : IDLE_END_MS)) endSession(s, 'completed');
   }
 
@@ -216,6 +223,8 @@ function createDesktop(deps = {}) {
   }
 
   async function useWindow(win, ctx, label) {
+    ctx?.still?.();
+    if (ctx.signal?.aborted) throw new Error('Stopped by the user.'); // (a session started now would end at once)
     if (!session || session.stopped) startSession(ctx);
     const s = session;
     s.lastCall = now();
@@ -388,16 +397,18 @@ function createDesktop(deps = {}) {
   }
 
   // Before a call that acts: if the person took over, wait for Resume (banner or card) or Stop.
-  async function gate(s) {
-    if (s.stopped) throw new Error('Stopped by the user.');
+  async function gate(s, signal) { // signal: the waiting call's own run, so its Stop ends its wait whoever else holds the session
+    if (s.stopped || signal?.aborted) throw new Error('Stopped by the user.');
     if (!s.paused) return;
-    const ok = await new Promise((resolve) => { s.resume.push(resolve); const t = setTimeout(() => resolve(false), PAUSE_WAIT_MS); t.unref?.(); });
-    if (s.stopped) throw new Error('Stopped by the user.');
+    const ok = await new Promise((resolve) => { s.resume.push(resolve); signal?.addEventListener('abort', () => resolve(false), { once: true }); const t = setTimeout(() => resolve(false), PAUSE_WAIT_MS); t.unref?.(); });
+    if (s.stopped || signal?.aborted) throw new Error('Stopped by the user.');
     if (!ok) throw new Error('The user took over the app and did not let the AI carry on. Ask them what they want next.');
   }
 
-  async function act(s, fn) {
-    await gate(s);
+  // ctx.still (a step list): throws when the person took over, pressed Stop or the app was read again, instead of waiting and then going on.
+  async function act(s, fn, ctx) {
+    ctx?.still?.();
+    await gate(s, ctx?.signal);
     s.busy = true;
     try { return await fn(); } catch (err) {
       if ((err?.fromHelper || err?.timeout) && !/password/i.test(err.message)) err.message = withNote(err.message, s.target);
@@ -406,7 +417,7 @@ function createDesktop(deps = {}) {
         // The person took over mid-call. The call waits here for Resume (banner or card) or Stop, so the run is still there to carry on:
         // returning at once ended the AI's turn with "you took over", and a later Resume had nothing left to resume.
         s.busy = false;
-        await gate(s);
+        await gate(s, ctx?.signal);
         throw new Error('The user took over the app while this was running, so it was cut off, and has now pressed Resume. It may have partly happened: read the app again, then carry on with the task.');
       }
       throw err;
@@ -435,18 +446,20 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('focus_app', { name: win.name }));
-    const r = await act(s, () => getClient().call('focus', { ...targetOf(win), raise: true }));
+    const r = await act(s, () => getClient().call('focus', { ...targetOf(win), raise: true }), ctx);
     list.at = 0;
     return unwrap(`Switched to ${win.name} ("${treeLib.clip(win.title, 100)}")${r.foreground ? '' : '. It could not take the keyboard (another window kept it): reading and clicking still work, typing keys may not.'}`, win.name);
   }
 
+  let reads = 0; // [desktop steps] a new read gives the ids new meanings: an action approved against an older one does not go on
   async function readApp(args, ctx) {
     const win = await windowFor(args);
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('read_app', {}, win.name));
-    const r = await act(s, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }));
+    const r = await act(s, () => getClient().call('tree', { ...targetOf(win), max: 700 }, { timeoutMs: 20000 }), ctx);
     s.readHwnd = win.hwnd;
+    s.readNo = ++reads;
     s.ids = new Set(treeLib.prune(r.tree).ids);
     s.labels = labelsOf(r.tree); // [desktop steps] what each id was when it was read: named on the card, re-checked before a step acts on it
     const text = treeLib.render({ title: win.title, proc: win.proc, name: win.name }, r.tree);
@@ -474,13 +487,15 @@ function createDesktop(deps = {}) {
     if (!/^e\d+$/.test(el)) throw new Error('Pass element: an id like e3 from read_app.');
     const target = ctx.pinned || session?.target;
     if (!target || session?.readHwnd !== target.hwnd) throw new Error('Read the app first (read_app): ids come from the latest read.');
+    const readNo = session.readNo;
     const win = await windowFor({ id: idOf(target) }, ctx);
     if (win.app !== target.app) throw new Error('That window now belongs to a different program. Call list_apps and read the app again.');
     refuseAdmin(win, ctx);
     await authorize(win, ctx, { acting: true, what: `${action} ${el}` });
     const s = await useWindow(win, ctx, policy.stepLabel(action, { element: el }, win.name));
+    if (s.readNo !== readNo) throw new Error(`The app was read again while this was waiting, so ${el} may be a different item now. Nothing was done. Read the app again (read_app).`);
     keysForward(); // (only a path that sends keys brings the app forward: a UI Automation click leaves the foreground alone)
-    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, ...(ctx.expect ? { expect: ctx.expect } : {}), raise: true }, { timeoutMs: 20000 }));
+    const r = await act(s, () => getClient().call(cmd, { ...targetOf(win), el, ...extra, ...(ctx.expect ? { expect: ctx.expect } : {}), raise: true }, { timeoutMs: 20000 }), ctx);
     if (ctx.out) Object.assign(ctx.out, { sent: r.method, pending: Boolean(r.note), busy: Boolean(r.busy) });
     pointAt(s, r, { kind: action === 'click' ? 'click' : 'point' }); // (where the item is, as the helper measured it: UI Automation never moves the pointer)
     return r;
@@ -514,7 +529,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `press ${parsed.shown}` });
     const s = await useWindow(win, ctx, policy.stepLabel('press_keys', { keys: parsed.shown }, win.name));
     keysForward();
-    const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }));
+    const r = await act(s, () => getClient().call('keys', { ...targetOf(win), chords: parsed.chords, specs: parsed.specs, raise: true }, { timeoutMs: 15000 }), ctx);
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     if (r?.method !== 'post') return `Pressed ${parsed.shown} in ${win.name}.`;
     return withNote(`Sent ${parsed.shown} to ${win.name} in the background as window messages; the app does not confirm that it acted. If nothing changed, focus_app then press again.${r.closed ? CLOSED_TEXT : r.busy ? busyText(win.name) : ''}`, win);
@@ -525,7 +540,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx);
     noteRead(ctx, win);
     const s = await useWindow(win, ctx, policy.stepLabel('screenshot_app', {}, win.name));
-    const r = await act(s, () => getClient().call('shot', { ...targetOf(win), w: SHOT_W, q: 70 }, { timeoutMs: 20000 }));
+    const r = await act(s, () => getClient().call('shot', { ...targetOf(win), w: SHOT_W, q: 70 }, { timeoutMs: 20000 }), ctx);
     if (!r.image) throw new Error(`${win.name} could not be captured (it may be minimized). Use focus_app first.`);
     const sized = r.w > 0 && r.h > 0 && r.rw > 0 && r.rh > 0;
     // what click_at / drag / scroll map their x, y through: the picture shows uw x uh screen pixels from (ox, oy) of the window (more than the window when a menu reaches past it)
@@ -584,6 +599,7 @@ function createDesktop(deps = {}) {
     try {
       await act(s, async () => {
         for (const via of routes) {
+          ctx.still?.();
           if (via !== 'real') {
             const r = await getClient().call('mouse', { ...call, via }, { timeoutMs: 15000 });
             if (r?.skip) { skipped.push(`${via}: ${r.skip}`); continue; }
@@ -601,7 +617,7 @@ function createDesktop(deps = {}) {
           } finally { restored = putBack(w, home, endAt(w, win.hwnd, frac(points[points.length - 1])) || done?.at?.[done.at.length - 1]); }
           return;
         }
-      });
+      }, ctx);
     } finally { if (s.pointing) setTimeout(() => { if (!s.busy) s.pointing = false; }, 300).unref?.(); } // (the button bits the AI set are cleared by the polls meanwhile)
     if (!done) throw new Error(withNote(`${what} could not be done without taking your mouse (${skipped.join('; ') || 'no way fit'}). Nothing was clicked. Try a read_app item id with click, or pass real_mouse: true to use the real pointer (it waits until you stop using the mouse, then puts it back).`, win));
     list.at = 0;
@@ -648,7 +664,7 @@ function createDesktop(deps = {}) {
     await authorize(win, ctx, { acting: true, what: `type ${text.length} character${text.length === 1 ? '' : 's'}` });
     const s = await useWindow(win, ctx, policy.stepLabel('type', {}, win.name));
     keysForward();
-    const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }));
+    const r = await act(s, () => getClient().call('typefocus', { ...targetOf(win), text, submit: args.submit === true, raise: true }, { timeoutMs: 20000 }), ctx);
     if (ctx.out) Object.assign(ctx.out, { sent: r?.method, busy: Boolean(r?.busy) });
     const chars = `${text.length} character${text.length === 1 ? '' : 's'}`;
     if (r?.method !== 'post') return `Typed ${chars} where the keyboard focus is in ${win.name}.${args.submit ? ' Pressed Enter.' : ''}`;
@@ -691,7 +707,7 @@ function createDesktop(deps = {}) {
 
   // [desktop steps] a list of the actions above on one window (steps.js)
   const runSteps = createSteps({
-    platform, client: getClient, apps, windowFor, refuseAdmin, policyOpts, offerSwitch, readElsewhere, authorize, useWindow, gate, stats,
+    platform, client: getClient, apps, windowFor, refuseAdmin, policyOpts, offerSwitch, readElsewhere, authorize, ask, useWindow, gate, stats,
     click, type, typeFocused, pressKeys, pointer, pointerRequest, num, readApp, screenshot, targetOf, sourceKey,
     session: () => session, parseKeys: (k) => backend.parseKeys(k), budgetMs: deps.stepsBudgetMs, settleCapMs: deps.settleCapMs,
   });
@@ -731,7 +747,7 @@ function createDesktop(deps = {}) {
     const pane = { accessibility: 'Accessibility', screen: 'Screen & System Audio Recording', automation: 'Automation' }[err.permission] || 'Privacy & Security';
     let open;
     try {
-      open = await ctx.ask({
+      open = await ask(ctx, {
         title: `Lumen needs the macOS ${pane} permission`,
         detail: `${err.permission === 'screen' ? 'To take a picture of another app\'s window' : 'To read and operate other apps'}, macOS has to allow Lumen in System Settings > Privacy & Security > ${pane}. Lumen cannot turn this on itself. Turn on Lumen there${err.permission === 'screen' ? ', then quit and reopen Lumen' : ''}, and ask again.`,
         args: `System Settings > Privacy & Security > ${pane}`,
@@ -771,6 +787,7 @@ function createDesktop(deps = {}) {
     destroy() { if (session) endSession(session, 'stopped'); try { client?.destroy?.(); } catch { /* gone */ } try { deps.banner?.destroy?.(); } catch { /* gone */ } try { deps.cursor?.destroy?.(); } catch { /* gone */ } },
     // tests
     _poll: () => session && poll(session),
+    _authorize: authorize,
     _idle: () => session && idleEnd(session),
     _thumb: () => (session ? thumb(session) : null),
     liveStats: () => session?.live?.stats() || null,

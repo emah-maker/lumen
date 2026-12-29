@@ -81,7 +81,10 @@ function createClient(deps = {}) {
     let c;
     // (A development test run tells the helper so, which turns on its test seam; a packaged Lumen never does.)
     const testRun = deps.testRun ?? (() => { try { return require('../test-mode').isTest(); } catch { return false; } })()
-    try { c = spawn('powershell.exe', helperArgs(file), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], ...(testRun ? { env: { ...process.env, LUMEN_DESKTOP_TEST: '1' } } : {}) }); } catch (err) { return Promise.reject(new Error(`The app helper could not start: ${err.message}`)); }
+    const env = { ...process.env }; // (the test seam is never inherited: only a test run turns it on)
+    delete env.LUMEN_DESKTOP_TEST;
+    if (testRun) env.LUMEN_DESKTOP_TEST = '1';
+    try { c = spawn('powershell.exe', helperArgs(file), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], ...(testRun || process.env.LUMEN_DESKTOP_TEST !== undefined ? { env } : {}) }); } catch (err) { return Promise.reject(new Error(`The app helper could not start: ${err.message}`)); }
     child = c;
     let buf = '';
     let helloSeen = null;

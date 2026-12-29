@@ -26,6 +26,8 @@ const clip = (text, max) => {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 };
+// For an approval card: a character that draws nothing or changes the reading order (bidi, zero-width, line separators) is written out.
+const visible = (text) => String(text ?? '').replace(/(?![\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]/gu, (c) => `\u27E8U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}\u27E9`);
 const kindOf = (t) => String(t || '').replace(/^ControlType\./, '') || 'Element';
 
 // Counts the password fields inside `node` (itself included), without reading anything else of them.
@@ -94,4 +96,4 @@ function render(win, root, opts) {
   return `${head}\n${lines.join('\n') || '(nothing readable in this window)'}${notes.length ? `\n(${notes.join('; ')})` : ''}`.trim();
 }
 
-module.exports = { prune, render, countPasswords, clip, kindOf, MAX_NODES, MAX_CHARS, INTERACTIVE };
+module.exports = { visible, prune, render, countPasswords, clip, kindOf, MAX_NODES, MAX_CHARS, INTERACTIVE };
