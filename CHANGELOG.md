@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **A page that finishes loading no longer takes the cursor out of the address bar.** Pages get the keyboard when you go to them (Enter, a link, Back), not when they arrive.
+
 ## 0.5.151 (2026-12-25)
 
 - **The calendar tests pass in time zones ahead of UTC.** `calendar-multi-units` wrote all-day events with the UTC date of local midnight, which is the day before in zones such as Asia/Shanghai, so three checks failed there (it stopped release 0.5.151 on a laptop set to that zone). It now writes the local date. Tests: `test/units/calendar-multi-units.js` (passes under America/New_York, Asia/Shanghai and Pacific/Auckland).
