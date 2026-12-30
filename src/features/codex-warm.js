@@ -187,6 +187,7 @@ const sleep = (ms, { unref = false } = {}) => new Promise((r) => { const t = set
 // enabled(): the setting (and Codex in use). idleMs(): ms an idle process is kept (0: until the chat goes).
 function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS, spareIdleMs = SPARE_IDLE_MS, maxProcs = MAX_PROCS, readyWaitMs = READY_WAIT_MS, cancelWaitMs = CANCEL_WAIT_MS, startTimeoutMs = START_TIMEOUT_MS, quitGraceMs = QUIT_GRACE_MS, toolsMissing = null }) {
   const procs = new Set(); // every kept process that has its thread
+  const closing = new Set(); // told to close (stdin ended) and still up: quitting kills these
   const pending = new Set(); // starts in flight: { key, wanted (thread id, null: new), spare, promise, proc, cancelled }
   const stats = { spawned: 0, reused: 0, fallbacks: 0, prewarmed: 0, restarts: 0, toolRestarts: 0 };
   let used = 0; // recency clock
@@ -238,6 +239,8 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
     set.add(gone);
     gone.then(() => set.delete(gone));
     if (now) { engine.kill(p.child); return; }
+    closing.add(p);
+    p.exitedP.then(() => closing.delete(p));
     try { p.child.stdin?.end(); } catch { /* gone */ }
     const t = setTimeout(() => { if (!p.exited) engine.kill(p.child); }, quitGraceMs);
     t.unref?.();
@@ -667,6 +670,7 @@ function createCodexWarm({ engine, enabled = () => true, idleMs = () => IDLE_MS,
   // The setting went off, or Lumen quits (now: no grace for flushing).
   function disposeAll({ now = false } = {}) {
     for (const p of [...procs]) if (!p.busy || now) dispose(p, { now });
+    if (now) for (const p of closing) if (!p.exited) engine.kill(p.child);
     for (const s of pending) { s.cancelled = true; if (s.proc) dispose(s.proc, { now: true }); }
   }
 

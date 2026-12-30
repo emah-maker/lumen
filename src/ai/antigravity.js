@@ -59,7 +59,7 @@
 //   3. That the OS keyring sign-in survives the HOME move (the docs say credentials live in the keyring) and what a signed-out run says.
 //   4. That hooks.json in ~/.gemini/config is loaded, and that a hook's "allow" skips the permission prompt.
 //   5. The system prompt: there is no flag, so it rides at the top of the first message (see promptFor).
-//   6. Images: no documented way, so they are written to files in the working folder and named in the prompt. agy opens them with view_file,
+//   6. Images: no documented way, so they are written to files in the working folder and named in the prompt. agy opens them with view_file or read_file (by model),
 //      which the hook and the stream check allow for exactly those files (agy-tools.js ownFileOk), as for a long message's file.
 //   7. settings.json keys toolPermission and trustedWorkspaces (from a third-party reference, not Google's docs).
 //   8. The stream-json event shapes (from the headless docs; parsed defensively).

@@ -212,7 +212,7 @@ function setupAiAgents(deps) {
   const ccEngines = () => [claudeCode, codex, ...warmChats.engines(), ...bgEngines, ...sideEngines].filter((e) => e && typeof e.purgeDirs === 'function');
   app.on?.('will-quit', () => {
     const engines = ccEngines(); // (before disposeAll forgets the chats' engines)
-    claudeCode?.dispose(); codex?.dispose(); warmChats.disposeAll(); for (const e of [...bgEngines, ...sideEngines]) e.dispose?.(); grokBuild?.keepWarm?.disposeAll({ now: true }); codex?.keepWarm?.disposeAll({ now: true }); agyWarm?.disposeAll({ now: true }); // (none made: nothing to end)
+    claudeCode?.dispose(); antigravity?.dispose(); codex?.dispose(); if (codex) codexModule().stopLeaving(); warmChats.disposeAll(); for (const e of [...bgEngines, ...sideEngines]) e.dispose?.(); grokBuild?.keepWarm?.disposeAll({ now: true }); codex?.keepWarm?.disposeAll({ now: true }); agyWarm?.disposeAll({ now: true }); // (none made: nothing to end)
     for (const e of engines) { try { e.purgeDirs(); } catch {} } // their temp folders (each holds an MCP token) go before the app does
   });
   // Folders (lumen-cc-*) that a crash or a forced quit left behind, a day old or more: swept once, well after start-up.
@@ -1039,7 +1039,7 @@ function setupAiAgents(deps) {
     agentCards: () => pendingApprovals.list(),
     // [warm per chat] A chat was deleted, or its last tab closed: its own warm Claude Code process (and MCP token) ends,
     // now or when its message in flight ends.
-    chatGone: (chatId) => { if (chatId != null) { warmChats.drop(String(chatId)); try { codex?.keepWarm?.dropChat(chatId); } catch {} try { agyWarm?.dropChat(chatId); } catch {} } },
+    chatGone: (chatId) => { if (chatId != null) { warmChats.drop(String(chatId)); try { codex?.keepWarm?.dropChat(chatId); } catch {} try { agyWarm?.dropChat(chatId); } catch {} if (antigravity) antigravity.prepared = null; } }, // (prepared: a set-up whose files may be about to be removed is made again)
     // [keep connected] A chat left Lumen's tabs or was deleted: its kept Grok Build process ends. sessionOf() is asked only
     // when a process is kept (it may read the chat from disk).
     grokChatGone(sessionOf) {
