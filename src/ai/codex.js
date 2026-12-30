@@ -364,6 +364,9 @@ const exitRegistry = new Map(); // path.resolve(home) -> Set of exit promises (p
 const cleanRegistry = new Map(); // path.resolve(home) -> Set of cleanups waiting for those
 const registryOf = (map, home) => { const key = path.resolve(home); let set = map.get(key); if (!set) { set = new Set(); map.set(key, set); } return set; };
 const exitsOf = (home) => registryOf(exitRegistry, home);
+// Those still up, so quitting can end them (their engine may be gone by then): each entry ends one.
+const leaving = new Set();
+const stopLeaving = () => { for (const end of leaving) { try { end(); } catch { /* gone */ } } leaving.clear(); };
 const cleaningOf = (home) => registryOf(cleanRegistry, home);
 
 class CodexEngine {
@@ -643,7 +646,9 @@ class CodexEngine {
     grace.unref?.();
     give.unref?.();
     set.add(gone);
-    closed.then(() => {}, () => {}).then(() => { clearTimeout(grace); clearTimeout(give); release(); });
+    const end = () => this.kill(child);
+    leaving.add(end);
+    closed.then(() => {}, () => {}).then(() => { clearTimeout(grace); clearTimeout(give); leaving.delete(end); release(); });
     gone.then(() => set.delete(gone));
   }
 
@@ -822,4 +827,4 @@ CodexEngine.prototype.dispose = function dispose() {
   this.oneShots?.clear();
 };
 
-module.exports = { compactArgs, maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };
+module.exports = { stopLeaving, compactArgs, maxWindowFromCache, maxWindowIn, searchOkFromCache, searchOkIn, seedModelsCache, BUNDLED_SKILLS, itemImagePaths, CodexEngine, chatKey, exitsOf, SAFE_SESSION, chatHomeFor, chatsDirFor, removeChatHome, pruneChatHomes, pullAuth, returnAuth, copyIfNewer, AUTH_FILES, buildArgs, buildEnv, configFor, FULL_ON, FULL_WATCHDOG_MS, promptFor, parseEvent, offItemOf, describeFailure, modelsFromCache, tierFor, pretty, FALLBACK_MODELS, TOKEN_ENV, WATCHDOG_MS, INSTALL_HINT, SIGN_IN_HINT, killTree };

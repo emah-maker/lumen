@@ -248,8 +248,10 @@ function lookup(name) {
 // A taskkill that could not start, or that started and failed (on a busy machine it can fail as it starts, and it exits non-zero
 // without an 'error' event), still stops the child itself: the process used to live on until Lumen quit, and past it.
 // (`run` and `platform`: tests.)
+const dying = new Set(); // children told to stop that have not exited yet
 function killTree(child, { run = spawn, platform = process.platform } = {}) {
   if (!child || child.exitCode !== null || child.killed) return;
+  if (child.once && !dying.has(child)) { dying.add(child); child.once('exit', () => dying.delete(child)); }
   if (platform === 'win32') {
     const stillRunning = () => child.exitCode === null && child.signalCode == null;
     const fallBack = () => { if (stillRunning()) { try { child.kill(); } catch { /* gone */ } } };
@@ -260,6 +262,13 @@ function killTree(child, { run = spawn, platform = process.platform } = {}) {
   } else {
     try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
   }
+}
+
+// Resolves once every child killTree was asked to stop has exited, or after `ms`.
+function killedExited(ms) {
+  const all = Promise.all([...dying].map((child) => new Promise((resolve) => child.once('exit', resolve))));
+  let timer;
+  return Promise.race([all, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).then(() => clearTimeout(timer));
 }
 
 // The model part of a local engine's picker id: 'claudecode:opus' -> 'opus', 'grokbuild:default'
@@ -372,4 +381,4 @@ function chatHomes(dirName) {
 // with Claude Code's lean full access, ~50% fewer cost-weighted tokens, and recall of early facts unchanged (12/12, old and new).
 const COMPACT_TOKENS = 100000;
 
-module.exports = { withoutPasswordManagers, NO_PASSWORD_CLI, COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };
+module.exports = { withoutPasswordManagers, NO_PASSWORD_CLI, COMPACT_TOKENS, reportHandlerError, HANDLER_BROKE, installRoot, insideInstall, leaveInstallDir, testBlocksRealCli, spawn, spawnSync, execFile, execFileSync, hiddenOptions, isTransient, retryProbe, probe, exists, startChild, startFailure, describeStart, lookup, killTree, killedExited, engineModel, validModel, usageOf, perTurnResult, FLAG_REJECTED, fullAccessRejected, chatHomes };

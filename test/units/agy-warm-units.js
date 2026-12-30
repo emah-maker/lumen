@@ -123,6 +123,19 @@ function setup(opts = {}, warmOpts = {}) {
     check('warm: dropChat ends the chat\'s process, closes its MCP tag and removes its token file', t.f.spawns[1].child.killed && t.engine.keepWarm.count() === 0 && t.gate.closed.includes(t.gate.opened[1].tag) && !fs.existsSync(mcpFile), JSON.stringify({ count: t.engine.keepWarm.count(), closed: t.gate.closed.length, file: fs.existsSync(mcpFile) }));
   }
 
+  // ---------- quitting kills a process that was told to close and has not yet ----------
+  {
+    const t = setup({}, { quitGraceMs: 60000 });
+    await t.send();
+    const { child } = t.f.spawns[0];
+    child.stdin.removeAllListeners('finish'); // it ignores the end of its input
+    t.engine.keepWarm.disposeAll();
+    await tick();
+    const stillUp = !child.killed;
+    t.engine.keepWarm.disposeAll({ now: true });
+    check('quit: a kept process still closing is killed', stillUp && child.killed, JSON.stringify({ stillUp, killed: child.killed }));
+  }
+
   // ---------- two chats: two processes, each in its own home ----------
   {
     const t = setup();

@@ -100,7 +100,7 @@ function startHttp({ tools, extraTools = null, callTool, enabled = () => true, o
   // Antigravity's hooks (antigravity.js hooksFor, agy's hooks.md): PreToolUse posts { toolCall: { name, args } } and reads
   // { decision: allow | deny, reason }, before agy's own permission layer; PreInvocation posts no toolCall and only marks the run as
   // seen. Fail closed, like gateDecision for Grok: only a qualified Lumen MCP tool (AGY_LUMEN_PREFIX + one of Lumen's tool names)
-  // or a read (view_file, list_dir) of Lumen's own tool descriptor folder in this chat's home is allowed (ai/agy-tools.js, the
+  // or a read (view_file, read_file, list_dir) of Lumen's own tool descriptor folder in this chat's home is allowed (ai/agy-tools.js, the
   // allowlist antigravity.js offToolOf shares); every other name (generate_image, invoke_subagent, anything unknown, a "lumen"
   // that is only part of another server's name) and any read outside that folder is denied.
   // UNVERIFIED: agy's real qualified MCP tool names have not been captured from a signed-in run. Run one signed-in `agy` turn

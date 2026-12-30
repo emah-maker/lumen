@@ -104,6 +104,10 @@ Settings → AI also has optional **Give … full access to this computer** swit
 
 The same goes for **Allow automation tools (Chrome DevTools Protocol)**, also off by default: while it's on, programs on your computer can read and control your tabs without asking.
 
+## What the command-line AIs keep of a chat
+
+A chat on Antigravity or Codex has a folder of its own in Lumen's profile (`antigravity-chats`, `codex-chats`), where that program keeps its conversation so the next message can continue it. Antigravity also keeps **the pictures it was shown there**: ones you attached, screenshots of pages, and screenshots of apps you let the AI use. These files are **not encrypted by Lumen**, so anything running under your account can read them. The folder is deleted when you delete the chat. A temporary chat's folder is deleted when you leave the chat (once its reply has finished, and it is no longer in an open sidebar or on a chat page on screen) or quit Lumen (after a crash, at the next start). **Clear browsing data** does not remove chats or these folders. This paragraph covers only those two folders: not what Claude Code and Grok Build record themselves, and not the copies of files you attach (Lumen's `uploads` folder).
+
 ## Removing your data
 
 Settings → Privacy and security → Clear browsing data clears history, cookies and site data. Removing a key in Settings → AI deletes it. To remove everything, delete Lumen's profile folder:
