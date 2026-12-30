@@ -24,7 +24,7 @@ function within(w, fn) { return als.run(w, fn); }
 const wakeAll = (w) => { for (const fn of [...w.wakes]) fn(); };
 
 // askApproval: a card was shown. -> closed(), to call when it is answered or voided (from any context: the watch is kept here).
-// `hooks` { gaveUp, rejoined } (a question card, agent.js askUserTool): gaveUp runs when the call is answered "waiting" instead (the client has
+// `hooks` { message(tool, secs): the "waiting" text in place of the usual one; gaveUp, rejoined } (a question card, agent.js askUserTool): gaveUp runs when the call is answered "waiting" instead (the client has
 // its result, so a pick now has no call to go to); rejoined when the same call comes again (the card waits for it once more).
 function opened(text, hooks = null) {
   const w = als.getStore();
@@ -71,6 +71,7 @@ function race(running, watches, limitMs) {
 // The text the model gets instead of a timeout.
 function waitingText(tool, card, ms, mine = true) {
   const secs = Math.max(1, Math.round(ms / 1000));
+  if (mine && card.message) return card.message(tool, secs); // (not a question card: a desktop run paused because the user took over)
   if (!mine) {
     return `Waiting for the user's OK: this call is queued behind an earlier call on the same tab, whose card ("${card.text.slice(0, 160)}") has not been answered yet (${secs} s). `
       + `This is not the tool's result. Tell the user the card is waiting in Lumen and ask them to answer it, then call the earlier tool again with its same input, and ${tool} again with this same input: this call is kept too, and runs once (never twice).`;

@@ -498,6 +498,7 @@ function grokConfig({ gate, fullAccess = false }) {
     'url = "${LUMEN_MCP_URL}"',
     'headers = { "Authorization" = "Bearer ${LUMEN_MCP_TOKEN}" }',
     'enabled = true',
+    'tool_timeout_sec = 1800', // (a call waiting on the user, a card or a paused app, is told to call again before this: features/ai-agents.js)
     '',
     '[[hooks.UserPromptSubmit]]', hook, '',
     '[[hooks.PreToolUse]]', `matcher = ${str(PRE_TOOL_MATCHER)}`, hook, '',

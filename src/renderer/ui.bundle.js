@@ -3041,7 +3041,7 @@ thumb.onclick = go;
 thumb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
 open.onclick = () => { open.disabled = true; Promise.resolve(window.assistant?.desktopOpen?.(card.dataset.id)).then((r) => { if (!(r === true || r?.ok)) { status.textContent = typeof r?.message === 'string' && r.message ? r.message : tr('desktopcard.openFailed'); } }, () => { status.textContent = tr('desktopcard.openFailed'); }).finally(() => { open.disabled = false; }); };
 resume.onclick = () => window.assistant?.desktopControl?.('resume');
-stop.onclick = () => window.assistant?.desktopControl?.('stop');
+stop.onclick = () => window.assistant?.desktopControl?.(`stop:${card.dataset.id}`);
 card.append(
 el('div', { className: 'dc-head' }, icon, el('div', { className: 'dc-meta' }, name, status), el('div', { className: 'dc-bar' }, resume, stop, open)),
 thumb,
@@ -3066,8 +3066,8 @@ card.dataset.status = event.status || 'working';
 q('.dc-app').textContent = String(event.app || tr('desktopcard.app'));
 q('.dc-status').textContent = statusText(event.status, String(event.task || ''));
 card.setAttribute('aria-label', `${q('.dc-app').textContent}: ${q('.dc-status').textContent}`);
-q('.dc-resume').hidden = event.status !== 'paused';
-q('.dc-stop').hidden = !live;
+q('.dc-resume').hidden = event.status !== 'paused' || event.word === true;
+q('.dc-stop').hidden = !live || event.word === true;
 q('.dc-open').hidden = event.status === 'stopped' && !event.thumbnail;
 const show = tr('desktopcard.show', { app: q('.dc-app').textContent });
 q('.dc-open').title = show; q('.dc-thumb').title = show; q('.dc-thumb').setAttribute('aria-label', show);
@@ -4634,6 +4634,28 @@ jump.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" st
 jump.setAttribute('aria-label', t('chat.jumpLatest'));
 jump.title = t('chat.jumpLatest');
 let jumping = 0;
+let lastTop = 0;
+
+
+function clearOfCards() {
+const cards = [...messages.querySelectorAll('.approval:not(.resolved):not(.answered)')];
+const pill = document.querySelector('.run-pill');
+for (const el of [jump, pill]) {
+if (!el) continue;
+el.classList.remove('over-card');
+if (el.hidden || !cards.length) continue;
+const r = el.getBoundingClientRect();
+const hits = (c) => c && c.height > 0 && c.top < r.bottom && r.top < c.bottom && c.left < r.right && r.left < c.right;
+const view = messages.getBoundingClientRect();
+const end = Math.min(view.bottom, $('composer').getBoundingClientRect().top);
+el.classList.toggle('over-card', cards.some((card) => {
+const a = card.querySelector('.approval-actions')?.getBoundingClientRect();
+if (hits(a)) return true;
+const middle = a ? (a.top + a.bottom) / 2 : -1;
+return el === pill && middle > view.top && middle < end && hits(card.getBoundingClientRect());
+}));
+}
+}
 const catchUp = () => { if (stuck && jumping) messages.scrollTop = messages.scrollHeight; };
 
 for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) messages.addEventListener(type, (e) => { if (type === 'keydown' && e.target !== messages) return; if (jumping) { jumping = 0; messages.removeEventListener('scrollend', catchUp); } }, { passive: true });
@@ -4688,6 +4710,7 @@ if (!next) { clearTimeout(tickTimer); tickTimer = 0; return; }
 pill.dataset.side = next;
 pill.style.top = next === 'top' ? (messages.offsetTop + 8) + 'px' : '';
 paint();
+clearOfCards();
 if (!tickTimer) tickTimer = setTimeout(tick, 1000);
 }
 function watch(next) {
@@ -4753,26 +4776,40 @@ if (!restoring && !lazyItems && !pendingView && messages.clientHeight > 0 && !vi
 const keepReading = () => {
 keepReadingNow();
 notePlace();
+clearOfCards();
 };
+
+let openedAt = -1e9;
+messages.addEventListener('click', (e) => { if (e.target.closest?.('summary, [aria-expanded]')) openedAt = performance.now(); }, { capture: true });
 const keepReadingNow = () => {
 if (holdingView() && !restoring && !document.hidden) {
 const want = Math.max(0, messages.scrollHeight - messages.clientHeight - heldView.fromBottom);
 if (Math.abs(messages.scrollTop - want) > 1) messages.scrollTop = want;
 return;
 }
+if (stuck && !running && performance.now() - openedAt < 1000 && !atBottom()) { stuck = false; jump.hidden = false; noteReading(); }
+if (stuck) {
+if (!restoring && !pendingView && !document.hidden && messages.clientHeight > 0 && Date.now() - jumping >= 700 && performance.now() >= reading.holdUntil) messages.scrollTop = messages.scrollHeight;
+return;
+}
 const el = reading.el;
-if (!el || stuck || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
+if (!el || restoring || !el.isConnected || Date.now() - jumping < 700 || document.hidden || performance.now() < reading.holdUntil) return;
 const drift = el.getBoundingClientRect().top - viewTop() - reading.offset;
 if (Math.abs(drift) > 1) messages.scrollTop += drift;
 };
 const sizeWatch = new ResizeObserver(keepReading);
+sizeWatch.observe(messages);
 for (const el of messages.children) sizeWatch.observe(el);
 new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) sizeWatch.observe(n); }).observe(messages, { childList: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) requestAnimationFrame(keepReading); });
 messages.addEventListener('scroll', () => {
-if (Date.now() - jumping < 700) { stuck = true; return; }
-stuck = atBottom();
+if (Date.now() - jumping < 700) { stuck = true; lastTop = messages.scrollTop; return; }
+
+const up = messages.scrollTop < lastTop - 1;
+lastTop = messages.scrollTop;
+stuck = atBottom() || (stuck && !up);
 jump.hidden = stuck || !messages.querySelector('.msg');
+clearOfCards();
 noteReading();
 notePlace();
 }, { passive: true });
@@ -7152,7 +7189,7 @@ else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
 
 actions.append(deny, always, allow);
 card.append(title, detail, actions);
-append(card, { force: true });
+append(card);
 approvals.set(approvalId, { card, host });
 
 
@@ -7188,7 +7225,7 @@ yes.onclick = () => answer(true);
 card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); answer(false); } });
 actions.append(no, yes);
 card.append(title, detail, actions);
-append(card, { force: true });
+append(card);
 approvals.set(approvalId, { card, host });
 scrollToBottom();
 }
@@ -7200,6 +7237,7 @@ scrollToBottom();
 function showToolApproval(approvalId, host, { title: heading, args, tainted, terminal = false, detail: ownDetail, noAlways = false, allowLabel, alwaysLabel = '', alwaysTitle = '', denyLabel, warn = '', app = false, note = '', fields = null, alwaysFor = null }) {
 const card = document.createElement('div');
 card.className = terminal ? 'approval approval-tool approval-terminal' : 'approval approval-tool';
+if (app) card.classList.add('approval-app');
 card.tabIndex = 0;
 card.setAttribute('role', 'group');
 card.setAttribute('aria-label', heading || t('approval.tool.use', { host }));
@@ -7249,12 +7287,47 @@ if (e.key === 'Enter' && e.target === card && note !== 'connector' && note !== '
 else if (e.key === 'Escape' && !/^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) { e.preventDefault(); answer(false); }
 });
 actions.append(...[deny, always, allow].filter(Boolean));
+const more = app ? moreBelow(pre) : null;
 const warning = warn ? Object.assign(document.createElement('p'), { className: 'approval-warn', role: 'alert', textContent: String(warn) }) : null;
-card.append(title, ...(warning ? [warning] : []), detail, ...(editing && !fields.fixed ? [] : [pre]), ...boxes.map((b) => b.label), actions);
-append(card, { force: true });
+card.append(title, ...(warning ? [warning] : []), detail, ...(editing && !fields.fixed ? [] : [pre]), ...(more ? [more] : []), ...boxes.map((b) => b.label), actions);
+append(card);
 approvals.set(approvalId, { card, host, tool: true });
+if (more) { fitBox(pre); card.addEventListener('animationend', () => fitBox(pre), { once: true }); }
 scrollToBottom();
 }
+
+
+function moreBelow(pre) {
+const more = Object.assign(document.createElement('button'), { type: 'button', className: 'approval-more', textContent: t('approval.moreBelow'), hidden: true });
+more.dataset.h = '36';
+const paint = () => {
+const over = pre.scrollHeight - pre.clientHeight > 2;
+const below = over && pre.scrollHeight - pre.scrollTop - pre.clientHeight > 2;
+
+more.hidden = !over;
+more.classList.toggle('spent', !below);
+pre.classList.toggle('over', over);
+pre.classList.toggle('cut', below);
+};
+more.onclick = () => pre.scrollBy({ top: pre.clientHeight - 24 });
+pre.addEventListener('scroll', paint, { passive: true });
+new ResizeObserver(paint).observe(pre);
+return more;
+}
+
+function fitBox(pre) {
+const card = pre.closest('.approval');
+if (!card || !messages.clientHeight) return;
+
+
+const last = [...messages.querySelectorAll('.approval:not(.resolved):not(.answered)')].pop() || card;
+const under = messages.scrollHeight - messages.scrollTop - (last.getBoundingClientRect().bottom - messages.getBoundingClientRect().top);
+const room = messages.clientHeight - Math.max(0, under) - 32;
+const more = pre.nextElementSibling;
+const rest = card.offsetHeight - pre.offsetHeight + (more?.hidden ? more.dataset.h | 0 : 0);
+pre.style.maxHeight = `${Math.round(Math.max(96, Math.min(480, room - rest)))}px`;
+}
+new ResizeObserver(() => { for (const pre of messages.querySelectorAll('.approval:not(.resolved):not(.answered) .approval-more')) fitBox(pre.previousElementSibling); }).observe(messages);
 
 
 
@@ -7289,7 +7362,7 @@ if ((e.key === 'Enter' && e.target === card) || e.key === 'Escape') { e.preventD
 });
 actions.append(...[always, once, deny].filter(Boolean));
 card.append(title, detail, actions);
-append(card, { force: true });
+append(card);
 approvals.set(approvalId, { card, host, signin: true });
 scrollToBottom();
 }
@@ -7323,7 +7396,7 @@ once.onclick = () => answer(true);
 always.onclick = () => answer('always');
 actions.append(deny, always, once);
 card.append(title, detail, actions);
-append(card, { force: true });
+append(card);
 approvals.set(approvalId, { card, host, file: true });
 scrollToBottom();
 }
@@ -7383,7 +7456,7 @@ else if (e.key === 'Enter' && e.target === card && !picking) { e.preventDefault(
 });
 actions.append(deny, go);
 card.append(actions);
-append(card, { force: true });
+append(card);
 approvals.set(approvalId, entry);
 scrollToBottom();
 }
@@ -7700,7 +7773,13 @@ window.chatFolders?.refresh(view?.workFolder);
 followChatEffort(view?.effort);
 chatHost.chatChanged?.();
 }
-window.assistant.onSync?.(({ view } = {}) => applySync(view));
+
+
+
+window.assistant.onSync?.(async ({ view } = {}) => {
+if (running && turn && !shownChatId && view?.live?.runId !== runId) view = (await window.assistant.resync?.().catch(() => null))?.view || view;
+applySync(view);
+});
 
 
 

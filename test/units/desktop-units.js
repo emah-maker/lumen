@@ -134,7 +134,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const def = on.tools.find((t) => t.name === 'desktop');
     check('tool: absent from the default request, so the tool budget (17.5k) is untouched', !off.tools.some((t) => t.name === 'desktop') && JSON.stringify(off.tools).length < 17500, String(JSON.stringify(off.tools).length));
     check('tool: one dispatcher, desktop(action, args), under 700 characters', def && Object.keys(def.input_schema.properties).join() === 'action,args' && def.input_schema.required.join() === 'action' && JSON.stringify(def).length < 700, String(JSON.stringify(def).length));
-    check('tool: the eleven actions are in the enum (by id, and by pixel: click_at, drag, scroll), and the description names the pixel args', J(def.input_schema.properties.action.enum) === J(['list_apps', 'focus_app', 'read_app', 'click', 'type', 'press_keys', 'screenshot_app', 'open_app', 'click_at', 'drag', 'scroll']) && def.description.length < 420 && /click_at\/drag\/scroll/.test(def.description) && /x, y, to_x, to_y, dy/.test(def.description), def.description);
+    check('tool: the twelve actions are in the enum (by id, by pixel: click_at, drag, scroll, and steps), and the description names the pixel args', J(def.input_schema.properties.action.enum) === J(['list_apps', 'focus_app', 'read_app', 'click', 'type', 'press_keys', 'screenshot_app', 'open_app', 'click_at', 'drag', 'scroll', 'steps']) && def.description.length < 420 && /click_at\/drag\/scroll/.test(def.description) && /x, y, to_x, to_y, dy/.test(def.description), def.description);
     check('tool: with it on, the whole list is still a modest step up (one tool)', JSON.stringify(on.tools).length - JSON.stringify(off.tools).length < 700 && on.tools.filter((t) => t.cache_control).length === 1 && on.tools[on.tools.length - 1].cache_control, String(JSON.stringify(on.tools).length));
     check('tool: input is checked like any other tool', validateInput('desktop', { action: 'list_apps' }) === null && validateInput('desktop', {}) !== null && validateInput('desktop', { action: 5 }) !== null && validateInput('desktop', { action: 'read_app', args: 'x' }) !== null);
     check('tool: not listed to MCP clients or the CLI engines', !EXTERNAL_TOOLS.some((t) => t.name === 'desktop'));
@@ -162,12 +162,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (cmd === 'apps') return { ok: true, apps: typeof apps === 'function' ? apps() : apps };
         if (cmd === 'tree') return { ok: true, tree: treeFor ? treeFor(args) : { t: 'ControlType.Window', n: 'Form', i: 'e1', c: [{ t: 'ControlType.Edit', n: 'Name', i: 'e2', v: 'Ada' }, { pw: true }] } };
         if (cmd === 'invoke') return { ok: true, method: 'invoke', ...(store.invokeAt || {}) };
-        if (cmd === 'settext') return { ok: true, method: 'value' };
+        if (cmd === 'settext') return { ok: true, method: store.typeMethod || 'value', ...(store.typeRoute || {}) };
         if (cmd === 'keys') { if (store.hangKeys) return new Promise((resolve, reject) => { pending.add(reject); store.rejectKeys = reject; }); return { ok: true, sent: true }; }
         if (cmd === 'focus') return { ok: true, foreground: store.focusForeground !== false };
-        if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080 };
+        if (cmd === 'shot') return { ok: true, image: 'QUJD'.repeat(40) + Math.random().toString(36).slice(2), w: 1280, h: 720, rw: 1920, rh: 1080, ...(store.shot || {}) };
         if (cmd === 'mouse') { if (store.mouseHook) await store.mouseHook(args); const r = store.mouseRoute?.(args); return { ok: true, at: [], ...(r || {}) }; }
-        if (cmd === 'typefocus') return { ok: true, method: 'keys' };
+        if (cmd === 'typefocus') return { ok: true, method: store.typeMethod || 'keys', ...(store.typeRoute || {}) };
         if (cmd === 'resolve') return { ok: true, found: store.found || [] };
         if (cmd === 'launch') { for (const w of store.launches || []) (Array.isArray(apps) ? apps : []).push(w); return { ok: true }; }
         return { ok: true };
@@ -239,7 +239,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     rig.setAnswer(true);
     const out = await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     check('Once: it reads, wrapped as untrusted content, the password field left out and counted', /^<untrusted_page_content source="app: Microsoft Word">/.test(out) && /\[e2\] Edit "Name" = "Ada"/.test(out) && /1 password field left out/.test(out), out);
-    check('every helper call names the program it was approved for (pid, hosted pid, start time) and the window title', J(rig.calls.find(([c]) => c === 'tree')[1]) === J({ hwnd: 100, pid: 10, hpid: 0, start: 1010, title: 'Report.docx - Word', max: 700 }), J(rig.calls.find(([c]) => c === 'tree')[1]));
+    check('every helper call names the program it was approved for (pid, hosted pid, start time) and the window title', J(rig.calls.find(([c]) => c === 'tree')[1]) === J({ hwnd: 100, pid: 10, hpid: 0, start: 1010, title: 'Report.docx - Word', popups: true, max: 700 }), J(rig.calls.find(([c]) => c === 'tree')[1]));
     check('Once: remembered for this chat (the second call does not ask), by path, not saved to Settings', rig.asked.length === 2 && rig.ctx.once.has(key(WORDX)) && rig.store.allowed.length === 0);
     await rig.d.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     check('...and a later call asks nothing more', rig.asked.length === 2);
@@ -452,7 +452,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const winapi = { ok: true, cursor: () => ({ ...cursor }), pidUnderCursor: () => underCursor, foregroundPid: () => foreground, escapeDown: () => esc, mouseDown: () => false, mousePressed: () => { asked++; const p = pressed; pressed = false; return p; }, frameUnderCursor: () => frame, typing: () => typing };
     let t = 1000;
     const rig = makeRig({ apps: [word], allowed: allowWord, winapi });
-    const clock = createDesktop({ platform: 'win32', client: { call: async () => ({ ok: true, apps: [word], tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }), abort: () => { rig.store.aborted = (rig.store.aborted || 0) + 1; } }, settings: rig.settings, banner: rig.ban, winapi, now: () => t, stopRun: () => rig.stops.push('x'), shortcut: {}, lumen: { pid: 4242, exe: '' } });
+    const sentToHelper = [];
+    const clock = createDesktop({ platform: 'win32', client: { call: async (cmd) => { sentToHelper.push(cmd); return { ok: true, apps: [word], tree: { t: 'ControlType.Window', n: 'F', i: 'e1' } }; }, abort: () => { rig.store.aborted = (rig.store.aborted || 0) + 1; } }, settings: rig.settings, banner: rig.ban, winapi, now: () => t, stopRun: () => rig.stops.push('x'), shortcut: {}, lumen: { pid: 4242, exe: '' } });
     await clock.run({ action: 'read_app', args: { name: 'word' } }, rig.ctx);
     underCursor = 10; foreground = 10; cursor = { x: 10, y: 10 };
     clock._poll();
@@ -473,12 +474,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     clock._poll();
     check('takeover: a click in the app pauses the AI (even one between two checks); the banner says so', clock.paused() && asked === before + 1 && rig.ban.updates.some((u) => u.paused === true), J(rig.ban.updates));
     let resolved = false;
-    const waiting = clock.run({ action: 'click', args: { element: 'e1' } }, rig.ctx).then(() => { resolved = true; }, () => { resolved = 'err'; });
+    const sentBefore = sentToHelper.length;
+    const waiting = clock.run({ action: 'click', args: { element: 'e1' } }, rig.ctx).then(() => { resolved = true; }, (e) => { resolved = e.message; });
     await sleep(30);
     check('takeover: the next action waits for Resume', resolved === false);
     clock.resume();
     await waiting;
-    check('takeover: Resume lets it carry on (and unpauses the banner)', resolved === true && !clock.paused() && rig.ban.updates.some((u) => u.paused === false));
+    // (The person had the app while the click waited, so it is not sent: the AI is told to look again.)
+    check('takeover: Resume lets it carry on (and unpauses the banner)', resolved === 'The user took over the app while this was waiting and has now pressed Resume. Nothing was done. Read the app again, then carry on with the task.' && sentToHelper.slice(sentBefore).every((c) => c === 'apps' || c === 'shot') && !clock.paused() && rig.ban.updates.some((u) => u.paused === false), JSON.stringify([resolved, sentToHelper.slice(sentBefore)]));
     {
       // the person takes over and works in the app for minutes: the session stays, and Resume still carries on
       let tt = 50000; const wi = { ...winapi };
@@ -493,7 +496,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('idle: a paused session is not ended after 90 s (the banner stays, Resume has something to resume)', idle.active() && idle.paused() && gone === null && rigI.ban.hidden !== 1, `${idle.active()} ${gone}`);
       check('idle: Resume still works after minutes', idle.resume() === true);
       await wait;
-      check('idle: the waiting call carries on after Resume', gone === 'ok', String(gone));
+      check('idle: the waiting call carries on after Resume', /pressed Resume. Nothing was done. Read the app again/.test(String(gone)), String(gone));
       tt += 100e3; idle._idle();
       check('idle: an unpaused session with no call for 90 s still ends', !idle.active());
     }
@@ -877,6 +880,100 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const helper = read('src/desktop/uia-helper.ps1');
     check('helper: mouse takes via uia | post | real; uia and post never call SendInput; post writes to the approved window\'s own child (ChildWindowFromPointEx from its handle) and refuses another program\'s', /\$via = \[string\]\$req\['via'\]/.test(helper) && /function Mouse-Uia/.test(helper) && /function Mouse-Post/.test(helper) && !/Mouse-(Uia|Post)[\s\S]*?\[LumenNative\]::(Move|Button|Wheel)\(/.test(helper.slice(helper.indexOf('function Mouse-Uia'), helper.indexOf('function Cmd-Frame'))) && /ChildWindowFromPointEx\(h, p, 0x0001 \| 0x0004\)/.test(helper) && /OwnerPid\(\$h\)\) \{ return @\{ skip = 'the window at the point belongs to another program' \}/.test(helper));
     check('helper: UI Automation acts only where the app shows at the point, never on a password field, with Invoke / Toggle / Select (click) or ScrollPattern (scroll); Store-app input sites go to the real mouse', /if \(& \$covered\) \{ \$el = \$t\.el \} else \{ try \{ \$el = \$A::FromPoint/.test(helper) && /if \(Test-PwElement \$el\) \{ return @\{ skip = 'a password field' \} \}/.test(helper) && /ScrollPattern\]::Pattern/.test(helper) && /\$REALONLY = @\('Windows\.UI\.Core\.CoreWindow'/.test(helper));
+  }
+
+  {
+    for (const exe of ['chrome.exe', 'comet.exe', 'dia.exe']) {
+      const browser = { ...word, app: `C:\\Web\\${exe}`, exe, name: exe.slice(0, -4), title: 'A page' };
+      const rig = makeRig({ apps: [browser] });
+      rig.setAnswer(true);
+      await rig.d.run({ action: 'screenshot_app', args: { name: 'A page' } }, rig.ctx);
+      const sent = rig.calls.filter(([c]) => c === 'shot').map(([, a]) => a.popups);
+      check(`a ${exe} window is sent to the helper with popups: false`, J(sent) === J([false]), J(rig.calls));
+    }
+    const { isBrowser } = require('../../src/desktop/policy.js');
+    check('the Dia diagram editor is not the Dia browser; an unknown dia.exe counts as the browser', !isBrowser({ app: 'x', exe: 'C:\\Program Files (x86)\\Dia\\bin\\dia.exe' }) && isBrowser({ exe: 'C:\\Users\\a\\AppData\\Local\\Programs\\Dia\\Dia.exe' }) && isBrowser({ exe: 'C:\\Dia\\bin\\dia.exe', company: 'The Browser Company' }));
+    {
+      const rig = makeRig({ apps: [word], allowed: allowWord });
+      rig.store.shot = { unsure: true };
+      const said = await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
+      check('a picture with an unsure see-through pop-up says so', /could not be checked.*may be solid/.test(said[1].text), J(said[1].text));
+    }
+  }
+
+  // ---- input that cannot reach an app: the result says what happened, and "administrator" only when that was read
+  {
+    const at = (rights) => {
+      const app = { ...word, rights };
+      const rig = makeRig({ apps: [app], allowed: allowWord });
+      const go = (action, args) => rig.d.run({ action, args }, rig.ctx);
+      return { rig, go, sent: () => rig.calls.filter(([c]) => ['mouse', 'keys', 'invoke', 'settext', 'typefocus'].includes(c)) };
+    };
+    const admin = at('admin');
+    const listed = await admin.go('list_apps', {});
+    await admin.go('screenshot_app', { name: 'word' });
+    const errs = [
+      await rejects(() => admin.go('click_at', { x: 10, y: 20 })),
+      await rejects(() => admin.go('press_keys', { keys: 'ctrl+s' })),
+      await rejects(() => admin.go('type', { text: 'hi' })),
+    ];
+    await admin.go('read_app', { name: 'word' });
+    errs.push(await rejects(() => admin.go('click', { element: 'e2' })));
+    check('administrator app: every acting call is refused before anything is sent, naming the real cause and the remedy (restart the app normally, never Lumen as administrator)', errs.every((m) => /Nothing was sent/.test(m) && /is running as administrator/.test(m) && /start it again normally/.test(m) && /Do not suggest running Lumen as administrator/.test(m)) && admin.sent().length === 0 && admin.rig.asked.length === 0, J([errs, admin.sent()]));
+    check('administrator app: list_apps says so', /runs as administrator: Windows blocks input/.test(listed), listed);
+
+    const higher = at('higher');
+    const listedH = await higher.go('list_apps', {});
+    await higher.go('screenshot_app', { name: 'word' });
+    const errH = await rejects(() => higher.go('click_at', { x: 10, y: 20 }));
+    check('higher level but not administrator: refused before anything is sent, and never called an administrator app', /Nothing was sent/.test(errH) && /runs at a higher permission level/.test(errH) && !/is running as administrator|start it again normally/.test(errH) && higher.sent().length === 0 && /runs at a higher level: Windows blocks input/.test(listedH) && !/as administrator/.test(listedH), J([errH, listedH]));
+
+    const same = at('same');
+    await same.go('screenshot_app', { name: 'word' });
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post' });
+    const posted = await same.go('click_at', { x: 10, y: 20 });
+    check('not elevated: a click sent as window messages says it was only sent, and rules out an administrator / UIPI block', /^Sent: /.test(posted) && /does not confirm/.test(posted) && /does not run with higher rights/.test(posted) && /do not tell the user it is/.test(posted), posted);
+    same.rig.store.mouseRoute = () => { throw Object.assign(new Error('Windows did not take the mouse input (SendInput inserted nothing).'), { fromHelper: true }); };
+    const zero = await rejects(() => same.go('click_at', { x: 10, y: 20, real_mouse: true }));
+    check('SendInput inserting 0: the call fails (no "Did:"), with the facts that it is not an administrator block', /SendInput inserted nothing/.test(zero) && /does not run with higher rights/.test(zero), zero);
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post', busy: true });
+    const busy = await same.go('click_at', { x: 10, y: 20 });
+    check('a busy app: the AI is told it has probably not acted yet', /not answering Windows right now/.test(busy), busy);
+
+    same.rig.store.mouseRoute = (a) => (a.via === 'uia' ? { skip: 'no pattern' } : { method: 'post', closed: true });
+    const closed = await same.go('click_at', { x: 10, y: 20 });
+    check('a window that closed on the input: sent and closed, check before repeating; never "received" or "do not send it again"', /^Sent: /.test(closed) && /It was sent, and the window it went to has closed/.test(closed) && /check the result before repeating/.test(closed) && !/was received|do not send it again/.test(closed), closed);
+    same.rig.store.typeMethod = 'post';
+    await same.go('read_app', { name: 'word' });
+    const typedAt = [await same.go('type', { element: 'e2', text: 'hello' }), await same.go('type', { text: 'hello' })];
+    check('typing sent as window messages says "Sent", not "Typed", and that it is not confirmed', typedAt.every((m) => /Sent 5 characters/.test(m) && !/Typed/.test(m) && /does not confirm/.test(m)), J(typedAt));
+
+    // text that did not all go, or an Enter that did not follow it, is never reported as sent
+    const typing = async (route) => { same.rig.store.typeRoute = route; return [await same.go('type', { element: 'e2', text: 'hello', submit: true }), await same.go('type', { text: 'hello', submit: true })]; };
+    const cut = await typing({ method: 'post', closed: true, typed: 3, enter: false });
+    check('a window that closed part-way through the text: how many were accepted, never all of them or Enter', cut.every((m) => /accepted 3 of 5 characters/.test(m) && !/Sent 5|then Enter|Pressed Enter/.test(m)), J(cut));
+    const noEnter = await typing({ method: 'post', closed: true, enter: false });
+    check('a window that closed before the Enter: Enter is not claimed', noEnter.every((m) => /Sent 5 characters/.test(m) && /Enter was not sent/.test(m) && !/then Enter|Pressed Enter/.test(m)), J(noEnter));
+    same.rig.store.typeRoute = null;
+
+    const unknown = at('unknown');
+    await unknown.go('screenshot_app', { name: 'word' });
+    unknown.rig.store.mouseRoute = () => ({ skip: 'nothing fits' });
+    const none = await rejects(() => unknown.go('click_at', { x: 10, y: 20 }));
+    check('rights unreadable: nothing is refused for it, and the AI is told not to say it is an administrator app', /could not check whether .* runs as administrator/.test(none) && !/is running as administrator/.test(none) && unknown.sent().length === 2, none);
+  }
+  {
+    // an open menu that reaches past the window: the picture is larger than the window, and the helper is told which part of the screen it shows
+    const { rig } = routeRig({ route: () => ({ method: 'uia-invoke' }) });
+    rig.store.shot = { w: 720, h: 510, rw: 570, rh: 510, ox: 0, oy: 0, uw: 720, uh: 510, pops: [450, 90, 720, 225], popIds: [77] };
+    const shot = await rig.d.run({ action: 'screenshot_app', args: { name: 'word' } }, rig.ctx);
+    await rig.d.run({ action: 'click_at', args: { x: 700, y: 150 } }, rig.ctx);
+    const sent = rig.calls.filter(([c]) => c === 'mouse').pop()[1];
+    check('open menu: the picture says it is in it, and a click on it carries the picture\'s place and the menu\'s', /with its open menu or pop-up/.test(shot[1].text) && sent.uw === 720 && sent.rw === 570 && J(sent.pops) === J([450, 90, 720, 225]) && J(sent.popIds) === J([77]) && sent.popups === true, J([shot[1].text, sent]));
+    check('a browser\'s pop-ups are never asked for (password managers, autofill); other programs\' are', ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'comet.exe', 'dia.exe'].every((n) => require('../../src/desktop/policy.js').isBrowser({ app: `c:\\x\\${n}`, exe: n, name: n })) && !require('../../src/desktop/policy.js').isBrowser(word));
+    const helper = read('src/desktop/uia-helper.ps1');
+    check('helper: the program\'s menus and untitled owned pop-ups are read, pictured and clicked, never a titled or click-through window', /#32768/.test(helper) && /Title\(h\.ToInt64\(\)\)\.Length != 0\) return true/.test(helper) && /& 0x20\) != 0\) return true; \/\/ WS_EX_TRANSPARENT/.test(helper) && /Popups\(\[int64\]\$req\['hwnd'\], \[long\[\]\]\$t\.pids, \[int64\]\$frameHost\)/.test(helper));
+    check('helper: what SendInput and PostMessage answer is checked, and rights unreadable is "unknown"', /== 1; \}/.test(helper) && /\$rc -eq 0\) \{ \$why = 'refused'/.test(helper) && /if \(-not \$ok\) \{\s+if \(-not \$st\.pressed\) \{ throw/.test(helper) && /if \(\$err\) \{/.test(helper) && /if \(\$theirs -lt 0 -or \$mine -lt 0\) \{ return 'unknown' \}/.test(helper) && /\$theirs -ge 0x3000\) \{ return 'admin' \}/.test(helper) && !/runas|uiAccess/i.test(helper));
   }
 
   // ---- the AI's cursor over the app (cursor.js), from the controller

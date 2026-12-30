@@ -5459,6 +5459,7 @@
   "newtab.images.pick": "Add images to your question",
   "newtab.images.pickFilter": "Images",
   "approval.app.once": "Allow for this chat",
+  "approval.moreBelow": "Scroll for more ↓",
   "approval.app.always": "Always allow this app",
   "approval.app.always.title": "Add this app to Settings → AI → Apps the AI can use. You can remove it there.",
   "desktopcard.working": "Working · {task}",
