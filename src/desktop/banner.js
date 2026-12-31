@@ -162,10 +162,13 @@ function createBanner(deps) {
   function ensure() {
     if (win && !win.isDestroyed()) return loaded;
     listen();
+    // Never backgroundThrottling: false here. With it, Chromium leaves the page's own child window hidden once this window has been hidden and shown
+    // again. Windows then asks the outer window about each press, and one that cannot be focused has it thrown away (MA_NOACTIVATEANDEAT): from
+    // the second time on, the bar showed but Resume, Stop and "–" never got a press (test/e2e/desktop-pill-clicks.js).
     win = new BrowserWindow({
       width: width(), height: HEIGHT, show: false, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
       fullscreenable: false, focusable: false, acceptFirstMouse: true, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, title: 'Lumen: the AI is using an app',
-      webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, spellcheck: false, backgroundThrottling: false },
+      webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, spellcheck: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
     // (The window is the size of the bar, so it takes clicks everywhere. It was click-through until the pointer was seen over the bar, which

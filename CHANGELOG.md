@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Stop, Resume and "–" on the "The AI is using ..." bar work every time it shows.** They worked only the first time the bar appeared after Lumen started. When it was hidden and then shown again, for the next reply that used an app, Windows threw away every press on it, so no button did anything and it could not be dragged. New test: `test/e2e/desktop-pill-clicks.js`.
+
 ## 0.5.153 (2026-12-30)
 
 - **Antigravity runs are no longer stopped for reading a tool's description.** Some Antigravity models (seen with Gemini 4) read files with a command Lumen did not recognise, so Lumen could end the reply with "it used a tool that isn't one of Lumen's (read_file)". It is now allowed with the same limits as before: only Lumen's own tool descriptions and the files of the message being answered. Lumen is also stricter about it: a request that names a second file, carries unlisted text, or goes through a link is refused. New test: `test/units/agy-read-gate-units.js`.
