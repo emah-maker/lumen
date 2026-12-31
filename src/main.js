@@ -10156,11 +10156,24 @@ const linksIn = (argv) => [
   ...argv.slice(1).filter((arg) => /^https?:\/\//i.test(arg)),
   ...fileUrlsFor(argv.slice(1).filter((arg) => !arg.startsWith('-') && !path.resolve(arg).startsWith(appDir)), { filesOnly: true }),
 ];
+const linksJustOpened = instance.recentLinks();
 function openLinksFromOtherApps(urls) {
   if (!urls.length) return;
   if (!uiReady) { pendingLinks.push(...urls); return; }
-  urls.forEach((url, i) => openTab(url, { background: i < urls.length - 1 }));
-  focusWindow();
+  let shown = null; // the tab to come to the front, when it is one that was already open
+  urls.forEach((url, i) => {
+    const background = i < urls.length - 1;
+    const again = isWebUrl(url) ? linksJustOpened.repeat(url, (tab) => alive(tab) && rcAlive(tab.rec)) : null; // the other app asked twice (features/instance.js recentLinks)
+    if (again) {
+      if (again.newer) again.tab.view.webContents.loadURL(url).catch(() => {});
+      if (!background) shown = again.tab;
+      return;
+    }
+    const { id } = openTab(url, { background });
+    const tab = isWebUrl(url) && tabs.find((t) => t.id === id);
+    if (tab) linksJustOpened.opened(url, tab);
+  });
+  if (!shown || !showTab(shown.rec, shown.id)) focusWindow();
 }
 pendingLinks.push(...linksIn(process.argv));
 app.on('open-url', (event, url) => { event.preventDefault(); openLinksFromOtherApps([url]); });
