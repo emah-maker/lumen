@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+## 0.5.154 (2027-01-01)
+
 - **Signing in to the Claude app with single sign-on opens one tab, not two.** The Claude desktop app can ask the browser for its sign-in page twice, up to a second apart, and Lumen opened both. A web link another app sends again within 5 seconds now goes to the tab it already has; if only the sign-in's one-time values differ, that tab loads the newer address. The same link clicked later still opens a new tab. Tests: `test/units/relaunch-units.js`, `test/e2e/links-twice.js`.
 - **Stop, Resume and "–" on the "The AI is using ..." bar work every time it shows.** They worked only the first time the bar appeared after Lumen started. When it was hidden and then shown again, for the next reply that used an app, Windows threw away every press on it, so no button did anything and it could not be dragged. New test: `test/e2e/desktop-pill-clicks.js`.
 
