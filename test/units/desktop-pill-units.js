@@ -207,6 +207,7 @@ const takeOver = (r, app = word) => { r.input.under = app.pid; r.input.pressed =
     await loading;
     check('banner: hidden while loading, it is not shown afterwards', windows[0].shows === 0, windows[0].shows);
     check('banner: a first click on it goes through on macOS (acceptFirstMouse), still never focusable', windows[0].o.acceptFirstMouse === true && windows[0].o.focusable === false);
+    check('banner: page throttling is left on (off, Windows drops every press once the bar has been hidden and shown again)', windows[0].o.webPreferences.backgroundThrottling !== false);
     await b.show('SOLIDWORKS', { paused: true });
     check('banner: covers() knows where it is', b.covers({ x: 120, y: 20 }) && !b.covers({ x: 90, y: 20 }) && !b.covers({ x: 120, y: 60 }) && !b.covers(null));
     const press = (win, what) => handlers.get('desktop-banner:action')({ sender: win.webContents }, what);
