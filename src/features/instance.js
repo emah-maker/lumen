@@ -380,6 +380,38 @@ function launchFilter({ max = 64 } = {}) {
   };
 }
 
+// One press in another app can start Lumen twice: the Claude desktop app asks the system for its single sign-on page two times, up to a
+// second apart. Those are two launches with an id each, so launchFilter lets both through. A web link that comes again within
+// `windowMs` of the last time therefore goes to the tab it already has (main.js openLinksFromOtherApps). A sign-in asked for twice may
+// differ in its one-time values only: that is the same page too, and the tab takes the newer address, the one the app is waiting on.
+const ONE_TIME = new Set(['state', 'nonce', 'code_challenge', 'samlrequest', 'relaystate', 'signature']);
+const ONE_TIME_MIN = 16; // (shorter is a plain value: ?state=MA and ?state=NY are two pages)
+function sameLink(a, b) {
+  if (a === b) return true;
+  let x; let y;
+  try { x = new URL(a); y = new URL(b); } catch { return false; }
+  if (x.origin !== y.origin || x.pathname !== y.pathname || x.hash !== y.hash) return false;
+  const p = [...x.searchParams]; const q = [...y.searchParams];
+  return p.length === q.length && p.every(([name, value], i) => name === q[i][0]
+    && (value === q[i][1] || (ONE_TIME.has(name.toLowerCase()) && value.length >= ONE_TIME_MIN && q[i][1].length >= ONE_TIME_MIN)));
+}
+function recentLinks({ windowMs = 5000, now = Date.now } = {}) {
+  let opened = []; // { url, tab, at }
+  return {
+    // The tab this link was just opened in, as { tab, newer } (newer: load this address in it), or null: open it.
+    repeat(url, isOpen) {
+      opened = opened.filter((o) => now() - o.at < windowMs && isOpen(o.tab));
+      const hit = opened.find((o) => sameLink(o.url, url));
+      if (!hit) return null;
+      const newer = hit.url !== url;
+      hit.url = url;
+      hit.at = now();
+      return { tab: hit.tab, newer };
+    },
+    opened(url, tab) { opened.push({ url, tab, at: now() }); },
+  };
+}
+
 // Never leave without a word: the other Lumen did not answer and did not let go.
 function tellStuck() {
   const message = 'Lumen is still closing from the last time you used it. Wait a few seconds and open it again; if this keeps happening, end Lumen in Task Manager.';
@@ -388,4 +420,4 @@ function tellStuck() {
   try { require('electron').dialog.showErrorBox('Lumen did not start', message); } catch {}
 }
 
-module.exports = { isInstalledExe, TOAST_CLSID, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, refreshShellIconsAfterUpdate, touchMacBundleAfterUpdate, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, listenForSecondInstances, takeOverLock, pingResult };
+module.exports = { isInstalledExe, TOAST_CLSID, appIcon, ASSOCIATION_PROG_IDS, fixAssociationIcons, fixOpenWith, fixAssociationIconsAtStartup, notifyAssociationsChanged, refreshShellIconsAfterUpdate, touchMacBundleAfterUpdate, regDefault, fixAppName, appNameValues, installShortcuts, fixShortcutIcons, removeStrayElectronShortcut, ensureStartMenuShortcut, acquireInstanceLock, launchFilter, recentLinks, listenForSecondInstances, takeOverLock, pingResult };

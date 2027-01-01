@@ -106,6 +106,30 @@ check('watchdog: its script is valid JavaScript', (() => { try { new (require('v
   check('launch: only the most recent ids are kept', small.firstTime({ lumenLaunch: 'x' }) && !small.firstTime({ lumenLaunch: 'z' }));
 }
 
+// ---- one press in another app, two launches (the Claude desktop app's single sign-on): one tab
+{
+  let time = 0;
+  const open = new Set(['A', 'B']);
+  const isOpen = (tab) => open.has(tab);
+  const links = () => I.recentLinks({ windowMs: 5000, now: () => time });
+  const sso = 'https://claude.example/sso/authorize?org=1&state=';
+  const [s1, s2] = ['a'.repeat(32), 'b'.repeat(32)];
+  let r = links();
+  check('links: a first link opens', r.repeat(sso + s1, isOpen) === null);
+  r.opened(sso + s1, 'A');
+  time = 1000;
+  check('links: the same link a second later goes to its tab, which keeps its page', JSON.stringify(r.repeat(sso + s1, isOpen)) === '{"tab":"A","newer":false}');
+  check('links: the same sign-in with a new one-time value goes to that tab, which loads it', JSON.stringify(r.repeat(sso + s2, isOpen)) === '{"tab":"A","newer":true}');
+  check('links: another account or page opens', r.repeat(sso.replace('org=1', 'org=2') + s1, isOpen) === null && r.repeat('https://claude.example/other', isOpen) === null);
+  time = 6000;
+  check('links: the same link later opens again', r.repeat(sso + s2, isOpen) === null);
+  r = links();
+  r.opened('https://homes.example/?state=MA', 'B');
+  check('links: a plain value in a parameter named state is another page', r.repeat('https://homes.example/?state=NY', isOpen) === null);
+  open.delete('B');
+  check('links: a tab closed meanwhile is not used', r.repeat('https://homes.example/?state=MA', isOpen) === null);
+}
+
 // ---- wiring in main.js
 {
   const main = read('src/main.js');
