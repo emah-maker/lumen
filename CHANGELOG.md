@@ -4,6 +4,8 @@ Notable changes to Lumen. Versions follow the tags on GitHub; downloads are on [
 
 ## Unreleased
 
+- **Signing in to the Claude app with single sign-on opens one tab, not two.** The Claude desktop app can ask the browser for its sign-in page twice, up to a second apart, and Lumen opened both. A web link another app sends again within 5 seconds now goes to the tab it already has; if only the sign-in's one-time values differ, that tab loads the newer address. The same link clicked later still opens a new tab. Tests: `test/units/relaunch-units.js`, `test/e2e/links-twice.js`.
+
 ## 0.5.153 (2026-12-30)
 
 - **Antigravity runs are no longer stopped for reading a tool's description.** Some Antigravity models (seen with Gemini 4) read files with a command Lumen did not recognise, so Lumen could end the reply with "it used a tool that isn't one of Lumen's (read_file)". It is now allowed with the same limits as before: only Lumen's own tool descriptions and the files of the message being answered. Lumen is also stricter about it: a request that names a second file, carries unlisted text, or goes through a link is refused. New test: `test/units/agy-read-gate-units.js`.
